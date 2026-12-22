@@ -124,6 +124,11 @@ final class EditReplay {
                 if error.code != code || step.string("message").map({ !sameBytes($0, error.message) }) ?? false { return "it is refused with \(error)" }
                 if step.string("message") != nil, error.operationIndex != step.number("at").map({ Int($0) }) { return "operation \(error.operationIndex ?? -1) is named" }
                 return isUntouched(before, session.book) ? nil : "a refused batch changed the book"
+            } catch let error as DocumentError {
+                // The commands were fine, but the book they lead to cannot be saved.
+                refused += 1
+                if step.string("refused") != "SAVE_REFUSED" || !sameBytes(step.string("message") ?? "", error.localizedDescription) { return "it cannot be saved: \(error.localizedDescription)" }
+                return isUntouched(before, session.book) ? nil : "a refused batch changed the book"
             }
         }
         if let problem = wrongFile("project.json", session.book.projectFile(), project, step, "project", written: change?.project) { return problem }

@@ -52,6 +52,6 @@ extension LiveBook {
                 throw error
             }
         }
-        return run.finished(makeID: makeID)
+        return try run.finished(makeID: makeID)
     }
 }

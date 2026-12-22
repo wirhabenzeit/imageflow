@@ -119,7 +119,7 @@ struct CommandRun {
     /// template's default; an element that then has none left has no entry in the state any more.
     ///
     /// The value was checked against its declaration, and the shape of the operation has seen to all that `BookSchema` asks
-    /// of one, so the sheet need not be checked again.
+    /// of one but for its reserved keys, which `finished` looks for, so the sheet need not be checked again.
     mutating func setParameter(_ address: ParameterAddress, in located: Located?, to value: Value?) {
         if let located { replace(located, with: located.sheet.settingParameter(address, value)) } else {
             let parameters = value.map { book.parameters.setting([address.key], $0) } ?? book.parameters.removing([address.key])
@@ -176,6 +176,8 @@ struct CommandRun {
     /// Puts back the list of photos, texts or files, once it is checked. Undo and Redo know by themselves which entries a
     /// batch took out.
     mutating func save(photos: JObject) throws { book.photos = PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
+    /// The same for a table made of the book's own, whose new entries are checked already.
+    mutating func save(photos: PhotoTable) { book.photos = photos }
     mutating func save(texts: JObject) throws { book.texts = Section(book.texts.key, .record(Record(try BookSchema.parseTexts(texts)))) }
     mutating func save(files: JObject) throws { book.files = Section(book.files.key, .record(Record(try BookSchema.parseFiles(files)))) }
 
@@ -207,8 +209,24 @@ struct CommandRun {
         func isSame(_ a: Sheet?, _ b: Sheet?) -> Bool { a === b || JSON.equal((a?.record.object).map { .object($0) }, (b?.record.object).map { .object($0) }) }
         if !isSame(cover, startCover) && !isSame(cover, book.context.completed(start.cover)) { book.cover = cover }
     }
-    mutating func finished(makeID: () -> String) -> LiveEdit {
+    /// Refuses a reserved key where `updateProject` of desktop/project.ts finds it: in the book the whole batch ends with, so
+    /// one that a later operation took away again does not matter. A template can declare such a name (`prototype`). What
+    /// the batch left as it was has been checked before.
+    private func checkReservedKeys() throws {
+        func check(_ record: Record?, at path: String...) throws {
+            if let record { try BookSchema.checkReservedKeys(.object(record.object), at: ["project.json"] + path) }
+        }
+        func checkCover() throws { if book.cover !== start.cover { try check(book.cover?.record, at: "cover") } }
+        if book.params !== start.params { try check(book.parameters, at: "params") }
+        // The first one counts, and a cover the book did not have before comes last.
+        if start.cover != nil { try checkCover() }
+        let former = Dictionary(start.spreads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (position, sheet) in book.spreads.enumerated() where former[sheet.id] !== sheet { try check(sheet.record, at: "spreads", String(position)) }
+        if start.cover == nil { try checkCover() }
+    }
+    mutating func finished(makeID: () -> String) throws -> LiveEdit {
         settle()
+        try checkReservedKeys()
         if book.id == nil && !book.hasSameProject(as: start) { book.id = ExactString(makeID()) }
         let change = LiveChange(from: start, to: book, written: written)
         let spreads = Set(affected), removesSources = SourceMembership(removedBetween: start, and: book) != SourceMembership()

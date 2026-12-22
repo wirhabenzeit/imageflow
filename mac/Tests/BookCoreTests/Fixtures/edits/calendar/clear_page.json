@@ -1,0 +1,8 @@
+{
+"refusedHere": "No format of the template has facing pages.",
+"cases": [
+{"name":"place 1","steps":[{"do":[{"op":"clear_page","spread":"cover","page":"left"}],"refused":"INCOMPATIBLE_LAYOUT","message":"Blank pages require a full facing sheet.","at":0}]},
+{"name":"place 2","steps":[{"do":[{"op":"clear_page","spread":"feb","page":"left"}],"refused":"INCOMPATIBLE_LAYOUT","message":"Blank pages require a full facing sheet.","at":0}]},
+{"name":"place 3","steps":[{"do":[{"op":"clear_page","spread":"dec","page":"left"}],"refused":"INCOMPATIBLE_LAYOUT","message":"Blank pages require a full facing sheet.","at":0}]}
+]
+}

@@ -1,9 +1,7 @@
 /// `set_parameter`: saves the value of one parameter of the document, a layout, a box or an element.
 struct SetParameter: BookCommand {
     static let name = "set_parameter"
-    static let shape = OperationShape(OperationShape.addressFields + [
-        OperationShape.required("scope", .oneOf("document", "spread", "cover", "box", "element")), OperationShape.optional("owner", .id),
-        OperationShape.required("key", .id), OperationShape.required("value", .parameterValue)], rule: ParameterTarget.problem)
+    static let shape = OperationShape(ParameterTarget.fields + [OperationShape.required("value", .parameterValue)], rule: ParameterTarget.problem)
 
     private let target: ParameterTarget, value: JSON
     init(_ fields: OperationFields) throws {
@@ -14,18 +12,20 @@ struct SetParameter: BookCommand {
     func run(in run: inout CommandRun) throws {
         let (parameter, located) = try target.find(in: run)
         try run.check(value, against: parameter, target.key)
-        try BookSchema.checkReservedKeys(value, at: ["project.json", target.path])
 
-        let address = ParameterAddress(sheet: located?.sheet.id, page: located?.address.page, owner: target.owner, key: ExactString(target.key))
-        let new = Value(value), old = located.map { $0.sheet.record.value(at: address.path) } ?? run.book.parameters[address.key]
-        if old == new { return }
-        run.setParameter(address, in: located, to: new)
-        if let located { run.changed("Updated " + target.path, [located.sheet.id], reflow: true) } else { run.changedEverywhere("Updated " + target.path, reflow: true) }
+        let new = Value(value)
+        if target.saved(in: run, located) == new { return }
+        run.setParameter(target.address(in: located), in: located, to: new)
+        target.report("Updated ", in: &run, located)
     }
 }
 
 /// The parameter an operation is about: `scope`, `owner`, `key` and the address of a state.
 struct ParameterTarget {
+    static let fields = OperationShape.addressFields + [
+        OperationShape.required("scope", .oneOf("document", "spread", "cover", "box", "element")), OperationShape.optional("owner", .id),
+        OperationShape.required("key", .id)]
+
     let key: String
     /// How messages name it: "document.accent", "boxes.hero.frame", "caption".
     let path: String
@@ -57,7 +57,25 @@ struct ParameterTarget {
 
     /// `parameterTarget`: its declaration, and the state its value is saved in.
     func find(in run: CommandRun) throws -> (Parameter, CommandRun.Located?) {
-        let located = try state.map(run.locate)
+        let located = try locate(in: run)
+        return (try declaration(in: run, located), located)
+    }
+    /// `parameterLocation`: the state its value is saved in, whether the template declares it or not; nil for the document.
+    func locate(in run: CommandRun) throws -> CommandRun.Located? { try state.map(run.locate) }
+    func address(in located: CommandRun.Located?) -> ParameterAddress {
+        ParameterAddress(sheet: located?.sheet.id, page: located?.address.page, owner: owner, key: ExactString(key))
+    }
+    /// The value saved for it; nil if there is none.
+    func saved(in run: CommandRun, _ located: CommandRun.Located?) -> Value? {
+        guard let located else { return run.book.parameters[ExactString(key)] }
+        return located.sheet.record.value(at: address(in: located).path)
+    }
+    /// Reports that its value is another: "Updated " and the like, before its name.
+    func report(_ what: String, in run: inout CommandRun, _ located: CommandRun.Located?) {
+        if let located { run.changed(what + path, [located.sheet.id], reflow: true) } else { run.changedEverywhere(what + path, reflow: true) }
+    }
+
+    func declaration(in run: CommandRun, _ located: CommandRun.Located?) throws -> Parameter {
         var declared = run.template.parameters
         if let located {
             let layout = (located.isCover ? try run.coverLayouts() : run.template.layouts)[located.definition]
@@ -68,6 +86,6 @@ struct ParameterTarget {
             }
         }
         guard let parameter = declared[key] else { throw CommandError("PARAMETER_NOT_FOUND", "The current template has no parameter at this location.") }
-        return (parameter, located)
+        return parameter
     }
 }

@@ -17,37 +17,72 @@ final class HistoryTests: XCTestCase {
             // The first Undo of a book writes where its photos are the way the app does (`PhotoTable.restored`), once.
             try session.apply(parameter("theme", name.ends(with: "quirks") ? "light" : "dark"))
             try session.undo()
-            var states = [Files(session.book)]
-            // A case of each file in turn, so that all commands come up before the history is full.
+            var states = [session.book]
+            func add(_ operations: JSON, isWanted: (LiveEdit) -> Bool) throws {
+                let random = states.count * 40
+                guard states.count < 100, let edit = try? session.book.applying(operations, random: countedBytes(from: random)), !edit.change.isEmpty, isWanted(edit) else { return }
+                try session.apply(operations, random: countedBytes(from: random))
+                states.append(session.book)
+            }
+            // A case of each file in turn. The history is full before every file had its turn with a case that changes
+            // something, so what this test must not miss, the commands about sources, is put in halfway.
             let files = try Golden.edits(of: name).files.map(\.cases), rounds = 0..<(files.map(\.count).max() ?? 0)
+            var hasSources = false
             for item in rounds.flatMap({ n in files.compactMap { n < $0.count ? $0[n] : nil } }) {
                 for step in item.array("steps")?.items.compactMap(\.object) ?? [] {
-                    guard step.string("do") == nil, let operations = step["do"], states.count < 100 else { continue }
-                    let random = states.count * 40
+                    if states.count >= 50 && !hasSources {
+                        hasSources = true
+                        let batches = try sourceBatches(session.book), count = states.count
+                        for batch in batches { try add(batch) { _ in true } }
+                        XCTAssertEqual(states.count, count + batches.count, "\(name): each of them changes the book")
+                    }
+                    guard step.string("do") == nil, let operations = step["do"] else { continue }
                     // One that takes nearly everything out would leave the ones after it nothing to do.
-                    guard let edit = try? session.book.applying(operations, random: countedBytes(from: random)), !edit.change.isEmpty, edit.book.spreads.count > 6 else { continue }
-                    try session.apply(operations, random: countedBytes(from: random))
-                    states.append(Files(session.book))
+                    try add(operations) { $0.book.spreads.count > 6 }
                 }
             }
             XCTAssertEqual(states.count, 100, name)
+            XCTAssertTrue(hasSources, name)
+            func isBack(_ expected: LiveBook, after before: LiveBook) -> Bool {
+                session.book.projectFile() == expected.projectFile() && session.book.photosFile() == photosFile(of: expected, after: before)
+            }
             for round in 1...2 {
                 for expected in states.dropLast().reversed() {
                     let before = session.book, change = try XCTUnwrap(session.undo())
-                    XCTAssertTrue(Files(session.book) == expected, "\(name), round \(round): undo gives other bytes")
+                    XCTAssertTrue(isBack(expected, after: before), "\(name), round \(round): undo gives other bytes")
                     XCTAssertNil(ChangeCheck.problem(change, before, session.book), name)
                 }
                 XCTAssertNil(try session.undo())
                 XCTAssertFalse(session.canUndo)
                 for expected in states.dropFirst() {
                     let before = session.book, change = try XCTUnwrap(session.redo())
-                    XCTAssertTrue(Files(session.book) == expected, "\(name), round \(round): redo gives other bytes")
+                    XCTAssertTrue(isBack(expected, after: before), "\(name), round \(round): redo gives other bytes")
                     XCTAssertNil(ChangeCheck.problem(change, before, session.book), name)
                 }
                 XCTAssertNil(try session.redo())
                 XCTAssertFalse(session.canRedo)
             }
         }
+    }
+
+    /// A step for each command about sources. Two photos go at once, which are not beside each other.
+    private func sourceBatches(_ book: LiveBook) throws -> [JSON] {
+        func operation(_ name: String, _ fields: [(String, JSON)]) -> JSON { .record([("op", .string(name))] + fields) }
+        func remove(_ kind: String, _ ids: [ExactString]) -> JSON { operation("remove_sources", [("kind", .string(kind)), ("sources", .list(ids.map { .string($0.text) }))]) }
+        let photos = book.photos.record.entries.map(\.key), project = String(decoding: book.projectFile(), as: UTF8.self)
+        let used = try XCTUnwrap(photos.first { project.contains("\"photo\": \"\($0.text)\"") }), other = try XCTUnwrap(photos.first { $0 != used })
+        XCTAssertGreaterThan(photos.count, 4)
+        return [.list([operation("set_photo_metadata", [("photo", .string(photos[0].text)), ("values", .record([("title", .string("Halfway"))]))])]),
+                .list([operation("replace_source", [("source", .string(used.text)), ("with", .string(other.text))])]),
+                .list([remove("photo", [photos[3], photos[1]])]),
+                .list([remove("photo", [photos[0]])])]
+    }
+    /// photos.json as Undo and Redo leave it, by the rule of `ProjectSession.undo`: the photos there are keep the order they
+    /// have, and those that come back follow, in the order they had among themselves.
+    private func photosFile(of expected: LiveBook, after before: LiveBook) -> [UInt8] {
+        let stay = before.photos.record.entries.map(\.key).filter { expected.photos[$0] != nil }
+        let back = expected.photos.record.entries.map(\.key).filter { before.photos[$0] == nil }
+        return JSONText.file(Record(JObject((stay + back).compactMap { id in expected.photos[id].map { (id.text, .object($0.object)) } })))
     }
 
     func testLabelsAndLimit() throws {
@@ -193,7 +228,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertNil(session.record(next), "nothing changed")
     }
 
-    /// What the commands about sources will use, which come later: a list put back changed, and that the step knows by itself which are gone.
+    /// Sources that a command takes out by putting a list back without them: the step knows by itself which are gone.
     func testACommandThatTakesSourcesOut() throws {
         struct RemoveSources: BookCommand {
             static let name = "test", shape = OperationShape([])

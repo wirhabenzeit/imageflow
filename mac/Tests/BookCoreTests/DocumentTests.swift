@@ -92,7 +92,7 @@ final class BookDocumentRulesTests: XCTestCase {
     }
 
     /// The answers of zod's `z.iso.date()`.
-    /// Every page of a book made blank. No command does that yet, so no edit golden reaches it.
+    /// Every page of a book made blank, by the plan alone; the cases of `clear_page` do it with the command.
     func testBlankPagesAsTypeScript() throws {
         let golden = try Golden.named("blank-pages"), layouts = try golden.template().layouts
         golden.replay("pages", golden.items("cases")) { item in

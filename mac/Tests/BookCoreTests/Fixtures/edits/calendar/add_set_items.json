@@ -1,0 +1,7 @@
+{
+"refusedHere": "no layout of the template shows a photo set",
+"cases": [
+{"name":"no set 1","steps":[{"do":[{"op":"add_set_items","spread":"cover","box":"days","sources":["segla"]}],"refused":"BOX_NOT_FOUND","message":"Layout cover has no photo set days.","at":0}]},
+{"name":"no set 2","steps":[{"do":[{"op":"add_set_items","spread":"cover","box":"hero","sources":["segla"]}],"refused":"BOX_TYPE_MISMATCH","message":"Box hero is not a photo set. Use assign_source.","at":0}]}
+]
+}

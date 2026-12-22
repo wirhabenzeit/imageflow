@@ -38,19 +38,12 @@ public enum BookSchema {
             return try read(value, as: photosShape)
         }
     }
-    /// One spread of a project, for a command that changed only this one.
+    /// One spread of a project, for a command that changed only this one. Reserved keys are looked for at the end of its
+    /// batch (`CommandRun.finished`).
     static func parseSpread(_ value: JObject) throws -> JObject {
-        try inside("project.json", "spreads", value.string("id") ?? "") {
-            try checkReservedKeys(.object(value))
-            return try read(.object(value), as: spreadShape)
-        }
+        try inside("project.json", "spreads", value.string("id") ?? "") { try read(.object(value), as: spreadShape) }
     }
-    static func parseCover(_ value: JObject) throws -> JObject {
-        try inside("project.json", "cover") {
-            try checkReservedKeys(.object(value))
-            return try read(.object(value), as: coverShape)
-        }
-    }
+    static func parseCover(_ value: JObject) throws -> JObject { try inside("project.json", "cover") { try read(.object(value), as: coverShape) } }
     /// The `texts` and `files` of a project.
     static func parseTexts(_ value: JObject) throws -> JObject { try inside("project.json", "texts") { try read(.object(value), as: textsShape) } }
     static func parseFiles(_ value: JObject) throws -> JObject { try inside("project.json", "files") { try read(.object(value), as: filesShape) } }
@@ -97,7 +90,6 @@ public enum BookSchema {
     private static let reservedKeys: Set<ExactString> = ["__proto__", "constructor", "prototype"]
     /// Refuses a key that would reach into JavaScript's own objects, at any depth. `path` leads to `value`.
     static func checkReservedKeys(_ value: JSON, at path: [String] = []) throws {
-        for (n, key) in path.enumerated() where reservedKeys.contains(ExactString(key)) { throw reserved(key, Array(path[...n])) }
         guard let found = reservedKey(in: value), let key = found.first else { return }
         throw reserved(key, path + found.reversed())
     }

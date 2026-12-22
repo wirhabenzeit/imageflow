@@ -43,11 +43,14 @@ public struct Record: Equatable, Sendable {
     public struct Entry: Equatable, Sendable {
         public let key: ExactString
         public fileprivate(set) var value: Value
+        func with(_ value: Value) -> Entry { Entry(key: key, value: value) }
     }
     public private(set) var entries: [Entry] = []
 
     public init() {}
     public init(_ object: JObject) { entries = object.entries.map { Entry(key: ExactString($0.key), value: Value($0.value)) } }
+    /// Of entries of other records. They have to be in the key order of a JavaScript object, and no key may come twice.
+    init(ordered entries: [Entry]) { self.entries = entries }
     /// A new object that can be changed in place.
     public var object: JObject { JObject(entries.map { ($0.key.text, $0.value.json) }) }
 

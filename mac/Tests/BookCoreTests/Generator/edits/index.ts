@@ -6,31 +6,73 @@ import { batches } from './batches';
 import { histories } from './histories';
 import { sources } from './sources';
 // Spreads
+import { clear_page } from './clear_page';
+import { duplicate_spread } from './duplicate_spread';
+import { insert_page_pair } from './insert_page_pair';
 import { insert_spread } from './insert_spread';
 import { move_spread } from './move_spread';
 import { remove_spread } from './remove_spread';
+import { swap_pages } from './swap_pages';
 import { switch_layout } from './switch_layout';
 // Values
+import { insert_list_item } from './insert_list_item';
+import { move_list_item } from './move_list_item';
+import { remove_list_item } from './remove_list_item';
+import { reset_parameter } from './reset_parameter';
 import { select_format } from './select_format';
 import { set_parameter } from './set_parameter';
 import { set_title } from './set_title';
+import { update_list_item } from './update_list_item';
 // Boxes
+import { add_set_items } from './add_set_items';
+import { assign_source } from './assign_source';
+import { box_histories } from './boxes';
+import { clear_box } from './clear_box';
 import { drag_content } from './drag_content';
+import { move_set_item } from './move_set_item';
+import { remove_set_item } from './remove_set_item';
+import { set_crop } from './set_crop';
 import { swap_content } from './swap_content';
 // Sources
+import { remove_sources } from './remove_sources';
+import { replace_source } from './replace_source';
+import { set_photo_metadata } from './set_photo_metadata';
 
 export const editFiles: Record<string, MakeCases> = {
   batches, histories, sources,
 
+  clear_page,
+  duplicate_spread,
+  insert_page_pair,
   insert_spread,
   move_spread,
   remove_spread,
+  swap_pages,
   switch_layout,
 
+  insert_list_item,
+  move_list_item,
+  remove_list_item,
+  reset_parameter,
   select_format,
   set_parameter,
   set_title,
+  update_list_item,
 
+  add_set_items,
+  assign_source,
+  box_histories,
+  clear_box,
   drag_content,
+  move_set_item,
+  remove_set_item,
+  set_crop,
   swap_content,
+
+  remove_sources,
+  replace_source,
+  set_photo_metadata,
 };
+
+/** The files of the book `lists` (lists.ts), which is for these commands alone. */
+export const listFiles: Record<string, MakeCases> = { insert_list_item, move_list_item, remove_list_item, reset_parameter, update_list_item };
