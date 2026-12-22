@@ -1,5 +1,6 @@
 /// A batch while it runs: the book as the operations have changed it so far, and what they report. Commands find things
-/// and change them through this, so that all of them refuse in the same words and nothing is saved unchecked.
+/// and change them through this, so that all of them refuse in the same words and nothing is saved unchecked. What only
+/// one group of commands needs is an extension of this in a file of that group.
 struct CommandRun {
     private let start: LiveBook
     private(set) var book: LiveBook
@@ -7,15 +8,17 @@ struct CommandRun {
     private(set) var cover: Sheet?
     private let startCover: Sheet?
     let random: RandomBytes
+    /// What the caller knows of the photos' originals; a photo it does not know is not here.
+    let originals: [ExactString: PhotoOriginal]
 
     private var messages: [String] = [], affected: [ExactString] = []
     private var unchanged: [String] = [], created: [ExactString] = []
     private var references = Record()
-    private var reflow = false, removesSources = false
+    private var reflow = false
     private var written: [ParameterAddress] = []
 
-    init(_ book: LiveBook, random: RandomBytes) {
-        start = book; self.book = book; self.random = random
+    init(_ book: LiveBook, random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:]) {
+        start = book; self.book = book; self.random = random; self.originals = originals
         startCover = book.context.completed(book.cover)
         cover = startCover
     }
@@ -45,7 +48,7 @@ struct CommandRun {
         let sheet: Sheet
         let state: Record
         /// The position of the spread; nil for the cover.
-        fileprivate let position: Int?
+        let position: Int?
         var isCover: Bool { position == nil }
         var definition: String { state["definition"]?.text?.text ?? "" }
     }
@@ -112,16 +115,27 @@ struct CommandRun {
 
     // MARK: Changing
 
-    /// Sets one parameter of a state. It was checked against its declaration, and the shape of the operation has seen to
-    /// all that `BookSchema` asks of a value, so the sheet need not be checked again.
-    mutating func setParameter(_ address: ParameterAddress, in located: Located?, to value: Value) {
-        if let located { replace(located, with: located.sheet.settingParameter(at: address.path, value)) } else {
-            var parameters = book.parameters
-            parameters.set(address.key, value)
+    /// Sets one parameter of a state, or of the document when `located` is nil. With nil for the value it goes back to the
+    /// template's default; an element that then has none left has no entry in the state any more.
+    ///
+    /// The value was checked against its declaration, and the shape of the operation has seen to all that `BookSchema` asks
+    /// of one, so the sheet need not be checked again.
+    mutating func setParameter(_ address: ParameterAddress, in located: Located?, to value: Value?) {
+        if let located { replace(located, with: located.sheet.settingParameter(address, value)) } else {
+            let parameters = value.map { book.parameters.setting([address.key], $0) } ?? book.parameters.removing([address.key])
             book.params = Section("params", .record(parameters))
         }
-        if !written.contains(address) { written.append(address) }
+        noteWritten(address)
     }
+    /// Puts back all parameters of the document. The change names those that are others now, as after `setParameter`. Like
+    /// there, the values are not checked again: they are for taking values out, or for ones that were checked.
+    mutating func save(parameters: JObject) {
+        let before = book.parameters, after = Record(parameters)
+        if before == after { return }
+        book.params = Section("params", .record(after))
+        for key in unique((before.entries + after.entries).map(\.key)) where before[key] != after[key] { noteWritten(ParameterAddress(sheet: nil, key: key)) }
+    }
+    private mutating func noteWritten(_ address: ParameterAddress) { if !written.contains(address) { written.append(address) } }
     /// Puts a changed sheet back in its place, once it is checked.
     mutating func save(_ sheet: JObject, as located: Located) throws {
         if located.isCover { replace(located, with: Sheet(cover: Record(try BookSchema.parseCover(sheet)))) }
@@ -129,10 +143,13 @@ struct CommandRun {
     }
     mutating func save(_ sheet: JObject, asSpreadAt position: Int) throws { book.spreads[position] = try Sheet(spread: Record(try BookSchema.parseSpread(sheet)), template) }
     mutating func save(cover sheet: Sheet) { cover = sheet }
-    private mutating func replace(_ located: Located, with sheet: Sheet) {
+    /// Puts a sheet that is checked already in the place of another.
+    mutating func replace(_ located: Located, with sheet: Sheet) {
         if let position = located.position { book.spreads[position] = sheet } else { cover = sheet }
     }
     mutating func set(title: ExactString) { book.set(title: title) }
+    /// Whether imported files are copied into the book ("copy") or stay where they are ("link"); nil takes the choice away.
+    mutating func set(importMode: ExactString?) { book.set("importMode", importMode.map { .text($0) }) }
     /// The cover then is what the new format makes of it: an empty one if it offers one and the book had none, and in its
     /// first cover layout if it lacks the one there was.
     mutating func choose(format: String) {
@@ -156,12 +173,13 @@ struct CommandRun {
     }
     mutating func removeSpread(at position: Int) -> Sheet { book.spreads.remove(at: position) }
 
-    /// Puts back the list of photos, texts or files, once it is checked. Whoever takes an entry out reports it with
-    /// `removedSources`.
+    /// Puts back the list of photos, texts or files, once it is checked. Undo and Redo know by themselves which entries a
+    /// batch took out.
     mutating func save(photos: JObject) throws { book.photos = PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
     mutating func save(texts: JObject) throws { book.texts = Section(book.texts.key, .record(Record(try BookSchema.parseTexts(texts)))) }
     mutating func save(files: JObject) throws { book.files = Section(book.files.key, .record(Record(try BookSchema.parseFiles(files)))) }
 
+    /// Any order can be made of several of these: whether the format allows it is for the command to check.
     mutating func moveSpread(from: Int, to: Int) { book.spreads.insert(book.spreads.remove(at: from), at: to) }
 
     // MARK: Reporting
@@ -176,7 +194,6 @@ struct CommandRun {
     mutating func changedEverywhere(_ message: String, reflow: Bool) { changed(message, book.spreads.map(\.id), reflow: reflow) }
     /// The book was that way already, which the answer says.
     mutating func leftUnchanged(_ message: String) { unchanged.append(message) }
-    mutating func removedSources() { removesSources = true }
 
     // MARK: The end
 
@@ -194,7 +211,7 @@ struct CommandRun {
         settle()
         if book.id == nil && !book.hasSameProject(as: start) { book.id = ExactString(makeID()) }
         let change = LiveChange(from: start, to: book, written: written)
-        let spreads = Set(affected)
+        let spreads = Set(affected), removesSources = SourceMembership(removedBetween: start, and: book) != SourceMembership()
         return LiveEdit(book: change.isEmpty ? start : book, change: change, messages: messages, unchanged: unchanged,
                         affectedSpreads: inBookOrder(unique(affected.filter { $0 != coverID })),
                         affectsCover: spreads.contains(coverID), reflow: reflow, renumbered: renumbered(except: spreads),

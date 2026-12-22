@@ -70,6 +70,14 @@ public struct Record: Equatable, Sendable {
         copy.set(key, rest.isEmpty ? value : .record((self[key]?.record ?? Record()).setting(Array(rest), value)))
         return copy
     }
+    /// A copy without the value at `path`; the same if there is none.
+    public func removing(_ path: some Collection<ExactString>) -> Record {
+        guard let key = path.first, let value = self[key] else { return self }
+        let rest = path.dropFirst()
+        var copy = self
+        if rest.isEmpty { copy.entries.removeAll { $0.key == key } } else if let inner = value.record { copy.set(key, .record(inner.removing(Array(rest)))) }
+        return copy
+    }
     public func value(at path: some Collection<ExactString>) -> Value? {
         guard let key = path.first, let value = self[key] else { return nil }
         let rest = path.dropFirst()

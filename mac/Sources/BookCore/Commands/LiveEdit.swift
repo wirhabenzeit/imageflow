@@ -37,12 +37,15 @@ extension LiveBook {
     /// The TypeScript rules refuse a batch of more than `agentBatchLimit` operations. The editor's own edits have no such
     /// limit, since they are one operation for each selected spread or placed photo: they pass nil for `limit`.
     ///
+    /// `originals` is what the caller knows of the originals of the photos the batch names, by photo ID.
+    ///
     /// Throws a `CommandError`, or a `DocumentError` if the book would no longer be valid.
-    public func applying(_ operations: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
-        try applying(readOperations(operations, limit: limit), random: random, makeID: makeID)
+    public func applying(_ operations: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, originals: [ExactString: PhotoOriginal] = [:],
+                         makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+        try applying(readOperations(operations, limit: limit), random: random, originals: originals, makeID: makeID)
     }
-    func applying(_ commands: [any BookCommand], random: RandomBytes, makeID: () -> String) throws -> LiveEdit {
-        var run = CommandRun(self, random: random)
+    func applying(_ commands: [any BookCommand], random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String) throws -> LiveEdit {
+        var run = CommandRun(self, random: random, originals: originals)
         for (index, command) in commands.enumerated() {
             do { try command.run(in: &run) } catch var error as CommandError {
                 error.operationIndex = index

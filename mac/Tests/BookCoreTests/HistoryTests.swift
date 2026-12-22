@@ -115,8 +115,15 @@ final class HistoryTests: XCTestCase {
         }
         XCTAssertTrue(Files(session.book) == before)
         XCTAssertFalse(session.canUndo)
-        // An operation of the TypeScript rules that has no command here yet says so, and does not pass for a mistake.
-        XCTAssertThrowsError(try session.apply(.list([.record([("op", .string("clear_page")), ("spread", .string("every")), ("page", .string("left"))])]))) { XCTAssertEqual(($0 as? CommandError)?.code, "UNSUPPORTED_OPERATION") }
+    }
+    /// An operation of the TypeScript rules that has no command here says so, and does not pass for a mistake.
+    func testAnOperationWithoutACommand() throws {
+        func problem(_ name: String, known: [any BookCommand.Type]) -> CommandError? {
+            do { _ = try readOperations(.list([.record([("op", .string(name)), ("title", .string("New"))])]), limit: nil, known: known); return nil } catch { return error as? CommandError }
+        }
+        XCTAssertNil(problem("set_title", known: [SetTitle.self]))
+        XCTAssertEqual(problem("set_title", known: []), CommandError("UNSUPPORTED_OPERATION", "The operation set_title is not available here yet.", operationIndex: 0))
+        XCTAssertEqual(problem("nope", known: [])?.code, "INVALID_OPERATION")
     }
     /// More operations than an agent may send, as the editor needs for a drop of many photos: one step of the history.
     func testTheEditorsOwnBatchHasNoLimit() throws {
@@ -175,7 +182,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertNil(session.record(next), "nothing changed")
     }
 
-    /// What the commands about sources will use, which come later: a list put back changed, and the note that sources are gone.
+    /// What the commands about sources will use, which come later: a list put back changed, and that the step knows by itself which are gone.
     func testACommandThatTakesSourcesOut() throws {
         struct RemoveSources: BookCommand {
             static let name = "test", shape = OperationShape([])
@@ -187,7 +194,6 @@ final class HistoryTests: XCTestCase {
                 try run.save(photos: without(photo, run.book.photos.record))
                 try run.save(texts: without(text, run.book.texts.value.record))
                 try run.save(files: without(file, run.book.files.value.record))
-                run.removedSources()
                 run.changed("Removed", [])
                 run.leftUnchanged("As it was")
             }

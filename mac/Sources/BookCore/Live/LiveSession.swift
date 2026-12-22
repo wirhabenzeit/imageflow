@@ -20,11 +20,11 @@ public struct LiveSession: Sendable {
     public var redoLabel: String? { future.last?.label }
 
     /// Carries out one batch: all of it, or none of it when it throws. A batch that changes nothing is no step. `limit` is
-    /// the most operations it may have (`LiveBook.applying`).
+    /// the most operations it may have, `originals` what is known of the photos' originals (`LiveBook.applying`).
     @discardableResult
     public mutating func apply(_ operations: JSON, label: String = "Book edit", limit: Int? = LiveBook.agentBatchLimit, random: RandomBytes = .system,
-                               makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
-        let edit = try book.applying(operations, limit: limit, random: random, makeID: makeID)
+                               originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+        let edit = try book.applying(operations, limit: limit, random: random, originals: originals, makeID: makeID)
         if !edit.change.isEmpty { push(edit.book, label: label, written: edit.written, changesSources: edit.removesSources) }
         return edit
     }

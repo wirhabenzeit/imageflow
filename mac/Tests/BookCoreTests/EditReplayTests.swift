@@ -12,17 +12,22 @@ final class EditReplayTests: XCTestCase {
             print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command")
         }
     }
-    /// A command without cases would pass every other test here.
+    /// A command without cases, or with none that changes anything, would pass every other test here. A file of cases says
+    /// itself why its command is only refused on this book (`refusedHere` in Generator/edits/cases.ts). A book without the file
+    /// `batches` was made for the commands it has files of.
     func testEveryCommandHasCasesOnEveryBook() throws {
         for book in try Golden.books(.edits) where !book.start.isPrivate {
-            for command in bookCommands {
+            let isWhole = book.files.contains { $0.name == "batches" }
+            for command in bookCommands where isWhole || book.files.contains(where: { $0.name == command.name }) {
                 let file = try XCTUnwrap(book.files.first { $0.name == command.name }, "\(book.book): \(command.name)")
                 let isApplied = file.cases.contains { item in
                     (item.array("steps")?.items ?? []).contains { step in
-                        step.object?.has("refused") == false && (step.object?.array("do")?.items ?? []).contains { $0.object?.string("op") == command.name }
+                        step.object?.array("changes")?.items.isEmpty == false && (step.object?.array("do")?.items ?? []).contains { $0.object?.string("op") == command.name }
                     }
                 }
-                XCTAssertTrue(isApplied, "\(book.book): \(command.name) is never carried out")
+                if let reason = file.content.string("refusedHere") {
+                    XCTAssertFalse(isApplied || file.cases.isEmpty, "\(book.book): \(command.name) should be refused: \(reason)")
+                } else { XCTAssertTrue(isApplied, "\(book.book): \(command.name) never changes anything") }
             }
         }
     }
@@ -88,9 +93,13 @@ final class EditReplay {
             change = session.record(next, changesSources: step["changesSources"]?.bool ?? false, isUndoable: step["undoable"]?.bool ?? true)
             recorded += 1
         default:
+            let known = (step.object("originals")?.entries ?? []).compactMap { id, value in
+                value.object.map { (ExactString(id), PhotoOriginal(width: Int($0.number("width") ?? 0), height: Int($0.number("height") ?? 0), caption: $0.string("caption"))) }
+            }
+            let originals = Dictionary(known, uniquingKeysWith: { first, _ in first })
             let random = step.number("random").map { countedBytes(from: Int($0)) } ?? .system
             do {
-                let edit = try session.apply(step["do"] ?? .null, random: random, makeID: { bookID })
+                let edit = try session.apply(step["do"] ?? .null, random: random, originals: originals, makeID: { bookID })
                 if let code = step.string("refused") { return "it is not refused with \(code)" }
                 applied += 1
                 change = edit.change

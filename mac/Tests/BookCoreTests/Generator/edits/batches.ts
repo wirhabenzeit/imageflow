@@ -7,6 +7,10 @@ export const batches: MakeCases = (cases) => {
   for (const operations of ['x', [], {}, null, [{}], [5], [null], [[]], [{ op: 'nope' }], [{ op: 5 }], JSON.parse('[{"op":"move_spread","spread":"a","after":null,"__proto__":1}]'),
     Array.from({ length: 101 }, () => move), [move, { ...move, spread: 5 }], [move, { op: 'switch_layout' }]]) cases.addRaw('malformed', operations);
 
+  // The number of operations is looked at before the operations.
+  const many = Array.from({ length: 100 }, () => move);
+  for (const operations of [[...many, 5], [{ op: 'nope' }, ...many], [...many, { ...move, spread: 5 }]]) cases.addRaw('too many and malformed', operations);
+
   // Names for new spreads, which later operations use wherever a spread is named.
   const ids = cases.open().book.project.spreads.map(({ id }) => id), layouts = layoutsOf(cases.book.template).fitting, [one, other] = [layouts[0].id, layouts.at(-1).id];
   const insert = (ref: string, after: string | null = ids[0]) => ({ op: 'insert_spread', definition: one, after, ref }), key = Object.keys(layouts[0].parameters)[0], box = Object.keys(layouts[0].boxes)[0];
