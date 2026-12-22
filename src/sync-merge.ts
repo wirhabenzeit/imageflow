@@ -164,6 +164,9 @@ function conflictDetail(label: string, local: unknown, remote: unknown, winner: 
   return winner === 'remote' ? `${label} (kept ${kept}; this Mac had ${other})` : `${label} (kept ${kept}; other Mac had ${other})`;
 }
 
+/** The path that names a source, or `fallback` for one without a path to show (linked, or a photo of another app). */
+const summarizeSource = (path: unknown, fallback: string) => path === undefined ? fallback : summarizeValue(path, fallback);
+
 const conflictId = (kind: MergeConflictKind, path: readonly string[]) => kind + ':' + path.join('/');
 
 /** Whether `ancestorId` is an ancestor of `descendantId` (or equal to it) in `commits`. */
@@ -550,6 +553,15 @@ function parseMarkdownForMerge(source: string): ParsedMarkdown {
   return { rawHeader, meta: value, body, newline };
 }
 
+/** `same` for front matter, whose numbers may be `.inf` and `.nan`: canonical JSON refuses those. */
+function sameMeta(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameMeta(item, b[i]));
+  if (isPlainObject(a) && isPlainObject(b)) {
+    return unionKeys(a, b).every((key) => sameMeta(has(a, key) ? a[key] : undefined, has(b, key) ? b[key] : undefined));
+  }
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
+}
+
 function mergePlainRecord(
   base: Record<string, unknown> | undefined,
   local: Record<string, unknown> | undefined,
@@ -563,9 +575,9 @@ function mergePlainRecord(
     const b = has(base, key) ? base![key] : undefined;
     const l = has(local, key) ? local![key] : undefined;
     const r = has(remote, key) ? remote![key] : undefined;
-    if (same(l, r)) { if (l !== undefined) result[key] = l; continue; }
-    if (same(l, b)) { if (r !== undefined) result[key] = r; continue; }
-    if (same(r, b)) { if (l !== undefined) result[key] = l; continue; }
+    if (sameMeta(l, r)) { if (l !== undefined) result[key] = l; continue; }
+    if (sameMeta(l, b)) { if (r !== undefined) result[key] = r; continue; }
+    if (sameMeta(r, b)) { if (l !== undefined) result[key] = l; continue; }
     if (isPlainObject(l) && isPlainObject(r)) {
       result[key] = mergePlainRecord(isPlainObject(b) ? b : undefined, l, r, choose, onConflict, [...prefix, key]);
       continue;
@@ -610,11 +622,11 @@ export function mergeMarkdown(
   const bMeta = b.meta;
   const lMeta = l.meta;
   const rMeta = r.meta;
-  if (same(lMeta, rMeta)) {
+  if (sameMeta(lMeta, rMeta)) {
     header = (prefer === 'local' ? l.rawHeader : r.rawHeader) ?? l.rawHeader ?? r.rawHeader ?? '';
-  } else if (same(lMeta, bMeta)) {
+  } else if (sameMeta(lMeta, bMeta)) {
     header = r.rawHeader ?? '';
-  } else if (same(rMeta, bMeta)) {
+  } else if (sameMeta(rMeta, bMeta)) {
     header = l.rawHeader ?? '';
   } else if (!lMeta || !rMeta) {
     // One side removed the header while the other edited it: default to keeping the edited header unless chosen otherwise.
@@ -633,6 +645,8 @@ export function mergeMarkdown(
   const bodySide = pick(undefined);
   const bodyMerged = mergeTextLines(b.body, l.body, r.body, bodySide);
   if (bodyMerged.conflicted) conflicts.push({ winner: bodySide });
+  // A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
+  if (header && !header.endsWith('\n') && bodyMerged.text) header += header.includes('\r\n') ? '\r\n' : '\n';
   return { text: header + bodyMerged.text, conflicts };
 }
 
@@ -1172,8 +1186,8 @@ function mergeSourceRefMap(
     }
     const winner = chooseSide(ctx, kind, [section, id]);
     recordConflict(ctx, kind, [section, id], `${noun} “${id}” source`, {
-      localSummary: summarizeValue(ownedPath(l), 'Linked on this Mac'),
-      remoteSummary: summarizeValue(ownedPath(r), 'Linked on other Mac'),
+      localSummary: summarizeSource(ownedPath(l), 'Linked on this Mac'),
+      remoteSummary: summarizeSource(ownedPath(r), 'Linked on other Mac'),
       winner,
     });
     result[id] = winner === 'local' ? l : r;
@@ -1254,8 +1268,8 @@ function mergePhotos(
     } else {
       const winner = chooseSide(ctx, 'photo', ['photos', id, 'locator']);
       recordConflict(ctx, 'photo', ['photos', id, 'locator'], `Photo “${id}” source`, {
-        localSummary: summarizeValue(lSplit.locatorFields.path, 'This Mac’s source'),
-        remoteSummary: summarizeValue(rSplit.locatorFields.path, 'Other Mac’s source'),
+        localSummary: summarizeSource(lSplit.locatorFields.path, 'This Mac’s source'),
+        remoteSummary: summarizeSource(rSplit.locatorFields.path, 'Other Mac’s source'),
         winner,
       });
       chosenLocator = winner === 'local' ? lSplit.locatorFields : rSplit.locatorFields;
