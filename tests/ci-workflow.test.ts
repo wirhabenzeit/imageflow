@@ -49,7 +49,20 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
     'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
+  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/service/backend.ts', 'mac/checks/service.mjs', 'mac/README.md',
+    'tests/mac-service-protocol.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
+  assert.equal(desktopRelevant(['mac/service/backend.ts', 'src/service-protocol.ts']), true, 'the native app together with shared code');
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
+});
+
+test('nothing the desktop job runs reads the native app, which is why it is skipped for it', async () => {
+  const read = async (folder: string): Promise<string[]> => (await Promise.all((await readdir(folder, { withFileTypes: true })).map((entry) =>
+    entry.isDirectory() ? read(folder + '/' + entry.name) : /\.(?:m?[jt]sx?|json)$/.test(entry.name) ? [folder + '/' + entry.name] : []))).flat();
+  // Two scripts name the folder without the job depending on it: this decision itself, and the generator of the
+  // Swift protocol file, whose `--check` in `npm run build` also runs in the `check` job.
+  const apart = ['scripts/ci-changes.mjs', 'scripts/service-protocol-swift.mjs'];
+  const files = [...await read('src'), ...await read('desktop'), ...(await read('scripts')).filter((file) => !apart.includes(file))];
+  for (const file of files) assert.doesNotMatch(await readFile(file, 'utf8'), /['"`](?:\.\.?\/)*mac\//, file);
 });
 
 test('the Swift tests run on a pull request exactly when the Swift package, or what decides the job, changed', async () => {
