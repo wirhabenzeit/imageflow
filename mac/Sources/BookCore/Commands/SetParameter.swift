@@ -8,7 +8,7 @@ struct SetParameter: BookCommand {
     private let target: ParameterTarget, value: JSON
     init(_ fields: OperationFields) throws {
         target = try ParameterTarget(fields)
-        value = try fields.value("value")
+        value = Check.readParameterValue(try fields.value("value"))
     }
 
     func run(in run: inout CommandRun) throws {

@@ -98,18 +98,21 @@ public enum BookSchema {
     /// Refuses a key that would reach into JavaScript's own objects, at any depth. `path` leads to `value`.
     static func checkReservedKeys(_ value: JSON, at path: [String] = []) throws {
         for (n, key) in path.enumerated() where reservedKeys.contains(ExactString(key)) { throw reserved(key, Array(path[...n])) }
-        func search(_ value: JSON) throws {
-            switch value {
-            case .object(let object):
-                for (key, item) in object.entries {
-                    if reservedKeys.contains(ExactString(key)) { throw reserved(key, [key]) }
-                    try inside(key) { try search(item) }
-                }
-            case .array(let array): for (n, item) in array.items.enumerated() { try inside(String(n)) { try search(item) } }
-            default: break
+        guard let found = reservedKey(in: value), let key = found.first else { return }
+        throw reserved(key, path + found.reversed())
+    }
+    /// The way to the first reserved key, from the key up; nil if there is none. An unknown key can hold values nested as
+    /// deeply as the parser reads, so this takes as little stack for each level as it can.
+    private static func reservedKey(in value: JSON) -> [String]? {
+        if let object = value.object {
+            for key in object.keys {
+                if reservedKeys.contains(ExactString(key)) { return [key] }
+                if let item = object[key], var found = reservedKey(in: item) { found.append(key); return found }
             }
+        } else if let array = value.array {
+            for n in array.items.indices { if var found = reservedKey(in: array.items[n]) { found.append(String(n)); return found } }
         }
-        do { try search(value) } catch var error as DocumentError { error.path = path + error.path; throw error }
+        return nil
     }
     private static func reserved(_ key: String, _ path: [String]) -> DocumentError { DocumentError("The key \(key) is reserved. Remove it.", at: path) }
 }
@@ -257,7 +260,8 @@ private let spreadFields: [Field] = [Field("id", identifier), Field("definition"
 
 // MARK: The project
 
-private let dialect = only("Invalid input") { $0.string.map { (1...64).contains($0.utf16.count) } ?? false }
+/// zod counts the code points of a string for `max`.
+private let dialect = only("Invalid input") { $0.string.map { (1...64).contains($0.unicodeScalars.count) } ?? false }
 private let linkedText = object([Field("path", text), Field("linked", onlyTrue), .optional("dialect", dialect)])
 private let dialectText = object([Field("path", text), Field("dialect", dialect)])
 private let linkedFile = object([Field("path", text), Field("linked", onlyTrue)])
@@ -269,14 +273,25 @@ private func reference(_ shapes: Shape...) -> Shape {
         throw DocumentError("Invalid input")
     }
 }
-private let textsShape = record(reference(linkedText, dialectText))
+private let textReference = reference(linkedText, dialectText)
+private let textsShape = record { value in
+    do { return try textReference(value) } catch {
+        // Where only the length of the dialect is wrong, zod names that, unless either shape could be meant.
+        guard let text = value.object, text["dialect"]?.string != nil, text["linked"]?.bool != true else { throw error }
+        let shorter = text.shallowCopy()
+        shorter["dialect"] = .string("x")
+        guard (try? textReference(.object(shorter))) != nil else { throw error }
+        throw DocumentError("It has to be 1 to 64 characters long.", at: ["dialect"])
+    }
+}
 private let filesShape = record(reference(linkedFile))
 
+/// zod's `z.uuid()`: in either case, but for the one of only f, which is lower case.
 private func isUUID(_ s: String) -> Bool {
     let bytes = Array(s.utf8)
     guard bytes.count == 36 else { return false }
     for (n, byte) in bytes.enumerated() { guard [8, 13, 18, 23].contains(n) ? byte == UInt8(ascii: "-") : hexDigit(byte) != nil else { return false } }
-    if ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"].contains(s.lowercased()) { return true }
+    if ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"].contains(where: { sameBytes($0, s) }) { return true }
     return (UInt8(ascii: "1")...UInt8(ascii: "8")).contains(bytes[14]) && "89abAB".utf8.contains(bytes[19])
 }
 private func isHash(_ s: String) -> Bool { s.utf8.count == 64 && s.utf8.allSatisfy { isDigit($0) || ($0 >= 0x61 && $0 <= 0x66) } }

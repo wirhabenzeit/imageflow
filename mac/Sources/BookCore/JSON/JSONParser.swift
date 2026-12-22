@@ -25,8 +25,9 @@ public struct JSONError: Error, Equatable, LocalizedError {
 
 /// `JSON.parse`.
 public struct JSONParser {
-    /// Books nest about 12 levels. The limit keeps a damaged file from exhausting the stack.
-    static let maximumDepth = 128
+    /// Books nest about 12 levels; more only an unknown key can hold. What reads, checks, copies and merges a book calls
+    /// itself for each level, and a thread of Swift's pool has 512 KB of stack: a debug build gets past 300 levels there.
+    static let maximumDepth = 256
 
     private let bytes: UnsafeBufferPointer<UInt8>
     private var at = 0

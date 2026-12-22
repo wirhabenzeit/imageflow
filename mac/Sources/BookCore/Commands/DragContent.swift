@@ -26,30 +26,30 @@ struct DragContent: BookCommand {
             try SwapContent(from: from, to: BoxAddress(state: to, box: box)).run(in: &run)
             return
         }
-        guard let set = targetSet else { throw CommandError(invalid: "Name a box or a set.") }
+        guard let joined = targetSet else { throw CommandError(invalid: "Name a box or a set.") }
 
-        if states.isOneState, let ownSet, sameBytes(ownSet, set) {
-            let items = PhotoSets(of: states.from).items(of: set), others = items.filter { !sameBytes($0, from.box) }
+        if states.isOneState, let ownSet, sameBytes(ownSet, joined) {
+            let items = PhotoSets(of: states.from).items(of: joined), others = items.filter { !sameBytes($0, from.box) }
             if items.last.map({ sameBytes($0, from.box) }) ?? true { return }
-            PhotoSetEdit.setItems(others + [from.box], of: set, in: states.from)
+            PhotoSetEdit.setItems(others + [from.box], of: joined, in: states.from)
             try states.save(in: &run)
-            run.changed("Moved item " + from.box + " to the end of photo set " + set, states.sheets)
+            run.changed("Moved item " + from.box + " to the end of photo set " + joined, states.sheets)
             return
         }
 
-        guard let declared = try run.layout(of: target).boxes[set], declared.kind == .photoSet else { throw CommandError("BOX_NOT_FOUND", "The layout shows no photo set " + set + ".") }
-        let items = PhotoSets(of: states.to).items(of: set)
+        guard let declared = try run.layout(of: target).boxes[joined], declared.kind == .photoSet else { throw CommandError("BOX_NOT_FOUND", "The layout shows no photo set " + joined + ".") }
+        let items = PhotoSets(of: states.to).items(of: joined)
         if let max = declared.max, items.count >= max {
-            throw CommandError("SET_FULL", "Photo set " + set + " holds at most \(max)" + (max == 1 ? " photo" : " photos") + " and has \(items.count), so it takes no more.")
+            throw CommandError("SET_FULL", "Photo set " + joined + " holds at most \(max)" + (max == 1 ? " photo" : " photos") + " and has \(items.count), so it takes no more.")
         }
-        let boxes = states.from.child("boxes"), box = boxes.object(from.box)
-        guard let moving = BoxContent(of: box), moving.kind == .photo else { throw CommandError("EMPTY_BOX", "There is no photo in box " + from.box + ".") }
+        let boxes = states.from.child("boxes"), dragged = boxes.object(from.box)
+        guard let moving = BoxContent(of: dragged), moving.kind == .photo else { throw CommandError("EMPTY_BOX", "There is no photo in box " + from.box + ".") }
         try run.requireSource(.photo, moving.source)
-        let key = PhotoSetEdit.newKey(in: set, layouts: run.template.layouts, spread: states.toSheet, random: run.random)
+        let key = PhotoSetEdit.newKey(in: joined, layouts: run.template.layouts, spread: states.toSheet, random: run.random)
         states.to.child("boxes")[key] = BoxContent.box(nil, holding: moving)
-        PhotoSetEdit.setItems(items + [key], of: set, in: states.to)
-        if !PhotoSetEdit.remove(from.box, from: states.from) { boxes[from.box] = BoxContent.box(box, holding: nil) }
+        PhotoSetEdit.setItems(items + [key], of: joined, in: states.to)
+        if !PhotoSetEdit.remove(from.box, from: states.from) { boxes[from.box] = BoxContent.box(dragged, holding: nil) }
         try states.save(in: &run)
-        run.changed("Moved photo " + moving.source + " to photo set " + set, states.sheets)
+        run.changed("Moved photo " + moving.source + " to photo set " + joined, states.sheets)
     }
 }

@@ -36,8 +36,16 @@ struct Check {
             }
         }
         guard let value else { return "Invalid input" }
-        let isList = value.array?.items.allSatisfy { $0.object?.allValues.allSatisfy(isScalar) ?? false } ?? false
+        func isItem(_ item: JSON) -> Bool { item.object?.entries.allSatisfy { key, value in sameBytes(key, droppedKey) || isScalar(value) } ?? false }
+        let isList = value.array?.items.allSatisfy(isItem) ?? false
         return isScalar(value) || isList ? nil : "Invalid input"
+    }
+    /// zod leaves this key out of a record it reads, whatever its value.
+    private static let droppedKey = "__proto__"
+    /// The value as the TypeScript rules get it from the schema.
+    static func readParameterValue(_ value: JSON) -> JSON {
+        guard let items = value.array?.items else { return value }
+        return .list(items.map { item in item.object.map { .record($0.entries.filter { !sameBytes($0.key, droppedKey) }) } ?? item })
     }
     static func nullable(_ check: Check) -> Check { Check { value in value?.isNull == true ? nil : check.problem(value) } }
 

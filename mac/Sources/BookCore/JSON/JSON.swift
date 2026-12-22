@@ -77,10 +77,20 @@ public final class JObject {
             guard let newValue else { remove(key); return }
             if values.updateValue(newValue, forKey: ExactString(key)) != nil { return }
             guard let number = integerKey(key) else { keys.append(key); return }
-            let at = keys[..<integerKeys].firstIndex { integerKey($0).map { $0 > number } ?? true } ?? integerKeys
-            keys.insert(key, at: at)
+            keys.insert(key, at: place(of: number))
             integerKeys += 1
         }
+    }
+    /// Where an integer-like key belongs among the others. Records are mostly built in order, so the end is tried first.
+    private func place(of number: UInt32) -> Int {
+        func isBefore(_ at: Int) -> Bool { integerKey(keys[at]).map { $0 < number } ?? false }
+        if integerKeys == 0 || isBefore(integerKeys - 1) { return integerKeys }
+        var low = 0, high = integerKeys - 1
+        while low < high {
+            let middle = (low + high) / 2
+            if isBefore(middle) { low = middle + 1 } else { high = middle }
+        }
+        return low
     }
     private func remove(_ key: String) {
         guard values.removeValue(forKey: ExactString(key)) != nil, let at = keys.firstIndex(where: { sameBytes($0, key) }) else { return }
