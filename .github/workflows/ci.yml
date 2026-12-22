@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       desktop: ${{ steps.filter.outputs.desktop }}
+      swift: ${{ steps.filter.outputs.swift }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -55,6 +56,26 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-changes.mjs
+
+  swift:
+    needs: changes
+    # The native Mac app's Swift libraries (book store, pictures and the rest of `mac/Package.swift`). They need no
+    # Node, no built app and no window, so only the package is built. Runs when the package changed; the complete
+    # native checks stay in the nightly suite (desktop-full.yml).
+    if: needs.changes.outputs.swift == 'true' && (github.event.repository.private == false || github.event_name == 'push')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Cache the Swift build
+        uses: actions/cache@v5
+        with:
+          path: mac/.build
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved') }}-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved') }}-
+      - run: swift test --package-path mac
 
   desktop:
     needs: changes
