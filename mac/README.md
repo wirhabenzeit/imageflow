@@ -609,11 +609,45 @@ decided. **The app does not use it yet.** It imports Foundation and nothing else
 
 It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
 Every other operation of `src/project-commands.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
-in JavaScript to learn what it declares. Front matter in rare YAML (directives, `!!binary` and similar tags, lists as keys) is not read; it is
-then merged by line, where TypeScript merges it key by key.
+in JavaScript to learn what it declares.
 
 `Sources/BookRules` puts the core behind the book store: `SwiftBookRules` finds the `LiveBook` of a state by its bytes and
 hands back the changed files. Its reply to a command contains the `LiveChange` as JSON.
+
+### Known differences from TypeScript
+
+Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them.
+
+**Books Electron opens and Swift refuses**, with this error:
+
+| In `project.json` or `photos.json` | What the user would see |
+| --- | --- |
+| A text with half a character, such as `"\ud83d"` | `project.json: A text holds half a character` |
+| Bytes that are not UTF-8 | `project.json: A text is not UTF-8` |
+| Values nested more than 256 levels deep, which only an unknown key can hold | `project.json: The values are nested too deeply` |
+
+A Swift string can hold neither of the first two, so a save would change bytes that nobody edited. (Electron shows bytes that are not UTF-8 as
+U+FFFD and writes them that way.) ImageFlow itself writes neither. The third keeps a damaged file from exhausting the
+stack; Electron's own limit is between 3,000 and 4,000 levels.
+
+**Drops the editor carries out and `drag_content` refuses**, on purpose, since `swap_content` refuses them too:
+
+- onto or from a photo box that holds a text (`BOX_TYPE_MISMATCH`);
+- of a photo that `photos.json` does not list (`SOURCE_NOT_FOUND`).
+
+**Front matter in rare YAML** is merged by line, where TypeScript merges it key by key: directives, `!!binary` and
+similar tags, and lists or maps as keys, which includes an unquoted `{{placeholder}}`. The smallest case:
+
+```yaml
+# base                 # local                # remote (preferred)
+created: {{date}}      created: {{date}}      created: {{date}}
+title: A               title: B               title: C
+place: P               place: Q               place: P
+```
+
+Swift gives `created: {{date}}`, `title: C`, `place: P` and one conflict, "overlapping edits", with the local `place: Q` in it.
+TypeScript gives `title: C` and `place: Q`, but turns the first line into `created:` and `"{ date }": null` below it. Which
+is right is for the owner to decide, as it means changing the TypeScript.
 
 ### The rules are written twice
 
@@ -647,10 +681,27 @@ Of a book given with `--book` the tests report only how many cases differ, never
 1. Write `Sources/BookCore/Commands/<Name>.swift` with a `BookCommand`: its name, its fields (`OperationShape`) and `run`.
    `run` finds and changes things only through `CommandRun`, which checks each changed sheet. Something several commands need goes there.
 2. Add its line to `bookCommands` in `BookCommand.swift`, in alphabetical order.
-3. Add its cases to `Tests/BookCoreTests/Generator/edits.ts`, accepted and refused ones, and regenerate the fixtures.
+3. Write its cases, accepted and refused ones, in `Tests/BookCoreTests/Generator/edits/<name>.ts`, add its line to
+   `edits/index.ts`, and regenerate the fixtures. A test fails for a command that has no cases on some book.
 
-A command that changes something no other does (the title, the print format) also needs `LiveBook` to let it. Fixtures are
-never merged by hand: after a conflict, regenerate them.
+Each file there has its own random sequence and becomes one fixture per book, `Fixtures/edits/<book>/<name>.json`; cases
+are numbered per name. So a new command, or a new case, changes the fixtures of that command only, and several people can
+add commands at once. (`Fixtures/edits/<book>/book.json` is the book its cases start from; `histories` and `batches` mix the
+commands there are, and grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
+Fixtures are never merged by hand: after a conflict, regenerate them.
+
+**Do these first, once, for all.** They are shared, and each is needed before `set_title`, `select_format`, `insert_spread` and most
+others:
+
+- `LiveBook` lets a command change spreads, the cover, parameters and the ID. The title, the format, the texts, files and photos, and a
+  spread added or removed, need a way in, and `LiveChange` has to name them.
+- `CommandRun` has to find and check those too, and to work out positions and page numbers after a spread came or went.
+- References inside a batch (`$name`, for what an earlier operation made) are refused today.
+
+**Undo of removing or importing sources is not ported.** `ProjectSession.undo` keeps a step's `membership` (the photos,
+texts and files it added or removed) and takes exactly those off the lists again. `LiveBook.restored` only ever keeps what is listed.
+The copy of the session in `Generator/session.ts` leaves `membership` out as well, so **no fixture will fail** when those commands
+arrive: port it in both places with the first of them.
 
 ### Measuring
 
