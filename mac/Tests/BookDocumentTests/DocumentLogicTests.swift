@@ -46,7 +46,7 @@ final class DocumentLogicTests: XCTestCase {
         }
         for action in ["renameDocument:", "moveDocument:", "performClose:"] { XCTAssertNil(DocumentCommands.offer(action, nil), action) }
         XCTAssertEqual(DocumentCommands.offer("saveDocument:", nil), .init(true))
-        XCTAssertEqual(DocumentCommands.offer("undo:", nil), .init(false, title: "Undo"))
+        XCTAssertEqual(DocumentCommands.offer("undoBook:", nil), .init(false, title: "Undo"))
     }
 
     func testTheLaunchArguments() throws {

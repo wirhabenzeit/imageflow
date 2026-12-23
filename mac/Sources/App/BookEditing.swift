@@ -1,0 +1,186 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowBookDocument
+import ImageFlowBookRules
+import ImageFlowEditing
+
+/// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
+/// the page and the window. What the panels show of it is `panels`' affair.
+@MainActor
+final class BookEditing: DocumentHistory {
+    let session: BookSession
+    let queue: EditQueue
+    let panels: BookPanels
+    /// Keeps the document service up to date, as long as there is one.
+    let follower: ServiceFollower
+    /// The state of the book is that of a disposable copy.
+    let isCopy: Bool
+
+    /// A book has changed: which sheets may look different (nil: all). Before the page has it.
+    var onChange: ((_ number: Int, _ sheets: Set<String>?) -> Void)?
+    /// An edit was refused, in words for the user.
+    var onRefusal: ((String) -> Void)?
+    /// Ends what is open in the page, so that what was typed is in the book before the next step. False when the page keeps it.
+    var settlePage: (() async -> Bool)?
+
+    private weak var page: PageChannel?
+    private var latest: FollowerBook?
+    private var following: Task<Void, Never>?
+    private var delivered = 0
+    private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    private var state = BookHistoryState(undo: nil, redo: nil)
+    /// For checks: when the page last said that it shows a book.
+    private(set) var pageTook: (number: Int, at: TimeInterval)?
+
+    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool) {
+        self.session = session
+        queue = EditQueue(session, rules: parts.rules)
+        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations)
+        panels = follower
+        self.isCopy = isCopy
+        close = parts.declarations.close
+        following = Task { [weak self, books = queue.follow()] in
+            for await book in books { await self?.follow(book) }
+            self?.settle(all: true)
+        }
+    }
+    private let close: @MainActor () -> Void
+
+    /// The window is closed.
+    func end() {
+        following?.cancel()
+        follower.stop()
+        close()
+        settle(all: true)
+    }
+
+    // MARK: Edits
+
+    /// An edit by one of the app's controls. What it was chosen against does not matter: it names what it changes.
+    @discardableResult
+    func edit(_ operations: [EditOperation], label: String? = nil) async -> Bool {
+        guard await settlePage?() ?? true else { return false }
+        return heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations(operations), label: label)))
+    }
+    private func step(_ edit: EditRequest.Edit) {
+        Task {
+            guard await settlePage?() ?? true else { return }
+            heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: edit)))
+        }
+    }
+    @discardableResult
+    private func heard(_ outcome: EditOutcome) -> Bool {
+        guard case .refused(let refusal) = outcome else { return true }
+        onRefusal?(Self.words(refusal))
+        return false
+    }
+    private static func words(_ refusal: EditRefusal) -> String {
+        if let detail = refusal.detail { fputs("Edit refused (\(refusal.code)): \(detail)\n", stderr) }
+        return [refusal.message, refusal.suggestion].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// What a control of the window that has no command yet says.
+    static let unsupported = "This change cannot be made in this version of the app yet. The book was not changed."
+
+    // MARK: Undo and Redo
+
+    /// The document passes on what the session has after each change.
+    func update(_ state: BookHistoryState) { self.state = state }
+    var canUndo: Bool { state.undo != nil }
+    var canRedo: Bool { state.redo != nil }
+    var undoLabel: String? { state.undo }
+    var redoLabel: String? { state.redo }
+    func undo() { step(.undo) }
+    func redo() { step(.redo) }
+
+    // MARK: The page
+
+    /// A page of the window asks for its edits here, and gets every change of the book.
+    func connect(_ page: PageChannel) {
+        self.page = page
+        page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", message: "The book is closed.") }
+    }
+
+    private func edit(from request: AppAsksRequestEdit) async -> PageEditAnswer {
+        let edit: EditRequest.Edit
+        switch request.history {
+        case "undo": edit = .undo
+        case "redo": edit = .redo
+        default:
+            guard let text = request.operations else { return refuse("UNSUPPORTED_EDIT", Self.unsupported) }
+            guard case .array(let list)? = try? JSONParser.parse(text) else { return refuse("INVALID_OPERATION", Self.unsupported) }
+            edit = .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })
+        }
+        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now.
+        let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: edit,
+                                                      label: request.label, ifStale: request.history == nil ? .refuse : .apply))
+        switch outcome {
+        case .applied(let applied):
+            await pageHas(applied.follower.number)
+            return PageEditAnswer(outcome: "applied", label: applied.history.undo)
+        case .unchanged: return PageEditAnswer(outcome: "unchanged")
+        // The page shows the words itself, but only while its sheet is on show.
+        case .refused(let refusal): return refuse(refusal.code, Self.words(refusal))
+        }
+    }
+    private func refuse(_ code: String, _ message: String) -> PageEditAnswer {
+        // A full photo set is said by the page, which knows its name.
+        if code != "SET_FULL" { onRefusal?(message) }
+        return PageEditAnswer(outcome: "refused", code: code, message: message)
+    }
+
+    private func follow(_ book: FollowerBook) async {
+        let before = latest
+        latest = book
+        defer {
+            delivered = book.number
+            settle()
+        }
+        // The first one is what the page loads.
+        guard let before else { return }
+        let isSame = before.revision == book.revision
+        let difference = isSame ? BookDifference(change: "{}", sheets: []) : await queue.difference(from: before, to: book)
+        onChange?(book.number, book.needsReload ? nil : difference?.sheets)
+        // A new picture, text or template comes with the whole book, from whoever reads those (src/host-edits.ts).
+        guard !book.needsReload, let difference, let page, page.isConnected else { return }
+        let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.change, undo: book.history.undo, redo: book.history.redo)
+        // A page that hangs is not to hold up the others for long; it gets the whole book.
+        if let answer = try? await page.request(change, timeout: .seconds(3), mustGo: true), answer.taken, !isSame {
+            pageTook = (book.number, ProcessInfo.processInfo.systemUptime)
+        }
+    }
+
+    /// Returns when the page has been told of this book.
+    private func pageHas(_ number: Int) async {
+        guard delivered < number, following?.isCancelled == false else { return }
+        await withCheckedContinuation { waiting.append((number, $0)) }
+    }
+    private func settle(all: Bool = false) {
+        let ready = waiting.filter { all || $0.number <= delivered }
+        waiting.removeAll { all || $0.number <= delivered }
+        for one in ready { one.answer.resume() }
+    }
+}
+
+/// What a session is opened with, and its window needs too.
+struct BookParts {
+    let rules: SwiftBookRules
+    let declarations: ServiceDeclarations
+
+    init() {
+        declarations = ServiceDeclarations()
+        rules = SwiftBookRules(template: declarations)
+    }
+}
+
+extension ParameterValue {
+    var value: Value {
+        switch self {
+        case .bool(let value): return .bool(value)
+        case .number(let value): return .number(value)
+        case .string(let value): return .text(ExactString(value))
+        case .null: return .null
+        }
+    }
+}

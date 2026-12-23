@@ -12,7 +12,7 @@ struct LaunchOptions {
     /// The book the service copies and shows; nil: what the environment says (`IMAGEFLOW_BOOK`), or the starter.
     var copyOf: URL?
 
-    init(work: URL, node: URL, service: URL, copyOf: URL) { (self.work, self.node, self.service, self.copyOf) = (work, node, service, copyOf) }
+    init(work: URL, node: URL, service: URL) { (self.work, self.node, self.service) = (work, node, service) }
 
     init?(_ arguments: [String]) {
         var values: [String: String] = [:]
@@ -100,7 +100,7 @@ do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
 }
 // The flag has no value; the options are read in pairs.
 guard let options = LaunchOptions(CommandLine.arguments.filter { $0 != DocumentLaunch.flag }) else {
-    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH [--swift-document --user-data DIR [--state DIR] [--copies DIR] [--book PATH]…] (see mac/run.mjs)\n", stderr)
+    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH [--swift-document [--user-data DIR] [--state DIR] [--copies DIR] [--book PATH]…] (see mac/run.mjs)\n", stderr)
     exit(2)
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }

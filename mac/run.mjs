@@ -11,7 +11,7 @@
 // ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
 import { spawn, execFileSync } from 'node:child_process';
 import { constants, cpSync, createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,7 +53,7 @@ const appArguments = [
 ];
 if (swiftDocument) {
   for (const name of ['IMAGEFLOW_BOOK', 'IMAGEFLOW_EDIT', 'IMAGEFLOW_EDIT_LAUNCH']) delete env[name];
-  appArguments.push('--swift-document', '--user-data', join(homedir(), 'Library/Application Support/ImageFlow'));
+  appArguments.push('--swift-document');
   if (statePath) appArguments.push('--state', statePath);
   let book = editPath;
   if (!book) {

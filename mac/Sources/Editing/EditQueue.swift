@@ -15,7 +15,7 @@ import ImageFlowBookRules
 /// waits for what becomes of the book: it is carried out if the book stays open, and else refused as `EditRefusal.closed`.
 public final class EditQueue: @unchecked Sendable {
     private let session: BookSession
-    private let rules: SwiftBookRules
+    let rules: SwiftBookRules
 
     private let lock = NSLock()
     /// All below only with `lock`.
@@ -152,7 +152,7 @@ public struct EditAnswer: Sendable {
 public final class FollowerBooks: AsyncSequence, AsyncIteratorProtocol, Sendable {
     public typealias Element = FollowerBook
     private let updates: BookUpdates
-    private let rules: SwiftBookRules
+    let rules: SwiftBookRules
     init(_ updates: BookUpdates, _ rules: SwiftBookRules) { (self.updates, self.rules) = (updates, rules) }
 
     /// Waits for a book the listener has not had. nil when the book is closed, and when the waiting task is cancelled; then another task can go on

@@ -2,13 +2,13 @@ import Foundation
 import ImageFlowBook
 
 /// How the app is launched with the Swift book session:
-///   ImageFlow --swift-document --user-data DIR [--state DIR] [--copies DIR] [--book PATH]…
+///   ImageFlow --swift-document [--user-data DIR] [--state DIR] [--copies DIR] [--book PATH]…
 /// Each book is opened where it is; whoever wants a copy makes it first (mac/run.mjs).
 public struct DocumentLaunch: Equatable, Sendable {
     public static let flag = "--swift-document"
 
     /// ImageFlow's folder in Application Support, for the books that are opened in place: their state, and what 1.0 keeps of them, by which a book that is open there
-    /// is refused. There is no default: a trial must not end up in the real one unasked.
+    /// is refused.
     public let userData: URL
     /// Keeps the state of those books here instead, for checks.
     public let state: URL?
@@ -21,7 +21,8 @@ public struct DocumentLaunch: Equatable, Sendable {
     }
 
     /// nil without the flag.
-    public init?(_ arguments: [String]) throws {
+    /// `support`: the user's Application Support, where the system says it is.
+    public init?(_ arguments: [String], support: () throws -> URL = Self.applicationSupport) throws {
         guard arguments.contains(Self.flag) else { return nil }
         func values(_ name: String) throws -> [URL] {
             try arguments.indices.filter { arguments[$0] == name }.map { index in
@@ -29,8 +30,12 @@ public struct DocumentLaunch: Equatable, Sendable {
                 return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
             }
         }
-        guard let userData = try values("--user-data").last else { throw Problem(errorDescription: "\(Self.flag) needs --user-data DIR, ImageFlow’s folder in Application Support.") }
+        let userData = try values("--user-data").last ?? support().appendingPathComponent("ImageFlow", isDirectory: true)
         (self.userData, state, copies, books) = (userData, try values("--state").last, try values("--copies").last, try values("--book"))
+    }
+
+    public static func applicationSupport() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     }
 
     /// `folder` is as `BookPlace.canonical` has it.

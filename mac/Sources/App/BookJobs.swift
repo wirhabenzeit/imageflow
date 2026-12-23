@@ -240,6 +240,10 @@ final class BookJobs {
     }
 
     func runCheck() {
+        guard book.editing != nil else { return askForCheck() }
+        Task { if await book.withSavedBook() { askForCheck() } }
+    }
+    private func askForCheck() {
         expected += 1
         book.callService(CheckBookRequest()) { [weak self] result in
             guard let self else { return }

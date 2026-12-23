@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 
 /// The window of a book document. `NSWindow` answers `undo:` with an undo manager, before the document is asked; here the document is.
 ///
-/// While text is typed in a native field, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back from there. The CEF
-/// view answers earlier than the window and hands ⌘Z to the page: with the focus there nothing happens yet.
+/// While text is typed, in a native field or in the page, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back
+/// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the menu of a book has two commands that only this window has.
 final class BookDocumentWindow: NSWindow {
     /// The menu bar while this window is the main one: its commands belong to one window.
     var menuBar: NSMenu?
@@ -21,17 +21,30 @@ final class BookDocumentWindow: NSWindow {
     /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.
     private var typing: NSTextView? { firstResponder as? NSTextView }
 
-    @objc func undo(_ sender: Any?) {
-        guard let typing else { document?.undo(sender); return }
+    /// What the text of a sheet on this window, or of the page, does with `undo:` or `redo:`. False when no text is being typed there.
+    private func passOn(_ action: Selector, _ sender: Any?) -> Bool {
+        if let key = NSApp.keyWindow, key !== self { return key.tryToPerform(action, with: sender) }
+        guard typingInPage else { return false }
+        return NSApp.sendAction(action, to: firstResponder, from: sender)
+    }
+    private var typingInPage: Bool {
+        guard let book = document?.book, book.pageTyping, let browser = book.browser, let focus = firstResponder as? NSView else { return false }
+        return focus.isDescendant(of: browser)
+    }
+
+    @objc func undoBook(_ sender: Any?) {
+        if passOn(Selector(("undo:")), sender) { return }
+        guard let typing else { document?.undo(); return }
         typing.breakUndoCoalescing()
         if let manager = typing.undoManager, manager.canUndo { manager.undo() } else { NSSound.beep() }
     }
-    @objc func redo(_ sender: Any?) {
-        guard let typing else { document?.redo(sender); return }
+    @objc func redoBook(_ sender: Any?) {
+        if passOn(Selector(("redo:")), sender) { return }
+        guard let typing else { document?.redo(); return }
         if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { NSSound.beep() }
     }
 
-    private func isHistory(_ action: Selector?) -> Bool { action == #selector(undo(_:)) || action == #selector(redo(_:)) }
+    private func isHistory(_ action: Selector?) -> Bool { action == #selector(undoBook(_:)) || action == #selector(redoBook(_:)) }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         isHistory(item.action) ? offersHistory(item) : super.validateMenuItem(item)
     }
@@ -39,8 +52,12 @@ final class BookDocumentWindow: NSWindow {
         isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
     }
     private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if NSApp.keyWindow.map({ $0 !== self }) ?? false || typingInPage {
+            (item as? NSMenuItem)?.title = item.action == #selector(undoBook(_:)) ? "Undo" : "Redo"
+            return true
+        }
         guard let typing else { return document?.validateUserInterfaceItem(item) ?? false }
-        let (manager, isUndo) = (typing.undoManager, item.action == #selector(undo(_:)))
+        let (manager, isUndo) = (typing.undoManager, item.action == #selector(undoBook(_:)))
         (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
         return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
     }
@@ -63,6 +80,10 @@ enum DocumentMenu {
     /// The document's commands, before the window's own in File.
     @MainActor
     static func addCommands(to menu: NSMenu) {
+        for item in menu.items.compactMap(\.submenu).flatMap(\.items) {
+            if item.action == Selector(("undo:")) { item.action = #selector(BookDocumentWindow.undoBook(_:)) }
+            if item.action == Selector(("redo:")) { item.action = #selector(BookDocumentWindow.redoBook(_:)) }
+        }
         guard let file = menu.items.compactMap(\.submenu).first(where: { $0.title == "File" }) else { return }
         file.insertItem(.separator(), at: 0)
         fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w"), ("Save", #selector(NSDocument.save(_:)), "s"),

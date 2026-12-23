@@ -220,7 +220,7 @@ final class StatusBarView: NSView {
             cancelButton.isHidden = true
         }
 
-        noticeField.stringValue = book.isDocumentWindow ? "The page shows a temporary copy; changes to it are not kept"
+        noticeField.stringValue = book.editing?.isCopy == true ? "Temporary copy of the book" : book.editing != nil ? "Editing the book in place"
             : jobs.info?.editsInPlace == true ? "Editing the book in place" : "Temporary copy of the starter book"
         updateBadge(jobs)
         let sheets = book.canvas.document.sheets.count

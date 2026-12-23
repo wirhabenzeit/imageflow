@@ -66,19 +66,24 @@ final class BookDocumentController: NSDocumentController {
     }
 
     private func open(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
-        let session = try await session(folder, setup)
+        let (session, parts) = try await session(folder, setup)
         // The same folder by another way (a second mount of its disk, say).
         if let open = books.first(where: { $0.session === session }) { return open }
-        let document = await BookDocument.make(session, setup)
+        let document = await BookDocument.make(session, parts, setup)
         addDocument(document)
         return document
     }
 
-    private func session(_ folder: URL, _ setup: DocumentSetup) async throws -> BookSession {
+    private func session(_ folder: URL, _ setup: DocumentSetup) async throws -> (BookSession, BookParts) {
+        opened.removeAll { $0.session == nil }
         // One whose document is gone, but that still has edits to save.
-        if let open = await BookSession.session(at: folder) { return open }
-        return try await BookSession.open(folder, locations: setup.locations(folder), rules: try setup.rules(folder))
+        if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
+        let parts = BookParts(), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules)
+        opened.append(Opened(session: session, parts: parts))
+        return (session, parts)
     }
+    private struct Opened { weak var session: BookSession?; let parts: BookParts }
+    private var opened: [Opened] = []
 
     override func removeDocument(_ document: NSDocument) {
         super.removeDocument(document)
@@ -140,6 +145,14 @@ final class BookDocumentController: NSDocumentController {
     func quit() async -> Bool {
         isQuitting = true
         let limit = setup?.patience ?? 10
+        // Before a session refuses edits: a page may have one to make.
+        for document in books where document.closing == nil {
+            guard await document.book?.settlePage() ?? true else {
+                isQuitting = false
+                openWaiting()
+                return false
+            }
+        }
         let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
         var folders: [ObjectIdentifier: URL] = [:]
         let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
