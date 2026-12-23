@@ -72,7 +72,7 @@ import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
 import { unsupportedEdit } from './host-edits';
-import type { EditOperation } from './host-edits';
+import type { EditOperation } from './desktop';
 import { textEditorOwner, textFits } from './inline-text';
 import { boxPhoto, PhotoContent, textSource } from './BoxContent';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';

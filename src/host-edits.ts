@@ -5,11 +5,9 @@
 // Two ways lead here: the app's changes, one after the other, and the document service's whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
-import type { HistoryState, ProjectChange, ProjectSummary } from './desktop';
+import type { HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
 import type { PageChannel } from './page-channel';
 import type { Project, RenderProject, SpreadState } from './project';
-
-export type EditOperation = { op: string } & Record<string, unknown>;
 
 /** `LiveChange.record` of mac/Sources/BookCore, as far as a page can take it in place. */
 type Change = {
@@ -22,20 +20,6 @@ type Change = {
   /** null: the book no longer has it. */
   fields?: Record<string, unknown>;
   sources?: object;
-};
-
-/** What the editor needs of a host that edits the book itself. */
-export type HostEdits = {
-  /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
-  request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
-  history(direction: 'undo' | 'redo'): Promise<void>;
-  /** The listener shows the book, or says that it cannot now: the whole book then comes from the document service. */
-  onChange(listener: (next: ProjectSummary) => boolean): () => void;
-  /** The editor shows this book from now on. */
-  adopted(summary: ProjectSummary): void;
-  /** Whether the page shows this state of the document service, or a later one of the app. */
-  isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
-  hasShown(id: string): boolean;
 };
 
 /** The code of an edit that the page cannot say in operations yet. */

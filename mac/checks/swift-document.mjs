@@ -1,7 +1,7 @@
-// Runs the app with `--swift-document` on copies of the starter book: opening (launch argument, `open -a`, the same book twice), an edit of the
-// session, the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
+// Runs the app with `--swift-document` on copies of the starter book: edits from the window's
+// controls and the page (swift-document-edits.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH]
+// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -12,9 +12,12 @@ import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect } from './service-client.mjs';
+import { checkEdits } from './swift-document-edits.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
+/** `edits` or `documents`: only that half. */
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
 const copies = join(work, 'copies'), userData = join(work, 'home/Library/Application Support/ImageFlow');
@@ -39,19 +42,16 @@ async function until(what, read, seconds = 15) {
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-let text;
 async function copyOf(name) {
   const folder = join(copies, 'books', name + '.imageflow');
   await rm(folder, { recursive: true, force: true });
   await cp(source, folder, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: path => basename(path) !== 'node_modules' });
-  const texts = join(folder, 'texts');
-  await mkdir(texts, { recursive: true });
-  // A book without a text gets one to edit.
-  if (!(await readdir(texts)).some(file => file.endsWith('.md'))) await writeFile(join(texts, 'check.md'), 'Text\n');
-  text ??= 'texts/' + (await readdir(texts)).filter(file => file.endsWith('.md')).sort()[0];
+  await mkdir(join(folder, 'texts'), { recursive: true });
+  // The starters of the repository share their photos.
+  if (source === resolve('sample/starter')) await cp(resolve('sample/shared/photos'), join(folder, 'photos'), { recursive: true });
   return folder;
 }
-const has = async (folder, line) => (await readFile(join(folder, text), 'utf8')).includes(line);
+const has = async (folder, line) => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).title.includes(line);
 const block = async (folder, on) => { for (const path of [folder, join(folder, 'texts')]) await chmod(path, on ? 0o555 : 0o755); };
 
 class App {
@@ -128,7 +128,7 @@ class App {
     catch (error) { throw new Error(error.message + ' ' + JSON.stringify(last)); }
   }
   open(...paths) { return this.request({ cmd: 'open', paths }).then(reply => reply.answers); }
-  edit(book, line) { return this.request({ cmd: 'edit', book, path: text, append: line + '\n' }); }
+  edit(book, line) { return this.request({ cmd: 'edit', book, append: line }); }
   close(book) { return this.request({ cmd: 'close', book }); }
   sheet(book, seconds) { return this.when(book, 'a sheet', one => one?.sheets.length === 1, seconds).then(one => one.sheets[0]); }
   async press(book, title) { await this.sheet(book); await this.request({ cmd: 'press', title }); }
@@ -151,6 +151,31 @@ const launched = app => { running.push(app); return app; };
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');
 
 try {
+  if (only !== 'documents') {
+    const app = launched(new App()), folder = await copyOf('Edits');
+    await app.start(folder);
+    await app.page('Edits');
+    await checkEdits({ app, book: 'Edits', folder, check, until, work });
+    await noRefusals(app);
+    await app.request({ cmd: 'quit' });
+    await app.exited();
+  }
+  if (only !== 'edits') await documents();
+  await check('no crash report was written', async () => { assert.deepEqual((await reports()).filter(name => !reportsBefore.has(name)), []); });
+} finally {
+  for (const one of running) await one.stop();
+  if (failures.length) await writeFile(join(tmpdir(), 'imageflow-swift-document.log'), running.map(one => one.log).join('\n----\n'));
+  // LaunchServices has noted the bundle, as `open` launched it: a build of a checkout is not to be offered for books.
+  try {
+    execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', bundle], { stdio: 'ignore' });
+  } catch { /* it was not noted */ }
+  for (const name of await readdir(join(copies, 'books')).catch(() => [])) await block(join(copies, 'books', name), false).catch(() => {});
+  await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+console.log(`${passed} of ${passed + failures.length} (${webkit ? 'WebKit' : 'CEF'})`);
+process.exit(failures.length ? 1 : 0);
+
+async function documents() {
   const [alpha, beta] = [await copyOf('Alpha'), await copyOf('Beta')];
   let app = launched(new App());
 
@@ -169,12 +194,10 @@ try {
     const state = await app.state();
     assert.deepEqual([state.documents.length, state.sessions, state.windows], [2, 2, 2]);
   });
-  await check('quitting with two saved books and an edit that waits', async () => {
-    await app.edit('Beta', 'edit before quitting');
+  await check('quitting with two saved books', async () => {
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();
-    assert.ok(await has(beta, 'edit before quitting'));
     await until('no document service is left', () => !execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).includes(app.arguments[1]));
   });
 
@@ -187,7 +210,6 @@ try {
     await sleep(500);
     const state = await app.state();
     assert.deepEqual([state.documents.length, state.sessions, state.windows], [2, 2, 2]);
-    assert.ok(await has(beta, 'edit before quitting'), 'the edit is there again');
   });
   await check('a folder that is no book gives an error and no document; two requests for one book are one opening', async () => {
     const gamma = await copyOf('Gamma');
@@ -211,14 +233,14 @@ try {
   });
   await check('Undo and Redo go to the document, with their names', async () => {
     const titles = async () => {
-      const { offers } = await app.request({ cmd: 'validate', book: 'Alpha', actions: ['undo:', 'redo:'] });
-      return ['undo:', 'redo:'].map(action => [offers[action].title, offers[action].enabled]);
+      const { offers } = await app.request({ cmd: 'validate', book: 'Alpha', actions: ['undoBook:', 'redoBook:'] });
+      return ['undoBook:', 'redoBook:'].map(action => [offers[action].title, offers[action].enabled]);
     };
     assert.deepEqual(await titles(), [['Undo Add Line', true], ['Redo', false]]);
-    assert.deepEqual(await app.request({ cmd: 'action', book: 'Alpha', action: 'undo:' }).then(({ enabled, done }) => [enabled, done]), [true, true]);
+    assert.deepEqual(await app.request({ cmd: 'action', book: 'Alpha', action: 'undoBook:' }).then(({ enabled, done }) => [enabled, done]), [true, true]);
     await until('undone on disk', async () => !(await has(alpha, 'first edit')));
     await until('the menu follows', async () => JSON.stringify(await titles()) === JSON.stringify([['Undo', false], ['Redo Add Line', true]]));
-    await app.request({ cmd: 'action', book: 'Alpha', action: 'redo:' });
+    await app.request({ cmd: 'action', book: 'Alpha', action: 'redoBook:' });
     await until('done again on disk', () => has(alpha, 'first edit'));
   });
   await check('Undo and Redo while text is typed are about that text, and never take back an edit of the book', async () => {
@@ -226,17 +248,17 @@ try {
     const offer = async action => (await app.request({ cmd: 'validate', book: 'Alpha', actions: [action] })).offers[action];
     const typed = async () => (await app.request({ cmd: 'typed', book: 'Alpha' })).text;
     await app.request({ cmd: 'type', book: 'Alpha', text: '' });
-    assert.equal((await offer('undo:')).enabled, false, 'nothing typed yet');
+    assert.equal((await offer('undoBook:')).enabled, false, 'nothing typed yet');
     await app.request({ cmd: 'type', book: 'Alpha', text: 'word' });
-    const { enabled, title } = await offer('undo:');
+    const { enabled, title } = await offer('undoBook:');
     assert.ok(enabled && !title.includes('Add Line'), title);
-    assert.equal((await send('undo:')).done, true);
+    assert.equal((await send('undoBook:')).done, true);
     assert.equal(await typed(), '');
-    assert.equal((await offer('undo:')).enabled, false);
-    assert.equal((await send('redo:')).done, true);
+    assert.equal((await offer('undoBook:')).enabled, false);
+    assert.equal((await send('redoBook:')).done, true);
     assert.equal(await typed(), 'word');
     await app.request({ cmd: 'endTyping', book: 'Alpha' });
-    assert.equal((await offer('undo:')).title, 'Undo Add Line');
+    assert.equal((await offer('undoBook:')).title, 'Undo Add Line');
     assert.ok(await has(alpha, 'first edit'));
   });
   await check('printing from the Finder, also of a book that is not open, does nothing', async () => {
@@ -282,14 +304,12 @@ try {
   await check('another program that coordinates reads the edit that waits, and what it writes is taken in', async () => {
     await app.edit('Alpha', 'edit for a reader');
     const { texts } = await app.request({ cmd: 'coordinate', book: 'Alpha', for: 'read' });
-    assert.ok(texts[basename(text)].includes('edit for a reader'));
-    if (text !== 'texts/notebook.md') {
-      await app.request({ cmd: 'coordinate', book: 'Alpha', for: 'write' });
-      await app.edit('Alpha', 'edit beside another program');
-      const one = await app.saved('Alpha');
-      assert.deepEqual([one.problem, one.sheets], [null, []]);
-      assert.match(await readFile(join(alpha, 'texts/notebook.md'), 'utf8'), /^Written by another program/);
-    }
+    assert.ok(texts['project.json'].includes('edit for a reader'));
+    await app.request({ cmd: 'coordinate', book: 'Alpha', for: 'write' });
+    await app.edit('Alpha', 'edit beside another program');
+    const one = await app.saved('Alpha');
+    assert.deepEqual([one.problem, one.sheets], [null, []]);
+    assert.match(await readFile(join(alpha, 'texts/notebook.md'), 'utf8'), /^Written by another program/);
     await noRefusals(app);
   });
 
@@ -465,16 +485,4 @@ try {
     assert.ok((await readdir(join(copies, 'state'))).length >= 2);
     for (const name of await readdir(join(copies, 'books'))) assert.equal((await readdir(join(copies, 'books', name))).includes('.imageflow'), false, name);
   });
-  await check('no crash report was written', async () => { assert.deepEqual((await reports()).filter(name => !reportsBefore.has(name)), []); });
-} finally {
-  for (const one of running) await one.stop();
-  if (failures.length) await writeFile(join(tmpdir(), 'imageflow-swift-document.log'), running.map(one => one.log).join('\n----\n'));
-  // LaunchServices has noted the bundle, as `open` launched it: a build of a checkout is not to be offered for books.
-  try {
-    execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', bundle], { stdio: 'ignore' });
-  } catch { /* it was not noted */ }
-  for (const name of await readdir(join(copies, 'books')).catch(() => [])) await block(join(copies, 'books', name), false).catch(() => {});
-  await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
-console.log(`${passed} of ${passed + failures.length} (${webkit ? 'WebKit' : 'CEF'})`);
-process.exit(failures.length ? 1 : 0);

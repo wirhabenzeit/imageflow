@@ -1,0 +1,277 @@
+// The part of swift-document.mjs that edits a book as a user does: the controls of the window and its page, each edit compared with what is on disk.
+// It picks sheets, parameters and photos by itself, so that it runs with any book.
+import assert from 'node:assert/strict';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+/** Notes when the page shows which book, and whether it was ever loaded again. */
+const watch = `(() => {
+  if (!window.__shown) {
+    window.__shown = [];
+    const look = () => {
+      const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
+      const id = frame && frame.dataset.revision + ' ' + frame.dataset.spread;
+      if (id && window.__shown.at(-1)?.id !== id) window.__shown.push({ id, at: Date.now() });
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'data-ready', 'data-revision'] });
+    look();
+  }
+  return JSON.stringify(window.__shown);
+})()`;
+/** A place where the page takes a photo, by asking its own drag bridge. */
+const dropPlace = id => `(async () => {
+  const drag = window.__imageflowDrag, frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
+  if (!drag || !frame) return 'null';
+  const rect = frame.getBoundingClientRect();
+  let found = null;
+  for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
+    drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
+    await new Promise(done => { const timer = setTimeout(done, 150); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); done(); })); });
+    const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
+    if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
+  }
+  drag.cancel();
+  return JSON.stringify(found);
+})()`;
+
+/** Without what the service writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
+const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
+  : value;
+
+/** Drives one window. `tell(command)` sends a command of `TestControl` to it. */
+export function windowOf(tell, until) {
+  const evaluate = async script => JSON.parse((await tell({ cmd: 'eval', script })).result);
+  const sidebar = (op, args) => tell({ cmd: 'sidebar', op, ...args });
+  const inspector = (op, args) => tell({ cmd: 'inspector', op, ...args });
+  const layouts = (op, args) => tell({ cmd: 'layouts', op, ...args });
+  const settled = () => until('the sheet is in the editor', async () => { const state = await sidebar('state'); return state.ready && state; }, 60);
+  const window = {
+    tell, evaluate, sidebar, inspector, layouts, settled,
+    async select(sheet) {
+      await sidebar('select', { sheet });
+      const state = await settled();
+      await until('the panels are of the sheet', async () => state.ids[sheet] === '.cover' || (await layouts('state')).spreadId === state.ids[sheet] && (await inspector('state')).spreadId === state.ids[sheet], 30);
+      return state;
+    },
+    /** Milliseconds from asking for an edit until the page shows the sheet with it. */
+    async timed(act) {
+      const before = await evaluate(watch), asked = Date.now();
+      await act();
+      const shown = await until('the page shows the edit', async () => (await evaluate(watch).catch(() => [])).slice(before.length ? before.findLastIndex(one => one) + 1 : 0)[0], 30);
+      return shown.at - asked;
+    },
+    watched: () => evaluate(watch),
+    /** A sheet with another layout to choose, one with a parameter to set, and one whose page has a photo to crop and takes another. */
+    async find(what) {
+      const { ids } = await settled();
+      for (let sheet = 0; sheet < ids.length; sheet += 1) {
+        if (ids[sheet] === '.cover') continue;
+        await window.select(sheet);
+        const found = await what(sheet, ids[sheet]);
+        if (found) return found;
+      }
+      throw new Error('This book has no sheet for the check');
+    },
+    findParameter: () => window.find(async (sheet, id) => {
+      const { visibleFieldKeys, values } = await inspector('state');
+      const key = visibleFieldKeys.find(key => ['string', 'boolean'].includes(typeof values[key]));
+      if (!key) return undefined;
+      return { sheet, id, key, value: typeof values[key] === 'boolean' ? !values[key] : values[key] + ' x' };
+    }),
+    findLayout: () => window.find(async (sheet, id) => {
+      const { allowedChoices, choices, spans, current } = await layouts('state');
+      const definition = allowedChoices.find(one => one !== current && one !== '__blank__' && spans[choices.indexOf(one)] === spans[choices.indexOf(current)]);
+      return definition && { sheet, id, definition, current };
+    }),
+    /** A photo on a page, and where; `any` is the id of a photo to look with. */
+    findPhoto: async () => {
+      const [any] = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces);
+      return window.find(async (sheet, id) => {
+        if (!Object.values((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).some(places => places.includes(sheet))) return undefined;
+        const place = await evaluate(dropPlace(any));
+        // The sheet may be scrolled: not every point of it can be clicked.
+        for (const part of place ? [0, -0.3, 0.3] : []) {
+          const point = [place[0], place[1] + part * place[2]];
+          if (await window.opensCrop(point)) return { sheet, id, place: point };
+        }
+      });
+    },
+    bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
+    async opensCrop([x, y]) {
+      if (!await tell({ cmd: 'surface', click: true, x, y }).catch(() => undefined)) return false;
+      const opened = await until('', async () => await window.bar() === 'crop', 3).catch(() => false);
+      if (opened) { await window.act('discard'); await until('the crop is closed', async () => await window.bar() === 'none', 5); }
+      return opened;
+    },
+    act: (name, payload) => tell({ cmd: 'page', op: 'actions', actions: [{ name, ...(payload ? { payload } : {}) }] }),
+    async crop([x, y]) {
+      await tell({ cmd: 'surface', click: true, x, y });
+      await until('the crop is open', async () => await window.bar() === 'crop', 10);
+      await window.act('zoomStep', { factor: 1.3 });
+      await sleep(150);
+    },
+    finishCrop: () => window.act('done'),
+    async findDrop() {
+      const strip = await tell({ cmd: 'assets', op: 'state' });
+      return window.find(async (sheet, id) => {
+        const photo = Object.keys(strip.photoPlaces).find(one => !strip.photoPlaces[one].includes(sheet));
+        const place = photo && await evaluate(dropPlace(photo));
+        return place && { sheet, id, photo, place };
+      });
+    },
+    drop: ({ photo, place }) => tell({ cmd: 'assets', op: 'drop', kind: 'photo', id: photo, x: place[0], y: place[1] }),
+  };
+  return window;
+}
+
+export async function checkEdits({ app, book, folder, check, until, work }) {
+  const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
+  const { tell } = window;
+  const state = () => app.request({ cmd: 'editing', book });
+  const project = async () => plain(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')));
+  const sheetOf = (project, id) => project.spreads.find(one => one.id === id);
+  const page = async () => plain(await window.evaluate(`window.imageflow.currentProject().then(one => JSON.stringify(one.value.project))`));
+  const menu = action => app.request({ cmd: 'action', book, action });
+  /** The book on disk, once everything shows and has saved the last edit. */
+  const agreed = async what => {
+    const last = await until(what + ': everything shows the edit', async () => {
+      const now = await state(), document = await app.document(book);
+      return now.isCurrent && now.dirty.length === 0 && !document.unsaved && now;
+    }, 60);
+    const saved = await project();
+    const shown = await window.watched();
+    assert.ok(shown.length);
+    assert.deepEqual(await page(), saved, 'the service has the book that is on disk');
+    return { ...last, saved };
+  };
+  const timings = {};
+  /** One edit: done, shown by the page, saved. */
+  const edit = async (what, act) => {
+    const before = await state();
+    timings[what] = await window.timed(act);
+    await until(what + ': applied', async () => (await state()).number > before.number);
+    return agreed(what);
+  };
+
+  let loaded;
+  await check('edits: the window shows the book that the app has', async () => {
+    await window.settled();
+    const now = await agreed('opened');
+    loaded = await window.evaluate('JSON.stringify(window.__loaded = Date.now())');
+    assert.equal(now.saved.title, (await page()).title);
+    assert.deepEqual([now.undo, now.redo], [null, null]);
+  });
+  await check('edits: a parameter from the Inspector, Undo and Redo', async () => {
+    const one = await window.findParameter(), before = await project();
+    const after = await edit('parameter', () => window.inspector('set', { key: one.key, value: one.value }));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.value)));
+    assert.deepEqual(after.saved.spreads.filter(sheet => sheet.id !== one.id), before.spreads.filter(sheet => sheet.id !== one.id));
+    assert.ok(after.undo, 'named');
+    await edit('undo', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+    await edit('redo', () => menu('redoBook:'));
+    assert.deepEqual(await project(), after.saved);
+  });
+  await check('edits: a parameter of the whole document', async () => {
+    const { documentValues } = await window.inspector('state');
+    const key = Object.keys(documentValues ?? {}).find(key => typeof documentValues[key] === 'boolean');
+    if (!key) return console.log('     (this book has none to switch)');
+    const after = await edit('document parameter', () => window.inspector('set', { key, value: !documentValues[key], scope: 'document' }));
+    assert.equal(after.saved.params[key], !documentValues[key]);
+  });
+  await check('edits: another layout', async () => {
+    const one = await window.findLayout(), before = await project();
+    const after = await edit('layout', () => window.layouts('switch', { definition: one.definition }));
+    assert.notDeepEqual(sheetOf(after.saved, one.id), sheetOf(before, one.id));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(one.definition));
+    await until('the picker follows', async () => (await window.layouts('state')).current === one.definition, 10);
+  });
+  await check('edits: a spread moves in the sidebar, and stays selected', async () => {
+    const { ids, movable } = await window.settled(), before = await project();
+    const sheet = movable.findIndex((can, index) => can && movable[index + 1]);
+    await window.select(sheet);
+    const number = (await state()).number;
+    await window.sidebar('move', { target: sheet + 1 });
+    await until('moved', async () => (await state()).number > number);
+    const after = await agreed('move');
+    const order = before.spreads.map(one => one.id), at = order.indexOf(ids[sheet]);
+    [order[at], order[at + 1]] = [order[at + 1], order[at]];
+    assert.deepEqual(after.saved.spreads.map(one => one.id), order);
+    assert.equal(after.ids[after.requested], ids[sheet]);
+  });
+  await check('edits: a crop, and Undo with the page in focus', async () => {
+    const one = await window.findPhoto(), before = await project();
+    await window.crop(one.place);
+    const after = await edit('crop', () => window.finishCrop());
+    assert.notDeepEqual(sheetOf(after.saved, one.id), sheetOf(before, one.id));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes('"crops"'));
+    await window.sidebar('select', { sheet: one.sheet });
+    await edit('undo of a crop', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: a crop that is open when the user saves is saved too', async () => {
+    const one = await window.findPhoto(), before = await project();
+    await window.crop(one.place);
+    assert.equal((await menu('saveDocument:')).done, true);
+    await until('the crop is on disk', async () => JSON.stringify(sheetOf(await project(), one.id)) !== JSON.stringify(sheetOf(before, one.id)));
+    await agreed('save');
+  });
+  await check('edits: a photo dropped from the strip', async () => {
+    const one = await window.findDrop();
+    const after = await edit('drop', async () => assert.equal((await window.drop(one)).dropped, true));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.photo)));
+    await until('the strip follows', async () => (await tell({ cmd: 'assets', op: 'state' })).photoPlaces[one.photo].includes(one.sheet), 15);
+  });
+  await check('edits: what has no command yet is refused, and changes nothing', async () => {
+    const before = await project(), { number, ids } = await state();
+    for (const op of ['duplicate', 'delete']) {
+      await window.sidebar(op, { sheet: ids.length - 2 });
+      assert.match((await state()).status, /cannot be made in this version/);
+    }
+    await sleep(300);
+    assert.equal((await state()).number, number);
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: the check and the export are of the book with the last edit', async () => {
+    const one = await window.findParameter();
+    await window.inspector('set', { key: one.key, value: one.value });
+    const path = join(work, 'export.pdf');
+    await tell({ cmd: 'export', op: 'run', path });
+    const done = await until('exported', async () => { const now = await tell({ cmd: 'export', op: 'state' }); return !now.exporting && now.outcome && now; }, 60);
+    assert.match(done.outcome, /^saved:/);
+    assert.ok((await stat(path)).size > 10000);
+    assert.ok(JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)));
+    await tell({ cmd: 'check', op: 'run' });
+    await agreed('check');
+  });
+  await check('edits: another program changes the book while it is open', async () => {
+    const other = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')), { ids } = await state();
+    other.title = 'From outside';
+    await writeFile(join(folder, 'project.json'), JSON.stringify(other, null, 2) + '\n');
+    await until('taken in', async () => (await page()).title === 'From outside', 20);
+    await agreed('outside');
+    const one = await window.findParameter();
+    const after = await edit('parameter afterwards', () => window.inspector('set', { key: one.key, value: one.value }));
+    assert.equal(after.saved.title, 'From outside');
+    assert.deepEqual(after.ids, ids);
+  });
+  await check('edits: the page was never loaded again', async () => {
+    assert.equal(await window.evaluate('JSON.stringify(window.__loaded ?? null)'), loaded);
+    console.log('     ' + Object.entries(timings).map(([what, ms]) => `${what} ${ms} ms`).join(', '));
+  });
+  await check('edits: closed right after an edit and opened again, the book is the same', async () => {
+    const one = await window.findPhoto();
+    await window.crop(one.place);
+    const before = await project();
+    await app.close(book);
+    await app.gone(book);
+    const saved = await project();
+    assert.notDeepEqual(sheetOf(saved, one.id), sheetOf(before, one.id), 'the open crop is in the book');
+    await app.open(folder);
+    await app.page(book);
+    await window.settled();
+    assert.deepEqual((await agreed('opened again')).saved, saved);
+  });
+}

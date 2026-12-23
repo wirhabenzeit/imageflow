@@ -51,7 +51,8 @@ final class DocumentLogicTests: XCTestCase {
 
     func testTheLaunchArguments() throws {
         XCTAssertNil(try DocumentLaunch(["ImageFlow", "--work", "/w", "--book", "/a"]))
-        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document", "--state", "/s"]))
+        let usual = try XCTUnwrap(DocumentLaunch(["ImageFlow", "--swift-document", "--state", "/s"]) { URL(fileURLWithPath: "/support") })
+        XCTAssertEqual(usual.locations(for: URL(fileURLWithPath: "/a")).electronState?.path, "/support/ImageFlow/persistence")
         XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document", "--user-data", "/u", "--book"]))
         XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--user-data", "--swift-document"]))
         let launch = try XCTUnwrap(DocumentLaunch(["ImageFlow", "--work", "/w", "--book", "/a", "--user-data", "/u", "--copies", "/c", "--book", "/b", "--swift-document"]))

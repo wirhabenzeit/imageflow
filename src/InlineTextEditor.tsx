@@ -5,7 +5,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
-import type { EditOperation } from './host-edits';
+import type { EditOperation } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';

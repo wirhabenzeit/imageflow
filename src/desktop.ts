@@ -380,7 +380,7 @@ export type DesktopApi = {
   /** Starts or replaces the headless book-wide status & check pass for `project`. */
   requestBookStatus(project: string): Promise<void>;
   /** Only in the native app, for a book it edits itself: edits go here and not to `saveProject`. */
-  hostEdits?: import('./host-edits').HostEdits;
+  hostEdits?: HostEdits;
   onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;
@@ -698,3 +698,20 @@ declare global {
     imageflowNextPictures?: () => Promise<{ pending: number; errors: Issue[] } | null>;
   }
 }
+
+/** An operation of src/project-commands.ts. */
+export type EditOperation = { op: string } & Record<string, unknown>;
+
+/** What the editor needs of a host that edits the book itself. */
+export type HostEdits = {
+  /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
+  request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
+  history(direction: 'undo' | 'redo'): Promise<void>;
+  /** The listener shows the book, or says that it cannot now: the whole book then comes from the document service. */
+  onChange(listener: (next: ProjectSummary) => boolean): () => void;
+  /** The editor shows this book from now on. */
+  adopted(summary: ProjectSummary): void;
+  /** Whether the page shows this state of the document service, or a later one of the app. */
+  isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
+  hasShown(id: string): boolean;
+};

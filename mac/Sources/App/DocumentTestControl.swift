@@ -73,7 +73,7 @@ final class DocumentTestControl {
             guard let editing = try document(command).book?.editing else { throw EditorError("No window") }
             let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
             let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
-            let edit = EditOperation(Record(JObject([("type", .string("set_title")), ("title", .string(title))])))
+            let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))
             // Not through the window: a check makes edits the user could not at that moment.
             if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line")) {
                 throw EditorError(refusal.message)
