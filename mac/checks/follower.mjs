@@ -289,14 +289,9 @@ try {
   assert.equal(shown.spreads.find(({ id }) => id === 'coast').params.heading, 'The second heading');
 
   // The Book check reads the folder: it is of the last save.
-  await follower.ask('checkBook', {});
-  const report = () => follower.events.find(({ event }) => event === 'checkFinished')?.data;
-  for (const deadline = Date.now() + 60000; !report();) {
-    assert.ok(Date.now() < deadline, 'the Book check did not finish');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.match(report().revision ?? '', /./, JSON.stringify(report().issues));
-  assert.equal(report().issues.some(({ code }) => code === 'authoring-check-failed'), false);
+  const report = await follower.ask('checkBook', {});
+  assert.match(report.revision ?? '', /./, JSON.stringify(report.issues));
+  assert.equal(report.issues.some(({ code }) => code === 'authoring-check-failed'), false);
 
   // A template change is one the manifests do not show.
   const { templateHash: templateBefore } = await follower.ask('getDefaultDeclarations', {});

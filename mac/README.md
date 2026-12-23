@@ -291,7 +291,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `book-check.mjs` checks when the Book check runs by itself; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, used by the app only with `--swift-document` (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
@@ -643,7 +643,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is asked for again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
-not after a parameter that names no source, nor after a crop. The Book check draws the whole book, so it waits until 4 s after the last edit (1 s after any other change).
+not after a parameter that names no source, nor after a crop.
 
 - **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
   still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,
@@ -656,6 +656,22 @@ not after a parameter that names no source, nor after a crop. The Book check dra
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+
+### The automatic Book check
+
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change). `CheckOrder` (tested without the app) decides when a check begins, which one a change
+makes useless and which need not run; `BookJobs` carries that out. The service only runs a check: `checkBook` is a request that stays in flight, answers with the report, and is cancelled like
+an export, which stops its load or closes its hidden page.
+
+- **A change of the book ends the check that runs by itself**, at once, not only when the service has the new book. The badge keeps the last report. One by hand runs to its end, and is
+  never answered from an earlier one.
+- **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`ServiceFollower.checkedState`): the contents of the
+  book's documents, the stamps of its other files, and how often the service has read again what is outside the book (pictures and previews, linked files, the sites the template
+  may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
+- **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
+- A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
+
+`checks/book-check.mjs` runs this in both windows; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 

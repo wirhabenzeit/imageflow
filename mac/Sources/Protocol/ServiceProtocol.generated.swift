@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 8
+    static let version = 9
 }
 
 struct BookHistory: Codable, Equatable {
@@ -300,6 +300,7 @@ struct CheckFinding: Codable, Equatable {
     var suggestion: String? = nil
     var location: FindingPlace? = nil
     var occurrences: [FindingPlace]? = nil
+    var needsPermission: Bool? = nil
 }
 
 struct CheckReport: Codable, Equatable {
@@ -455,11 +456,6 @@ struct SavedExport: Codable, Equatable {
 
 struct DiscardedExport: Codable, Equatable {
     let discarded: Bool
-}
-
-struct CheckStarted: Codable, Equatable {
-    let started: Bool
-    var queued: Bool? = nil
 }
 
 struct DefaultDeclarations: Codable, Equatable {
@@ -941,7 +937,7 @@ struct DiscardExportRequest: ServiceRequest {
 }
 
 struct CheckBookRequest: ServiceRequest {
-    typealias Reply = CheckStarted
+    typealias Reply = CheckReport
     static let operation = "checkBook"
     static let concernsBook = true
 }
@@ -1110,7 +1106,6 @@ enum ServiceEvent: Equatable {
     case previewProgress(PreviewProgress)
     case photoFacts(PhotoFacts)
     case exportProgress(ServiceProgress)
-    case checkFinished(CheckReport)
 
     /// The event a line holds; nil for one this build does not know.
     init?(name: String, line: Data) throws {
@@ -1120,7 +1115,6 @@ enum ServiceEvent: Equatable {
         case "previewProgress": self = .previewProgress(try decoder.decode(EventLine<PreviewProgress>.self, from: line).data)
         case "photoFacts": self = .photoFacts(try decoder.decode(EventLine<PhotoFacts>.self, from: line).data)
         case "exportProgress": self = .exportProgress(try decoder.decode(EventLine<ServiceProgress>.self, from: line).data)
-        case "checkFinished": self = .checkFinished(try decoder.decode(EventLine<CheckReport>.self, from: line).data)
         default: return nil
         }
     }

@@ -105,7 +105,7 @@ import type { TextReference } from '../../src/source-locations';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from '../../src/default-cover';
 import type { ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
 // The shapes of what this service answers are the protocol's: written there, and checked against what is built here.
-import type { AssetPlace, AssetState, BookHistory, BookInfo, CheckReport, FamilyChoiceGroup, FileAsset, InspectorState, LayoutChoice,
+import type { AssetPlace, AssetState, BookHistory, BookInfo, FamilyChoiceGroup, FileAsset, InspectorState, LayoutChoice,
   LayoutsState, LightroomConnection, LightroomSelection, ParameterField, ParameterSection, ParameterValue, PhotoAsset, SelectedPhotoState, SidebarBookInfo, SidebarSheetActions,
   SidebarSheetLabel, SidebarSheetLayouts,
   ServiceResult, SidebarState, SpreadContentItem, TextAsset } from '../../src/service-protocol';
@@ -156,11 +156,10 @@ type BackendResult = { status: number; headers: Record<string, string>; body: Bu
 type RenderInit = { method?: string; headers?: Record<string, string>; body?: Buffer; byPath?: boolean };
 
 /** What the service tells the app unasked: a long job's stage progress while it runs, then the finished export's
- *  staged PDF and findings or the finished authoring check's report, and a change of the book from outside. */
+ *  staged PDF and findings, and a change of the book from outside. */
 export type JobEvent =
   | { kind: 'progress'; text: string; done?: number; total?: number; cancel?: boolean }
   | { kind: 'exportDone'; token: string; path?: string; warnings?: Issue[]; errors?: Issue[]; error?: string; cancelled?: boolean }
-  | { kind: 'checkDone'; report: CheckReport }
   /** `redraw`: the sheets the loaded book draws differently, all without it. `fromDisk`: files changed outside the app; without it
    *  only what is drawn of photos did, or the sites the template may reach. */
   | { kind: 'bookChanged'; change: ProjectChange; redraw?: string[]; fromDisk?: true }
@@ -278,7 +277,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const templateFrames = reader ? undefined : pages.frames();
   const renderer = pages.renderer(() => ({ origin: renderOrigin, secret: renderSecret, cookieName: renderCookie }));
   const templates = reader ?? createTemplateReader({ frames: templateFrames!, dist });
-  // Long jobs (a print export, an authoring check) and outside changes of the book report to this one listener; the
+  // Long jobs (a print export) and outside changes of the book report to this one listener; the
   // worker turns each event into a protocol line for the app. The book state of a command rides its reply instead.
   let jobListener: ((event: JobEvent) => void) | undefined;
   // Facts learned before anybody listened, which the listener is told first.
@@ -2381,15 +2380,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
 
   // The authoring check (desktop/check.ts checkProject): a read-only render of the book whose findings drive the
-  // status bar's book-check badge. One at a time; a request that lands while one runs queues a re-run, so the
-  // badge always ends at the book's current state.
-  type CheckRequest = { op?: unknown };
-  let checkJob: AbortController | undefined;
-  let checkAgain = false;
+  // status bar's book-check badge. When to check, and when a check has become useless, is the app's to say: it aborts
+  // `signal`, and the check stops loading, or closes the hidden page it renders in. One at a time: the next one waits
+  // until the one before has ended, stopped or not.
+  type CheckRequest = { op?: unknown; signal?: AbortSignal };
+  const closingChecks = new AbortController();
+  let lastCheck: Promise<unknown> = Promise.resolve();
   const checkRenditions = new CheckRenditionCache();
 
-  async function runCheck(job: AbortController) {
+  async function runCheck(signal: AbortSignal): Promise<ServiceResult<'checkBook'>> {
     try {
+      signal.throwIfAborted();
       const book = session.book;
       // A load of a followed book leaves a cut-off save to the app; the check reads the folder as it is, so it cannot.
       if (follow && await saveIsPending(book.folder)) {
@@ -2406,36 +2407,21 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           renders.delete(id);
         }
       };
-      const result = await checkProject(book, cache, {}, render, job.signal, undefined, checkRenditions);
-      const { diagnostics, ...report } = result;
-      jobListener?.({ kind: 'checkDone', report: { ...report, issues: diagnostics } });
+      const { diagnostics, ...report } = await checkProject(book, cache, {}, render, signal, undefined, checkRenditions);
+      return { ...report, issues: diagnostics.map((issue) => issue.details?.networkPending ? { ...issue, needsPermission: true } : issue) };
     } catch (error) {
-      jobListener?.({ kind: 'checkDone', report: { state: 'error' as const, revision: null, issues: [{
-        code: 'authoring-check-failed', stage: 'render' as const, severity: 'error' as const, message: errorMessage(error) }] } });
-    } finally {
-      if (checkJob === job) checkJob = undefined;
-      // Not for a book that closed meanwhile: a new check would write under its removed workspace again.
-      if (checkAgain && !closed) {
-        checkAgain = false;
-        void startCheck();
-      }
+      if (signal.aborted) throw new Error('The Book check was stopped.');
+      return { state: 'error', revision: null, issues: [{
+        code: 'authoring-check-failed', stage: 'render', severity: 'error', message: errorMessage(error) }] };
     }
   }
 
-  function startCheck(): ServiceResult<'checkBook'> {
-    if (checkJob) {
-      checkAgain = true;
-      return { started: false, queued: true };
-    }
-    const job = new AbortController();
-    checkJob = job;
-    void runCheck(job);
-    return { started: true };
-  }
-
-  function checkCommand(request: CheckRequest): ServiceResult<'checkBook'> {
-    if (request.op !== 'run' && request.op !== 'start') throw new Error('Unknown check action.');
-    return startCheck();
+  async function checkCommand({ op, signal }: CheckRequest): Promise<ServiceResult<'checkBook'>> {
+    if (op !== 'run') throw new Error('Unknown check action.');
+    const either = signal ? AbortSignal.any([signal, closingChecks.signal]) : closingChecks.signal;
+    const check = lastCheck.then(() => runCheck(either));
+    lastCheck = check.catch(() => {});
+    return await check;
   }
 
   // What the app needs to know about the book as a whole: its title (the export panel's default name), whether
@@ -2590,7 +2576,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       return () => { if (statusListener === listener) statusListener = undefined; };
     },
 
-    /** Long jobs (a print export, an authoring check) report through this one listener: the worker turns each
+    /** Long jobs (a print export) report through this one listener: the worker turns each
      *  event into a protocol line for the app. */
     setJobListener(listener: ((event: JobEvent) => void) | undefined) {
       jobListener = listener;
@@ -2773,11 +2759,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           }
         }
         case 'check': {
-          // The authoring check behind the status bar's book-check badge: one background job at a time, a request
-          // that lands while one runs queues a re-run.
+          // The authoring check behind the status bar's book-check badge. Not in the queue: it runs beside the edits
+          // and answers with its report.
           const [request] = args as [CheckRequest];
           try {
-            return { value: checkCommand(request) };
+            return { value: await checkCommand(request) };
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2946,7 +2932,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     // Long jobs stop with the book: a running export or check aborts, its pages close, and nobody's
     // staged PDF survives the workspace.
     exportJob?.abort();
-    checkJob?.abort();
+    closingChecks.abort();
     // The pages first: a template still loading in a frame (up to its 30 s limit) fails at once when its context
     // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
     await Promise.all([templateFrames?.close(), renderer.close()]).catch(() => {});

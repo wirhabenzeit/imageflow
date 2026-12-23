@@ -328,7 +328,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     }
   }
 
-  // Long jobs (a print export, an authoring check) and outside changes report beside the requests.
+  // Long jobs (a print export) and outside changes report beside the requests.
   function forwardBackendEvents(source: Book) {
     source.setJobListener((event: JobEvent) => {
       if (event.kind === 'progress') {
@@ -344,8 +344,6 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         if (!waiter) void source.call('export', [{ op: 'discard', token }]);
         else if (error !== undefined) waiter.reject(new Error(error));
         else waiter.resolve(cancelled ? { cancelled: true } : { token, path, warnings, errors });
-      } else if (event.kind === 'checkDone') {
-        channel.event('checkFinished', source.handle, event.report);
       } else if (event.kind === 'previewProgress') {
         const { done, total } = event;
         if (!appGone && !cleaning) channel.event('previewProgress', source.handle, { ...(done !== undefined ? { done } : {}), ...(total !== undefined ? { total } : {}) });
@@ -556,7 +554,11 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       await ask<{ saved: string }>('export', { ...request, op: 'commit' })),
     discardExport: onBook(async (request: { token: string }) =>
       await ask<{ discarded: boolean }>('export', { ...request, op: 'discard' })),
-    checkBook: onBook(async () => await ask<ServiceResult<'checkBook'>>('check', { op: 'run' })),
+    async checkBook(params, context) {
+      // In turn only until the check starts: it then runs beside the other commands, until it has a report or is cancelled.
+      await onBook(async () => {})(params, context);
+      return await ask<ServiceResult<'checkBook'>>('check', { op: 'run', signal: context.signal });
+    },
     // Not in turn: the revision a preview shows is in its URL, so a command under way does not hold it up.
     async preparePreview({ page, url }, context) {
       requireBook(context);
