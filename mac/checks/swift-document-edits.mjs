@@ -276,7 +276,8 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await window.inspector('set', { key: one.key, value: one.value });
     const path = join(work, 'export.pdf');
     await tell({ cmd: 'export', op: 'run', path });
-    const done = await until('exported', async () => { const now = await tell({ cmd: 'export', op: 'state' }); return !now.exporting && now.outcome && now; }, 60);
+    // A book of 40 spreads takes a minute.
+    const done = await until('exported', async () => { const now = await tell({ cmd: 'export', op: 'state' }); return !now.exporting && now.outcome && now; }, 180);
     assert.match(done.outcome, /^saved:/);
     assert.ok((await stat(path)).size > 10000);
     assert.ok(JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)));

@@ -241,24 +241,18 @@ the app does not load the page again by itself, as before. Closing the editor fa
 the same document can be connected twice, and what was sent under the first is dropped. The app reads the assets again
 when a second page connects, as the first may have saved something it did not live to say.
 
-**For the edit path** ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md), decision 2) three kinds are
-reserved in `reservedKinds` and answered with `unknown-kind`: `requestEdit` (the page asks for an edit against a revision),
-`applyChange` (the app sends what an accepted edit changed) and `readBook`. They are built by moving them into the
-tables of `src/page-protocol.ts` and answering them where the others are: `makePageChannel` in `BookWindowController`
-and `page-host.ts`.
+**For edits** there are `requestEdit` and `applyChange` (see [Edits from the page](#edits-from-the-page)). `readBook` is still reserved in `reservedKinds` and
+answered with `unknown-kind`.
 
-What the channel does not do, and the edit path has to:
+What the channel does not do, and whoever uses it has to:
 
 - **Requests overlap.** They arrive in order, but the second starts while the first is being answered and can be answered
-  before it. Edits need a queue of their own.
+  before it. For edits there is the [edit queue](#the-edit-queue).
 - **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
-  have done it, may yet do it, or never got it. An edit needs an ID of its own that makes a repetition harmless, or has to
-  be checked against the revision the book is at.
+  have done it, may yet do it, or never got it. An edit has an ID of its own that makes a repetition harmless.
 - **Payloads are checked on arrival only, and only by the app.** `editBar` and `saved` come from untyped code
   (`live-editor.mjs`, `editor-bridge.js`), and the crop and text editors publish `state: object`: a field renamed there
-  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is. A change
-  description that is dropped leaves the page wrong without a sign, so its sender must be typed from the schema and its
-  reader must check it.
+  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is.
 
 **What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
 which also works on a page that never connected), the capture of the live sheet, WebKit's wait for a paint, the text
@@ -279,12 +273,12 @@ previews until they are drawn, a preview pass while an edit is under way, CEF's 
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `swift-document.mjs` runs it with `--swift-document`. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, used by the app only with `--swift-document` (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
-| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, linked into the app but not used by it yet (see [The document core](#the-document-core)). |
+| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
-| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, linked into the app but not used by it yet (see [The edit queue](#the-edit-queue)). |
+| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -308,7 +302,7 @@ Sync proxies of originals that are not on this Mac are not read.
 ## Following a book the app edits
 
 Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
-service follows it (`service/follower.ts`). No window uses this yet. The app opens the book with
+service follows it (`service/follower.ts`). The windows of [Books as documents](#books-as-documents) do, through `Sources/App/ServiceFollower.swift`. The app opens the book with
 `openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
 photos, approvals?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
 answer from it; the Book check is of the last save.
@@ -576,9 +570,8 @@ app with text typed and holds that the next run's editor offers it. It is not in
 ## Books as documents
 
 `node mac/run.mjs --swift-document` runs the app with an `NSDocument` for each book (`Sources/App/BookDocument*.swift`) in front of a
-`BookSession` of [the book store](#the-book-store). It is a stage of the move away from the document service (ADR 0018), off by default. So far it opens,
-saves, moves and closes books and quits. The window does not edit them yet: **the page shows a temporary copy** that the document
-service makes, and what is changed there is not kept. Edits of the document come only from the test control.
+`BookSession` of [the book store](#the-book-store). It is a stage of the move away from the document service (ADR 0018), off by default. The window shows the session's book and edits it
+(see [Editing in the window](#editing-in-the-window)); the document service still draws it and answers for the panels, but writes nothing.
 
 ```sh
 node mac/run.mjs --swift-document [--webkit] [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
@@ -588,7 +581,7 @@ node mac/run.mjs --swift-document --edit PATH [--state DIR]             # PATH i
 The app opens each `--book PATH` where it is; copying is the caller's matter. What it keeps outside a book (approvals, the history of saves, the record of a save that is
 under way; not unsaved edits, which are only in memory until they are saved) is in one folder per book:
 
-- in `books` of `--user-data DIR`, which `run.mjs` sets to `~/Library/Application Support/ImageFlow`. What 1.0 keeps of the book there is taken over at the first opening, and a book that 1.0, the
+- in `books` of the user's `Application Support/ImageFlow`, or of `--user-data DIR` instead of that. What 1.0 keeps of the book there is taken over at the first opening, and a book that 1.0, the
   document service or another run has open is refused. The other way round 1.0 and the service do not see that this app has a book open. `--state DIR` names another folder than `books`, for tests;
 - in `state` of `--copies DIR`, for the books in that folder: disposable copies, for which nothing of 1.0 is looked at.
 
@@ -604,13 +597,41 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Off** in the menus: Duplicate, Revert, Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
 - **The type.** `build.sh` declares `ch.wirhabenzeit.imageflow.book` as imported and with rank Alternate; the Electron app exports it and is the Owner. As an owner a
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
-- **Undo** in the menu is the book's, except while text is typed in a native field: then it is only about that text.
-- **Not there yet:** editing in the window and its Undo while the page has the focus, messages about conflicts, a missing book or a failed save (there is only the dot),
+- **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
+- **Not there yet:** the edits that have no command yet (below), messages about conflicts, a missing book or a failed save (there is only the dot),
   Open Recent, and Ctrl-C as a quit.
 
 `build.sh` compiles the five book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
 
-`checks/swift-document.mjs [--webkit] [--book PATH]` runs all this on copies; `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+### Editing in the window
+
+| | |
+| --- | --- |
+| `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
+| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, assets, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
+| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and reads the template's declarations for the rules. `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+
+What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
+panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
+
+- **Before an edit of a native control, ⌘S, closing, quitting, an export and a check** the page ends what it has open, so an open crop or text is saved. A page that keeps it, as
+  it cannot be saved, stops that step and says why.
+- **Edited so far:** moving spreads, the Inspector's and the document's parameters, the parameters of a photo in its box, layouts; on the page crops, turning, dropping, swapping and
+  removing photos, and the texts that are parameters. **Everything else is refused** with a message and changes nothing: adding, duplicating and deleting
+  spreads, swapping pages, the format, captions, Markdown texts, photo sets' own fields, imports and source repairs.
+- **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+
+### Edits from the page
+
+`src/host-edits.ts` is the page's side. The editor makes an edit as it does in Electron, and names the same change as operations of `src/project-commands.ts`. With the document service it saves the
+project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. An edit from a page that shows an older book is
+refused as well (`ifStale: .refuse`): it may mean another box than there is now. Undo and Redo apply to the book as it is.
+
+Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
+and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
+`taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. `order` counts the books in both, and what is not newer is left out.
+
+`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents]` runs all this on copies; `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
@@ -1026,7 +1047,7 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 ## The edit queue
 
 `Sources/Editing` (`ImageFlowEditing`) stands before the `BookSession` of an open book: `EditQueue.submit` takes an `EditRequest` from a panel, a menu or
-the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app links it but does not use it yet.** It needs neither AppKit nor the browser.
+the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app uses it only with `--swift-document`.** It needs neither AppKit nor the browser.
 
 - *Order.* One edit at a time, Undo and Redo among them, in the order of the calls of `submit`.
 - *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so
@@ -1038,7 +1059,7 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
   picture arrives, which is no edit. They are different types, and edits only take the first.
 - *The follower.* The service is fed from `EditQueue.follow()` and from nothing else, not from the answers. It tells of every change, whoever made it: edits, Undo, another program,
   a decided conflict. Each call is a listener, which begins with the book as it is and a reload; so the app calls it again when the service was restarted. A listener that is behind
-  gets the latest book only. `FollowerBook.number` grows in the session's order: whoever also asks `current()` leaves out a book with a lower number than the last. It is not sent to the service.
+  gets the latest book only. `FollowerBook.number` grows in the session's order: whoever also asks `current()` leaves out a book with a lower number than the last. The service gets it as `order`.
   If only the history changed, the revision is the one before and there is nothing to send. That the folder has moved is said by `BookSession.events` alone.
 - *Reloads.* `needsReload` says that the service has to read the folder too, so the app calls `saveNow` first. If that throws, the folder does not hold this book yet. The app then sends the two files
   without the reload, so that the layout is right, and remembers that a reload is due. After `unresolvedConflict` it asks the user, and when the conflict is over (its own `resolve` has returned, or `conflictEnded`)

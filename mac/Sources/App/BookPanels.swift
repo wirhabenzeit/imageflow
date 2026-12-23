@@ -15,8 +15,6 @@ struct ShownBook {
     let drawing: String
     let previews: [String]
     let sheets: SidebarState
-    /// The same book, drawn again: a picture has arrived, say.
-    var isRedrawn = false
 }
 
 /// What the panels of a window show of a book that the app edits itself. Today the document service answers (`ServiceFollower`); each of these can move to

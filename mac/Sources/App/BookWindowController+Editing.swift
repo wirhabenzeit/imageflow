@@ -57,7 +57,7 @@ extension BookWindowController {
 
     private func show(_ book: ShownBook) {
         guard !coordinator.isClosing else { return }
-        var dirty: Set<String>? = book.isRedrawn ? nil : []
+        var dirty: Set<String>? = []
         for change in changesToShow where change.number <= book.number { dirty = change.sheets.flatMap { dirty?.union($0) } }
         changesToShow.removeAll { $0.number <= book.number }
         bookChanged(BookChanged(revision: book.drawing, previews: book.previews, sidebar: book.sheets), dirty: dirty ?? Set(book.sheets.ids), isEdit: true)
