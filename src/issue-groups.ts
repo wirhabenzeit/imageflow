@@ -53,6 +53,7 @@ const texts: Record<string, CheckText> = {
   'photo-decode-failed': { title: 'Photo can’t be shown', fix: 'Replace its file, or choose another photo.' },
   'photo-decode': { title: 'Photo can’t be shown', fix: 'Replace its file, or choose another photo.' },
   'layout-render-failed': { title: 'Layout failed' },
+  'layout-slow': { title: 'Layout is slow', detail: 'The template takes long to render it, so its sheets are slow to open. It prints as usual.' },
   'render-impure': { title: 'Layout depends on something outside the book' },
   'source-reshaped': { title: 'Photo changed its shape', detail: 'It has another aspect ratio in its source than when it was placed.', fix: 'Check how it is cropped.' },
   'source-out-of-date': { title: 'Preview out of date', detail: 'The photo is shown as it was before its latest edit in its source. Export prints it as it is now.',

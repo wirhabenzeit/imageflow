@@ -10,6 +10,7 @@ import { renameIds } from './svg-ids';
 import { bundlesFamily, familiesOf, missingCharacters, setTemplateFonts } from './fonts';
 import { parseSentinel, sentinelStrip, sentinelWidth } from './capture-sentinel';
 import type { Sentinel } from './capture-sentinel';
+import { measureLayouts, slowLayoutWarnings, stopMeasuringLayouts } from './layout-time';
 import { impureMessage, impureSuggestion, installPurityGuards, unlocatedImpureSuggestion } from './purity';
 import { activateAllRenderedImages, activateRenderedImageSpreads, configureRenderedImages, pauseRenderedImages, renderedImageNotes, renderedImageState, renderedImagesDrawing, renderingImages, settleRenderedImages, settleRestoredImages, watchRenderedImages } from './rendered-image';
 import { measureFacingPage, planFacingPass } from './facing-page';
@@ -2736,6 +2737,7 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash });
   // The cover reads the book as the spreads do (ctx.book): its anchors, credits, texts and spreads.
   const lookups = new Map<string, AnchorLookup>();
+  const layoutTimes = !edit && !printing && !proof ? measureLayouts() : undefined;
   const index = { ...bookIndex(book, template, sequence), lookups };
   const texts = textAssignments(book, template);
   let renderError: unknown;
@@ -2769,6 +2771,7 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     warnings.push({ ...issue(found ? found + ' spreads declare anchor ' + anchor + '; the cover uses the first.' : 'No spread declares anchor ' + anchor + '.',
       found ? 'anchor-ambiguous' : 'anchor-missing'), details: { anchor, ...(found ? { declared: found } : {}) } });
   }
+  if (layoutTimes) warnings.push(...slowLayoutWarnings(layoutTimes.values(), (_spread, message) => ({ message, ...location })));
   const drawn = coverSheetFindings(book, covers, { cover, interiorPages }, container,
     { pending: (id) => !!book.sources?.['photo:' + id]?.pending, resolution: photoResolution }, texts.cover);
   errors.push(...drawn.errors);
@@ -3617,6 +3620,9 @@ export async function startRender(root: HTMLElement) {
       captured ? needed.has(spread.id) : !textEditor || spread.id === query.get('spread'));
     if (edit) root.classList.add('if-preview');
     const lookups = new Map<string, AnchorLookup>();
+    // Every render the Book check and check_book report from times the layouts, a preview's included; an export does not.
+    const layoutTimes = check || artwork || inspect || (edit && view === 'book') ? measureLayouts() : undefined;
+    if (!layoutTimes) stopMeasuringLayouts();
     const index = { ...bookIndex(book, template, sequence), lookups };
     // The names the layouts give their pages, such as a calendar page's month, else the layouts' labels.
     const titles = pageTitles(book, template, sequence, index, positions);
@@ -3804,6 +3810,9 @@ export async function startRender(root: HTMLElement) {
         code: 'photo-decode-failed', box, ...onPage(page), source: photo,
         suggestion: 'Replace the original with a valid JPEG, PNG, WebP, AVIF or HEIC file, or assign another photo.' });
     }
+    // A cover the book has not saved is not one to check (coverUnsaved).
+    const coverChecked = !!book.project.cover && !book.coverUnsaved;
+    if (layoutTimes) warnings.push(...slowLayoutWarnings([...layoutTimes.values()].filter(({ spread }) => spread !== coverInstance || coverChecked), located));
     for (const { spread, page } of facingCycles) {
       warnings.push({
         ...located(spread, 'Both pages read their facing page’s layout, so neither can align to the other.'),
@@ -3865,7 +3874,7 @@ export async function startRender(root: HTMLElement) {
     // format that offers one does not make a book without it wrong, and the empty cover the frame completes for it
     // (coverUnsaved) is not one to check. Exporting the cover still checks it, and refuses without a layout.
     const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
-    if (covered && covers && coverContainer && view === 'book' && book.project.cover && !book.coverUnsaved) {
+    if (covered && covers && coverContainer && view === 'book' && coverChecked) {
       for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos, coverTexts)]) {
         errors.push(...found.errors);
         warnings.push(...found.warnings);
