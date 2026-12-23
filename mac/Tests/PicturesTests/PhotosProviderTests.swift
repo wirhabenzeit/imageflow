@@ -19,7 +19,7 @@ final class PhotosProviderTests: PicturesTestCase {
     private func problem(_ observation: PictureObservation) -> PictureProblem? { if case .failure(let problem) = observation { return problem }; return nil }
 
     func testAccessIsAskedForAndTold() async throws {
-        let library = FakePhotosLibrary(status: "notDetermined", assets: [asset(1)]), provider = PhotosProvider(library: library), events = Events()
+        let library = FakePhotosLibrary(status: "notDetermined", assets: [asset(1)]), provider = PhotosProvider(library: PhotosLibrarySource(library)), events = Events()
         XCTAssertEqual(provider.status, .needsPermission(canAsk: true))
         let watch = provider.watch([reference(1)], report: events.add)
         let before = await provider.observe([reference(1)])
@@ -43,7 +43,7 @@ final class PhotosProviderTests: PicturesTestCase {
     }
 
     func testFindsPhotosByTheirCloudIdentifierAndTellsTheAbsentApart() async throws {
-        let provider = PhotosProvider(library: FakePhotosLibrary(assets: [asset(1), asset(2)]))
+        let provider = PhotosProvider(library: PhotosLibrarySource(FakePhotosLibrary(assets: [asset(1), asset(2)])))
         let observed = await provider.observe([reference(1), reference(2, local: false), reference(3), reference(4, local: false)])
         XCTAssertNoThrow(try observed[0].get()); XCTAssertNoThrow(try observed[1].get())
         XCTAssertEqual(problem(observed[2]), PhotosProvider.gone)
@@ -51,7 +51,7 @@ final class PhotosProviderTests: PicturesTestCase {
     }
 
     func testMakesPreviewsAFewAtATimeAndStopsWhenCancelled() async throws {
-        let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: library)
+        let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: PhotosLibrarySource(library))
         let made = Made()
         await provider.previews(of: (1...9).map { reference($0) } + [reference(0)], rendering: .fallback, staging: folder) { await made.add($0, $1) }
         let all = await made.all
@@ -71,7 +71,7 @@ final class PhotosProviderTests: PicturesTestCase {
     }
 
     func testReportsChangesOfWatchedPhotosAndOnesThatCome() async throws {
-        let library = FakePhotosLibrary(assets: [asset(1)]), provider = PhotosProvider(library: library, recheck: .milliseconds(20)), events = Events()
+        let library = FakePhotosLibrary(assets: [asset(1)]), provider = PhotosProvider(library: PhotosLibrarySource(library), recheck: .milliseconds(20)), events = Events()
         let watch = provider.watch([reference(1), reference(2, local: false)], report: events.add)
         await eventually("tracked") { library.trackedSets.last == ["LOCAL-1/L0/001"] }
         library.emitChange(["LOCAL-1/L0/001", "LOCAL-9/L0/001"])
@@ -90,7 +90,7 @@ final class PhotosProviderTests: PicturesTestCase {
 
     /// A book from the fake library to the store: an edit fetches a preview, a favourite does not.
     func testABookOfPhotos() async throws {
-        let library = FakePhotosLibrary(assets: [asset(1), asset(2)]), provider = PhotosProvider(library: library), facts = PictureFactMemory(), store = try store()
+        let library = FakePhotosLibrary(assets: [asset(1), asset(2)]), provider = PhotosProvider(library: PhotosLibrarySource(library)), facts = PictureFactMemory(), store = try store()
         let book = BookPictures(providers: [provider], store: store, facts: facts, staging: folder.appendingPathComponent("staging"), pace: .init(quiet: .milliseconds(20), most: .milliseconds(100), events: .milliseconds(10)))
         await book.open([reference(1), reference(2)])
         await book.settle()
@@ -142,7 +142,7 @@ final class PhotosProviderTests: PicturesTestCase {
     }
 
     func testADownloadThatHangsGivesItsPlaceUp() async throws {
-        let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: library, stall: .milliseconds(100)), made = Made()
+        let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: PhotosLibrarySource(library), stall: .milliseconds(100)), made = Made()
         library.imageDelay = .seconds(240)
         let started = Date()
         await provider.previews(of: (1...9).map { reference($0) }, rendering: .fallback, staging: folder) { await made.add($0, $1) }
@@ -154,7 +154,7 @@ final class PhotosProviderTests: PicturesTestCase {
         // A slow one that goes on is waited for: progress comes in quarters. That takes three seconds, so only in the full run.
         guard isFullRun else { return }
         library.imageDelay = .milliseconds(3200)
-        let slow = PhotosProvider(library: library, stall: .seconds(3)), later = Made()
+        let slow = PhotosProvider(library: PhotosLibrarySource(library), stall: .seconds(3)), later = Made()
         await slow.previews(of: [reference(1)], rendering: .fallback, staging: folder) { await later.add($0, $1) }
         guard case .file? = await later.all["p1"] else { return XCTFail("given up") }
     }

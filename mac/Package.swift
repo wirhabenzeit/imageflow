@@ -10,7 +10,7 @@ let package = Package(
         .target(name: "ImageFlowCanvas", path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["DocumentCoordinator.swift", "FollowOrder.swift", "ServiceRestart.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
-        .target(name: "ImageFlowPictures", dependencies: ["ImageFlowCanvas"], path: "Sources/Pictures"),
+        .target(name: "ImageFlowPictures", path: "Sources/Pictures"),
         .target(name: "ImageFlowBook", path: "Sources/Book"),
         .target(name: "ImageFlowBookCore", path: "Sources/BookCore"),
         .target(name: "ImageFlowBookRules", dependencies: ["ImageFlowBook", "ImageFlowBookCore"], path: "Sources/BookRules"),

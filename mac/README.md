@@ -439,12 +439,13 @@ as files, never as bytes on the protocol.
 ## Pictures in Swift (not used by the app yet)
 
 `Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does today for pictures that are
-not files, and makes the editor's renditions. The app does not use it: `mac/build.sh` does not compile it. Tests:
+not files, and makes the editor's renditions. The app does not use it yet: `mac/build.sh` compiles and links it. It knows neither AppKit nor the canvas,
+so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
 
 | Part | Replaces |
 | --- | --- |
-| `PictureProvider`: `PhotosProvider` (over `PhotosLibraryPort`), `LightroomProvider` (over `LightroomListener`) | `desktop/source-provider.ts`, `desktop/providers/`, `desktop/lightroom/bridge.ts` and `protocol.ts`, `desktop/place-zones.ts` |
+| `PictureProvider`: `PhotosProvider` (over `PhotosSource`, which a library is handed over as), `LightroomProvider` (over `LightroomListener`) | `desktop/source-provider.ts`, `desktop/providers/`, `desktop/lightroom/bridge.ts` and `protocol.ts`, `desktop/place-zones.ts` |
 | `PicturePreviewStore`, `PicturePreview` | `desktop/proxy-store.ts`, `compactPreview` |
 | `PictureFetch`, `BookPictures` | `desktop/provided-photos.ts`, `desktop/preview-requests.ts`, the reloads of `mac/service/backend.ts` |
 | `PictureRenditions` | `desktop/photos.ts` (thumbnails and screen previews), `desktop/rendition-cache.ts` |

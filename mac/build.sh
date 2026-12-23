@@ -9,7 +9,7 @@ else echo "mac/build.sh: not checked whether the generated Swift is up to date (
 # The document service's bundles, which it would otherwise make itself as the first window opens.
 if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
-# The book store and the document rules are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
+# The book store, the document rules and the picture providers (linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
 modules=.build/mac-modules
 module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
@@ -35,13 +35,14 @@ module() {
 }
 module ImageFlowBook mac/Sources/Book & book=$!
 module ImageFlowBookCore mac/Sources/BookCore & core=$!
+module ImageFlowPictures mac/Sources/Pictures & pictures=$!
 wait $book; wait $core
 module ImageFlowBookRules mac/Sources/BookRules ImageFlowBook ImageFlowBookCore & rules=$!
 module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook & document=$!
-wait $rules; wait $document
+wait $rules; wait $document; wait $pictures
 module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules
 imports=()
-for name in ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 # Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.
