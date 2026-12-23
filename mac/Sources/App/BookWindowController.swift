@@ -609,7 +609,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private static let unavailable = ServiceFailure(message: "The document service is not available.")
     /// The service is up: what reads from it may ask. An edit asks `acceptsEdits`, which also waits for a restart.
-    private var serviceAvailable: Bool { coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
+    var serviceAvailable: Bool { coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
 
     /// Runs a book-changing service command (an import or a source repair) once the live editor has finished. The
     /// command waits for one already in flight, exactly as the sidebar's edits do. `request` makes it for the sheet
@@ -1531,7 +1531,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             bookChanged(change)
         case .previewProgress(let progress): jobs.previewProgress(progress)
         case .exportProgress(let progress): jobs.exportProgress(progress)
-        case .checkFinished(let report): jobs.checkFinished(report)
         }
     }
 

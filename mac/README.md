@@ -84,6 +84,16 @@ The app's own browsers run the template too, in the live editor and in the WebKi
   app sent it to, and a frame only a render view of the book or an empty document (in a WebKit preview page also a `blob:`
   document of its own origin). No popups, new windows or downloads.
 
+In CEF the frames of the live editor that run the template (the live sheet, the inline text, the element editor) have a
+renderer process of their own, so a layout that computes for seconds does not hold up the editor page. The editor page and
+the render server differ only in their port, which is one site, and Chromium would keep them in one process; the render
+server's answers carry `Origin-Agent-Cluster: ?1`, which parts the processes and leaves cookies and `SameSite` as they were.
+The frames still share that one process, so a slow live sheet does hold up the inline text and an element editor. WebKit
+keeps all of them in the page's process. `checks/template-process.mjs` holds this. Known limit: a `<select>` in an inline element
+editor that is shown scaled opens its list too far below its field and unscaled; choosing from it works. What Chromium tells input methods of such a frame differs,
+which `Sources/Editor/CEF/SurfaceText.inc` makes up for (the size of composed characters, and the text after a
+composition); `checks/template-text.mjs` types, inserts and composes in one.
+
 `checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
 network gate, neither engine limits WebRTC yet, and in CEF only the content security policy limits the hosts a page
 reaches.
@@ -182,7 +192,7 @@ the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop edit
 
 Text goes into the frames of the template too (a heading edited on the page). `checks/template-text.mjs` types, inserts and
 composes in one and reads back what an input method would. It holds whether such a frame shares the editor page's
-renderer process, as now, or has its own: Chromium then leaves the sizes of composed characters unscaled and does not report
+renderer process or has its own, as now: Chromium then leaves the sizes of composed characters unscaled and does not report
 a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
 
 `checks/popups.mjs` runs through the assets check. In test mode the menu is built normally but
@@ -281,7 +291,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `book-check.mjs` checks when the Book check runs by itself; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, used by the app only with `--swift-document` (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
@@ -626,7 +636,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is asked for again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
-not after a parameter that names no source, nor after a crop. The Book check draws the whole book, so it waits until 4 s after the last edit (1 s after any other change).
+not after a parameter that names no source, nor after a crop.
 
 - **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
   still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,
@@ -643,6 +653,22 @@ not after a parameter that names no source, nor after a crop. The Book check dra
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
   (`DocumentCoordinator.hasSheets`). A template whose opening spreads include a pair of two blank pages offers only the layouts: `insert_page_pair` refuses such a pair. The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+
+### The automatic Book check
+
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change). `CheckOrder` (tested without the app) decides when a check begins, which one a change
+makes useless and which need not run; `BookJobs` carries that out. The service only runs a check: `checkBook` is a request that stays in flight, answers with the report, and is cancelled like
+an export, which stops its load or closes its hidden page.
+
+- **A change of the book ends the check that runs by itself**, at once, not only when the service has the new book. The badge keeps the last report. One by hand runs to its end, and is
+  never answered from an earlier one.
+- **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`ServiceFollower.checkedState`): the contents of the
+  book's documents, the stamps of its other files, and how often the service has read again what is outside the book (pictures and previews, linked files, the sites the template
+  may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
+- **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
+- A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
+
+`checks/book-check.mjs` runs this in both windows; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 

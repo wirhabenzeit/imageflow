@@ -313,8 +313,7 @@ test('the check and the export render in the app’s pages, which are served thi
   });
   assert.ok((await stat(service.printFolder)).isDirectory());
 
-  await service.request('checkBook');
-  const report = (await until(() => service.sent.find((message) => message.event === 'checkFinished'), 'the report')).data;
+  const report = (await service.request('checkBook')).result;
   assert.equal(report.state, 'ready', JSON.stringify(report.issues));
   assert.equal(served.length, 1);
 
@@ -350,6 +349,23 @@ test('cancelling an export closes its page, and the next one succeeds', async (t
   assert.ok((await service.request('exportBook')).result.token);
 });
 
+test('cancelling a check closes its page and ends its wait, and the next one has a report', async (t) => {
+  let hold = true;
+  const service = await wire(t, true, async () => { if (hold) await new Promise(() => {}); });
+  const checks = () => service.asked.filter(({ op, params }) => op === 'openHiddenPage' && params.url.includes('view=check'));
+  const first = service.send('checkBook', {}, service.book);
+  const page = (await until(() => checks()[0], 'the check’s page')).params.page;
+  // This one waits for the first, and is not wanted either.
+  const waiting = service.send('checkBook', {}, service.book);
+  service.session.receive(JSON.stringify({ kind: 'cancel', id: waiting }));
+  service.session.receive(JSON.stringify({ kind: 'cancel', id: first }));
+  for (const id of [first, waiting]) assert.match((await service.reply(id)).error.message, /was stopped/);
+  assert.ok(service.asked.some(({ op, params }) => op === 'closeHiddenPage' && params.page === page));
+  hold = false;
+  assert.equal((await service.request('checkBook')).result.state, 'ready');
+  assert.equal(checks().length, 2);
+});
+
 test('without an app that hosts pages, the check renders in Playwright’s Chromium', async (t) => {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-hidden-fallback-'));
   let backend: Awaited<ReturnType<typeof createNodeBackend>> | undefined;
@@ -367,9 +383,7 @@ test('without an app that hosts pages, the check renders in Playwright’s Chrom
   });
   backend = await createNodeBackend({ userData: join(work, 'user-data'), book: '', edit: '' });
   backend.setOrigins({ editorOrigin: 'http://editor', renderOrigin: 'http://127.0.0.1:1', secret: 's', cookieName: 'c' });
-  const done = new Promise<any>((resolve) => backend!.setJobListener(resolve));
-  await backend.call('check', [{ op: 'run' }]);
-  assert.equal((await done).kind, 'checkDone');
+  assert.equal(((await backend.call('check', [{ op: 'run' }])) as { value: any }).value.state, 'ready');
   assert.equal(rendered.length, 1);
   assert.match(rendered[0], /^http:\/\/127\.0\.0\.1:1\/render\/[a-f0-9-]{36}\?view=check$/);
 });
