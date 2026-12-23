@@ -1,8 +1,6 @@
 // Template code that computes for seconds must not hold up the editor page (README, "Template code"). A copy of the
 // starter book gets a layout that burns 4 s in the live sheet's frame; while it does, the page's own timer and
 // round trips from the app to the page say how long the page was stuck.
-// It fails, and `npm run test:mac` leaves it out, until those frames have a renderer process of their own (the render server's
-// answers would carry `Origin-Agent-Cluster: ?1`). With --measure it says how it is now.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/template-process.mjs [--webkit] [--measure]
 // (opens a window; the Mac must be unlocked). --measure prints the numbers, with the memory of the app's processes, and
 // holds nothing; WebKit keeps all frames of a page in one process, so there it only measures.

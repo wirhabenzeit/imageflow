@@ -46,6 +46,8 @@ test('two books on one host keep their sessions apart', async (t) => {
   const status = async (url: string, cookies: [string, string][]) => {
     const response = await fetch(url, { headers: { cookie: cookies.map((entry) => entry.join('=')).join('; ') } });
     await response.arrayBuffer();
+    // Every answer of the render server, refusals too, keeps the frames of the template out of the editor page's process.
+    assert.equal(response.headers.get('origin-agent-cluster'), '?1');
     return response.status;
   };
   for (const [own, other] of [[books[0], books[1]], [books[1], books[0]]]) {
