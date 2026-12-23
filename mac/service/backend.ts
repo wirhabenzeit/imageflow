@@ -31,7 +31,7 @@ import type { ProvidedChanges, WantedPreview } from '../../desktop/provided-phot
 import { PreviewFetches, PreviewRequests } from '../../desktop/preview-requests';
 import type { Revisions, SourceProvider, SourceRef } from '../../desktop/source-provider';
 import { createMarkdownSource, relocateSource, relinkFolder, removeSources, renameSource } from '../../desktop/source-actions';
-import { photoFile } from '../../desktop/photos';
+import { madeThumbnail, photoFile } from '../../desktop/photos';
 import { photosDrop } from '../../desktop/photos-drop';
 import { photosLibrary, photosLibraryOf } from '../../desktop/photos-library';
 import { launchLightroom } from '../../desktop/lightroom/launch';
@@ -1787,11 +1787,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       const provider = stripSource(current, 'photo', id) ?? null;
       const date = photoDate(current, id);
       const size = photo ?? fact;
-      // One thumbnail at a time through the photo queue, so a strip refresh never holds up the editor's decodes.
+      // One thumbnail at a time through the photo queue, so a strip refresh never holds up the editor's decodes. One that
+      // is made already needs no turn: it would wait behind every picture the previews are having decoded.
       let thumbnailPath: string | null = null;
       if (photo) {
         try {
-          thumbnailPath = await localFilePath(await queuedPhotoFile(photo, 'thumb', undefined, 1, upright));
+          thumbnailPath = await localFilePath(await madeThumbnail(photo) ?? await queuedPhotoFile(photo, 'thumb', undefined, 1, upright));
         } catch { /* an unreadable original leaves the strip without a thumbnail */ }
       }
       const places = usage.photo[id];

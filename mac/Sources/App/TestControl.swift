@@ -122,6 +122,7 @@ final class TestControl {
         case "focus": book.toggleFocusMode(); reply(["focus": book.isFocusMode])
         case "chrome":
             chrome(command, book)
+        case "page": await page(command, book)
         case "hiddenPages":
             await hiddenPages(command, book)
         case "eval":
@@ -129,6 +130,57 @@ final class TestControl {
             do { reply(["result": try await book.engine.evaluate(browser, command["script"] as? String ?? "") ?? NSNull()]) }
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
+        }
+    }
+
+    /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.
+    private var heldPing = ""
+
+    /// `{"cmd":"page","op":"state"|"ping"|"hold"|"note"|"expose"|"actions"}`: the channel to the editor page. `ping` asks the page and answers with how
+    /// long that took; `length` is how long the page's answer is, `send` how long the request, `waitMs` how long the page
+    /// thinks about it. `hold` sends such a request without waiting for it: `state` says how it ended. `note` sends an event that the page sends back, which `state` then shows.
+    /// `expose` lets every frame of the page call the app, to see it refuse them.
+    private func page(_ command: [String: Any], _ book: BookWindowController) async {
+        guard let page = book.page else { return reply(["connected": false]) }
+        switch command["op"] as? String {
+        case "ping":
+            let text = String(repeating: "x", count: command["send"] as? Int ?? 4)
+            let ping = PageAsksPing(text: text, waitMs: command["waitMs"] as? Int, length: command["length"] as? Int)
+            let started = ProcessInfo.processInfo.systemUptime
+            do {
+                let pong = try await page.request(ping)
+                let took = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                reply(["ms": took, "length": pong.text.count, "page": page.page ?? ""])
+            } catch let failure as PageFailure {
+                reply(["failed": failure.code.rawValue, "message": failure.message, "page": page.page ?? ""])
+            } catch { reply(["error": error.localizedDescription]) }
+        case "hold":
+            heldPing = "waiting"
+            page.send(PageAsksPing(text: "hold", waitMs: command["waitMs"] as? Int), timeout: .seconds(60)) { [weak self] result in
+                switch result {
+                case .success: self?.heldPing = "answered"
+                case .failure(let failure): self?.heldPing = failure.code.rawValue
+                }
+            }
+            reply(["held": true])
+        case "actions":
+            // What the edit bar and a pinch send, in one turn of the app: each `{name, payload, count}`.
+            for action in command["actions"] as? [[String: Any]] ?? [] {
+                let payload = (action["payload"] as? [String: Any])?.compactMapValues { ParameterValue(jsonObject: $0) }
+                for _ in 0..<(action["count"] as? Int ?? 1) { book.performEditBarAction(action["name"] as? String ?? "", payload) }
+            }
+            reply(["sent": true])
+        case "expose":
+            if let view = book.browser { book.engine.exposeChannelToFrames(view) }
+            reply(["exposed": true])
+        case "note":
+            page.post(AppEventNote.self, PageNote(text: command["text"] as? String ?? ""))
+            reply(["posted": true])
+        default:
+            reply(["connected": page.isConnected, "page": page.page ?? "", "refused": page.refused, "inFlight": page.inFlight,
+                   "note": book.pageNote, "held": heldPing, "bar": book.editBarState.kind.rawValue, "barVersion": book.editBarState.version,
+                   "barAt": book.editBarAppliedAt.timeIntervalSince1970 * 1000,
+                   "editing": book.reportedEditing?.active ?? false])
         }
     }
 
@@ -787,6 +839,9 @@ final class TestControl {
             book.beginAssetDrag()
             book.assetDragMoved(kind: kind, id: id, screenPoint: onScreen)
             dropped = await book.assetDragEnded(kind: kind, id: id, screenPoint: onScreen)
+        case "peek":
+            // The strip as the app keeps it: nothing is read anew.
+            break
         case "state", nil:
             // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
             book.refreshAssets()

@@ -11,7 +11,9 @@
 // The bundle keeps npm packages external, so playwright-core resolves from the repository's node_modules at runtime,
 // where it is imported only to launch; the browser binary comes from PLAYWRIGHT_CHROMIUM_EXECUTABLE or Playwright's
 // cache (~/Library/Caches/ms-playwright), exactly as mac/checks/service.mjs finds it.
+import { spawn } from 'node:child_process';
 import { access, readdir } from 'node:fs/promises';
+import type { Socket } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, BrowserContextOptions } from 'playwright-core';
@@ -28,7 +30,7 @@ const nowhere = 'http://127.0.0.1:9';
 const webrtc = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
 
 /** Playwright's two Chromium builds: the full one prints and checks, as it always has; the headless shell reads
- *  templates, since it starts faster and ends with the service even when that is killed. */
+ *  templates, since it starts faster. */
 export type ChromiumBuild = 'full' | 'shell';
 const builds: Record<ChromiumBuild, { folder: RegExp; paths: string[][] }> = {
   full: { folder: /^chromium-\d+$/, paths: ['chrome-mac-arm64', 'chrome-mac-x64']
@@ -63,6 +65,29 @@ async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefi
  *  template may reach. */
 export type RenderSession = { secret: string; cookieName: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
 
+/** Ends the browser when this process ends without closing it. Chromium leaves by itself when the pipe to it closes, but
+ *  not while a page is open: a service killed during a book check would leave it running for good. So a shell
+ *  waits on a pipe that only this process holds, which closes however this process ends, and then ends the browser and
+ *  its helpers: Playwright gives them a process group of their own. Started before the first page. */
+async function endWithService(browser: Browser) {
+  const session = await browser.newBrowserCDPSession();
+  const { processInfo } = await session.send('SystemInfo.getProcessInfo');
+  await session.detach();
+  const pid = processInfo.find(({ type }) => type === 'browser')?.id;
+  if (!pid || pid < 2) throw new Error('Chromium did not name its process.');
+  // Of its own group too, so that what ends the service's group leaves it to do its work.
+  const watcher = spawn('/bin/sh', ['-c', 'read -r _ || kill -KILL "-$1"', 'sh', String(pid)],
+    { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  watcher.on('error', (error) => console.error('ImageFlow document service cannot watch its Chromium:', error.message));
+  watcher.stdin.on('error', () => {});
+  watcher.unref();
+  (watcher.stdin as Socket).unref();
+  // A browser that has gone needs no ending, and its number may become another process's.
+  const gone = () => { watcher.stdin.end('gone\n'); };
+  browser.once('disconnected', gone);
+  if (!browser.isConnected()) gone();
+}
+
 /** One headless Chromium of one build for every book of the process, started on first use. A book drives it through a
  *  ServiceChromium of its own. */
 export class SharedChromium {
@@ -84,9 +109,16 @@ export class SharedChromium {
           const { chromium } = await import('playwright-core');
           const executablePath = await chromiumExecutable(this.build);
           // Signals are the service's own (worker.mjs): Playwright's handlers would exit the process before the book's
-          // writer lock is released. The browser ends with the pipe to it.
-          return await chromium.launch({ headless: true, chromiumSandbox: true, args: webrtc,
+          // writer lock is released.
+          const browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: webrtc,
             handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(executablePath ? { executablePath } : {}) });
+          try {
+            await endWithService(browser);
+          } catch (error) {
+            await browser.close().catch(() => {});
+            throw error;
+          }
+          return browser;
         } catch (error) {
           throw new Error('This build has no browser of its own for template code, and the document service could not'
             + ' start Playwright’s Chromium (install it with `npx playwright-core install chromium`): '

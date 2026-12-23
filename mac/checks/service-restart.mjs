@@ -13,7 +13,7 @@
 //     starts a service that works.
 //  5. A second death while the book opens again restarts (it is counted, not taken for a refused reopen).
 //  6. Text typed into an Inspector field and not committed is applied after the restart; an open crop editor is named.
-//  7. Quit: closing the window leaves no process behind, also while reconnecting; quitting with typed text saves it and
+//  7. Quit: closing the window leaves no process behind, also while reconnecting after a death during a Book check; quitting with typed text saves it and
 //     drops the app's copy of it; the app ended with text typed offers it again in the next run's editor.
 //
 // Usage: npm run build && bash mac/build.sh && node mac/checks/service-restart.mjs (opens windows; the Mac must be
@@ -163,6 +163,21 @@ async function recovered(app, old, restarts) {
 const reconnecting = (app) => app.until('the reconnecting state', () => app.service(),
   (service) => service.phase !== 'running' || !service.acceptsEdits, 20_000);
 
+/** Waits for a page to be open in the full Chrome of the app's service, which only a Book check or an export starts. */
+async function bookCheckPage(app) {
+  const service = (await app.service()).pid;
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const { stdout } = await run('/bin/ps', ['-axwwo', 'pid=,ppid=,command='], { maxBuffer: 1 << 24 });
+    const all = stdout.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean)
+      .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+    const chrome = all.find(({ ppid, command }) => ppid === service && command.includes('Google Chrome for Testing'));
+    if (chrome && all.some(({ ppid, command }) => ppid === chrome.pid && command.includes('--type=renderer'))) return;
+    await sleep(10);
+  }
+  throw new Error('No Book check opened a page');
+}
+
 const TITLE = 1;
 const results = [];
 const note = (message) => { results.push(message); console.log(message); };
@@ -303,6 +318,12 @@ try {
 
   // 5. Close while reconnecting ----------------------------------------------------------------------------------------
   await b.settled('the window after Try Again');
+  // In the WebKit build the Book check is a page in a Chrome of the service's own, which does not end by itself when
+  // the service dies with that page open (chromium.ts): the service is killed exactly then.
+  if (webkit) {
+    await b.inspector('set', { key: 'heading', value: 'Checked' });
+    await bookCheckPage(b);
+  }
   const pidClose = (await b.service()).pid;
   await b.kill();
   await reconnecting(b);

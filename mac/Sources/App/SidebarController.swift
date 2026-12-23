@@ -11,12 +11,12 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     /// The expanded width, kept while the sidebar is compact or hidden and restored when it expands again.
     private(set) var savedWidth: CGFloat = 210
     /// How the sidebar shows: expanded (thumbnails with labels and the header), the compact rail or hidden.
-    private(set) var mode: PanelMode = .expanded
+    private(set) var mode: PanelMode = .expanded { didSet { book.chromeChanged() } }
     /// The mode the toolbar toggle and ⌃⌘S bring a hidden sidebar back to.
     private var lastVisibleMode: PanelMode = .expanded
     /// Set while a menu, toolbar or restore moves the dividers, so the resize it causes is not read as a drag.
     private var settingMode = false
-    private(set) var state: SidebarState?
+    private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
 
     private struct Edit {
         let op: String
@@ -26,7 +26,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         /// The format a "format" edit chooses.
         var format: String? = nil
     }
-    private var edit: Edit?
+    private var edit: Edit? { didSet { book.chromeChanged() } }
     var busy: Bool { edit != nil }
     /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
     private(set) var dirtyIDs = Set<String>()

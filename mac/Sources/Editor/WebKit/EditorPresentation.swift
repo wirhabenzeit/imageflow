@@ -14,7 +14,11 @@ final class EditorPresentation {
     /// GPU transform stretches it onto the sheet, so WebKit's compositor is not resized on every zoom tick.
     var zoomBaseFrame: NSRect?
     var zoomSettleWork: DispatchWorkItem?
-    var zoomRevealTask: Task<Void, Never>?
+    var zoomRevealTask: Task<Void, Never>? {
+        didSet { if oldValue != nil, zoomRevealTask == nil { onRevealed?() } }
+    }
+    /// The editor shows again after a zoom: the edit bar, which holds still meanwhile, follows it again.
+    var onRevealed: (() -> Void)?
     var zoomRevealToken: UUID?
     /// A still of the live editor shown over it while WebKit paints its first frame after a zoom resize.
     var zoomCover: ZoomCoverView?

@@ -15,10 +15,10 @@ final class WebKitEngine: EditorEngine {
         if !WebKitRuntime.shared.start() { throw EditorError("WebKit could not start.") }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView? {
         guard let initial = URL(string: url) else { return nil }
         return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial,
-                                                  rule: NavigationRule(page: url, frames: renderURL))
+                                                  rule: NavigationRule(page: url, frames: renderURL), channel: channel)
     }
 
     func closeEditorView(_ view: NSView) {
@@ -27,6 +27,9 @@ final class WebKitEngine: EditorEngine {
     }
 
     func click(_ view: NSView, at point: CGPoint) {}
+
+    /// Every frame has the message handler already.
+    func exposeChannelToFrames(_ view: NSView) {}
 
     func evaluate(_ view: NSView, _ expression: String) async throws -> String? {
         guard let webView = WebKitViewLookup.webView(in: view) else { throw WebKitError.browserNotFound }

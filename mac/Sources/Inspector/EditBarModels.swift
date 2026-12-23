@@ -1,35 +1,23 @@
 import Foundation
 
-/// What the embedded editor's `window.__imageflowEditBar.getState()` reports (mac/service/live-editor.mjs):
-/// which on-page editor is open and the controls the native edit bar shows for it. The state is plain JSON, so it
-/// decodes straight from the value a script evaluation returns.
+/// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
+/// (`EditBarReport`, the `editBar` event; mac/service/live-editor.mjs), with what it left out filled in.
 ///
-/// `version` only ever increases, and changes whenever anything else does, so a host that polls or observes
-/// the bridge can tell a new state from the one it already applied and never misses an update.
-struct EditBarState: Codable, Equatable {
-    enum Kind: String, Codable, Equatable {
+/// `version` only ever increases, and changes whenever anything else does, so a new state can be told from the one
+/// already applied.
+struct EditBarState: Decodable, Equatable {
+    enum Kind: String, Equatable {
         case none
         case crop
         case text
-
-        init(from decoder: Decoder) throws {
-            // A kind this build does not know shows no bar, rather than failing the whole state.
-            let raw = try decoder.singleValueContainer().decode(String.self)
-            self = Kind(rawValue: raw) ?? .none
-        }
     }
 
     /// How the photo's print resolution compares with the template's limits: fine, below the target (`warn`),
     /// or below the minimum (`low`).
-    enum ResolutionStatus: String, Codable, Equatable {
+    enum ResolutionStatus: String, Equatable {
         case ok
         case warn
         case low
-
-        init(from decoder: Decoder) throws {
-            let raw = try decoder.singleValueContainer().decode(String.self)
-            self = ResolutionStatus(rawValue: raw) ?? .ok
-        }
     }
 
     var kind: Kind
@@ -83,46 +71,21 @@ struct EditBarState: Codable, Equatable {
         self.draft = draft
     }
 
-    /// Only `kind` is always present; each editor sends the fields it has.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try container.decode(Kind.self, forKey: .kind)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 0
-        label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
-        zoom = try container.decodeIfPresent(Double.self, forKey: .zoom) ?? 1
-        minZoom = try container.decodeIfPresent(Double.self, forKey: .minZoom) ?? 1
-        maxZoom = try container.decodeIfPresent(Double.self, forKey: .maxZoom) ?? 1
-        ppi = try container.decodeIfPresent(Int.self, forKey: .ppi)
-        resolutionStatus = try container.decodeIfPresent(ResolutionStatus.self, forKey: .resolutionStatus) ?? .ok
-        canReset = try container.decodeIfPresent(Bool.self, forKey: .canReset) ?? false
-        canTurn = try container.decodeIfPresent(Bool.self, forKey: .canTurn) ?? false
-        canRemove = try container.decodeIfPresent(Bool.self, forKey: .canRemove) ?? false
-        frame = try container.decodeIfPresent(EditBarRect.self, forKey: .frame)
-        spread = try container.decodeIfPresent(String.self, forKey: .spread)
-        page = try container.decodeIfPresent(String.self, forKey: .page)
-        box = try container.decodeIfPresent(String.self, forKey: .box)
-        attached = try container.decodeIfPresent([String].self, forKey: .attached) ?? []
-        buttons = try container.decodeIfPresent([EditBarButton].self, forKey: .buttons) ?? []
-        // A draft the app cannot read is no draft: the bar still shows.
-        draft = try? container.decodeIfPresent(EditBarDraft.self, forKey: .draft)
+    /// Only `kind` and `version` are always there; each editor sends the fields it has. A kind this build does not know
+    /// shows no bar.
+    init(_ report: EditBarReport) {
+        self.init(kind: Kind(rawValue: report.kind) ?? .none, version: report.version, label: report.label ?? "",
+                  zoom: report.zoom ?? 1, minZoom: report.minZoom ?? 1, maxZoom: report.maxZoom ?? 1, ppi: report.ppi,
+                  resolutionStatus: report.resolutionStatus.flatMap(ResolutionStatus.init) ?? .ok,
+                  canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
+                  frame: report.frame, spread: report.spread, page: report.page, box: report.box,
+                  attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft)
     }
+
+    init(from decoder: Decoder) throws { self.init(try EditBarReport(from: decoder)) }
 
     /// No editor is open: the bar is hidden.
     static let none = EditBarState()
-
-    /// The state out of the value `getState()` returned (a dictionary, or its JSON text); nil when it is neither.
-    static func decode(_ value: Any?) -> EditBarState? {
-        let data: Data
-        if let text = value as? String {
-            data = Data(text.utf8)
-        } else if let value, JSONSerialization.isValidJSONObject(value),
-                  let encoded = try? JSONSerialization.data(withJSONObject: value) {
-            data = encoded
-        } else {
-            return nil
-        }
-        return try? JSONDecoder().decode(EditBarState.self, from: data)
-    }
 
     /// Whether the two show the same bar, whatever their versions.
     func sameBar(as other: EditBarState) -> Bool {
@@ -132,41 +95,6 @@ struct EditBarState: Codable, Equatable {
     }
 }
 
-/// The text typed into an open inline editor, as the page backs it up (src/inline-draft.ts): the field it belongs to
-/// (the page's backup key), the editor session that typed it, the text and the text the field had when it opened.
-struct EditBarDraft: Codable, Equatable {
-    var field: String
-    var session: String
-    var text: String
-    var before: String
-}
-
-/// One formatting button of the text bar (Bold, Italic, Strikethrough).
-struct EditBarButton: Codable, Equatable, Identifiable {
-    /// What `action("format", { id })` takes.
-    var id: String
-    var label: String
-    /// The short mark the button shows ("B", "I", "S"); the label when there is none.
-    var symbol: String?
-    /// The mark applies at the caret or selection.
-    var active: Bool
-    var disabled: Bool?
-
-    init(id: String, label: String, symbol: String? = nil, active: Bool = false, disabled: Bool? = nil) {
-        self.id = id
-        self.label = label
-        self.symbol = symbol
-        self.active = active
-        self.disabled = disabled
-    }
-
+extension EditBarButton: Identifiable {
     var isDisabled: Bool { disabled ?? false }
-}
-
-/// The active crop box's rectangle in editor-viewport CSS pixels.
-struct EditBarRect: Codable, Equatable {
-    var x: Double
-    var y: Double
-    var width: Double
-    var height: Double
 }

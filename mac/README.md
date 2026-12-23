@@ -43,7 +43,8 @@ of two hosts for their pages (`service/pages.ts`), chosen when the app says `hel
 - **A Chromium outside the app**, driven by Playwright (`service/chromium.ts`), for hosts that have no pages: the
   headless checks, the unit tests and the WebKit build. The WebKit build is a development variant and bundles no browser,
   so it needs this one (`npx playwright-core install chromium`, or name a Chromium in
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`). Without it a book does not open, and the message says so.
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`; the browser itself, as one started through a wrapper script is left running when the
+  service is killed while a page is open). Without it a book does not open, and the message says so.
 
 In the CEF build the hidden page (`service/app-frames.ts`, `Sources/Editor/CEF/HiddenPage.inc`) is a
 windowless browser in a request context of its own, held in memory, whose renderer can be ended alone. The app asks the
@@ -178,18 +179,103 @@ the harness chooses or cancels its command without entering AppKit's modal menu 
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
 menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
 
+## The channel between the page and the app
+
+The editor page and the app send each other messages (#542). Neither asks the other by a timer: the page tells what
+changed when it changes, and the app asks only when it wants something done.
+
+`src/page-protocol.ts` names every message with its shape. TypeScript infers its types from it, and
+`npm run generate:protocol` writes the Swift ones (`Sources/Protocol/PageProtocol.generated.swift`; `npm run build`,
+`mac/build.sh` and `tests/page-channel.test.ts` fail while that file is out of date). The two ends are `src/page-channel.ts`, installed
+in the page by `service/page-host.ts` before any other script, and `Sources/Protocol/PageChannel.swift`. Electron has
+neither.
+
+- **Requests**, either way: an ID, a kind and a payload, answered once with a reply or an error.
+  `page.request(PageAsksSelectOwner(…))` in Swift, `window.__imageflowChannel.request('ping', …)` in the page.
+- **Events**, either way: the *present state* of a kind (`editBar`, `editing`, `saved`). One of a kind is on its way at a
+  time; until the other side has taken it, a newer one replaces the one that waits. So a burst costs what the receiver
+  can take, and nothing that has to arrive one by one may be an event.
+- **Order.** Messages of one direction arrive in the order they were sent, and a request never overtakes an event sent
+  before it.
+- **Bounds.** 64 requests in flight for each side (the next fails with `busy`; what a person did goes all the same,
+  `mustGo`), and 2 Mi characters for one message (`too-large`, before it is sent). A round trip whose answer is 100 KB
+  takes about 1 ms in CEF and one of 1 MB about 10 ms; with the payload both ways it is 2 and 22 ms (WebKit: at most
+  0.2 and 1 ms). So messages are for what is small. Send what can pass a few hundred KB, a whole book or a picture, as
+  an address the other side fetches from the document service.
+- **Errors**: `page-gone`, `closed`, `too-large`, `busy`, `timeout`, `refused` (it came out of its order),
+  `unknown-kind`, `bad-payload`, `failed`, `unavailable`. Every request ends with a reply or one of these, on either
+  side; without another time given, `timeout` comes after 10 seconds.
+- **The edit bar** sends one zoom at a time and joins those that wait into one, so a pinch over a slow page costs one
+  message; any other request sends them first (`EditBarActions`). Every action reaches the page, unless the page goes
+  first; one it does not take, because its editor has been finished and is only closing, is logged and not tried again.
+- **Next to the document service.** The service finishes the editor and opens sheets through the page's long poll, which
+  has no order with this channel. So the app sends `finishSheet` and `openSheet` only after what the user did in the page
+  has been answered (`afterActions`, for the requests sent with `mustGo`), for at most the 10 seconds a request may take.
+
+**When the page changes.** Every document has a random name, which every message carries. When the main frame loads a
+document, a document says it is there, or a message cannot be delivered, the app asks the main frame's document who it
+is. If it is another, the requests sent to the old one fail with `page-gone`, requests of the old one still being
+answered are dropped, and requests that had not been sent go to the new one. A renderer that ends fails them the same way;
+the app does not load the page again by itself, as before. Closing the editor fails everything with `closed`.
+
+**Who can speak.** Template code runs in frames of another origin (see [Template code](#template-code)).
+
+- In CEF a page sends with a function the DevTools protocol installs (`Runtime.addBinding`, `__imageflowToApp`).
+  It goes into the page's own context as the document starts to load, and into no frame the page opens later, so
+  template code does not have it. Nothing rests on that alone: with every call V8 names the JavaScript context it came from, which the caller cannot choose. The app
+  listens to one context: the one that sent back a random secret the app had just passed to a script it ran in the main
+  frame. What another context sends is counted and dropped, unread but for a header of at most 1 KB that can only make
+  the app ask the main frame again.
+- The app answers into that one context (`Runtime.callFunctionOn`), so a reply cannot land in another document or frame.
+- In WebKit it is a script message handler, and WebKit names the frame and its origin: only the main frame at the
+  editor's origin is listened to. Every frame has the handler, so what another one sends is refused before it is read:
+  WebKit ends its connection to a page once 50,000 messages wait for the app, and decoding a flood let them pile up.
+- A frame cannot read the page's `__imageflowChannel`: it is cross-origin.
+- Script of the editor page itself is trusted, as it always was: it holds the session with the document service.
+
+**When a page connects** the messages of that connection are numbered from 1, and every message names the connection:
+the same document can be connected twice, and what was sent under the first is dropped. The app reads the assets again
+when a second page connects, as the first may have saved something it did not live to say.
+
+**For the edit path** ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md), decision 2) three kinds are
+reserved in `reservedKinds` and answered with `unknown-kind`: `requestEdit` (the page asks for an edit against a revision),
+`applyChange` (the app sends what an accepted edit changed) and `readBook`. They are built by moving them into the
+tables of `src/page-protocol.ts` and answering them where the others are: `makePageChannel` in `BookWindowController`
+and `page-host.ts`.
+
+What the channel does not do, and the edit path has to:
+
+- **Requests overlap.** They arrive in order, but the second starts while the first is being answered and can be answered
+  before it. Edits need a queue of their own.
+- **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
+  have done it, may yet do it, or never got it. An edit needs an ID of its own that makes a repetition harmless, or has to
+  be checked against the revision the book is at.
+- **Payloads are checked on arrival only, and only by the app.** `editBar` and `saved` come from untyped code
+  (`live-editor.mjs`, `editor-bridge.js`), and the crop and text editors publish `state: object`: a field renamed there
+  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is. A change
+  description that is dropped leaves the page wrong without a sign, so its sender must be typed from the schema and its
+  reader must check it.
+
+**What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
+which also works on a page that never connected), the capture of the live sheet, WebKit's wait for a paint, the text
+under the pointer for input methods, and the test control. **What still looks repeatedly**: the hidden pages of
+previews until they are drawn, a preview pass while an edit is under way, CEF's message pump (at least 30 times a second,
+`Bridge.mm`), and the page's long poll of the document service (`editor-bridge.js`), which is not a channel to the app.
+
+`checks/page-channel.mjs` runs all of this in the app (`--webkit` for that build, `--measure` for times).
+
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
-| `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. |
+| `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. Likewise `PageChannel` and `src/page-protocol.ts` for the channel to the editor page. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
-| `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one. |
+| `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app yet (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
@@ -254,8 +340,8 @@ as files, never as bytes on the protocol.
   Electron app does, fetches the previews a book lacks in the background, reports them in a `previewProgress` event
   (status bar: "Loading previews n of m…"), and loads the book again as they arrive. Retry clears failed requests.
   Pictures whose provider is not ready show a loading state in the strip (`sourcePending`). While the user is editing
-  in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page sets
-  `window.__imageflowEditing`, the app polls it with the edit bar and sends `editing` to the service), these reloads
+  in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page tells the app, event
+  `editing`, and the app sends `editing` to the service), these reloads
   wait, since a reload of the page throws the editing away; the book loads once when the editing ends.
 - **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
   system prompt reaches the service as a status change, as for the open-time ask.

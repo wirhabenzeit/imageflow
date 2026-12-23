@@ -459,11 +459,24 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
 
 extension BookWindowController {
     /// Everything the toolbar and the status bar show about the book, recomputed: every report ends here,
-    /// a panel's mode change ends here, and the status bar's own poll calls it every quarter second, so
+    /// a panel's mode change ends here, and everything they are read from calls `chromeChanged` when it is set, so
     /// the two follow handoffs and quiet ends without each having to be named.
     func refreshChrome() {
         endFocusIfBroken()
         windowToolbar.refreshState()
         statusBar.refreshState(from: self)
+        jobs.checkIfQuiet()
+    }
+
+    /// Something the bars show was set. They are read again once, after everything that changes with it.
+    func chromeChanged() {
+        guard !chromeDue else { return }
+        chromeDue = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeDue = false
+            // Not before the window has its bars, nor once it is gone.
+            if self.statusBar.superview != nil { self.refreshChrome() }
+        }
     }
 }

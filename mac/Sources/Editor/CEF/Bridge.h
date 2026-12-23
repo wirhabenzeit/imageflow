@@ -28,11 +28,25 @@ typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
 /// {kind, url, main, editor}. For the window checks.
 NSString *IFCEFRefusals(void);
 
+/// What the page of a browser sends the app, and what becomes of that page. Every block is called on the main thread, in
+/// the order things happened and never from inside a CEF callback.
+@interface IFPageNotices : NSObject
+/// A script called `__imageflowToApp(text)`: the text as UTF-8, and how many UTF-16 units it has. `context` names the JavaScript context the call came
+/// from, which V8 says and the caller cannot choose. Only the page's own context is given the function, but nothing
+/// here checks that no other has it. Who may be listened to is the receiver's to decide (PageChannel.swift).
+@property(nonatomic, copy) void (^message)(NSData *text, NSInteger length, int context);
+/// The main frame shows a document, which has the function above now.
+@property(nonatomic, copy) void (^loaded)(void);
+/// The page's renderer process ended.
+@property(nonatomic, copy) void (^ended)(void);
+@end
+
 /// Creates the view of an off-screen CEF browser. The caller keeps the returned
 /// view alive while it is on screen. Returns nil if CEF is not initialized or
 /// browser creation fails. The browser navigates only where `rule` allows, and
 /// opens no popups or downloads.
-NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, IFNavigationRule rule);
+NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, IFNavigationRule rule,
+                                   IFPageNotices *notices);
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
 
@@ -71,6 +85,13 @@ void IFDeleteSessionCookie(const char *url, const char *name);
 /// the string value returned by the expression, or JSON for other values.
 typedef void (^IFCEFScriptCompletion)(NSString * _Nullable result, NSString * _Nullable error);
 void IFCEFEvaluateJavaScript(NSView *view, const char *expression, IFCEFScriptCompletion completion);
+
+/// Hands `text` to `__imageflowChannel.receive` in the JavaScript context `context`, and in no other: a context that is
+/// gone is an error. `completion` is called on the main thread, with nil once the page took it.
+void IFCEFPostToPage(NSView *view, NSString *text, int context, void (^completion)(NSString * _Nullable error));
+
+/// Puts the page's function into the frames the page has now too. For checks: that a frame can call it must not matter.
+void IFCEFInstallPageFunction(NSView *view);
 
 /// Captures a CSS-pixel clip of the browser hosted by `view` as PNG via the
 /// DevTools protocol (Page.captureScreenshot). The completion is called on

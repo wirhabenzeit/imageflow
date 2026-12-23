@@ -28,6 +28,7 @@
 // Browser endpoints (all under the secret base path, same-origin, Host-checked):
 //   GET  <base>                        editor HTML (sets the HttpOnly session cookie the render origin
 //                                      also accepts, since cookies ignore ports)
+//   GET  <base>__imageflow/channel.js  the page's end of the message channel to the app (page-host.ts), before all else
 //   GET  <base>__imageflow/bridge.js   `window.imageflow` shim and embedded lifecycle transport (editor-bridge.js)
 //   GET  <base>__imageflow/live-editor.mjs
 //   POST <base>__imageflow/bridge/<m>  allowlisted document calls; needs x-imageflow-secret
@@ -45,10 +46,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { rewriteBundle, rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const bridgeSourcePath = fileURLToPath(new URL('./editor-bridge.js', import.meta.url));
+const pageHostPath = fileURLToPath(new URL('./page-host.ts', import.meta.url));
 const liveEditorSourcePath = fileURLToPath(new URL('./live-editor.mjs', import.meta.url));
 const MAX_BODY = 32 * 1024 * 1024;
 const MAX_PICTURE_BODY = 64 * 1024 * 1024;
@@ -140,6 +143,9 @@ export async function startEditor(backend) {
   const cookieName = 'if_session_' + randomBytes(8).toString('hex');
   const bridgeSource = await readFile(bridgeSourcePath, 'utf8');
   const liveEditorSource = await readFile(liveEditorSourcePath, 'utf8');
+  // Synchronous: esbuild then leaves no process of its own behind.
+  const channelSource = buildSync({ entryPoints: [pageHostPath], bundle: true, write: false, format: 'iife',
+    platform: 'browser', target: 'es2022', logLevel: 'warning' }).outputFiles[0].text;
 
   let editorOrigin = '';
   let renderOrigin = '';
@@ -214,7 +220,8 @@ export async function startEditor(backend) {
     // The bridge consumes the host config and removes it from the page (the session secret must not sit on
     // a global); the script after it restores a secret-free marker, so `window.__imageflowHost.embedded`
     // stays observable for the React app and mac/checks/editor-lifecycle.mjs.
-    const injection = '<script>window.__imageflowHost=' + config + ';</script>\n    ' +
+    const injection = '<script src="' + basePath + '__imageflow/channel.js"></script>\n    ' +
+      '<script>window.__imageflowHost=' + config + ';</script>\n    ' +
       '<script src="' + basePath + '__imageflow/bridge.js"></script>\n    ' +
       '<script>window.__imageflowHost={embedded:true};</script>\n    ';
     const match = /<script\b/i.exec(indexHtml);
@@ -794,6 +801,10 @@ export async function startEditor(backend) {
     }
     if (pathname.startsWith('/assets/')) {
       await serveAsset(res, pathname, req.method);
+      return;
+    }
+    if (pathname === basePath + '__imageflow/channel.js' && (req.method === 'GET' || req.method === 'HEAD')) {
+      sendText(res, 200, channelSource, 'text/javascript; charset=utf-8', { 'Cache-Control': 'no-store' });
       return;
     }
     if (pathname === basePath + '__imageflow/bridge.js' && (req.method === 'GET' || req.method === 'HEAD')) {

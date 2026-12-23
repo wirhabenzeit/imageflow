@@ -29,10 +29,21 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let canvasColumn = NSView()
     let assetStrip = AssetStripView(frame: .zero)
     let editBar = EditBarView(frame: .zero)
-    private var editBarPollTask: Task<Void, Never>?
-    // A reused browser may answer an old poll after another spread has opened.
-    private var editSession = 0
+    /// The way to the editor page and back, one for each editor view. The page tells what the edit bar shows and whether
+    /// the user is in the middle of something; it is asked only to act (README, "The channel between the page and the app").
+    private(set) var page: PageChannel?
+    private var editBarActions: EditBarActions?
+    /// The last the connected page said of each.
+    private var pageBar: EditBarState?
+    private var pageEditing = false
+    /// The bar follows the page: the editor is live on a sheet.
+    private var editBarFollows = false
     private var editBarVersion = -1
+    /// When the bar last changed, and the last note a check had the page send back.
+    private(set) var editBarAppliedAt = Date.distantPast
+    private(set) var pageNote = ""
+    /// A dropped or placed asset whose placement the strip does not show yet: the page's next save brings it.
+    private var awaitedPlacement: AwaitedPlacement?
     /// Whether the service was last told that the user is editing in the page, and which service (a new one knows nothing).
     private(set) var reportedEditing: (service: ObjectIdentifier, active: Bool)?
     private(set) var editBarState: EditBarState = .none
@@ -47,7 +58,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var assetsVisible: Bool { assetsMode != .hidden }
     /// The latest asset state the document service reported, as the strip shows it.
     private(set) var assets: AssetState?
-    /// Drags from the strip, bridged into the editor's own drop targets (`window.__imageflowDrag`).
+    /// Drags from the strip, bridged into the editor's own drop targets (`dragMove`, `dragDrop`).
     private lazy var dragBridge = AssetDragBridge(self)
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
@@ -66,12 +77,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private(set) var sidebar: SidebarController!
     /// The right-hand inspector pane: the layout picker with the parameter inspector below it.
     private(set) var inspector: InspectorController!
-    var coordinator = DocumentCoordinator()
+    var coordinator = DocumentCoordinator() { didSet { chromeChanged() } }
+    /// `refreshChrome` is on its way (`chromeChanged`).
+    var chromeDue = false
 
     // MARK: Restarting the document service (BookWindowController+Restart.swift)
 
     /// Whether the window starts a new service when this one ends, and when it gives up.
-    var supervisor = ServiceSupervisor()
+    var supervisor = ServiceSupervisor() { didSet { chromeChanged() } }
     /// Says that the window reconnects, what a crash cost, or why it stopped trying.
     let banner = ServiceBannerView()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
@@ -94,6 +107,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var draftsSeeded: ObjectIdentifier?
     /// The last read of the page's backups, which the next one waits for.
     var draftMirror: Task<Void, Never>?
+    /// A copy of the page's backups is due in a moment (`mirrorDrafts`).
+    var draftMirrorDue = false
     /// The key the editor page files this book's drafts under (the service tells it), and the whole of the texts that no
     /// field could take back after a restart (the banner's Copy Text).
     var bookDraftKey: String?
@@ -133,7 +148,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
     var queuedClick: CGPoint?
 
-    var previewTask: Task<Void, Never>?
+    var previewTask: Task<Void, Never>? { didSet { chromeChanged() } }
     var captureTask: Task<Void, Never>?
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
@@ -148,7 +163,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var layoutRenderTask: Task<Void, Never>?
     var layoutRenderGeneration = 0
     /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
-    var renderingLayoutKey: String?
+    var renderingLayoutKey: String? { didSet { chromeChanged() } }
     /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.
     var layoutPreviewRenderer: PreviewRenderer?
     /// Whether a layout batch is being captured (or decoded): a selection change abandons it and closes the hidden
@@ -225,50 +240,84 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private func connectEditBar() {
         editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
+        presentation.onRevealed = { [weak self] in self?.applyEditBar() }
     }
 
     /// Runs one of the open crop or text editor's edit-bar actions (`zoom`, `reset`, `turn`, `remove`, `caption`,
     /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
-    func performEditBarAction(_ name: String, _ payload: [String: Any]?) {
-        guard let browser, browser.alphaValue >= 0.5 else { return }
-        let session = editSession
-        let nameLiteral = PreviewImage.jsonLiteral(name)
-        let payloadJSON: String
-        if let payload, let data = try? JSONSerialization.data(withJSONObject: payload) {
-            payloadJSON = String(decoding: data, as: UTF8.self)
-        } else {
-            payloadJSON = "undefined"
-        }
-        let script = "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.action(\(nameLiteral), \(payloadJSON))) : ''"
-        Task { @MainActor [weak self] in
-            guard let self, self.editSession == session, self.pending == nil, let browser = self.browser else { return }
-            _ = try? await self.engine.evaluate(browser, script)
-            await self.pollEditBarOnce()
-        }
+    func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
+        guard let browser, browser.alphaValue >= 0.5, pending == nil else { return }
+        // What it changed comes back as the bar's next state.
+        editBarActions?.perform(name, payload)
     }
 
-    private func startEditBarPolling() {
-        editBarPollTask?.cancel()
-        editBarVersion = -1
-        editBarPollTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                await self.pollEditBarOnce()
-                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+    /// The channel of a new editor view, and what the window does with what its page says.
+    private func makePageChannel() -> PageChannel {
+        let next = PageChannel()
+        editBarActions = EditBarActions(page: next)
+        next.observe(PageEventEditBar.self) { [weak self] report in
+            self?.pageBar = EditBarState(report)
+            self?.applyEditBar()
+        }
+        next.observe(PageEventEditing.self) { [weak self] editing in
+            self?.pageEditing = editing.active
+            self?.applyEditBar()
+        }
+        next.observe(PageEventSaved.self) { [weak self] _ in self?.pageSaved() }
+        var connectedBefore = false
+        next.onChange = { [weak self, weak next] connected in
+            guard let self, let next, self.page === next else { return }
+            if connected {
+                // What the page before this one saved, it may not have lived to say.
+                if connectedBefore || self.awaitedPlacement != nil { self.readAssetsAgain() }
+                connectedBefore = true
+                return
             }
+            // The page is gone with whatever was open in it, and the next one counts its states from the start.
+            self.pageBar = nil
+            self.pageEditing = false
+            self.hideEditBar()
         }
+        if BookJobs.automated {
+            next.answer(AppAsksPing.self) { ping in
+                if let wait = ping.waitMs { try await Task.sleep(for: .milliseconds(wait)) }
+                return PagePong(text: ping.length.map { String(repeating: "x", count: $0) } ?? ping.text)
+            }
+            next.observe(PageEventNote.self) { [weak self] note in self?.pageNote = note.text }
+        }
+        return next
     }
 
-    func stopEditBarPolling() {
-        editSession += 1
-        editBarPollTask?.cancel()
-        editBarPollTask = nil
+    /// The editor goes away with its page: what the page was asked and has not answered fails.
+    func closePageChannel() {
+        page?.close()
+        page = nil
+        editBarActions = nil
+        pageBar = nil
+        pageEditing = false
+    }
+
+    private func startEditBar() {
+        editBarFollows = true
         editBarVersion = -1
-        editBarState = .none
-        editBar.apply(.none)
-        inspector?.updateEditBarState(.none)
+        applyEditBar()
+    }
+
+    func stopEditBar() {
+        editBarFollows = false
+        hideEditBar()
         statusBar.setSelectionHint(false)
+    }
+
+    private func hideEditBar() {
+        editBarVersion = -1
+        if editBarState != .none {
+            editBarState = .none
+            editBarAppliedAt = Date()
+            editBar.apply(.none)
+            inspector?.updateEditBarState(.none)
+        }
         reportEditing(false)
     }
 
@@ -288,29 +337,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         statusBar.setSelectionHint(live && editBarState.kind == .none)
     }
 
-    private func pollEditBarOnce() async {
-        if presentation.isRevealing { return }
-        let session = editSession
-        guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else {
-            reportEditing(false)
-            if editBarVersion != -1 {
-                editBarVersion = -1
-                editBarState = .none
-                editBar.apply(.none)
-                inspector?.updateEditBarState(.none)
-            }
-            return
-        }
-        if let editing = try? await engine.evaluate(browser, "window.__imageflowEditing ? '1' : ''"),
-           !Task.isCancelled, session == editSession { reportEditing(editing == "1") }
-        guard let raw = try? await engine.evaluate(
-            browser,
-            "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.getState()) : ''"
-        ), !raw.isEmpty, let next = EditBarState.decode(raw) else { return }
-        guard !Task.isCancelled, session == editSession, next.version > editBarVersion else { return }
+    /// Brings the bar to what the page last said, as far as the bar shows the page at all: called when the page says
+    /// something new and whenever the answer to that changes (the editor appears, goes, or the window closes).
+    func applyEditBar() {
+        guard editBarFollows, !presentation.isRevealing else { return }
+        guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else { return hideEditBar() }
+        reportEditing(pageEditing)
+        guard let next = pageBar, next.version > editBarVersion else { return }
         editBarVersion = next.version
         let wasText = editBarState.kind == .text
         editBarState = next
+        editBarAppliedAt = Date()
         editBar.apply(next)
         inspector?.updateEditBarState(next)
         syncSelectionHint()
@@ -331,14 +368,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func zoomActiveCropPhoto(factor: CGFloat, at point: CGPoint) {
-        guard let browser, browser.alphaValue >= 0.5 else { return }
-        let session = editSession
-        let script = "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.action('zoomStep', "
-            + "{\"factor\":\(Double(factor)),\"x\":\(Double(point.x)),\"y\":\(Double(point.y))})) : ''"
-        Task { @MainActor [weak self] in
-            guard let self, self.editSession == session, self.pending == nil, let browser = self.browser else { return }
-            _ = try? await self.engine.evaluate(browser, script)
-        }
+        performEditBarAction("zoomStep", ["factor": .number(Double(factor)), "x": .number(Double(point.x)),
+                                          "y": .number(Double(point.y))])
     }
 
     /// The strip owns only its list; every drag it starts is bridged into the editor, and its close button
@@ -481,25 +512,21 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// The asset menu's Place on Current Spread: the editor's own SourceCommand (App.tsx placeSources, the
-    /// Electron menu's path), sent through the editor bridge, so the placement plan, its notice and its save
+    /// Electron menu's path), sent over the page's channel, so the placement plan, its notice and its save
     /// are the editor's. The strip catches up as it does after a drop.
     func placeAssets(kind: AssetKind, ids: [String]) {
-        guard editorShowsSheet, let browser, !ids.isEmpty else {
+        guard editorShowsSheet, let page, !ids.isEmpty else {
             NSSound.beep()
             return
         }
         let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
-        guard let data = try? JSONSerialization.data(withJSONObject: ["action": "place", "keys": keys]) else { return }
-        let script = "JSON.stringify(window.__imageflowSourceCommand ? window.__imageflowSourceCommand("
-            + String(decoding: data, as: UTF8.self) + ") : false)"
         let before = assets
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let result = try? await self.engine.evaluate(browser, script)
-            if result == "true" {
-                self.refreshAssetsAfterDrop(kind: kind, id: ids[0], since: before)
-            } else {
-                NSSound.beep()
+        page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { [weak self] result in
+            switch result {
+            case .success(let reply) where reply.ok:
+                self?.refreshAssetsAfterDrop(kind: kind, id: ids[0], since: before)
+            case .success: NSSound.beep()
+            case .failure: self?.lookForLostDrop(kind: kind, id: ids[0], since: before)
             }
         }
     }
@@ -1157,8 +1184,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         } else {
             var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
+            let channel = makePageChannel()
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
-                                                   renderURL: previewURLs.first) else {
+                                                   renderURL: previewURLs.first, channel: channel) else {
                 queuedClick = nil
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
@@ -1169,6 +1197,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             setEditorVisible(view, false)
             container.addSubview(view)
             browser = view
+            page = channel
             editorContainer = container
             prepareEditor(view, container: container, rect: rect)
         }
@@ -1182,6 +1211,22 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         _ operation: DocumentCoordinator.Operation, sheet: Int, _ request: R,
         reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
         guard let command = coordinator.beginCommand(operation, sheet: sheet) else { return }
+        // These two finish or replace the page's editor, and reach it through the service: what the user did in it comes
+        // first. No other command does (`session.ts`: an edit is refused while an editor is open).
+        guard operation == .finish || operation == .open, let page else {
+            return send(operation, command, request, reply: reply)
+        }
+        page.afterActions { [weak self] in
+            // Not for a service that ended meanwhile: the command went with it.
+            guard let self, self.pending == command.id else { return }
+            self.send(operation, command, request, reply: reply)
+        }
+    }
+
+    private func send<R: ServiceRequest>(
+        _ operation: DocumentCoordinator.Operation, _ command: DocumentCoordinator.Command, _ request: R,
+        reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
+        let sheet = command.sheet
         started = ProcessInfo.processInfo.systemUptime
         inFlight = lossIfLost(operation, sheet: sheet, request)
         ask(request) { [weak self] result in
@@ -1237,7 +1282,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 self.whenDraftsSeeded { [weak self] in
                     guard let self, live() else { return }
                     if let browser = self.browser { self.setEditorVisible(browser, true) }
-                    self.startEditBarPolling()
+                    self.startEditBar()
                     self.syncSelectionHint()
                     self.deliverClickIfReady()
                     // The sheet is live: its layout and parameter state read at the revision the book has now —
@@ -1516,10 +1561,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func hideEditor() {
         guard let browser else { return }
         setEditorVisible(browser, false)
+        applyEditBar()
     }
 
     private func finishEndedUI() {
-        stopEditBarPolling()
+        stopEditBar()
         clearZoomTransform()
         hideEditor()
         if !sidebar.hasFocus { window.makeFirstResponder(canvas) }
@@ -1614,21 +1660,52 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         callService(GetAssetsRequest()) { _ in }
     }
 
-    /// A drop the React editor took queues its own save (api.saveProject through the editor bridge), so the
-    /// book the document service holds catches up only once that save settles. Poll a few cheap queries —
-    /// never blocking the live editor — until the dropped asset's placement shows, and give up quietly if
-    /// the drop changed nothing.
+    /// A drop the React editor took queues its own save (api.saveProject through the editor bridge), so the book the
+    /// document service holds catches up only once that save settles. The page says when it has (`saved`); an earlier save
+    /// may come first, so the strip is read again after each until the asset's placement has changed. A drop that changed
+    /// nothing saves nothing, and is forgotten after a while.
     fileprivate func refreshAssetsAfterDrop(kind: AssetKind, id: String, since before: AssetState?) {
-        guard !coordinator.isClosing else { return }
+        awaitedPlacement = AwaitedPlacement(kind: kind, id: id, before: Self.placement(kind: kind, id: id, in: before),
+                                            until: ProcessInfo.processInfo.systemUptime + 30)
+    }
+
+    /// The page did not say whether it took a drop: it went, or hung. It may have, and may have saved it or be about to.
+    fileprivate func lookForLostDrop(kind: AssetKind, id: String, since before: AssetState?) {
+        refreshAssetsAfterDrop(kind: kind, id: id, since: before)
+        // Now too: the next page may have connected before this was known.
+        readAssetsAgain()
+    }
+
+    private struct AwaitedPlacement {
+        let kind: AssetKind
+        let id: String
+        let before: Placement?
+        let until: TimeInterval
+    }
+
+    private func pageSaved() {
+        guard let awaited = awaitedPlacement else { return }
+        guard ProcessInfo.processInfo.systemUptime < awaited.until else { awaitedPlacement = nil; return }
+        readAwaitedPlacement()
+    }
+
+    private func readAwaitedPlacement() {
+        callService(GetAssetsRequest()) { [weak self] _ in
+            guard let self, let now = self.awaitedPlacement else { return }
+            if Self.placement(kind: now.kind, id: now.id, in: self.assets) != now.before { self.awaitedPlacement = nil }
+        }
+    }
+
+    /// A page that went may have saved without saying so, and the save may still be running: the assets are read now, and,
+    /// while a dropped asset's placement is still to show, a few times more.
+    private func readAssetsAgain() {
+        refreshAssets()
+        guard awaitedPlacement != nil else { return }
         Task { @MainActor [weak self] in
-            var delay = Duration.milliseconds(300)
-            for _ in 0..<6 {
-                try? await Task.sleep(for: delay)
-                guard let self, !self.coordinator.isClosing, !self.coordinator.isFailed else { return }
-                self.refreshAssets()
-                try? await Task.sleep(for: .milliseconds(300))
-                if Self.placement(kind: kind, id: id, in: self.assets) != Self.placement(kind: kind, id: id, in: before) { return }
-                delay = min(delay * 1.5, .milliseconds(1200))
+            for delay in [300, 450, 700, 1000, 1200, 1200] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, self.awaitedPlacement != nil, !self.coordinator.isClosing, !self.coordinator.isFailed else { return }
+                self.readAwaitedPlacement()
             }
         }
     }
@@ -1832,6 +1909,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func cancelShutdown() {
         shutdownGeneration += 1
         shutdownState = 0
+        applyEditBar()
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -1853,6 +1931,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         captureTask = nil
         closeLayoutPreviewRenderer()
         let effects = coordinator.beginClosing(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
+        applyEditBar()
         perform(effects)
         if let preview {
             Task { @MainActor [weak self] in
@@ -1878,6 +1957,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func finishShutdownIfReady() {
         guard shutdownState == 1, previewShutdownDone, drainDone else { return }
         shutdownState = 2
+        closePageChannel()
         removeEventMonitors()
         captureTask?.cancel()
         captureTask = nil
@@ -1939,10 +2019,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
 // MARK: - Native → editor drag bridge
 
-/// Drags that start in the asset strip end in the React editor's own drop targets, driven through the
-/// `window.__imageflowDrag` bridge (mac/service/live-editor.mjs). The strip reports pointer moves at event
-/// rate but the browser answers one `evaluate` at a time, so calls run from a serial queue: only the newest
-/// move ever waits behind the call in flight, while the drag's end always runs, last and alone.
+/// Drags that start in the asset strip end in the React editor's own drop targets, driven through the page's
+/// `dragMove`, `dragDrop` and `dragCancel` (`window.__imageflowDrag`, mac/service/live-editor.mjs). The strip reports
+/// pointer moves at event rate, faster than the page need answer them, so requests go one at a time: only the newest
+/// move ever waits behind the one in flight, while the drag's end always runs, last and alone.
 @MainActor
 private final class AssetDragBridge {
     private weak var book: BookWindowController?
@@ -2024,7 +2104,7 @@ private final class AssetDragBridge {
     }
 
     private func perform(_ call: Call) async {
-        guard let book, let browser = book.browser else {
+        guard let book, let page = book.page else {
             switch call {
             case .drop(_, _, _, _, let continuation): continuation.resume(returning: false)
             case .cancel(let continuation): continuation?.resume(returning: false)
@@ -2034,35 +2114,21 @@ private final class AssetDragBridge {
         }
         switch call {
         case .move(let kind, let id, let point):
-            _ = try? await book.engine.evaluate(browser, Self.script("move", kind: kind, id: id, at: point))
+            _ = try? await page.request(PageAsksDragMove(kind: kind.rawValue, id: id, x: point.x, y: point.y))
         case .cancel(let continuation):
-            _ = try? await book.engine.evaluate(browser, Self.cancelScript)
+            _ = try? await page.request(PageAsksDragCancel())
             continuation?.resume(returning: false)
         case .drop(let kind, let id, let point, let before, let continuation):
-            let raw = try? await book.engine.evaluate(browser, Self.script("drop", kind: kind, id: id, at: point))
-            let dropped = Self.dropped(raw)
-            if dropped { book.refreshAssetsAfterDrop(kind: kind, id: id, since: before) }
+            let drop = PageAsksDragDrop(kind: kind.rawValue, id: id, x: point.x, y: point.y)
+            var dropped = false
+            do {
+                dropped = try await page.request(drop, mustGo: true).dropped
+                if dropped { book.refreshAssetsAfterDrop(kind: kind, id: id, since: before) }
+            } catch {
+                book.lookForLostDrop(kind: kind, id: id, since: before)
+            }
             continuation.resume(returning: dropped)
         }
-    }
-
-    /// The bridge call as one evaluate: its JSON result back, or an explicit "nothing happened" when the
-    /// editor has not installed the bridge.
-    private static func script(_ method: String, kind: AssetKind, id: String, at point: NSPoint) -> String {
-        let kindLiteral = PreviewImage.jsonLiteral(kind.rawValue)
-        let idLiteral = PreviewImage.jsonLiteral(id)
-        return "window.__imageflowDrag ? JSON.stringify(window.__imageflowDrag.\(method)(\(kindLiteral), "
-            + "\(idLiteral), \(point.x), \(point.y))) : '{\"dropped\":false,\"hit\":false,\"cancelled\":false}'"
-    }
-
-    private static let cancelScript =
-        "window.__imageflowDrag ? JSON.stringify(window.__imageflowDrag.cancel()) : '{\"cancelled\":false}'"
-
-    private static func dropped(_ raw: String?) -> Bool {
-        guard let raw, let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
-            return false
-        }
-        return (object["dropped"] as? Bool) ?? false
     }
 }
 

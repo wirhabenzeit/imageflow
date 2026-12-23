@@ -98,6 +98,19 @@ const pending = new Map<string, { job: Job; work: Promise<string> }>();
 // Export renditions are resampled to `width` pixels when the placement needs fewer pixels than the original has.
 // A box that turns or mirrors its photo asks for the rendition turned that way (`orientation`); `width` is then the
 // turned picture's.
+/** Where a rendition's file is once it has been made. */
+function renditionPath(photo: ProjectPhoto, rendition: Rendition, resample: number | undefined, orientation: Orientation) {
+  const turned = orientation.rotation !== 0 || orientation.mirror;
+  return join(photo.cache, photo.key + '-' + rendition + (resample ? '-' + resample : '') + (turned ? '-t' + orientationKey(orientation) : '')
+    + (photo.alpha ? '.png' : '.jpg'));
+}
+
+/** The thumbnail `photoFile` has made, or undefined: for a caller whose turn to have one made would be a long wait. */
+export async function madeThumbnail(photo: ProjectPhoto): Promise<string | undefined> {
+  const path = renditionPath(photo, 'thumb', undefined, upright);
+  return await access(path).then(() => path, () => undefined);
+}
+
 export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width?: number, priority: PhotoPriority = 1, orientation: Orientation = upright) {
   const turned = orientation.rotation !== 0 || orientation.mirror;
   const fullWidth = orientation.rotation % 180 ? photo.height : photo.width;
@@ -109,7 +122,7 @@ export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width
   };
   if (rendition === 'export' && !resample && !turned && photo.passthrough) { await unchanged(); return photo.original; }
   const extension = photo.alpha ? '.png' : '.jpg';
-  const path = join(photo.cache, photo.key + '-' + rendition + (resample ? '-' + resample : '') + (turned ? '-t' + orientationKey(orientation) : '') + extension);
+  const path = renditionPath(photo, rendition, resample, orientation);
   const queued = pending.get(path);
   if (queued) {
     // A rendition queued for the background moves up when the editor shows it.
