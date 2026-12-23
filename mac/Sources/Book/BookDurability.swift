@@ -52,6 +52,21 @@ public struct BookSaving: Sendable {
         return { try await Task.sleep(until: end, clock: .continuous) }
     }
     var watches = true
+    /// The time that a call of the rules may take, if a test moves it.
+    var rulesTimer: (@Sendable (TimeInterval) -> @Sendable () async throws -> Void)?
+    /// While something is unsaved the system may not end the process without asking (`true`: from now on not; each is followed by a `false`).
+    var holdsProcess: @Sendable (Bool) -> Void = { holds in
+        if holds { ProcessInfo.processInfo.disableSuddenTermination() } else { ProcessInfo.processInfo.enableSuddenTermination() }
+    }
+}
+
+/// What a save has put on disk.
+public struct BookSaved: Equatable, Sendable {
+    /// The revision that is safe. There may be newer edits.
+    public let revision: BookRevision
+    /// When the book folder was modified, read while the save still held it: `fileModificationDate` of an `NSDocument`, which else takes the
+    /// save for a change by another program.
+    public let folderModified: Date?
 }
 
 public enum BookCloseResult: Equatable, Sendable {
@@ -73,6 +88,9 @@ final class Turns {
         guard busy else { busy = true; return }
         await withCheckedContinuation { waiting.append($0) }
     }
+
+    /// How many wait.
+    var count: Int { waiting.count }
 
     func leave() {
         if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }

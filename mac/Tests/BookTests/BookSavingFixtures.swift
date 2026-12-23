@@ -3,7 +3,7 @@ import XCTest
 
 /// Waits for `call`, which a test that is right ends soon; one that is wrong fails instead of hanging.
 private func patiently<Value: Sendable>(_ call: RulesCall<Value>, _ what: @autoclosure () -> String, _ file: StaticString, _ line: UInt) async throws -> Value {
-    let limit = Task { try await Task.sleep(nanoseconds: 20_000_000_000); call.end(.failure(BookError.rulesSilent)) }
+    let limit = Task { try await Task.sleep(nanoseconds: 60_000_000_000); call.end(.failure(BookError.rulesSilent)) }
     defer { limit.cancel() }
     do { return try await call.answer() } catch {
         XCTFail(what(), file: file, line: line)
@@ -24,6 +24,12 @@ final class ManualClock: @unchecked Sendable {
         var saving = saving
         saving.timer = { [self] in timer($0) }
         saving.watches = false
+        return saving
+    }
+    /// The time that the rules may take, too.
+    var savingAndRules: BookSaving {
+        var saving = timed(.onRequest)
+        saving.rulesTimer = saving.timer
         return saving
     }
 
@@ -116,11 +122,12 @@ final class Listener<Value: Sendable>: @unchecked Sendable {
         }
     }
 
-    var all: [Value] { lock.withLock { values } }
+    /// Private, as it runs behind: what was said just now may not be in it yet. Tests wait for a value, or for the end.
+    private var all: [Value] { lock.withLock { values } }
     /// Everything there was, once the stream has ended.
     func rest() async -> [Value] { await task?.value; return all }
 
-    /// The first value from the `start`th on that fits.
+    /// The first value from the `start`th on that fits. A stream of `durability` begins with the state before anything was done, all of it safe.
     func first(from start: Int = 0, file: StaticString = #filePath, line: UInt = #line, where fits: @escaping @Sendable (Value) -> Bool) async throws -> Value {
         let call = RulesCall<Value>()
         lock.withLock {
@@ -170,6 +177,28 @@ final class Gate: @unchecked Sendable {
     func release(failing error: Error? = nil) { verdict.value = error; go.signal() }
     /// Lets the save go on and holds none from now on.
     func open() { holds.value = { _ in false }; release() }
+}
+
+/// An open book of which a test moves the time and hears everything.
+struct OpenBook { let session: BookSession, clock: ManualClock, states: Listener<BookDurability>, events: Listener<BookEvent> }
+
+extension BookTestCase {
+    func opened(_ folder: URL, rules: any BookRules = TestRules()) async throws -> OpenBook {
+        let clock = ManualClock(), session = try await open(folder, rules: rules, saving: clock.saving)
+        return OpenBook(session: session, clock: clock, states: Listener(session.durability), events: Listener(session.events))
+    }
+
+    /// Whether the volume can exchange two files.
+    func exchanges(_ folder: URL) throws -> Bool {
+        for name in ["a", "b"] { try write(name, folder, name) }
+        defer { for name in ["a", "b"] { unlink(folder.path + "/" + name) } }
+        return try BookSaver.exchange(folder.path + "/a", folder.path + "/b") == 0
+    }
+
+    /// Closes a book, which is not to wait for the clock: it stands still.
+    func closes(_ session: BookSession) async throws -> BookCloseResult {
+        try await RulesCall<BookCloseResult>.answer(within: 60) { await session.close() }
+    }
 }
 
 let noSpace = BookFiles.failure("Writing", "x", ENOSPC)

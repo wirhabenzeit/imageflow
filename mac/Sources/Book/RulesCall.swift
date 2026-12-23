@@ -31,15 +31,19 @@ final class RulesCall<Answer: Sendable>: @unchecked Sendable {
         if let given { continuation.resume(with: given) }
     }
 
-    /// Ends with `rulesSilent` after `patience` seconds, and at once when the asking task is cancelled.
-    func run(within patience: TimeInterval, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+    /// Ends with `rulesSilent` after `patience` seconds, and at once when the asking task is cancelled. `timer` is only given by tests. Without it the
+    /// time does not run on Swift's own threads, which the question may block.
+    func run(within patience: TimeInterval, timer: (@Sendable (TimeInterval) -> @Sendable () async throws -> Void)? = nil,
+             _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
         let task = Task.detached {
             do { self.end(.success(try await question())) } catch { self.end(.failure(error)) }
         }
         let limit = DispatchWorkItem { self.end(.failure(BookError.rulesSilent)) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit)
+        let given = timer.map { timer in Task { [end = timer(patience)] in try await end(); self.end(.failure(BookError.rulesSilent)) } }
+        if given == nil { DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit) }
         defer {
             limit.cancel()
+            given?.cancel()
             task.cancel()
         }
         return try await answer()
@@ -52,7 +56,8 @@ final class RulesCall<Answer: Sendable>: @unchecked Sendable {
         } onCancel: { end(.failure(CancellationError())) }
     }
 
-    static func answer(within patience: TimeInterval, _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
-        try await RulesCall().run(within: patience, question)
+    static func answer(within patience: TimeInterval, timer: (@Sendable (TimeInterval) -> @Sendable () async throws -> Void)? = nil,
+                       _ question: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+        try await RulesCall().run(within: patience, timer: timer, question)
     }
 }

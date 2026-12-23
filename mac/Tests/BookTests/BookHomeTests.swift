@@ -136,9 +136,13 @@ final class BookHomeTests: BookTestCase {
         let folder = try makeBook()
         try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true)
         var turn: FileLock? = try FileLock(locations.books.path + "/claims.lock")
-        let done = Box(false)
-        let opening = Task { let session = try await self.open(folder); done.value = true; await session.close() }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let done = Box(false), tries = Box(0), place = locations.books.path + "/claims.lock"
+        let opening = BookFiles.$fault.withValue({ call, path in
+            if call == .lock && path == place { tries.value += 1 }
+            return nil
+        }) { Task { let session = try await self.open(folder); done.value = true; await session.close() } }
+        // It has asked for its turn, was refused, and asks again.
+        try await until("it waits") { tries.value >= 3 || done.value }
         XCTAssertFalse(done.value)
         XCTAssertEqual(try names(), [])
         withExtendedLifetime(turn) {}

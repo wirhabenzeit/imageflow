@@ -41,6 +41,8 @@ public struct BookState: Sendable {
     public var hasUnsavedEdits: Bool { durability.hasUnsavedEdits }
     public let durability: BookDurability
     public let outsideChange: OutsideChange?
+    /// When the book folder was modified, as the session last left or read it.
+    public let folderModified: Date?
 }
 
 /// What an edit, Undo or Redo left.
@@ -66,12 +68,14 @@ public struct BookCommit: Sendable {
 ///
 /// File work runs off the main thread.
 public actor BookSession {
-    /// Changes and problems from outside, for one listener. Ends when the book closes.
-    public nonisolated let events: AsyncStream<BookEvent>
-    private nonisolated let report: AsyncStream<BookEvent>.Continuation
-    /// Each change of `current.durability`, in order, for one listener. Ends when the book closes.
-    public nonisolated let durability: AsyncStream<BookDurability>
-    private nonisolated let durabilityReport: AsyncStream<BookDurability>.Continuation
+    /// Changes and problems from outside. Each call is a listener of its own, which first hears what is wrong now: a conflict, a missing or
+    /// unreadable folder, a save that failed. The first one also hears the notices since the book was opened; so
+    /// do not ask for it without listening. Ends when the book closes. Of more than 1000 that wait to be heard, the oldest are dropped.
+    public nonisolated var events: AsyncStream<BookEvent> { report.stream() }
+    private nonisolated let report = Listeners<BookEvent>()
+    /// `current.durability`, and then each change of it, in order. Each call is a listener of its own. Ends when the book closes.
+    public nonisolated var durability: AsyncStream<BookDurability> { durabilityReport.stream() }
+    private nonisolated let durabilityReport: Listeners<BookDurability>
 
     private let rules: any BookRules
     private let access: BookAccess
@@ -124,13 +128,18 @@ public actor BookSession {
     private var saveProblem: BookError?
     private var failures = 0
     private var reported: Substring?
-    /// How many callers are closing the book, which then takes no more edits.
+    /// How many callers are closing the book, which then takes no more edits. One that has prepared to is among them.
     private var closing = 0
+    private(set) var isPrepared = false
     private var closed = false
     /// `abandon` closed the book while something was unsaved.
     private var dropped = false
-    /// The session itself, while it has edits that it is to save: who opened it may have let go of it.
+    /// The session itself, while it has edits that it is to save, or the only good version of the book: who opened it may have let go of it.
+    /// The app finds it by `BookSession.session(at:)` and `live`.
     private var keeper: BookSession?
+    /// Whether the system was told not to end the process.
+    private var holdsProcess = false
+    private var folderModified: Date?
     private var ending: Task<Void, Never>?
     private var lost = false
     /// Whether a task looks for the lost folder every two seconds.
@@ -142,6 +151,9 @@ public actor BookSession {
     private var way: BookSaver.Way?
     func setWay(_ way: BookSaver.Way?) { self.way = way }
     func setProbe(_ probe: @escaping @Sendable (SaveStep) throws -> Void) { self.probe = probe }
+    /// How many wait for their turn.
+    var waiting: (edits: Int, files: Int) { (edits.count, files.count) }
+    func holds(_ identity: FolderIdentity) -> Bool { !closed && self.identity == identity }
     var waitsForOthers: Bool { coordination.waits.isAnyone }
     func setCoordinationPatience(_ patience: TimeInterval) { coordination.patience = patience }
 
@@ -160,8 +172,9 @@ public actor BookSession {
         let opened = try await offMain { try Opened(folder, locations, access) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
-        try await RulesCall.answer(within: rulesPatience) { try await rules.validate(snapshot) }
+        try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
         let session = BookSession(opened, snapshot, rules, access, locations, rulesPatience, saving)
+        if access == .edit { LiveSessions.shared.add(session) }
         await session.watch()
         return session
     }
@@ -186,22 +199,26 @@ public actor BookSession {
             folder = URL(fileURLWithPath: path, isDirectory: true)
             handle = try FolderHandle(folder)
             identity = try FolderIdentity(path)
-            if try BookSaver.isManifestAside(path) {
-                guard access == .edit else { throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish it.") }
-                try Coordinated().write(folder) { try BookSaver(folder: $0.path, state: nil).restoreManifests() }
-            }
-            // Before anything is written for it anywhere: a folder that is no book gets no state folder.
-            for name in [BookPath.project, BookPath.photos] where try BookFiles.infoIfPresent(path + "/" + name) == nil {
-                throw BookError.notABook("Missing book file: \(name).")
-            }
             if access == .edit {
                 let result = try Coordinated().write(folder) { url in
                     var claim = BookClaim(url.path, locations)
+                    // Here, since a save of another session may be under way until now.
+                    if try BookSaver.isManifestAside(url.path) {
+                        try BookFiles.checkWritable(url.path)
+                        claim.restored = try BookSaver(folder: url.path, state: nil).restoreManifests()
+                    }
+                    try Self.checkIsBook(url.path)
                     return try claim.settle()
                 }
                 (state, home, lock, disk, notices) = (result.state, result.home, result.lock, result.disk, result.notices)
                 approvals = try result.state.bytes(BookClaim.approvals)
             } else {
+                try Coordinated().read(folder) { url in
+                    guard try BookSaver.isManifestAside(url.path) else { return try Self.checkIsBook(url.path) }
+                    // Where it cannot be put back, it is read where it is.
+                    do { try BookFiles.checkWritable(url.path) } catch BookError.notWritable { return }
+                    throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish it.")
+                }
                 let (mine, electron) = (try BookClaim.existing(path, locations), try ElectronState(path, locations))
                 let theirs = electron.state
                 (state, home, lock, notices) = (mine?.0, nil, nil, [])
@@ -210,30 +227,37 @@ public actor BookSession {
                 if let pending = try PendingSave.findElectron(folder: path, state: theirs) ?? state.flatMap(PendingSave.find) {
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish \(pending.path).")
                 }
-                disk = try Coordinated().read(folder) { try BookDisk.read($0) }
+                disk = try Coordinated().read(folder) { try BookDisk.read($0, aside: true) }
                 try BookFormat.check(disk.documents)
+            }
+        }
+
+        /// Before anything is written for it anywhere: a folder that is no book gets no state folder.
+        private static func checkIsBook(_ path: String) throws {
+            for name in [BookPath.project, BookPath.photos] where try BookFiles.infoIfPresent(path + "/" + name) == nil {
+                throw BookError.notABook("Missing book file: \(name).")
             }
         }
     }
 
     private init(_ opened: Opened, _ snapshot: BookSnapshot, _ rules: any BookRules, _ access: BookAccess, _ locations: BookLocations,
                  _ rulesPatience: TimeInterval, _ saving: BookSaving) {
-        (events, report) = AsyncStream.makeStream()
-        (durability, durabilityReport) = AsyncStream.makeStream()
         (handle, state, home, lock, disk) = (opened.handle, opened.state, opened.home, opened.lock, opened.disk)
         (openNotices, approvals, identity, self.locations) = (opened.notices, opened.approvals, opened.identity, locations)
         (question, bookID) = (opened.home?.question, opened.bookID)
         (self.snapshot, self.rules, self.access, self.rulesPatience) = (snapshot, rules, access, rulesPatience)
         (self.opened, self.saving, durable) = (snapshot.documents, saving, snapshot.revision)
         shown = BookDurability(current: snapshot.revision, durable: snapshot.revision, writing: nil, pending: [], hasUnsavedEdits: false, problem: nil)
+        (durabilityReport, folderModified) = (Listeners([shown]), opened.disk.modified)
     }
 
     deinit {
+        if holdsProcess { saving.holdsProcess(false) }
         if !closed, !saving.automatic, shown.hasUnsavedEdits {
             assertionFailure("A book that saves on request only was let go of with unsaved edits.")
         }
-        report.finish()
-        durabilityReport.finish()
+        report.end()
+        durabilityReport.end()
     }
 
     /// The document that stands for this book in the app. Without it the system asks the document to save while the store
@@ -259,7 +283,8 @@ public actor BookSession {
     // MARK: - Reading
 
     public var current: BookState {
-        BookState(snapshot: snapshot, history: history.state, durability: shown, outsideChange: outside?.change)
+        BookState(snapshot: snapshot, history: history.state, durability: shown, outsideChange: outside?.change,
+                  folderModified: folderModified)
     }
 
     /// An id that the book on disk still lacks is saved with the next edit, and is none itself.
@@ -411,7 +436,7 @@ public actor BookSession {
         var documents = snapshot.documents
         documents[BookPath.project] = keepingID(project)
         publish(documents, snapshot.resources)
-        report.yield(.reloaded(snapshot.revision, paths: [BookPath.project]))
+        say(.reloaded(snapshot.revision, paths: [BookPath.project]))
     }
 
     private func check(_ path: String, _ bytes: Data?) throws {
@@ -457,7 +482,6 @@ public actor BookSession {
     /// book, of what is known of the disk, and of the saves.
     private func changed(edited: Bool = false) {
         guard !closed else { return }
-        keeper = hasUnsavedEdits && saving.automatic && access == .edit ? self : nil
         let (unsaved, hasUnsavedEdits) = (self.unsaved, self.hasUnsavedEdits)
         if !hasUnsavedEdits && outside == nil && !lost { durable = snapshot.revision }
         if !hasUnsavedEdits { (saveProblem, failures, reported) = (nil, 0, nil) }
@@ -469,11 +493,30 @@ public actor BookSession {
         let problem = outside.map { .unresolvedConflict($0.change.paths) } ?? (lost ? BookError.missing : saveProblem)
         let now = BookDurability(current: snapshot.revision, durable: lost ? nil : durable, writing: begun?.revision, pending: pending.sorted(),
                                  hasUnsavedEdits: hasUnsavedEdits || onlyHere, problem: problem)
+        keeper = now.hasUnsavedEdits && saving.automatic && access == .edit ? self : nil
+        hold(now.hasUnsavedEdits)
+        let wrong: [BookEvent?] = [outside.map { .conflict($0.change) }, lost ? .missing : nil, lastFailure.map { .failed($0) }, saveProblem.map { .saveFailed($0) }]
+        report.greet(wrong.compactMap { $0 })
         if now != shown {
             shown = now
-            durabilityReport.yield(now)
+            durabilityReport.tell(now) { _ in [now] }
         }
         schedule(edited)
+    }
+
+    /// Tells the listeners. One that comes before `changed` has said how things stand hears it, too.
+    private func say(_ event: BookEvent) {
+        switch event {
+        case .conflict, .missing, .failed, .saveFailed: report.tell(event) { $0.contains(event) ? $0 : $0 + [event] }
+        case .notice: report.tell(event, keeps: true)
+        default: report.tell(event)
+        }
+    }
+
+    private func hold(_ holds: Bool) {
+        guard holds != holdsProcess else { return }
+        holdsProcess = holds
+        saving.holdsProcess(holds)
     }
 
     /// The pause after the last edit; the longest wait since the first; and the wait after a failure, instead of both.
@@ -534,7 +577,7 @@ public actor BookSession {
     private func tell(_ error: Error) {
         guard !closed, let error = error as? BookError, error == saveProblem, error != lastFailure, error.kind != reported else { return }
         reported = error.kind
-        report.yield(.saveFailed(error))
+        say(.saveFailed(error))
     }
 
     /// A caller was told why its save failed.
@@ -543,13 +586,13 @@ public actor BookSession {
     }
 
     /// Saves now, with every edit asked for before, and returns when the disk has them: for the document's own save, before
-    /// the book is handed to another process. Returns the revision that is safe; there may be newer edits by then. When it throws,
+    /// the book is handed to another process. Returns the revision that is safe, and the date of the folder. When it throws,
     /// the edits are still in memory, the session goes on trying, and the book on disk is the one before, except after
     /// `.saveInterrupted`.
     ///
     /// After `limit` seconds it throws `stillSaving`; the save itself goes on, and `events` says if it fails.
     @discardableResult
-    public func save(within limit: TimeInterval? = nil) async throws -> BookRevision {
+    public func save(within limit: TimeInterval? = nil) async throws -> BookSaved {
         guard !closed else { throw BookError.closed }
         guard access == .edit else { throw BookError.readOnly }
         let alarm = limit.map(alarm)
@@ -560,9 +603,9 @@ public actor BookSession {
         }
     }
 
-    private func saveNow() async throws -> BookRevision {
+    private func saveNow() async throws -> BookSaved {
         await editsAskedFor()
-        return try await withFiles { try await write() }
+        return try await withFiles { BookSaved(revision: try await write(), folderModified: folderModified) }
     }
 
     /// Ends after `limit` seconds.
@@ -619,20 +662,18 @@ public actor BookSession {
             let (state, probe, folder, coordination) = (self.state!, self.probe, try await locate(), self.coordination)
             let (isInterrupted, touched, way) = (interrupted != nil, interruptedPaths, self.way)
             // Also the record of a finished save that could not be removed.
-            let (notices, found) = try await offMain {
-                guard try isInterrupted || PendingSave.find(state: state) != nil else { return ([BookNotice](), Result<BookDisk, Error>?.none) }
-                return try coordination.write(folder) { url in
-                    let saver = BookSaver(folder: url.path, state: state, way: way, probe: probe)
-                    let notices = try saver.recover()
-                    // What was done is told also when what is there now cannot be read.
-                    return (notices, Result {
+            let found = try await telling { told in
+                try await offMain { () -> BookDisk? in
+                    guard try isInterrupted || PendingSave.find(state: state) != nil else { return nil }
+                    return try coordination.write(folder) { url in
+                        let saver = BookSaver(folder: url.path, state: state, way: way, probe: probe, found: told)
+                        try saver.recover()
                         try saver.flush(touched.sorted())
                         return try BookDisk.read(url)
-                    })
+                    }
                 }
             }
-            for notice in notices { report.yield(.notice(notice)) }
-            if let found = try found?.get(), let target = interrupted {
+            if let found, let target = interrupted {
                 takeInterrupted(found)
                 durable = disk.documents == target.documents ? target.revision : nil
                 (interrupted, interruptedPaths) = (nil, [])
@@ -655,10 +696,15 @@ public actor BookSession {
             writing = target
             changed()
             do {
-                let late = try await offMain {
-                    try coordination.write(folder) { try BookSaver(folder: $0.path, state: state, way: way, probe: probe).save(replaced) }
+                let (late, modified) = try await telling { told in
+                    try await offMain {
+                        try coordination.write(folder) { url in
+                            let late = try BookSaver(folder: url.path, state: state, way: way, probe: probe, found: told).save(replaced)
+                            return (late, try? BookFiles.modified(url.path))
+                        }
+                    }
                 }
-                writing = nil
+                (writing, folderModified) = (nil, modified)
                 let before = disk.documents
                 disk.documents = target.documents
                 if !late.isEmpty {
@@ -687,6 +733,13 @@ public actor BookSession {
         fatalError("unreachable")
     }
 
+    /// Tells what the saver did besides, also when it fails.
+    private func telling<T>(_ body: (BookSaver.Found) async throws -> T) async throws -> T {
+        let told = BookSaver.Found()
+        defer { for notice in told.all { say(.notice(notice)) } }
+        return try await body(told)
+    }
+
     /// What an interrupted save has put in place is ours. Whatever else is there, `reconcile` compares with what was there before.
     private func takeInterrupted(_ found: BookDisk) {
         guard let target = interrupted else { return }
@@ -705,20 +758,56 @@ public actor BookSession {
     public func close(within limit: TimeInterval = 10) async -> BookCloseResult {
         let alarm = alarm(limit)
         defer { alarm.cancel() }
-        if !closed {
-            closing += 1
-            for call in calls.values where call.forEdit { call.end(BookError.closed) }
-            do { try await bounded(alarm) { try await self.saveLast() } } catch {
-                closing -= 1
-                if !closed {
-                    told(error)
-                    changed(edited: true)
-                    // Also for a caller who was cancelled.
-                    return .notSaved(error as? BookError ?? .stillSaving)
-                }
-            }
+        if let problem = await refuseEditsAndSave(alarm) { return .notSaved(problem) }
+        return await conclude(alarm)
+    }
+
+    /// The first half of `close`, for closing several books, or none of them: refuses edits and saves, but keeps the book open and locked. nil when it
+    /// is ready for `finish`; `resume` takes edits again. Otherwise the reason, as `close` has it, and the book goes on as before.
+    public func prepareToClose(within limit: TimeInterval = 10) async -> BookError? {
+        let alarm = alarm(limit)
+        defer { alarm.cancel() }
+        if let problem = await refuseEditsAndSave(alarm) { return problem }
+        guard !closed else { return nil }
+        if isPrepared { closing -= 1 } else { isPrepared = true }
+        return nil
+    }
+
+    /// Takes edits again after `prepareToClose`. Does nothing otherwise.
+    public func resume() {
+        guard isPrepared, !closed else { return }
+        isPrepared = false
+        closing -= 1
+        changed(edited: true)
+    }
+
+    /// The second half of `close`, after `prepareToClose`. If the book in memory has become the only good one since, or without the first half, it is
+    /// the whole of `close`; after `notSaved` a book that was prepared still is.
+    public func finish(within limit: TimeInterval = 10) async -> BookCloseResult {
+        guard closed || isPrepared && !shown.hasUnsavedEdits else { return await close(within: limit) }
+        let alarm = alarm(limit)
+        defer { alarm.cancel() }
+        return await conclude(alarm)
+    }
+
+    /// Edits are refused from here on, unless this returns why the book has to stay open.
+    private func refuseEditsAndSave(_ alarm: Task<Void, Error>) async -> BookError? {
+        guard !closed else { return nil }
+        closing += 1
+        for call in calls.values where call.forEdit { call.end(BookError.closed) }
+        do { try await bounded(alarm) { try await self.saveLast() } } catch {
+            closing -= 1
+            guard !closed else { return nil }
+            told(error)
+            changed(edited: true)
+            // Also for a caller who was cancelled.
+            return error as? BookError ?? .stillSaving
         }
-        finish()
+        return nil
+    }
+
+    private func conclude(_ alarm: Task<Void, Error>) async -> BookCloseResult {
+        shut()
         try? await bounded(alarm) { [ending] in await ending?.value }
         return dropped ? .abandoned : .closed
     }
@@ -757,13 +846,13 @@ public actor BookSession {
     /// waits, and the book stays locked for other sessions also after that.
     public func abandon(within limit: TimeInterval = 10) async {
         if !closed { dropped = shown.hasUnsavedEdits }
-        finish()
+        shut()
         let alarm = alarm(limit)
         defer { alarm.cancel() }
         try? await bounded(alarm) { [ending] in await ending?.value }
     }
 
-    private func finish() {
+    private func shut() {
         guard !closed else { return }
         (closed, keeper) = (true, nil)
         unschedule()
@@ -780,8 +869,10 @@ public actor BookSession {
         await noteHome()
         watcher = nil
         lock = nil
-        report.finish()
-        durabilityReport.finish()
+        hold(false)
+        LiveSessions.shared.remove(self)
+        report.end()
+        durabilityReport.end()
     }
 
     // MARK: - Moves and copies
@@ -881,7 +972,7 @@ public actor BookSession {
             if let lock = result.lock { self.lock = lock }
             renewID()
             changed()
-            for notice in result.notices { report.yield(.notice(notice)) }
+            for notice in result.notices { say(.notice(notice)) }
         }
     }
 
@@ -924,7 +1015,7 @@ public actor BookSession {
     private func settled(at folder: URL, _ resources: [String: FileStamp]) {
         snapshot = BookSnapshot(revision: snapshot.revision, folder: folder, bookID: snapshot.bookID, documents: snapshot.documents, resources: resources,
                                 rulesState: snapshot.rulesState)
-        report.yield(.moved(folder))
+        say(.moved(folder))
         watch()
     }
 
@@ -969,7 +1060,7 @@ public actor BookSession {
         if let new { self.handle = new }
         if lost {
             (lost, failures) = (false, 0)
-            report.yield(.found(folder))
+            say(.found(folder))
             watch()
         }
         if folder.path != snapshot.folder.path {
@@ -986,14 +1077,23 @@ public actor BookSession {
 
     private func readFolder() async throws -> BookDisk {
         let folder = try await locate()
-        let (state, coordination) = (self.state, self.coordination)
-        return try await offMain {
-            try coordination.read(folder) { url in
-                // Between a save that was interrupted and the next one, the folder is neither version.
-                if try state.flatMap(PendingSave.find) != nil {
-                    throw BookError.interruptedSave("The last save of this book is not finished yet. The next one finishes it.")
+        let (state, coordination, isEditable) = (self.state, self.coordination, access == .edit)
+        return try await telling { told in
+            try await offMain {
+                let found = try coordination.read(folder) { url -> BookDisk? in
+                    // Between a save that was interrupted and the next one, the folder is neither version.
+                    if try state.flatMap(PendingSave.find) != nil {
+                        throw BookError.interruptedSave("The last save of this book is not finished yet. The next one finishes it.")
+                    }
+                    if try isEditable && BookFiles.names(in: url.path).contains(where: BookPath.isAside) { return nil }
+                    return try BookDisk.read(url, aside: !isEditable)
                 }
-                return try BookDisk.read(url)
+                if let found { return found }
+                // A save on another Mac was cut off. A file that is aside is not deleted.
+                return try coordination.write(folder) { url in
+                    do { try BookSaver(folder: url.path, state: state, found: told).endAsides() } catch where !BookFiles.isTransient(error) {}
+                    return try BookDisk.read(url, aside: true)
+                }
             }
         }
     }
@@ -1015,7 +1115,7 @@ public actor BookSession {
             }
         } catch BookError.missing {
             if !lost {
-                report.yield(.missing)
+                say(.missing)
                 lost = true
             }
             if !searching {
@@ -1033,11 +1133,11 @@ public actor BookSession {
             return
         } catch {
             let failure = error as? BookError ?? .unreadable(file: snapshot.folder.lastPathComponent, reason: error.localizedDescription)
-            if failure != lastFailure { report.yield(.failed(failure)) }
+            if failure != lastFailure { say(.failed(failure)) }
             lastFailure = failure
             return
         }
-        lastFailure = nil
+        (lastFailure, folderModified) = (nil, found.modified)
 
         // An edit that is being computed is of the book as it is.
         await edits.enter(self)
@@ -1088,11 +1188,11 @@ public actor BookSession {
         if !shown.isEmpty {
             history.forget(taken.intersection(unlike))
             publish(documents, found.resources, documents == snapshot.documents ? snapshot.rulesState : nil)
-            report.yield(.reloaded(snapshot.revision, paths: shown.sorted()))
+            say(.reloaded(snapshot.revision, paths: shown.sorted()))
         }
 
         if contested.isEmpty {
-            if outside != nil { report.yield(.conflictEnded) }
+            if outside != nil { say(.conflictEnded) }
             outside = nil
         } else {
             let paths = contested.sorted()
@@ -1103,7 +1203,7 @@ public actor BookSession {
             }
             let change = OutsideChange(id: UUID(), paths: paths, problem: problem)
             outside = (change, found)
-            report.yield(.conflict(change))
+            say(.conflict(change))
         }
     }
 
@@ -1146,7 +1246,7 @@ public actor BookSession {
         let (id, call) = (UUID(), RulesCall<Answer>())
         calls[id] = (forEdit, { call.end(.failure($0)) })
         defer { calls[id] = nil }
-        let answer = try await call.run(within: rulesPatience, question)
+        let answer = try await call.run(within: rulesPatience, timer: saving.rulesTimer, question)
         guard !closed else { throw BookError.closed }
         return answer
     }

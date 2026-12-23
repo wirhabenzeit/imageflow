@@ -90,7 +90,7 @@ final class BookDurabilityTests: BookTestCase {
             var dice = Dice(state: seed)
             let folder = try makeBook("\(seed).imageflow")
             let session = try await open(folder, saving: ManualClock().timed(.onRequest))
-            let gate = Gate()
+            let gate = Gate(), states = Listener(session.durability)
             // Half of the books are on a volume that cannot exchange two files.
             if seed % 2 == 0 { await session.setWay(.aside) }
             await session.setProbe(gate.probe)
@@ -154,10 +154,9 @@ final class BookDurabilityTests: BookTestCase {
             await session.setProbe { _ in }
             while isSaving { gate.release(); if try await gate.next() == .ended { isSaving = false } }
             let end = try await session.save()
-            XCTAssertEqual(try documents(folder), held[end])
+            XCTAssertEqual(try documents(folder), held[end.revision])
             XCTAssertNil(try pending())
             await session.close()
-            let states = Listener(session.durability)
             let indices = await states.rest().compactMap(\.durable).map { order.firstIndex(of: $0) ?? -1 }
             XCTAssertEqual(indices, indices.sorted(), "seed \(seed): an earlier save's end took the place of a later one's")
         }
@@ -180,20 +179,20 @@ final class BookDurabilityTests: BookTestCase {
         }
         XCTAssertEqual(saves.value, 0)
         clock.advance(0.1)
-        _ = try await states.first { !$0.hasUnsavedEdits }
+        _ = try await states.first(from: 1) { !$0.hasUnsavedEdits }
         XCTAssertEqual(saves.value, 1)
         XCTAssertEqual(text(folder, "project.json"), Self.project("5"))
         // No save of nothing is planned.
         try await clock.only()
 
         // Edits that never pause are saved all the same.
-        let seen = states.all.count
         for number in 1...10 {
             try await edit(session, ["project.json": Self.project("more \(number)")])
             try await clock.sleeper(for: 0.3)
             clock.advance(0.2)
         }
-        _ = try await states.first(from: seen) { !$0.hasUnsavedEdits }
+        let last = await session.current.snapshot.revision
+        _ = try await states.first { $0.durable == last && !$0.hasUnsavedEdits }
         XCTAssertEqual(saves.value, 2)
         XCTAssertEqual(text(folder, "project.json"), Self.project("more 10"))
         // Undo is not of saves: each edit is a step of its own.
@@ -222,11 +221,11 @@ final class BookDurabilityTests: BookTestCase {
         _ = try await gate.next()
         gate.release()
         let revisions = try await [one, other]
-        XCTAssertEqual(Set(revisions), [edited.snapshot.revision, newer.snapshot.revision])
+        XCTAssertEqual(Set(revisions.map(\.revision)), [edited.snapshot.revision, newer.snapshot.revision])
         XCTAssertEqual(saves.value, 2)
         XCTAssertEqual(text(folder, "texts/old.md"), "Newer")
         let again = try await session.save()
-        XCTAssertEqual(again, newer.snapshot.revision)
+        XCTAssertEqual(again.revision, newer.snapshot.revision)
         XCTAssertEqual(saves.value, 2)
         await session.close()
     }
@@ -341,7 +340,7 @@ final class BookDurabilityTests: BookTestCase {
         await session.setCoordinationPatience(30)
         try await clock.sleeper(for: 2)
         clock.advance(2)
-        _ = try await states.first { $0.current == $0.durable && !$0.hasUnsavedEdits && $0.problem == nil && $0.pending == [] }
+        _ = try await states.first(from: 1) { $0.current == $0.durable && !$0.hasUnsavedEdits && $0.problem == nil && $0.pending == [] }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")
         await session.close()
     }
@@ -495,7 +494,8 @@ final class BookDurabilityTests: BookTestCase {
         gate.open()
         await session.abandon()
         XCTAssertEqual(try documents(folder), edited.snapshot.documents)
-        XCTAssertFalse(states.all.contains { !$0.hasUnsavedEdits }, "dropped edits were called saved")
+        let said = await states.rest()
+        XCTAssertFalse(said.dropFirst().contains { !$0.hasUnsavedEdits }, "dropped edits were called saved")
         let next = try await open(folder)
         XCTAssertEqual(next.openNotices, [])
         await next.close()

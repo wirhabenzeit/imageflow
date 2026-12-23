@@ -4,11 +4,14 @@ import Foundation
 struct BookDisk: Sendable {
     var documents: [String: Data] = [:]
     var resources: [String: FileStamp] = [:]
+    /// When the folder itself was modified.
+    var modified: Date?
 
     /// Reads the folder. Files that change meanwhile start it over; a missing manifest is not an error here.
-    static func read(_ folder: URL) throws -> BookDisk {
+    /// `aside`: a file that a save which was cut off has moved aside counts as if it were in its place. For who may not put it back.
+    static func read(_ folder: URL, aside: Bool = false) throws -> BookDisk {
         for attempt in 1... {
-            do { return try readOnce(folder.path) } catch {
+            do { return try readOnce(folder.path, aside) } catch {
                 let posix = error as NSError
                 let moving = posix.domain == NSPOSIXErrorDomain && [ENOENT, ENOTDIR, EINTR, EAGAIN].contains(Int32(posix.code))
                 guard moving, attempt < 5 else {
@@ -21,8 +24,9 @@ struct BookDisk: Sendable {
         fatalError("unreachable")
     }
 
-    private static func readOnce(_ root: String) throws -> BookDisk {
+    private static func readOnce(_ root: String, _ aside: Bool) throws -> BookDisk {
         var disk = BookDisk()
+        disk.modified = try BookFiles.modified(root)
         let before = try manifestStamps(root)
         for name in BookPath.manifests { disk.documents[name] = try manifest(name, in: root) }
         try walk(root, BookPath.texts) { path, info in
@@ -37,9 +41,23 @@ struct BookDisk: Sendable {
                 disk.resources[path] = FileStamp(try BookFiles.answer { try BookFiles.info(root + "/" + path, following: true) } ?? info)
             }
         }
+        if aside {
+            for (name, path) in try asides(root, disk.documents[BookPath.project]) {
+                guard let path, disk.documents[path] == nil, disk.resources[path] == nil else { continue }
+                disk.documents[path] = try BookFiles.read(root + "/" + name, maximum: BookPath.maximumSize(path))
+            }
+        }
         // The two manifests are of one moment.
         guard try manifestStamps(root) == before else { throw BookFiles.failure("Reading", root, EAGAIN) }
         return disk
+    }
+
+    /// The files that are aside, by name, and where each belongs, if that can be told.
+    static func asides(_ root: String, _ project: Data?) throws -> [(name: String, path: String?)] {
+        let names = try BookFiles.names(in: root).filter(BookPath.isAside).sorted()
+        guard !names.isEmpty else { return [] }
+        let known = BookPath.manifests.sorted() + BookFormat.texts(project)
+        return names.map { ($0, BookPath.path(ofAside: $0, known: known)) }
     }
 
     private static func manifestStamps(_ root: String) throws -> [String: FileStamp] {

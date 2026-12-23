@@ -3,6 +3,12 @@ import XCTest
 
 /// Changes made to an open book by other programs. Most tests ask the session to look; two wait for the system to tell it.
 final class BookOutsideTests: BookTestCase {
+    /// A file, in one step. `write` has one with another name beside it for an instant, which a look can find.
+    private func add(_ text: String, _ folder: URL, _ path: String) throws {
+        try write(text, work, "new")
+        XCTAssertEqual(rename(work.path + "/new", folder.path + "/" + path), 0)
+    }
+
     func testAChangeWithoutUnsavedEditsReloads() async throws {
         let folder = try makeBook()
         let session = try await open(folder)
@@ -17,7 +23,7 @@ final class BookOutsideTests: BookTestCase {
         await assertThrows(.staleRevision) { try await session.apply(self.command([:]), basedOn: before) }
 
         // Files that stay on disk are noticed too, and what is no part of the book is not.
-        try write("export default 1;\n", folder, "template/index.tsx")
+        try add("export default 1;\n", folder, "template/index.tsx")
         try write("x", folder, "assets-meta.json")
         try write("x", folder, "texts/._intro.md")
         let template = try await event(session) { if case .reloaded(_, let paths) = $0 { return paths } else { return nil } }
@@ -33,14 +39,18 @@ final class BookOutsideTests: BookTestCase {
             try await session.save()
         }
         let revision = await session.current.snapshot.revision
-        // Longer than the system takes to report them.
-        try await Task.sleep(nanoseconds: 1_000_000_000)
         await session.checkOutside()
-        let state = await session.current
+        var state = await session.current
         XCTAssertEqual(state.snapshot.revision, revision)
         XCTAssertEqual(state.history.undo, "Edit")
+        // The system reports in order: when it has told of this change, it has told of the saves before.
+        try add("x", folder, "template/last.txt")
+        let first = try await event(session) { $0 }
+        state = await session.current
+        XCTAssertEqual(first, .reloaded(state.snapshot.revision, paths: ["template/last.txt"]))
+        XCTAssertEqual(state.history.undo, "Edit")
         await session.close()
-        for await event in session.events { XCTFail("\(event)") }
+        for await event in events(session) { XCTFail("\(event)") }
     }
 
     func testAChangeOfAFileWithUnsavedEditsIsAConflict() async throws {

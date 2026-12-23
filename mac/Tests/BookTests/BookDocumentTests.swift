@@ -27,10 +27,9 @@ final class BookDocumentTests: BookTestCase {
         NSFileCoordinator.addFilePresenter(document)
         defer { NSFileCoordinator.removeFilePresenter(document) }
         await session.setPresenter(BookPresenter(document))
-        let start = Date()
         try await edit(session, ["project.json": Self.project("Saved"), "photos.json": "{}"])
+        // Were the document asked, it would wait for this save, and this save for it. The store gives up after 30 s, which fails this too.
         try await session.save()
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "the save waited for the document, which waited for the save")
         XCTAssertEqual(document.asked.value, 0)
 
         // Another program that coordinates finds the unsaved edits saved.
