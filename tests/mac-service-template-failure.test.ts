@@ -77,7 +77,7 @@ async function app(t: TestContext, other: { project?: object; info?: TemplateInf
   const session = createSession((line) => sent.push(JSON.parse(line)), {
     openBackend: async () => backend = await createNodeBackend({ userData: join(work, 'user-data'), book: '', edit: folder, templates }),
     startEditor: async (): Promise<SessionEditor> => ({ url: 'http://editor/', cookieName: 'session',
-      origins: { render: 'http://render' }, ready: async () => {}, select: async () => {}, reload: async () => {},
+      origins: { render: 'http://render' }, ready: async () => {}, select: async () => {}, openSpread: async () => undefined, reload: async () => {},
       finish: async () => { if (editor.failSave) throw new Error('Could not save the edit.'); return {}; },
       close: async () => { await backend.close(); } }),
   });

@@ -4,9 +4,11 @@
 // (`followBook`), which replace the ones in memory. Nothing here writes into the book's folder.
 //
 // These are the rules of that mode; backend.ts applies them.
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseProjectDocument } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
-import { sourceEntries } from '../../src/source-locations';
+import { fileSourceOf, sourceEntries } from '../../src/source-locations';
 import type { ProjectFiles } from '../../src/project';
 
 /** What `openBook` opens such a book with. */
@@ -17,7 +19,7 @@ export type Follow = {
 };
 
 /** What the app hands over after an edit. */
-export type FollowRequest = { revision: string; project: string; photos: string; approvals?: string; reload?: boolean };
+export type FollowRequest = { revision: string; order?: number; project: string; photos: string; approvals?: string; reload?: boolean };
 
 export type Manifests = OpenProject['manifests'];
 
@@ -27,14 +29,15 @@ const revisionShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 /** Reads a follow after `before`. Throws, saying what is wrong, for one that cannot be shown; the book followed so far
  *  then stays. */
-export function readFollow(request: FollowRequest, before?: Pick<OpenProject, 'manifests' | 'photoIndex'>): { revision: string; manifests: Manifests; files: ProjectFiles } {
-  const { revision, project, photos } = request ?? {};
+export function readFollow(request: FollowRequest, before?: Pick<OpenProject, 'manifests' | 'photoIndex'>): { revision: string; order?: number; manifests: Manifests; files: ProjectFiles } {
+  const { revision, order, project, photos } = request ?? {};
   if (typeof revision !== 'string' || !revisionShape.test(revision)) throw new Error('A revision to follow must be a lower-case UUID.');
+  if (order !== undefined && !Number.isSafeInteger(order)) throw new Error('The order of a follow must be a whole number.');
   if (typeof project !== 'string' || typeof photos !== 'string') throw new Error('A follow needs project.json and photos.json.');
   const manifests = { 'project.json': Buffer.from(project), 'photos.json': Buffer.from(photos) };
   // Most edits leave photos.json, the larger one in a book with many photos, as it was.
   const samePhotos = before && manifests['photos.json'].equals(before.manifests['photos.json']);
-  return { revision, manifests, files: {
+  return { revision, order, manifests, files: {
     project: parseProjectDocument('project.json', manifests['project.json']),
     photoIndex: samePhotos ? before.photoIndex : parseProjectDocument('photos.json', manifests['photos.json']),
   } };
@@ -49,6 +52,18 @@ export function namesUnreadSource(loaded: ProjectFiles, next: ProjectFiles) {
   const places = new Map(sourceEntries(loaded).map((entry) => [entry.key as string, placeOf(entry)]));
   return sourceEntries(next).some((entry) => places.get(entry.key) !== placeOf(entry));
 }
+
+/** Whether a file inside the book that the load found missing is there now: the app may hand over a new source before the
+ *  save that brings its file. One that stays missing, or that is there and cannot be read, does not load the book at
+ *  every edit. */
+export async function missingFileCame(loaded: Pick<OpenProject, 'folder' | 'project' | 'photoIndex' | 'sources'>) {
+  const missing = sourceEntries(loaded).flatMap((entry) => {
+    const file = fileSourceOf(entry);
+    return file && !file.linked && loaded.sources?.[entry.key]?.state === 'missing' ? [join(loaded.folder, file.path)] : [];
+  });
+  return (await Promise.all(missing.map((path) => stat(path).then((found) => found.isFile(), () => false)))).includes(true);
+}
+
 const placeOf = (entry: ReturnType<typeof sourceEntries>[number]) =>
   JSON.stringify(entry.kind === 'photo' ? entry.locator : [entry.path, entry.linked]);
 

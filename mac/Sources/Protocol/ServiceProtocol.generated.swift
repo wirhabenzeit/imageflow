@@ -365,6 +365,8 @@ struct OpenedBook: Codable, Equatable {
 
 struct OpenedSheet: Codable, Equatable {
     let sheet: Int
+    var spread: String? = nil
+    var revision: String? = nil
 }
 
 struct FinishedSheet: Codable, Equatable {
@@ -590,6 +592,7 @@ struct FollowBookRequest: ServiceRequest {
     static let operation = "followBook"
     static let concernsBook = true
     let revision: String
+    var order: Int? = nil
     let project: String
     let photos: String
     var approvals: String? = nil
@@ -601,6 +604,7 @@ struct OpenSheetRequest: ServiceRequest {
     static let operation = "openSheet"
     static let concernsBook = true
     let sheet: Int
+    var spread: String? = nil
 }
 
 struct FinishSheetRequest: ServiceRequest {

@@ -330,7 +330,7 @@ export default defineTemplate({ id: 'isolation', version: '1', contract: 1,
       return (backend = await createNodeBackend({ userData: join(work, 'user-data'), book: folder, edit: '', app }));
     },
     startEditor: async () => ({ url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
-      ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
+      ready: async () => {}, select: async () => {}, openSpread: async () => undefined, reload: async () => {}, finish: async () => ({ sheet: 0 }),
       close: async () => {} }),
   });
   // The session's close removes the folder it named in the reply.

@@ -47,7 +47,7 @@ import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-has
 import { renderPolicy } from '../../desktop/csp';
 import { keepBookIn } from '../../desktop/book-folders';
 import { approveNetwork, approvedNetwork, bookTrusted, replaceSourceAccess, transferSourceAccess, trustBook } from '../../desktop/source-access';
-import { acquireProjectLock } from '../../desktop/persistence';
+import { acquireProjectLock, saveIsPending } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
 import { AssetFacts } from '../../desktop/asset-facts';
@@ -61,7 +61,7 @@ import type { BookHost, BookShare, ContextOptions } from './context';
 import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
-import { followerRefusal, namesUnreadSource, readFollow } from './follower';
+import { followerRefusal, missingFileCame, namesUnreadSource, readFollow } from './follower';
 import type { Follow, FollowRequest, Manifests } from './follower';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
@@ -625,25 +625,58 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let followed: string | undefined;
   const followedBefore = new Set<string>();
   let approvals = follow?.approvals;
+  // The `order` of the last follow that gave one.
+  let followedOrder: number | undefined;
 
-  /** An answer with the revision it is of, read before the mutation queue goes on, and the app's own one of a followed book. */
-  const stamped = <T>(value: T) => ({ value, revision: activeId, ...(followed === undefined ? {} : { followed }) });
+  /** The answer of a command with the revision it is of, and the app's own one of a followed book. A state is of the book
+   *  on show when it was asked for, which a load may replace meanwhile (`saved`); an edit, of the book it left. */
+  async function stamped<T>(request: { op?: unknown } | undefined, command: () => Promise<T>) {
+    const onShow = () => ({ revision: activeId, ...(followed === undefined ? {} : { followed }) });
+    const asked = onShow();
+    const value = await command();
+    return { value, ...(request?.op === 'state' ? asked : onShow()) };
+  }
+
+  /** The book under `revision`, as long as its render URLs answer; without one, the book on show. */
+  function bookAt(revision: string | undefined) {
+    if (revision === undefined || revision === activeId) return { book: session.book, revision: activeId };
+    const snapshot = renders.get(revision);
+    if (!snapshot) throw new Error('This revision of the book is no longer kept.');
+    return { book: snapshot.book, revision };
+  }
 
   /** Shows the book as the app has it now. One that cannot be shown is refused, and the book on show stays. */
   async function followCommand(request: FollowRequest) {
     if (!follow) throw new Error('This book is not one the app edits itself.');
     const before = session.book;
-    const { revision, manifests, files } = readFollow(request, before);
+    const { revision, order, manifests, files } = readFollow(request, before);
     const unchanged = manifests['project.json'].equals(before.manifests['project.json']) && manifests['photos.json'].equals(before.manifests['photos.json']);
     const again = revision === followed;
     if (again ? !unchanged : renders.has(revision) || followedBefore.has(revision)) throw new Error('This revision already names another state of the book.');
+    // Each follow is newer than the one before it; only a repeat of the last is as old as itself.
+    if (order !== undefined && followedOrder !== undefined && (again ? order < followedOrder : order <= followedOrder)) {
+      throw new Error('This follow is older than the book on show: its order is ' + order + ', after ' + followedOrder + '.');
+    }
     const allowed = request.approvals !== undefined && request.approvals !== approvals;
     // Undo of a removal is a load too: what had been read of the source went with it.
-    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files);
-    if (again && !reloaded) return { revision: activeId, reloaded, sheets: await sheetIds(before) };
-    if (allowed) await replaceSourceAccess(bookFolder, request.approvals);
-    const next = reloaded ? await loadBook(bookFolder, manifests) : { ...withProjectFiles(before, files), manifests };
+    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before);
+    if (again && !reloaded) {
+      followedOrder = order ?? followedOrder;
+      return { revision: activeId, reloaded, sheets: await sheetIds(before) };
+    }
+    const allowedBefore = allowed ? await replaceSourceAccess(bookFolder, request.approvals) : undefined;
+    // Asked for by hand, as Retry is.
+    if (request.reload) retryPreviews();
+    let next: OpenProject;
+    try {
+      next = reloaded ? await loadBook(bookFolder, manifests) : { ...withProjectFiles(before, files), manifests };
+    } catch (error) {
+      // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
+      if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
+      throw error;
+    }
     if (allowed) approvals = request.approvals;
+    followedOrder = order ?? followedOrder;
     session.adoptExternal(next);
     // What is drawn differs from the last load of this revision, so it needs an ID of its own.
     activate(next, again ? undefined : revision);
@@ -766,12 +799,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
   }
 
-  function summary() {
+  function summary(book = session.book, id = activeId) {
     return {
-      ...projectSummary(session.book, activeId, { scope: photoScope, epoch: photoEpoch }),
+      ...projectSummary(book, id, { scope: photoScope, epoch: photoEpoch }),
       handle: session.handle,
       history: session.history,
-      network: [...originsFor(session.book)],
+      network: [...originsFor(book)],
     };
   }
 
@@ -793,10 +826,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     };
   }
 
-  function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[]): BookMutation {
-    // activeId is the revision of the book now loaded, set by activate() after every mutation.
+  function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[],
+    // The book now loaded, set by activate() after every mutation.
+    revision = activeId): BookMutation {
     const problem = undescribed.get(sidebar);
-    return { sheet, sidebar, changed, revision: activeId, affectedSpreadIDs, history: historyMetadata(),
+    return { sheet, sidebar, changed, revision, affectedSpreadIDs, history: historyMetadata(),
       ...(problem === undefined ? {} : { message: problem }) };
   }
 
@@ -877,8 +911,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   // `required`: a template that cannot be read is the answer, as for a book that opens or changed outside. A reply to a
   // save never fails for it.
-  async function sidebarMetadata(required = false): Promise<SidebarState> {
-    const book = await shown(session.book);
+  async function sidebarMetadata(required = false, saved = session.book): Promise<SidebarState> {
+    const book = await shown(saved);
     let info: TemplateInfo;
     try {
       ({ info } = await loadTemplateInfo(book));
@@ -956,11 +990,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (op !== 'move' && op !== 'swap' && op !== 'undo' && op !== 'redo' && op !== 'state' &&
         op !== 'add' && op !== 'duplicate' && op !== 'delete' && op !== 'start' && op !== 'end' && op !== 'format') throw new Error('Unknown sidebar action.');
     const sheet = request.sheet;
-    const idsBefore = await sheetIds(session.book);
+    // A state need not hold the queue (`saved`), so another book may be on show before it is made: it is of this one.
+    const asked = session.book, askedOf = activeId;
+    const idsBefore = await sheetIds(asked);
     if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
     const sheetIndex = sheet as number;
     if (op === 'state') {
-      return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved), false, []);
+      return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved, asked), false, [], askedOf);
     }
     if (typeof request.spread !== 'string' || request.spread !== idsBefore[sheetIndex]) {
       throw new Error('The book changed. Refresh the sidebar and try again.');
@@ -1814,10 +1850,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     });
   }
 
-  async function assetsState(): Promise<AssetState> {
+  async function assetsState(revision?: string): Promise<AssetState> {
     // One consistent snapshot: the book is read from the reference taken here, whatever mutations follow.
-    const book = session.book;
-    const current = summary();
+    const { book, revision: id } = bookAt(revision);
+    const current = summary(book, id);
     const usage = await assetsUsage(book);
     const sheets = await sheetIds(book);
     const importOrder = new Map(Object.keys(current.photoIndex).map((id, index) => [id, index]));
@@ -2324,6 +2360,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   async function runCheck(job: AbortController) {
     try {
       const book = session.book;
+      // A load of a followed book leaves a cut-off save to the app; the check reads the folder as it is, so it cannot.
+      if (follow && await saveIsPending(book.folder)) {
+        throw new Error('A save of this book was cut off and is not finished yet, so it cannot be checked. Finish the save, then check again.');
+      }
       // The render checkProject asks for: one `?view=check` frame of the book it loaded, reporting the ready
       // status whose errors and warnings are the check's findings (desktop/preview.ts checkBookRender's role).
       const render: Parameters<typeof checkProject>[3] = async (snapshot, _preview, signal, _inspect, _cover) => {
@@ -2370,8 +2410,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // What the app needs to know about the book as a whole: its title (the export panel's default name), whether
   // it has a cover (the export menu's cover item), and the print size its sheets have in mm (zoom to actual
   // size). A template that will not load leaves the sizes out; the app falls back to fit-only zoom.
-  async function bookInfo() {
-    const book = await shown(session.book);
+  async function bookInfo(revision?: string) {
+    const book = await shown(bookAt(revision).book);
     const info: BookInfo = {
       title: book.project.title || basename(book.folder),
       hasCover: !!book.project.cover,
@@ -2617,10 +2657,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         case 'sidebar': {
           const [request] = args as [SidebarRequest];
           try {
-            const answer = async () => {
+            const answer = () => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return stamped(await sidebarCommand(request));
-            };
+              return await sidebarCommand(request);
+            });
             // What follows a save only reads, and the book on show stays until a load ends: it does not wait for one,
             // so that closing does not wait for a template.
             return await (request?.saved && loads ? answer() : serializedMutation(answer));
@@ -2633,10 +2673,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // sees a book a queued save is about to replace and a switch never interleaves with one.
           const [request] = args as [LayoutsRequest];
           try {
-            return await serializedMutation(async () => {
+            return await serializedMutation(() => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return stamped(await layoutsCommand(request));
-            });
+              return await layoutsCommand(request);
+            }));
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2645,17 +2685,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // The native Inspector's state query and parameter edit (#536), on the mutation queue like layouts.
           const [request] = args as [InspectorRequest];
           try {
-            return await serializedMutation(async () => {
+            return await serializedMutation(() => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return stamped(await inspectorCommand(request));
-            });
+              return await inspectorCommand(request);
+            }));
           } catch (error) {
             return { error: errorMessage(error) };
           }
         }
         case 'assets': {
           try {
-            return { value: await assetsState() };
+            return { value: await assetsState((args[0] as { revision?: string } | undefined)?.revision) };
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2679,7 +2719,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // queue), the rest only ask Lightroom Classic or open it.
           const [request] = args as [SourceCommand];
           try {
-            const value = await serializedMutation(() => sourceCommand(request));
+            // Of a followed book only the latter are answered (follower.ts), and Lightroom Classic can take half a minute:
+            // the next follow does not wait for it.
+            const value = await (follow ? sourceCommand(request) : serializedMutation(() => sourceCommand(request)));
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };
@@ -2707,7 +2749,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         }
         case 'bookInfo': {
           try {
-            return { value: await bookInfo() };
+            return { value: await bookInfo((args[0] as { revision?: string } | undefined)?.revision) };
           } catch (error) {
             return { error: errorMessage(error) };
           }

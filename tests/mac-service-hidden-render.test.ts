@@ -271,7 +271,7 @@ export default defineTemplate({ id: 'isolation', version: '1', contract: 1,
     startEditor: async (backend) => {
       (backend as Awaited<ReturnType<typeof createNodeBackend>>).setOrigins({ editorOrigin: 'http://editor', renderOrigin: 'http://render' });
       return { url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
-        ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
+        ready: async () => {}, select: async () => {}, openSpread: async () => undefined, reload: async () => {}, finish: async () => ({ sheet: 0 }),
         close: async () => await backend.close() };
     },
   });

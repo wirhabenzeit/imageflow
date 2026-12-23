@@ -54,7 +54,7 @@ function fakeBook() {
 function fakeEditor(asked: string[]): SessionEditor {
   const note = (what: string) => async () => { asked.push('editor ' + what); };
   return { url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' }, ready: note('ready'),
-    select: note('select'), reload: note('reload'), finish: async () => ({ sheet: 0 }), close: note('close') };
+    select: note('select'), openSpread: async () => undefined, reload: note('reload'), finish: async () => ({ sheet: 0 }), close: note('close') };
 }
 
 /** A session and the app's side of its wire. */

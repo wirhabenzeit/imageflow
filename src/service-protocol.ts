@@ -325,7 +325,13 @@ const openedBook = named('OpenedBook', z.object({
   assets: assetState.optional(),
   info: bookInfo.optional(),
 }));
-const openedSheet = named('OpenedSheet', z.object({ sheet: int }));
+const openedSheet = named('OpenedSheet', z.object({
+  /** Where the sheet is. Of a followed book, in `revision`, the one the editor drew it from. */
+  sheet: int,
+  /** Of a followed book: the spread that is open. */
+  spread: string.optional(),
+  revision: string.optional(),
+}));
 const finishedSheet = named('FinishedSheet', z.object({
   /** Where the finished sheet is now. */
   sheet: int,
@@ -470,11 +476,19 @@ export const serviceOperations = {
    *
    * The service reads the book's other files again by itself where the manifests name a source it has not read: one
    * that is new, points elsewhere, or came back by Undo. `reload` asks for it where they cannot tell: a file under
-   * template/ or the content of a text, picture or file changed. It may repeat the last revision with the same texts.
-   * `approvals`, when they changed, also reads again. */
-  followBook: onBook({ revision: string, project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
-  /** Mounts the sheet in the embedded editor. */
-  openSheet: onBook(sheetOnly, openedSheet),
+   * template/ or the content of a text, picture or file changed. It may repeat the last revision with the same texts. It
+   * reads the disk, so a file the app itself changes must be saved before, and a source whose file a later save brings
+   * is missing until a follow after that save. It also asks again for previews that failed.
+   * `approvals`, when they changed, also reads again; a text that cannot be read is refused, and a refused follow leaves
+   * the approvals before it, so the app hands them over again.
+   *
+   * `order` counts the app's states up. A follow whose `order` is not above that of the last one accepted is refused,
+   * unless it repeats that revision. */
+  followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
+  /** Mounts the sheet in the embedded editor. Of a followed book `spread` names it, and is required: `sheet` is then not
+   * looked at, since an edit handed over meanwhile can move the sheets. It opens in the book of the follows sent before
+   * this, and is refused if a later one has removed it. */
+  openSheet: onBook({ sheet, spread: string.optional() }, openedSheet),
   /** Saves and unmounts the live sheet. */
   finishSheet: onBook(sheetOnly, finishedSheet),
   reloadBook: onBook({}, reloadedBook),

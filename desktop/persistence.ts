@@ -441,6 +441,9 @@ async function pendingJournal(folder: string) {
   return undefined;
 }
 
+/** Whether a save of this book was cut off and waits to be finished (`recoverProjectSave`). */
+export const saveIsPending = async (folder: string) => !!await pendingJournal(folder);
+
 async function finishSave(folder: string, pending: NonNullable<Awaited<ReturnType<typeof pendingJournal>>>, journal: Journal) {
   // Intended bytes are staged beside their target in the book root (cross-volume rename fails with EXDEV) and are
   // removed again whatever happens: the journal holds them for any later recovery.
