@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 // Import the scripts by URL: bundled into this file they would see themselves as the entry point and run their main code.
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
-const { desktopRelevant, swiftRelevant } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean }>('ci-changes');
+const { desktopRelevant, swiftRelevant, onlyMacScriptsDiffer } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean; onlyMacScriptsDiffer(before: string, after: string): boolean }>('ci-changes');
 const { requirePackagedRun } = await script<{ requirePackagedRun(sha: string, runs: unknown[]): unknown }>('release-packaged');
 const { reloadBook } = await script<{ reloadBook(page: unknown, options?: { timeout?: number }): Promise<unknown> }>('ui-actions');
 const { shardOf, storeReruns } = await script<{ shardOf(names: string[], shard: string): string[]; storeReruns: string[] }>('test-parts');
@@ -98,4 +98,15 @@ test('reloading the book waits out a busy book and fails loudly if the reload ne
   assert.equal((ready as unknown as { calls(): number }).calls(), 3);
   await assert.rejects(reloadBook(page([{ error: 'Open a book first.' }])), /did not reload/);
   await assert.rejects(reloadBook(page([busy]), { timeout: 150 }), /did not reload/);
+});
+
+test('a package.json that differs only in the native app\'s own commands needs no desktop run', () => {
+  const manifest = (scripts: Record<string, string>, extra: object = {}) => JSON.stringify({ name: 'imageflow', scripts, dependencies: { react: '1' }, ...extra });
+  const before = manifest({ build: 'tsc', 'test:mac': 'a', 'test:mac:headless': 'b', 'start:mac': 'c', 'test:unit': 'u' });
+  assert.equal(onlyMacScriptsDiffer(before, manifest({ build: 'tsc', 'test:mac': 'a2', 'test:mac:headless': 'b2', 'start:mac': 'c', 'test:unit': 'u' })), true);
+  assert.equal(onlyMacScriptsDiffer(before, manifest({ build: 'tsc', 'test:mac:headless': 'b', 'start:mac': 'c', 'test:unit': 'u' })), true, 'a command of its own removed');
+  assert.equal(onlyMacScriptsDiffer(before, manifest({ build: 'tsc', 'test:mac': 'a', 'test:mac:headless': 'b', 'start:mac': 'c', 'test:unit': 'u2' })), false, 'another command');
+  assert.equal(onlyMacScriptsDiffer(before, manifest({ build: 'tsc', 'test:mac': 'a', 'test:mac:headless': 'b', 'start:mac': 'c', 'test:unit': 'u', 'test:macro': 'm' })), false, 'a name that only starts alike');
+  assert.equal(onlyMacScriptsDiffer(before, manifest({ build: 'tsc', 'test:mac': 'a2', 'test:mac:headless': 'b', 'start:mac': 'c', 'test:unit': 'u' }, { dependencies: { react: '2' } })), false, 'a dependency');
+  assert.equal(onlyMacScriptsDiffer(before, '{'), false, 'a file that cannot be read');
 });
