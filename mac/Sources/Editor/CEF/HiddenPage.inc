@@ -918,6 +918,7 @@ bool IFHiddenPagesLeft() {
   completion:(IFHiddenPageResult)completion {
   if (_closing || _closed || !_browser) return completion(nil, @"The page is closed.", NO);
   cef_browser_host_t *host = _browser->get_host(_browser);
+  IFPumpExpectWork();
   if (!_registration) {
     auto *observer = new IFHPObserver(self);
     _registration = host->add_dev_tools_message_observer(host, &observer->cef);
@@ -976,6 +977,7 @@ bool IFHiddenPagesLeft() {
   _viewport = size;
   if (!_browser) return;
   cef_browser_host_t *host = _browser->get_host(_browser);
+  IFPumpExpectWork();
   host->was_resized(host);
   IFHPRelease(host);
 }
@@ -1001,6 +1003,7 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
   cef_string_t target{};
   IFSetCefString(&target, path.UTF8String);
   cef_browser_host_t *host = _browser->get_host(_browser);
+  IFPumpExpectWork();
   host->print_to_pdf(host, &target, &settings, &callback->cef);
   cef_string_clear(&target);
   IFHPRelease(host);

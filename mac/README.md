@@ -258,8 +258,9 @@ What the channel does not do, and whoever uses it has to:
 **What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
 which also works on a page that never connected), the capture of the live sheet, WebKit's wait for a paint, the text
 under the pointer for input methods, and the test control. **What still looks repeatedly**: the hidden pages of
-previews until they are drawn, a preview pass while an edit is under way, CEF's message pump (at least 30 times a second,
-`Bridge.mm`), and the page's long poll of the document service (`editor-bridge.js`), which is not a channel to the app.
+previews until they are drawn, a preview pass while an edit is under way, CEF's message pump (at least 30 times a second
+while anything happens, 4 times when nothing has for a quarter of a second, `Bridge.mm`), and the page's long poll of
+the document service (`editor-bridge.js`), which is not a channel to the app.
 
 `checks/page-channel.mjs` runs all of this in the app (`--webkit` for that build, `--measure` for times).
 
