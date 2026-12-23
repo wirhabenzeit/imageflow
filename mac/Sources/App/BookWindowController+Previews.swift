@@ -39,6 +39,7 @@ extension BookWindowController {
     /// wipe the reference of a sidebar refresh that already took over.
     func beginPreviewPass(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) {
         previewGeneration += 1
+        if canvas.document.sheets.isEmpty { changedBeforeShown = false }
         let token = previewGeneration
         let previous = previewTask
         previous?.cancel()
@@ -50,6 +51,9 @@ extension BookWindowController {
             do {
                 try await self.generatePreviews(urls, first: first, refreshing: refreshing)
             } catch is CancellationError {
+            } catch where self.changedBeforeShown && !Task.isCancelled {
+                // The book was loaded again meanwhile, and may draw now.
+                self.beginPreviewPass(self.previewURLs, first: self.requested)
             } catch {
                 let label = refreshing == nil ? "Previews failed" : "Preview refresh failed"
                 self.report("\(label): \(error.localizedDescription)")
@@ -75,6 +79,11 @@ extension BookWindowController {
             pass.completed = Set(urls.indices).subtracting(refreshing)
         } else {
             pass.identity = await previewCache.identity(base: base)
+            // Nothing is drawn yet: from the start, with the book as it is now.
+            if changedBeforeShown {
+                beginPreviewPass(previewURLs, first: requested)
+                throw CancellationError()
+            }
             pass.completed = loadCached(urls, first: first, identity: pass.identity)
         }
         try Task.checkCancellation()
@@ -113,13 +122,19 @@ extension BookWindowController {
         guard item.isReadable else { throw EditorError("The first preview is unreadable.") }
         if preview.pictures == .drawing { pass.incomplete.insert(first) }
         keep(preview, first, pass)
-        previewURLs = urls
-        currentRevision = ServiceURL.revision(urls[first])
+        let changed = changedBeforeShown
+        changedBeforeShown = false
+        if !changed {
+            previewURLs = urls
+            currentRevision = ServiceURL.revision(urls[first])
+        }
         showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
         fputs("First preview: sheet \(first + 1) in \(pass.milliseconds) ms\n", stderr)
         select(first)
         pass.completed.insert(first)
-        if pass.incomplete.contains(first) { sidebar.previewOwed(first) } else { sidebar.previewReady(first) }
+        if pass.incomplete.contains(first) { sidebar.previewOwed(first) } else if !changed { sidebar.previewReady(first) }
+        // The other sheets are drawn as the book is now, by a pass that replaces this one, as is this one if it looks different.
+        if changed { drawOutdatedPreviews() }
     }
 
     /// Every sheet once, one at a time.
@@ -129,8 +144,9 @@ extension BookWindowController {
             while pending != nil { try await Task.sleep(for: .milliseconds(30)) }
             try Task.checkCancellation()
             let document = canvas.document
+            let lacking = Set(document.sheets.indices.filter { !document.sheets[$0].isReadable })
             guard let index = nextPreviewIndex(excluding: pass.completed, selected: requested,
-                                               frames: document.sheetFrames, visible: document.visibleRect) else { break }
+                                               frames: document.sheetFrames, visible: document.visibleRect, lacking: lacking) else { break }
             pass.current = index
             pass.completed.insert(index)
             guard pass.isRefresh || !document.sheets[index].isReadable, previewURLs[index] == pass.urls[index] else { continue }

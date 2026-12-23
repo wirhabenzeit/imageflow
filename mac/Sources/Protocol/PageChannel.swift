@@ -254,7 +254,10 @@ final class PageChannel {
         let id = lastID
         let timer = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                self?.settle(id)?.settle(.failure(PageFailure(code: .timeout, message: "The editor page did not answer \(kind).")))
+                guard let self, let request = self.settle(id) else { return }
+                // Its answer may still come, and is then dropped.
+                self.log("no answer to \(kind) within \(Self.seconds(timeout)) s")
+                request.settle(.failure(PageFailure(code: .timeout, message: "The editor page did not answer \(kind).")))
             }
         }
         waiting[id] = Waiting(kind: kind, body: body, mustGo: mustGo, timer: timer) { [weak self] result in

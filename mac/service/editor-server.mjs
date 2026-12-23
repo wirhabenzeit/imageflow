@@ -46,7 +46,6 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
 import { rewriteBundle, rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -123,7 +122,8 @@ function closeServer(server) {
   });
 }
 
-export async function startEditor(backend) {
+/** `channelSource`: page-host.ts, bundled for the page (build.mjs); without it, it is bundled here. */
+export async function startEditor(backend, { channelSource = undefined } = {}) {
   if (!backend || typeof backend.call !== 'function' || typeof backend.fetchRender !== 'function') {
     throw new Error('An editor backend with call() and fetchRender() is required.');
   }
@@ -144,7 +144,7 @@ export async function startEditor(backend) {
   const bridgeSource = await readFile(bridgeSourcePath, 'utf8');
   const liveEditorSource = await readFile(liveEditorSourcePath, 'utf8');
   // Synchronous: esbuild then leaves no process of its own behind.
-  const channelSource = buildSync({ entryPoints: [pageHostPath], bundle: true, write: false, format: 'iife',
+  channelSource ??= (await import('esbuild')).buildSync({ entryPoints: [pageHostPath], bundle: true, write: false, format: 'iife',
     platform: 'browser', target: 'es2022', logLevel: 'warning' }).outputFiles[0].text;
 
   let editorOrigin = '';

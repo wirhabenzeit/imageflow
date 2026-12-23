@@ -146,6 +146,9 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(nextPreviewIndex(excluding: [1, 2], selected: 2, frames: frames, visible: visible), 3)
         XCTAssertEqual(nextPreviewIndex(excluding: [1, 2], selected: 2, frames: frames, visible: frames[0]), 0)
         XCTAssertNil(nextPreviewIndex(excluding: [0, 1, 2, 3], selected: 2, frames: frames, visible: visible))
+        // Out of view, a sheet without any preview comes before a nearer one that has an older one; in view it does not.
+        XCTAssertEqual(nextPreviewIndex(excluding: [0, 1], selected: 0, frames: frames, visible: frames[0], lacking: [3]), 3)
+        XCTAssertEqual(nextPreviewIndex(excluding: [], selected: 0, frames: frames, visible: visible, lacking: [0, 3]), 2)
     }
 }
 

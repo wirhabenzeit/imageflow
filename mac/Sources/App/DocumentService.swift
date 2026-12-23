@@ -34,12 +34,15 @@ final class DocumentService {
     /// `copyOf`: the book to show a disposable copy of, whatever the environment says. The service then never opens one in place.
     init(node: URL, script: URL, directory: URL, copyOf: URL? = nil, follows: Bool = false, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
         self.pages = pages
+        var environment = ProcessInfo.processInfo.environment
         if copyOf != nil || follows {
-            var environment = ProcessInfo.processInfo.environment
             for name in ["IMAGEFLOW_EDIT", "IMAGEFLOW_EDIT_LAUNCH", "IMAGEFLOW_BOOK"] { environment[name] = nil }
             if let copyOf { environment["IMAGEFLOW_BOOK"] = copyOf.path }
-            process.environment = environment
         }
+        // Node reads files and sharp scales pictures on the same threads, four by default: while the previews of a book's
+        // Lightroom photos came in, each load of the book waited seconds for its files, and an opening sheet for the load.
+        if environment["UV_THREADPOOL_SIZE"] == nil { environment["UV_THREADPOOL_SIZE"] = "16" }
+        process.environment = environment
         process.executableURL = node
         process.arguments = [script.path, directory.appendingPathComponent("edits").path]
         let writer = input.fileHandleForWriting
