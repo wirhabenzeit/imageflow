@@ -209,7 +209,7 @@ const format = printFormat({ label: 'Square', trim: { width: mm(100), height: mm
 const origin = 'https://tiles.example';
 const info = { id: 'isolation', version: '1', parameters: {}, formatId: 'default', formats: { default: 'Square' }, format,
   network: [origin], spreads: { one: { label: 'One', span: 'spread', parameters: {}, boxes: {}, elements: {} } } };
-const declarations = JSON.stringify({ info });
+const declarations = JSON.stringify({ info, defaultFormatId: 'default' });
 const bookStatus = ready({ template: info, units: [{ side: 'spread', spread: 'named', where: 'Spread 1' }] });
 
 // The starter book (no folder given) has a built-in template, which alone reaches what it declares.
@@ -271,7 +271,7 @@ export default defineTemplate({ id: 'isolation', version: '1', contract: 1,
     startEditor: async (backend) => {
       (backend as Awaited<ReturnType<typeof createNodeBackend>>).setOrigins({ editorOrigin: 'http://editor', renderOrigin: 'http://render' });
       return { url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
-        ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
+        ready: async () => {}, select: async () => {}, openSpread: async () => undefined, reload: async () => {}, finish: async () => ({ sheet: 0 }),
         close: async () => await backend.close() };
     },
   });

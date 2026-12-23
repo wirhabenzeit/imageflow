@@ -75,7 +75,7 @@ async function wire(t: TestContext, hiddenPages: boolean) {
       result = { value: '' };
     } else if (op !== 'closeHiddenPage') {
       const declarations = params.url?.includes('view=declarations');
-      result = { value: declarations ? JSON.stringify({ info }) : params.script?.includes('imageflowSheetTitles(') ? '{}' : status };
+      result = { value: declarations ? JSON.stringify({ info, defaultFormatId: 'default' }) : params.script?.includes('imageflowSheetTitles(') ? '{}' : status };
     }
     session!.receive(JSON.stringify({ kind: 'response', id, result }));
   };
@@ -89,7 +89,7 @@ async function wire(t: TestContext, hiddenPages: boolean) {
     startEditor: async (backend) => {
       (backend as Awaited<ReturnType<typeof createNodeBackend>>).setOrigins({ editorOrigin: 'http://editor', renderOrigin: 'http://render' });
       return { url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
-        ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
+        ready: async () => {}, select: async () => {}, openSpread: async () => undefined, reload: async () => {}, finish: async () => ({ sheet: 0 }),
         close: async () => await backend.close() };
     },
   });

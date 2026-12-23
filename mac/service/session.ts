@@ -18,6 +18,8 @@ import { photosLibrary } from '../../desktop/photos-library';
 import type { RequestContext, ServiceHandlers } from './channel';
 import { createNodeBackend } from './backend';
 import type { BookMutation, JobEvent } from './backend';
+import type { Follow } from './follower';
+import { declarationsLoadMs, declarationsTimeout, within } from './pages';
 
 export { createNodeBackend };
 export { readLines } from './channel';
@@ -25,7 +27,7 @@ export { readLines } from './channel';
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 /** What the session needs of one book's backend. */
 export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'previewPage' | 'close'>
-  & Partial<Pick<Backend, 'photosAccessChanged' | 'editingChanged'>>;
+  & Partial<Pick<Backend, 'activeId' | 'photosAccessChanged' | 'editingChanged'>>;
 /** What it needs of the embedded editor's server (editor-server.mjs). */
 export type SessionEditor = {
   url: string;
@@ -33,6 +35,8 @@ export type SessionEditor = {
   origins: { render: string };
   ready(sheet: number): Promise<unknown>;
   select(sheet: number): Promise<unknown>;
+  /** Also mounts the first sheet. Answers with what the page then shows. */
+  openSpread(spread: string): Promise<{ sheet?: number | null; revision?: string | null } | undefined>;
   reload(revision?: string): Promise<unknown>;
   finish(): Promise<{ sheet?: number | null; summary?: { id?: string } } | undefined>;
   close(): unknown;
@@ -40,8 +44,9 @@ export type SessionEditor = {
 export type SessionHost<Book extends SessionBackend> = {
   /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates and render in. `trust`: asks
    *  the app whether the user trusts the book's template with the sites it declares. `photos`: the Photos library the
-   *  app reads for the service, where its `hello` said it does (photos-remote.ts). */
-  openBackend(app?: AppFrames, trust?: (origins: string[]) => Promise<boolean>, photos?: AppPhotosLibrary): Promise<Book>;
+   *  app reads for the service, where its `hello` said it does (photos-remote.ts). `follow`: the book the app edits
+   *  itself, where `openBook` names one (follower.ts). */
+  openBackend(app?: AppFrames, trust?: (origins: string[]) => Promise<boolean>, photos?: AppPhotosLibrary, follow?: Follow): Promise<Book>;
   startEditor(backend: Book): Promise<SessionEditor>;
   /** `openBook` failed: the service has nothing left to do once that reply is written. */
   openFailed?(): void;
@@ -58,6 +63,12 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   let sheets: string[] = [];
   let refreshPending = false;
   let lastRevision: string | undefined;
+  // The app edits this book itself. Its follows are not taken in turn, so an answer may be of an older book than the one
+  // on show by the time it is sent; it then says so by its revision, and changes nothing here.
+  let following = false;
+  const outdated = (revision: string | undefined) => following && revision !== undefined && backend?.activeId !== undefined && revision !== backend.activeId;
+  // The follows received so far, done or refused: what is asked after them is about the book as they leave it.
+  let follows: Promise<unknown> = Promise.resolve();
   let greeted = false;
   // Whose pages run template code (pages.ts): the app's, where its `hello` says it has them. Chosen by the first hello
   // for as long as the service runs; nothing else is answered before it, so no job needs a page before the choice.
@@ -88,16 +99,19 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     return next;
   }
 
-  async function ask<T>(method: string, request?: object): Promise<T> {
-    const result = await backend!.call(method, request ? [request] : []) as { value?: T; error?: string };
+  /** The answer with the revision it is of, where the backend says so. */
+  async function askStamped<T>(method: string, request?: object) {
+    const result = await backend!.call(method, request ? [request] : []) as { value?: T; error?: string; revision?: string; followed?: string; templateHash?: string };
     if (result.error) throw new Error(result.error);
-    return result.value as T;
+    return { ...result, value: result.value as T };
   }
+  const ask = async <T>(method: string, request?: object): Promise<T> => (await askStamped<T>(method, request)).value;
 
   // A reply that changed the book never fails for what only describes it: the app keeps what it had.
-  async function assetsForReply() {
+  // Those of the book under `revision`, which the rest of the reply is of: another may be on show by now.
+  async function assetsForReply(revision: string | undefined) {
     try {
-      return await ask<NonNullable<ServiceResult<'getAssets'>['assets']>>('assets');
+      return await ask<NonNullable<ServiceResult<'getAssets'>['assets']>>('assets', { revision });
     } catch (error) {
       console.error('ImageFlow document service could not read the book’s assets:', error);
       return undefined;
@@ -106,9 +120,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   // What the app needs to know about the book as a whole: its title (the export panel's default name), whether
   // it has a cover (the export menu's cover item), and the print size of its sheets in mm (zoom to actual size).
-  async function bookInfoForReply() {
+  async function bookInfoForReply(revision?: string) {
     try {
-      return await ask<NonNullable<ServiceResult<'getBookInfo'>['info']>>('bookInfo');
+      return await ask<NonNullable<ServiceResult<'getBookInfo'>['info']>>('bookInfo', { revision });
     } catch (error) {
       console.error('ImageFlow document service could not read the book’s print sizes:', error);
       return undefined;
@@ -120,9 +134,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   }
 
   // Render URLs the native side snapshots for its sheet previews, at the given revision.
-  async function previewURLs(revision: string | undefined) {
+  async function previewURLs(revision: string | undefined, of = sheets) {
     const at = revision ?? (await ask<{ id: string }>('currentProject')).id;
-    return sheets.map((spread) => editor!.origins.render + '/render/' + at + '?view=sheet&spread=' + encodeURIComponent(spread));
+    return of.map((spread) => editor!.origins.render + '/render/' + at + '?view=sheet&spread=' + encodeURIComponent(spread));
   }
 
   function requireSheet(sheet: number) {
@@ -143,16 +157,18 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   /** The reply to a sidebar command, a layout switch or a parameter edit that the backend committed. */
   async function committed({ sheet, sidebar, changed, revision, affectedSpreadIDs, history, message, layouts, inspector }:
-    BookMutation & { layouts?: LayoutsState; inspector?: InspectorState }, info = false): Promise<ServiceResult<'getSidebar'>> {
-    sheets = sidebar.ids;
+    BookMutation & { layouts?: LayoutsState; inspector?: InspectorState }, { info = false, assets = true } = {}): Promise<ServiceResult<'getSidebar'>> {
+    if (!outdated(revision)) {
+      sheets = sidebar.ids;
+      lastRevision = revision;
+    }
     // The mounted live frame still shows the previous revision: the next open reloads it first.
     if (changed) refreshPending = true;
-    lastRevision = revision;
     return {
-      sheet, previews: await previewURLs(revision), sidebar, revision, affectedSpreadIDs: affectedSpreadIDs ?? [],
-      history: withHistory(sidebar, history), assets: await assetsForReply(), ...(message ? { message } : {}),
+      sheet, previews: await previewURLs(revision, sidebar.ids), sidebar, revision, affectedSpreadIDs: affectedSpreadIDs ?? [],
+      history: withHistory(sidebar, history), ...(assets ? { assets: await assetsForReply(revision) } : {}), ...(message ? { message } : {}),
       ...(layouts ? { layouts } : {}), ...(inspector ? { inspector } : {}),
-      ...(info ? { info: await bookInfoForReply() } : {}),
+      ...(info ? { info: await bookInfoForReply(revision) } : {}),
     };
   }
 
@@ -166,7 +182,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     if (changed) refreshPending = true;
     return {
       sheet, previews: await previewURLs(revision), sidebar, revision, affectedSpreadIDs: affected ?? [],
-      history: withHistory(sidebar, history), assets: await assetsForReply(), ...(message ? { message } : {}),
+      history: withHistory(sidebar, history), assets: await assetsForReply(revision), ...(message ? { message } : {}),
     };
   }
 
@@ -175,9 +191,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     if (!backend || !editor) throw new Error('No book is open.');
     if (book !== backend.handle) throw new Error('The document service does not have this book open.');
   }
-  const onBook = <P, R>(run: (params: P, context: RequestContext) => Promise<R>) => async (params: P, context: RequestContext) => {
+  // `now`: also while a follow before it still loads, which can take a template's whole limit.
+  const onBook = <P, R>(run: (params: P, context: RequestContext) => Promise<R>, { now = false } = {}) => async (params: P, context: RequestContext) => {
     requireBook(context);
-    return await inTurn(() => run(params, context));
+    const before = now ? undefined : follows;
+    return await inTurn(async () => {
+      await before;
+      return await run(params, context);
+    });
   };
 
   type SpreadEdit = { sheet: number; spread: string; revision?: string; target?: number; format?: string };
@@ -186,7 +207,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     requireNoLiveEditor();
     const value = await ask<BookMutation>('sidebar', { op, sheet, target, spread, format, revision });
     // The format sets the sheets' print size, which zoom and the export menu read.
-    return await committed(value, op === 'format' || op === 'undo' || op === 'redo');
+    return await committed(value, { info: op === 'format' || op === 'undo' || op === 'redo' });
   });
 
   // Setting a parameter or replacing a photo changes the book like a layout switch: it must wait for the live
@@ -215,9 +236,55 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     reply(await ask('source', { ...request, op })));
   const notice = ({ message }: { message?: string }) => (message ? { message } : {});
 
-  async function start(): Promise<ServiceResult<'openBook'>> {
+  /** The book on show has other sheets now; the live editor keeps its spread, wherever that is. */
+  function showSheets(ids: string[]) {
+    const spread = active === undefined ? undefined : sheets[active];
+    sheets = ids;
+    if (spread === undefined) return;
+    const moved = sheets.indexOf(spread);
+    active = moved < 0 ? undefined : moved;
+  }
+
+  /** Has the mounted page show the book on show, if that changed since it last did. */
+  async function refreshPage() {
+    while (refreshPending) {
+      // The book changes only here in turn, but follows do not wait: one that comes while the page reloads asks for
+      // another refresh, and one that comes before it has asked for the book makes it refuse this revision.
+      const revision = (following && backend!.activeId) || lastRevision;
+      refreshPending = false;
+      try {
+        await onPage(editor!.reload(revision));
+        return;
+      } catch (error) {
+        refreshPending = true;
+        if (!following || backend!.activeId === undefined || revision === backend!.activeId) throw error;
+      }
+    }
+  }
+
+  /** Opens a sheet of a followed book by its spread, whose place an edit can change at any moment. */
+  async function openFollowed(spread: string | undefined): Promise<ServiceResult<'openSheet'>> {
+    if (spread === undefined) throw new Error('A sheet of a book the app edits itself is opened by its spread.');
+    const requireSpread = () => { if (!sheets.includes(spread)) throw new Error('This sheet is no longer in the book.'); };
+    requireSpread();
+    if (mounted) {
+      await refreshPage();
+      requireSpread();
+    } else {
+      // The page's first sheet, drawn from the book on show.
+      refreshPending = false;
+    }
+    const shown = await onPage(editor!.openSpread(spread));
+    mounted = true;
+    const at = sheets.indexOf(spread);
+    active = at < 0 ? undefined : at;
+    return { sheet: shown?.sheet ?? at, spread, ...(shown?.revision ? { revision: shown.revision } : {}) };
+  }
+
+  async function start(follow?: Follow): Promise<ServiceResult<'openBook'>> {
     backend = await host.openBackend(hostsPages ? appFrames : undefined,
-      async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted, photos);
+      async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted, photos, follow);
+    following = !!follow;
     forwardBackendEvents(backend);
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');
@@ -231,7 +298,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     lastRevision = revision;
     return {
       book: backend.handle, url: editor.url, cookieName: editor.cookieName, previews: await previewURLs(revision), sidebar,
-      revision, history: withHistory(sidebar, history), assets: await assetsForReply(), info: await bookInfoForReply(),
+      revision, history: withHistory(sidebar, history), assets: await assetsForReply(revision), info: await bookInfoForReply(revision),
     };
   }
 
@@ -246,18 +313,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       return;
     }
     try {
-      const { sidebar, revision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: 0 });
-      // The live editor keeps its spread, wherever that is now.
-      const spread = active === undefined ? undefined : sheets[active];
-      sheets = sidebar.ids;
-      if (spread !== undefined) {
-        const moved = sheets.indexOf(spread);
-        active = moved < 0 ? undefined : moved;
+      const { value: { sidebar, revision, history }, followed, templateHash } = await askStamped<BookMutation>('sidebar', { op: 'state', sheet: 0 });
+      if (!outdated(revision)) {
+        showSheets(sidebar.ids);
+        lastRevision = revision;
       }
-      lastRevision = revision;
       channel.event('bookChanged', book, {
-        revision, previews: await previewURLs(revision), sidebar, history,
-        assets: await assetsForReply(), info: await bookInfoForReply(),
+        revision, ...(followed ? { followed } : {}), ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, sidebar.ids), sidebar, history,
+        assets: await assetsForReply(revision), info: await bookInfoForReply(revision),
       });
     } catch (error) {
       channel.event('bookChanged', book, { error: errorMessage(error) });
@@ -308,10 +371,10 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       // Where the app prints to, and the only place it does (app-frames.ts).
       return { protocolVersion, ...(hostsPages ? { printFolder: await appFrames.folder() } : {}) };
     },
-    async openBook() {
+    async openBook({ follow }) {
       if (opening) throw new Error('The book is already open.');
       if (cleaning) throw new Error('The document service is closing.');
-      const opened = inTurn(start);
+      const opened = inTurn(() => start(follow));
       // A change of the book seen while it opened is told after this reply, which gives the app the book's handle.
       turn = turn.then(() => new Promise<void>((resolve) => setImmediate(resolve)));
       opening = opened.catch(() => {});
@@ -323,7 +386,24 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         throw error;
       }
     },
-    openSheet: onBook(async ({ sheet }: { sheet: number }) => {
+    // Not in turn: a sheet being opened holds the turn until its page has drawn it, and an edit made meanwhile must not
+    // wait for that. The backend's own queue keeps it apart from the answers being made (backend.ts, `follow`).
+    async followBook(params, context) {
+      requireBook(context);
+      const handed = ask<{ revision: string; reloaded: boolean; sheets: string[]; templateHash?: string }>('follow', params).then((followed) => {
+        if (!outdated(followed.revision)) {
+          showSheets(followed.sheets);
+          if (followed.revision !== lastRevision) refreshPending = true;
+          lastRevision = followed.revision;
+        }
+        return followed;
+      });
+      follows = handed.catch(() => {});
+      const { revision, reloaded, templateHash, sheets: ids } = await handed;
+      return { revision, reloaded, ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, ids) };
+    },
+    openSheet: onBook(async ({ sheet, spread }: { sheet: number; spread?: string }) => {
+      if (following) return await openFollowed(spread);
       requireSheet(sheet);
       if (!mounted) {
         await onPage(editor!.ready(sheet));
@@ -332,10 +412,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       } else {
         // A sidebar mutation or a disk reload has already changed the mounted page's data. Refresh the
         // mounted spread on the next open without replaying the mutation or selecting an unrelated spread.
-        if (refreshPending) {
-          await onPage(editor!.reload(lastRevision));
-          refreshPending = false;
-        }
+        await refreshPage();
         await onPage(editor!.select(sheet));
       }
       active = sheet;
@@ -344,20 +421,28 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     // A rejected finish leaves the editor live, and keeps blocking changes until one succeeds. It cancels a close too,
     // so only a failed save rejects it: the state after a save answers without a template it cannot read.
     finishSheet: onBook(async ({ sheet }: { sheet: number }) => {
-      requireSheet(sheet);
+      // The sheets of a followed book may move, or go, while one is open.
+      if (!following) requireSheet(sheet);
+      const spread = following && active !== undefined ? sheets[active] : undefined;
       const saved = await editor!.finish();
       active = undefined;
-      const finished = Number.isInteger(saved?.sheet) ? saved!.sheet as number : sheet;
-      const { sidebar, revision: stateRevision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: finished, saved: true });
-      sheets = sidebar.ids;
+      let finished = Number.isInteger(saved?.sheet) ? saved!.sheet as number : sheet;
+      const { sidebar, revision: stateRevision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: following ? 0 : finished, saved: true });
+      if (following) {
+        const at = spread === undefined ? -1 : sidebar.ids.indexOf(spread);
+        finished = at < 0 ? Math.min(finished, sidebar.ids.length - 1) : at;
+      }
       const revision = stateRevision ?? saved?.summary?.id;
       const affectedSpreadIDs = revision && lastRevision && revision !== lastRevision ? sidebar.ids.slice() : [];
-      if (revision) lastRevision = revision;
+      if (!outdated(revision)) {
+        sheets = sidebar.ids;
+        if (revision) lastRevision = revision;
+      }
       return {
-        sheet: finished, preview: (await previewURLs(revision))[finished], sidebar, revision, affectedSpreadIDs, history,
-        assets: await assetsForReply(),
+        sheet: finished, preview: (await previewURLs(revision, sidebar.ids))[finished], sidebar, revision, affectedSpreadIDs, history,
+        assets: await assetsForReply(revision),
       };
-    }),
+    }, { now: true }),
     reloadBook: onBook(async () => {
       const value = await ask<{ id?: string; templateHash?: string; history?: Parameters<typeof historyOf>[0];
         project?: { spreads?: { id?: unknown }[] } } | undefined>('reload') ?? {};
@@ -378,13 +463,13 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         ...(value.templateHash ? { templateHash: value.templateHash } : {}),
         ...(revision ? { revision } : {}),
         ...(value.history ? { history: historyOf(value.history) } : {}),
-        assets: await assetsForReply(),
-        info: await bookInfoForReply(),
+        assets: await assetsForReply(revision),
+        info: await bookInfoForReply(revision),
       };
     }),
-    getSidebar: onBook(async ({ sheet }: { sheet: number }) => {
+    getSidebar: onBook(async ({ sheet, assets }: { sheet: number; assets?: boolean }) => {
       requireSheet(sheet);
-      return await committed(await ask<BookMutation>('sidebar', { op: 'state', sheet }));
+      return await committed(await ask<BookMutation>('sidebar', { op: 'state', sheet }), { assets });
     }),
     moveSpread: sidebarEdit('move'),
     swapSpreadPages: sidebarEdit('swap'),
@@ -399,8 +484,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     // The state queries are reads, so the picker and the Inspector can fill in while a sheet is open.
     getLayouts: onBook(async ({ sheet, page }: { sheet: number; page?: string }) => {
       requireSheet(sheet);
-      const layouts = await ask<LayoutsState>('layouts', { op: 'state', sheet, page });
-      return { sheet, layouts, revision: await currentRevision() };
+      const { value: layouts, revision } = await askStamped<LayoutsState>('layouts', { op: 'state', sheet, page });
+      return { sheet, layouts, revision: revision ?? await currentRevision() };
     }),
     switchLayout: onBook(async (request: { sheet: number }) => {
       requireSheet(request.sheet);
@@ -409,17 +494,27 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     }),
     getInspector: onBook(async (request: { sheet: number }) => {
       requireSheet(request.sheet);
-      const inspector = await ask<InspectorState>('inspector', { ...request, op: 'state' });
-      return { sheet: request.sheet, inspector, revision: await currentRevision() };
+      const { value: inspector, revision } = await askStamped<InspectorState>('inspector', { ...request, op: 'state' });
+      return { sheet: request.sheet, inspector, revision: revision ?? await currentRevision() };
     }),
     setParameter: inspectorEdit('set'),
     setSelectedParameter: inspectorEdit('set'),
     replacePhoto: inspectorEdit('replacePhoto'),
     getAssets: onBook(async () => {
-      const revision = await currentRevision();
-      const assets = await assetsForReply();
+      // Asked in one step, so both are of the same book.
+      const revision = backend!.activeId ?? await currentRevision();
+      const assets = await assetsForReply(revision);
       return { ...(assets ? { assets } : {}), ...(revision ? { revision } : {}) };
     }),
+    // Not in turn, as `followBook`; the page or the follow it waits for may take longer than the app was told to wait.
+    async getDefaultDeclarations(_params, context) {
+      requireBook(context);
+      const before = follows;
+      return await within((async () => {
+        await before;
+        return await ask<ServiceResult<'getDefaultDeclarations'>>('defaultDeclarations');
+      })(), declarationsLoadMs, declarationsTimeout());
+    },
     getBookInfo: onBook(async () => ({ info: await bookInfoForReply() })),
     importFiles: importing('files'),
     importPhotos: importing('provided'),
