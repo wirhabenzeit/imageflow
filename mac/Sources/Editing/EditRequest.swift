@@ -118,6 +118,10 @@ public struct EditOperation: Equatable, Sendable {
         return EditOperation("set_parameter", [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? [])
                              + [("key", .text(address.key)), ("value", value)])
     }
+    /// Puts a photo into a box, or in the place of an item of a photo set. The crops of the one before go, the settings of the box stay.
+    public static func placePhoto(_ photo: ExactString, in box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation {
+        EditOperation("assign_source", place(sheet, page) + [("box", .text(box)), ("kind", .text("photo")), ("source", .text(photo))])
+    }
     /// Gives a spread, one of its pages or the cover (`coverID`) another layout.
     public static func switchLayout(_ sheet: ExactString, page: PageSide? = nil, to definition: ExactString) -> EditOperation {
         EditOperation("switch_layout", place(sheet, page) + [("definition", .text(definition))])

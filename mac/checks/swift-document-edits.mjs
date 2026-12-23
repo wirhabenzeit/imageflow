@@ -112,10 +112,10 @@ export function windowOf(tell, until) {
       return state;
     },
     /** Milliseconds from asking for an edit until the page shows the sheet with it. */
-    async timed(act) {
+    async timed(act, what = 'the edit') {
       const before = await evaluate(watch), asked = Date.now();
       await act();
-      const shown = await until('the page shows the edit', async () => (await evaluate(watch).catch(() => [])).slice(before.length ? before.findLastIndex(one => one) + 1 : 0)[0], 30);
+      const shown = await until('the page shows ' + what, async () => (await evaluate(watch).catch(() => [])).slice(before.length ? before.findLastIndex(one => one) + 1 : 0)[0], 30);
       return shown.at - asked;
     },
     watched: () => evaluate(watch),
@@ -168,6 +168,28 @@ export function windowOf(tell, until) {
         return 'true';
       })()`);
       return false;
+    },
+    /** A press on the page, moved to another place and let go there; for WebKit the page is told of it. */
+    async drag(from, to) {
+      const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      const moves = [['down', from], ['drag', middle], ['drag', to], ['up', to]];
+      const underWay = () => until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
+      try {
+        for (const [mouse, { x, y }] of moves) {
+          // Let go once the page has drawn the photo under way, as any hand would.
+          if (mouse === 'up') await underWay();
+          await tell({ cmd: 'surface', mouse, x, y });
+        }
+        return;
+      } catch (error) { if (error.message !== 'no document surface') throw error; }
+      for (const [mouse, { x, y }] of moves) {
+        if (mouse === 'up') await underWay();
+        await evaluate(`(() => {
+          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
+          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
+          return 'true';
+        })()`);
+      }
     },
     async opensCrop([x, y]) {
       if (!await window.click(x, y).then(() => true, () => false)) return false;
@@ -230,7 +252,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
   /** One edit: done, shown by the page, saved. */
   const edit = async (what, act) => {
     const before = await state();
-    timings[what] = await window.timed(act);
+    timings[what] = await window.timed(act, what);
     await until(what + ': applied', async () => (await state()).number > before.number);
     return agreed(what);
   };
@@ -557,6 +579,57 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.deepEqual([(await box()).photo, (await box()).params[one.key]], [other, !one.values[one.key]]);
     await until('the Inspector shows the book', async () => { const now = await selected(); return !now.active || now.photoId === other && now.values[one.key] === !one.values[one.key]; }, 10);
     if ((await selected()).active) await window.act('done');
+  });
+  await check('edits: a photo is replaced in the Inspector, turned, removed, and swapped with another on the page, and Undo takes each back', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const selected = async () => (await window.inspector('state')).selectedPhoto;
+    const open = async row => {
+      await window.inspector('selectContent', { id: row });
+      return until('the photo in the Inspector', async () => { const now = await selected(); return now.loaded && now.active && now; }, 15);
+    };
+    const close = async () => { if (await window.bar() === 'crop') { await window.act('done'); await until('the crop is closed', async () => await window.bar() === 'none', 5); } };
+    await window.settled();
+    await close();
+    const one = await window.find(async (sheet, id) => {
+      const rows = (await window.inspector('state')).contents.filter(item => item.kind === 'photo' && item.value).map(item => item.id);
+      return rows.length > 1 && { sheet, id, rows };
+    });
+    const before = await project(), was = boxesOf(sheetOf(before, one.id));
+    /** What the edit changed on the sheet, box by box. Then it is taken back. */
+    const changes = async (what, label, act) => {
+      const after = await edit(what, act), now = boxesOf(sheetOf(after.saved, one.id));
+      assert.match(after.undo, label);
+      await close();
+      await edit('undo of ' + what, () => menu('undoBook:'));
+      assert.deepEqual(await project(), before);
+      return Object.fromEntries(Object.keys(was).filter(id => JSON.stringify(now[id]) !== JSON.stringify(was[id])).map(id => [id, now[id]]));
+    };
+    const photo = await open(one.rows[0]), box = (photo.page ? photo.page + ':' : '') + photo.box;
+    const other = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).find(id => id !== photo.photoId);
+    const replaced = await changes('another photo', / placed in /, async () => {
+      await window.inspector('replacePhoto', { photo: other });
+      await until('the section closes', async () => !(await selected()).active, 15);
+    });
+    assert.deepEqual([Object.keys(replaced), replaced[box].photo, replaced[box].params], [[box], other, was[box].params]);
+    await open(one.rows[0]);
+    const turned = await changes('turn', /^Photo rotated right$/, () => window.act('turn', { by: 90 }));
+    assert.deepEqual([Object.keys(turned), turned[box].rotation], [[box], ((was[box].rotation ?? 0) + 90) % 360]);
+    await open(one.rows[0]);
+    const removed = await changes('photo removed', /^Photo removed from /, () => window.act('remove'));
+    assert.deepEqual([Object.keys(removed), removed[box]?.photo], [[box], undefined]);
+
+    // Where the two are, by the frame that is drawn around the selected one.
+    const places = [];
+    for (const row of one.rows.slice(0, 2)) {
+      const { page, box } = await open(row);
+      const [x, y] = await window.evaluate(`(() => { const at = document.querySelector('.crop-window').getBoundingClientRect(); return JSON.stringify([(at.x + at.width / 2) / innerWidth, (at.y + at.height / 2) / innerHeight]); })()`);
+      places.push({ id: (page ? page + ':' : '') + box, x, y });
+      await close();
+    }
+    const [from, to] = places;
+    const swapped = await changes('swap of two photos', / swapped$/, () => window.drag(from, to));
+    assert.deepEqual([swapped[from.id].photo, swapped[to.id].photo], [was[to.id].photo, was[from.id].photo]);
+    assert.equal(Object.keys(swapped).length, 2);
   });
   await check('edits: a photo dropped from the strip', async () => {
     const one = await window.findDrop();

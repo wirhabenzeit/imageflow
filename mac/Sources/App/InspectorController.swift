@@ -563,7 +563,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private func replacePhoto(_ photo: String) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
         queue(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
-              spread: selection.spread, page: selection.page)
+              spread: selection.spread, page: selection.page, basis: selectedPhotoView.basis)
     }
 
     /// Why a value is not in the book when the window takes none.
@@ -615,7 +615,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 selectedPhotoView.revert(path)
                 book.refreshInspector()
             }
-        case .replacePhoto: refuseSelected()
+        case .replacePhoto(let photo, let selection):
+            let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page.flatMap(PageSide.init))
+            let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.label ?? selection.box)
+            editing.begin { [self] in
+                // In the place of the photo the section showed, not of one that has come since.
+                if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
+                book.refreshInspector()
+            }
         }
     }
     private func refuseSelected() {
