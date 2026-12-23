@@ -1,6 +1,7 @@
-import type { TemplateInfo } from './desktop';
+import type { EditOperation, TemplateInfo } from './desktop';
+import { parameterAddress } from './inspector-model';
 import { resolveParams, sameValue } from './parameters';
-import { scopeSpread, sheetIn } from './project';
+import { coverInstance, scopeSpread, sheetIn } from './project';
 import type { PageSide, SpreadState, Values } from './project';
 
 // What an open custom editor works on, and the rules that keep its saves safe while the book changes around it.
@@ -110,6 +111,15 @@ export function applyEditorChanges(state: EditorState, target: EditorTarget, cha
     Object.assign(scoped.elements[target.element].params, changes.values);
   }
   Object.assign(scoped.params, changes.spread);
+}
+
+/** The same changes as commands, for a host that edits the book itself. */
+export function editorOperations(target: EditorTarget, changes: EditorDraft): EditOperation[] {
+  const sheet = { id: target.spread, page: target.page, cover: target.spread === coverInstance };
+  const set = (values: Values, at: { scope: 'document' | 'element' | 'spread'; owner?: string }) =>
+    Object.entries(values).map(([key, value]) => ({ op: 'set_parameter', ...parameterAddress(sheet, { ...at, key }), value }));
+  if (target.kind === 'document') return set(changes.values, { scope: 'document' });
+  return [...set(changes.values, { scope: 'element', owner: target.element }), ...set(changes.spread, { scope: 'spread' })];
 }
 
 /**

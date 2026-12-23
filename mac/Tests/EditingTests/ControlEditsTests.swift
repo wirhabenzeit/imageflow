@@ -2,7 +2,7 @@ import XCTest
 import ImageFlowBookCore
 import ImageFlowEditing
 
-final class SheetSelectionTests: XCTestCase {
+final class ControlEditsTests: XCTestCase {
     func testTheSheetAnEditIsAbout() {
         let book = [".cover", "a", "b", "c"]
         XCTAssertNil(SheetSelection.afterEdit(from: book, to: [".cover", "b", "a", "c"]), "only moved")
@@ -17,5 +17,14 @@ final class SheetSelectionTests: XCTestCase {
         XCTAssertEqual(SheetSelection.afterStep(from: ["a", "b", "c"], to: ["a", "c"]), "a", "the one before")
         XCTAssertEqual(SheetSelection.afterStep(from: ["a", "b"], to: ["b"]), "b")
         XCTAssertNil(SheetSelection.afterStep(from: ["a", "b"], to: ["b", "a"]))
+    }
+
+    func testTheNamesOfMarkedParameters() {
+        func address(_ path: String) -> ParameterAddress? { ParameterAddress(path: path, sheet: "a", page: .left) }
+        XCTAssertEqual(address("heading"), ParameterAddress(sheet: "a", page: .left, key: "heading"))
+        XCTAssertEqual(address("document.size"), ParameterAddress(sheet: nil, key: "size"))
+        XCTAssertEqual(address("boxes.days-k3f9a2bq.framed"), ParameterAddress(sheet: "a", page: .left, owner: .box("days-k3f9a2bq"), key: "framed"))
+        XCTAssertEqual(address("elements.map.zoom"), ParameterAddress(sheet: "a", page: .left, owner: .element("map"), key: "zoom"))
+        for path in ["", "boxes.hero", "layout.x", "boxes.a.b.c"] { XCTAssertNil(address(path), path) }
     }
 }

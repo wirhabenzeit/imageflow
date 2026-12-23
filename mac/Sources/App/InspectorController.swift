@@ -606,14 +606,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 if scope == "document" { book.sidebar.list.bookSettings.revert(id) } else { parameterInspector.revert(id) }
                 book.refreshInspector()
             }
-        case .selectedParameter(let path, let value, let selection):
-            let own = "boxes." + selection.box + "."
-            guard path.hasPrefix(own) else { return refuseSelected() }
-            let key = String(path.dropFirst(own.count))
-            let address = ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), owner: .box(ExactString(selection.box)), key: ExactString(key))
-            let label = (selectedPhotoState?.boxSections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? key) + " updated"
+        case .selectedParameter(let path, let value, _):
+            guard let address = ParameterAddress(path: path, sheet: ExactString(basis?.spread ?? spread), page: (basis?.page ?? page).flatMap(PageSide.init)) else { return refuseSelected() }
+            let sections = selectedPhotoState.map { $0.boxSections + $0.attachedSections } ?? []
+            let label = (sections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? address.key.text) + " updated"
             editing.begin { [self] in
-                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
+                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: address, in: basis)) { return }
                 selectedPhotoView.revert(path)
                 book.refreshInspector()
             }
@@ -630,6 +628,15 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// A setting of the whole book is the same one in any book.
     static func rule(for basis: ControlBasis?, scope: String) -> EditRequest.StaleRule { scope == "document" ? .apply : rule(for: basis) }
+    /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the whole book, of the layout or an element of it,
+    /// or of another box. Which photo that one held is not known here, so only the very book that was shown will do.
+    private static func rule(for address: ParameterAddress, in basis: ControlBasis?) -> EditRequest.StaleRule {
+        guard address.sheet != nil else { return .apply }
+        if case .box(let id) = address.owner { return id.text == basis?.box ? rule(for: basis) : .refuse }
+        var layout = basis
+        layout?.box = nil
+        return rule(for: layout)
+    }
     /// A setting of a layout or a box is of what the control showed: that layout, and that photo in the box.
     private static func rule(for basis: ControlBasis?) -> EditRequest.StaleRule {
         guard let basis, let layout = basis.layout else { return .refuse }

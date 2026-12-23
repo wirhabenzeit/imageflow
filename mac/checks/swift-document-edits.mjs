@@ -570,6 +570,56 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await until('on disk', async () => JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)), 5);
     await agreed('typed');
   });
+  await check('edits: a setting of a photo in a photo set, and one of the book that the template marked on a photo', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const path = join(folder, 'template/index.tsx'), template = await readFile(path, 'utf8');
+    // No template of the repository has either.
+    const marked = template.replace("box.photoSet('Photos', { max })", "box.photoSet('Photos', { max, parameters: { framed: p.boolean({ label: 'Framed', default: false }) } })")
+      .replace('<ctx.PhotoBox id="hero" rect={ctx.geometry.page(\'bleed\')} />', '<ctx.PhotoBox id="hero" rect={ctx.geometry.page(\'bleed\')} {...ctx.edit(\'document.textSize\')} />');
+    const { ids } = await window.settled(), sheet = ids.indexOf('coast'), single = ids.indexOf('arriving');
+    if (sheet < 0 || marked === template) return console.log('     (only for the starter)');
+    const start = await project();
+    const other = async source => {
+      const loaded = (await tell({ cmd: 'sidebar', op: 'state' })).revision;
+      await writeFile(path, source);
+      await until('the template is read', async () => { const now = await window.sidebar('state'); return now.ready && now.revision !== loaded; }, 60);
+    };
+    await other(marked);
+    const selected = async () => (await window.inspector('state')).selectedPhoto;
+    const open = async id => {
+      await window.inspector('selectContent', { id });
+      return until('the photo in the Inspector', async () => { const now = await selected(); return now.loaded && now.active && now; }, 15);
+    };
+    const contents = async () => (await window.inspector('state')).contents;
+    await window.select(sheet);
+    await edit('layout with a set', () => window.layouts('switch', { definition: 'dayByDay' }));
+    const photos = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).slice(0, 3);
+    const filled = await edit('photos in the set', () => window.evaluate(`window.imageflow.hostEdits.request({ operations: ${JSON.stringify([{ op: 'add_set_items', spread: 'coast', box: 'days', sources: photos }])}, label: 'Photos added' }).then(() => 'true')`));
+    const items = Object.keys(boxesOf(sheetOf(filled.saved, 'coast'))).filter(id => id.startsWith('days-'));
+    assert.ok(items.length >= 3);
+    const item = await until('a photo of the set', () => open(items[1]).catch(() => undefined), 20);
+    assert.equal(item.box, items[1]);
+    assert.deepEqual(item.boxFieldKeys, ['framed']);
+    const framed = await edit('setting of a photo in a set', () => window.inspector('setSelected', { key: 'framed', value: true }));
+    assert.equal(framed.undo, 'Framed updated');
+    const boxes = boxesOf(sheetOf(framed.saved, 'coast'));
+    assert.deepEqual(Object.entries(boxes).filter(([, box]) => box.params?.framed).map(([id]) => id), [item.box]);
+    await edit('undo of it', () => menu('undoBook:'));
+    assert.deepEqual(boxesOf(sheetOf(await project(), 'coast'))[item.box].params, undefined);
+    await window.act('done');
+
+    await window.select(single);
+    await open((await contents()).find(one => one.kind === 'photo').id);
+    await until('the marked setting', async () => (await selected()).attachedFieldKeys?.join() === 'textSize', 10);
+    const size = (await project()).params?.textSize ?? 10;
+    const sized = await edit('setting marked on a photo', () => window.inspector('setSelected', { path: 'document.textSize', value: size + 1 }));
+    assert.equal(sized.saved.params.textSize, size + 1);
+    await edit('undo of the marked one', () => menu('undoBook:'));
+    if (await window.bar() === 'crop') await window.act('done');
+    for (let left = 2; left; left -= 1) await edit('undo of the set', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+    await other(template);
+  });
   await check('edits: what waits for the pictures library is refused, and changes nothing', async () => {
     const before = await project(), { number } = await state();
     await tell({ cmd: 'import', op: 'files', paths: [join(folder, 'photos.json')] }).catch(() => {});

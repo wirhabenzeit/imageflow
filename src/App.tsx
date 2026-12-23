@@ -2763,9 +2763,9 @@ export function App() {
       <ModelFields nodes={cropFields?.nodes ?? []} values={cropFields?.values ?? {}} update={saveCropSetting} />
     </div>}
     {cropMarked && <div className="photo-settings">
-      <MarkedFields {...cropMarked} edit={(change, notice) => edit((files) => {
+      <MarkedFields {...cropMarked} edit={(change, notice, operations) => edit((files) => {
         if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
-      }, notice)} />
+      }, notice, undefined, undefined, operations)} />
     </div>}
   </>;
   // The same as rows of the crop toolbar.
@@ -2773,7 +2773,7 @@ export function App() {
     ...(cropOwn ? [{ id: 'box', nodes: visibleControls(cropFields?.nodes ?? [], cropFields?.values ?? {}), write: saveCropSetting }] : []),
     ...(cropMarked ? [{ id: 'marked', nodes: markedNodes(cropMarked), write: ({ target, param }: FieldNode, value: Values[string]) => edit(({ project }) => {
       if (editableSpread(sheetIn(project, cropping.spread), cropping.page)?.definition === cropping.layout) writeField(project, target, value);
-    }, param.label + ' updated') }] : []),
+    }, param.label + ' updated', undefined, undefined, [{ op: 'set_parameter', ...target, value }]) }] : []),
   ] : undefined;
   // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
   const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
@@ -3478,7 +3478,7 @@ export function App() {
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
         // reload (reloadSettled), and a reload that changed its own values shows it as stale.
         blocked={agentWorking === 'exclusive' ? 'Agent is updating the book…' : reloading.current && reloadBlocks ? 'Editing is paused while the book reloads…' : previewError || undefined}
-        canvasReady={canvasInteractive} geometry={geometry} edit={edit} close={() => {
+        canvasReady={canvasInteractive} geometry={geometry} edit={(change, notice, operations) => edit(change, notice, undefined, undefined, operations)} close={() => {
           if (elementEditor.presentation === 'inline' && inlineShown) setLeavingEditor(elementEditor);
           else setElementEditor((current) => current === elementEditor ? undefined : current);
         }} importFile={importProjectFile}

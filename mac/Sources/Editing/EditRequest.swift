@@ -129,6 +129,21 @@ public struct EditOperation: Equatable, Sendable {
     }
 }
 
+extension ParameterAddress {
+    /// What a template calls a parameter it marks (`resolveEditPath` of src/editing.ts): `key` of the layout, `document.key`, `boxes.box.key`, where the box may be
+    /// an item of a photo set, or `elements.element.key`. nil for anything else.
+    public init?(path: String, sheet: ExactString, page: PageSide?) {
+        let parts = path.split(separator: ".", omittingEmptySubsequences: false).map { ExactString(String($0)) }
+        switch (parts.count, parts[0]) {
+        case (1, _) where !path.isEmpty: self.init(sheet: sheet, page: page, key: parts[0])
+        case (2, "document"): self.init(sheet: nil, key: parts[1])
+        case (3, "boxes"): self.init(sheet: sheet, page: page, owner: .box(parts[1]), key: parts[2])
+        case (3, "elements"): self.init(sheet: sheet, page: page, owner: .element(parts[1]), key: parts[2])
+        default: return nil
+        }
+    }
+}
+
 extension EditRequest {
     /// The form `SwiftBookRules.apply` takes.
     static func commands(_ operations: [EditOperation], label: String?) -> Data {

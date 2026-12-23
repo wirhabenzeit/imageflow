@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import type { ImportMode } from './source-locations';
 import { renderOrigin } from './desktop';
-import type { BookGeometry, Rect, TemplateInfo } from './desktop';
+import type { BookGeometry, EditOperation, Rect, TemplateInfo } from './desktop';
 import type { Edit } from './Inspector';
 import { isParameterValue, resolveParams } from './parameters';
 import type { ParameterValue } from './parameters';
@@ -22,7 +22,7 @@ import { elementBar, resolveEditBarAction } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';
 import { useEditorFrame } from './editor-frame';
-import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
+import { applyEditorChanges, changedValues, editingContext, editorOperations, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
 import type { EmbeddedFinishRef } from './embedded-editor';
 
@@ -51,7 +51,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   // the frame is showing in place of the artwork, and moving this editor to the panel.
   placement?: InlinePlacement; stage?: HTMLElement | null; shown?: (showing: boolean) => void;
   click?: { x: number; y: number; alt: boolean };
-  edit: (change: Edit, notice?: string) => Promise<boolean>; close: () => void;
+  edit: (change: Edit, notice?: string, operations?: EditOperation[]) => Promise<boolean>; close: () => void;
   importFile?: (accept: string[], mode?: ImportMode) => Promise<{ id: string; project: string } | undefined>;
   // Settles once the frame may load: the network origins its policy allows are decided before it is served.
   prepare?: () => Promise<string | void>;
@@ -276,7 +276,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     const before = editingContext(template, previous, target);
     // Checked again when this queued edit runs, so an external change cannot be overwritten by an old frame.
     const saving = edit(({ project: files }) => rejected.current ? false : queuedEditorSave(template, files, target, before, changed) && undefined,
-      subject + ' updated');
+      subject + ' updated', editorOperations(target, changed));
     lastSave.current = saving;
     const applied = await saving;
     if (!applied) {
@@ -423,7 +423,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
       const state = editableSpread(sheetOfField(project, field), field.page);
       if (state?.definition !== openedLayout.current) return;
       writeFieldIn(state, field, value);
-    }, label + ' updated');
+    }, label + ' updated', [{ op: 'set_parameter', ...field, value }]);
   };
   const fallbackFields = fallback && <ProjectFilesContext.Provider value={filesForFields}>
     {ownedSection && <ModelFields nodes={ownedSection.nodes} values={ownedSection.values} update={writeFallback} />}

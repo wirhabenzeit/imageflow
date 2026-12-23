@@ -29,6 +29,8 @@ const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: 
 
 type MarkedOn = { page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[] };
 
+const addressOn = (on: Pick<MarkedOn, 'page' | 'spread'>, target: EditTarget) =>
+  parameterAddress({ id: on.spread.id, page: on.page, cover: on.spread.id === coverInstance }, target);
 const markedTargets = ({ spread, template, edits, page }: MarkedOn) =>
   edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget => !!target);
 
@@ -37,13 +39,14 @@ const markedTargets = ({ spread, template, edits, page }: MarkedOn) =>
 // and puts another box's or element's parameters in a section of its own, in its `controls` order and with its labels,
 // whereas every path named here is one plain field, which is what these have always shown.
 export const markedNodes = (on: MarkedOn) => plainFields(markedTargets(on).map((target) => ({ param: target.param,
-  target: parameterAddress({ id: on.spread.id, page: on.page, cover: on.spread.id === coverInstance }, target),
+  target: addressOn(on, target),
   value: readEdit(on.project, on.spread, target) as ParameterValue })));
 
 // Those fields in a panel, saved as each is applied.
-export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, notice?: string) => void }) {
+export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, notice: string, operations: EditOperations) => void }) {
   return markedTargets(on).map((target) => <Field key={target.path} param={target.param} value={readEdit(on.project, on.spread, target)}
-    change={(value) => edit(({ project: files }) => writeEdit(files, on.spread.id, target, value), target.param.label + ' updated')} />);
+    change={(value) => edit(({ project: files }) => writeEdit(files, on.spread.id, target, value), target.param.label + ' updated',
+      [{ op: 'set_parameter', ...addressOn(on, target), value }])} />);
 }
 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
