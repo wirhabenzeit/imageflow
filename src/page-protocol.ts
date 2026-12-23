@@ -70,6 +70,17 @@ const ping = () => z.object({
 });
 const pong = named('PagePong', z.object({ text: string }));
 
+/** An entry of a menu the app shows for the page (mac/service/page-menus.ts). One without `id` and `submenu` is a separator. */
+const pageMenuItem = named('PageMenuItem', z.object({
+  id: string.optional(), label: string.optional(), enabled: boolean.optional(),
+  /** Shows the menu's checkmark. */
+  checked: boolean.optional(),
+  toolTip: string.optional(),
+  /** A key shown beside the entry, one of `popupShortcuts` (src/desktop.ts), which the page handles itself. */
+  shortcut: string.optional(),
+  get submenu() { return z.array(pageMenuItem).optional(); },
+}));
+
 type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
 const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
@@ -86,6 +97,13 @@ export const appAsks = {
    * `code` and `message` say why it was refused. */
   requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional() },
     named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
+  /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
+   * comes when it closes: the entry that was chosen, if there is one. */
+  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional() },
+    named('PageMenuChoice', z.object({ id: string.optional() }))),
+  /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
+   * `ok`: the window has the spread and began. */
+  spreadCommand: asks({ command: string, spread: string }, done),
 } satisfies Asks;
 
 /** What the app asks of the page. */

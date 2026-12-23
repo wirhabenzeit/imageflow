@@ -381,6 +381,8 @@ export type DesktopApi = {
   requestBookStatus(project: string): Promise<void>;
   /** Only in the native app, for a book it edits itself: edits go here and not to `saveProject`. */
   hostEdits?: HostEdits;
+  /** Only in the native app, whose window adds, moves and deletes spreads itself: a command chosen on the page goes to it. */
+  spreadCommand?(command: SpreadCommand, spread: string): Promise<void>;
   onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;

@@ -105,6 +105,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Says that the window reconnects, what a crash cost, or why it stopped trying.
     let banner = ServiceBannerView()
     let emptyBook = EmptyBookView()
+    let pageMenu = PageMenu()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
     var restartTask: Task<Void, Never>?
@@ -298,6 +299,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
         editing?.connect(next)
+        next.answer(AppAsksShowMenu.self) { [weak self] ask in
+            guard let self, let browser = self.browser else { return PageMenuChoice() }
+            return PageMenuChoice(id: await self.pageMenu.show(ask, in: browser))
+        }
+        next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
         next.observe(PageEventSaved.self) { [weak self] _ in self?.pageSaved() }
         var connectedBefore = false
         next.onChange = { [weak self, weak next] connected in
@@ -325,10 +331,28 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return next
     }
 
+    /// A command of the page's menu for a spread, as the sidebar carries it out.
+    private func perform(_ ask: AppAsksSpreadCommand) -> Bool {
+        guard acceptsEdits, let ids = sidebar.state?.ids, let sheet = ids.firstIndex(of: ask.spread) else { return false }
+        switch ask.command {
+        case "add-spread": sidebar.perform("add", sheet: sheet)
+        case "duplicate-spread": sidebar.perform("duplicate", sheet: sheet)
+        case "delete-spread": sidebar.perform("delete", sheet: sheet)
+        case "move-spread-start": sidebar.perform("start", sheet: sheet)
+        case "move-spread-end": sidebar.perform("end", sheet: sheet)
+        case "swap-pages": sidebar.perform("swap", sheet: sheet)
+        case "move-spread-up" where sheet > 0: sidebar.perform("move", sheet: sheet, target: sheet - 1)
+        case "move-spread-down" where sheet + 1 < ids.count: sidebar.perform("move", sheet: sheet, target: sheet + 1)
+        default: return false
+        }
+        return true
+    }
+
     /// The editor goes away with its page: what the page was asked and has not answered fails.
     func closePageChannel() {
         page?.close()
         page = nil
+        pageMenu.close()
         editBarActions = nil
         pageBar = nil
         pageEditing = false

@@ -79,11 +79,25 @@ struct PagePong: Codable, Equatable {
     let text: String
 }
 
+struct PageMenuItem: Codable, Equatable {
+    var id: String? = nil
+    var label: String? = nil
+    var enabled: Bool? = nil
+    var checked: Bool? = nil
+    var toolTip: String? = nil
+    var shortcut: String? = nil
+    var submenu: [PageMenuItem]? = nil
+}
+
 struct PageEditAnswer: Codable, Equatable {
     let outcome: String
     var label: String? = nil
     var code: String? = nil
     var message: String? = nil
+}
+
+struct PageMenuChoice: Codable, Equatable {
+    var id: String? = nil
 }
 
 struct PageSelection: Codable, Equatable {
@@ -159,6 +173,21 @@ struct AppAsksRequestEdit: AppAsk {
     var operations: String? = nil
     var history: String? = nil
     var label: String? = nil
+}
+
+struct AppAsksShowMenu: AppAsk {
+    typealias Reply = PageMenuChoice
+    static let operation = "showMenu"
+    let items: [PageMenuItem]
+    var x: Double? = nil
+    var y: Double? = nil
+}
+
+struct AppAsksSpreadCommand: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "spreadCommand"
+    let command: String
+    let spread: String
 }
 
 struct PageAsksPing: PageAsk {

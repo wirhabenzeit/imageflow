@@ -145,6 +145,7 @@ final class TestControl {
         case "chrome":
             chrome(command, book)
         case "page": await page(command, book)
+        case "pageMenu": pageMenu(command, book)
         case "hiddenPages":
             await hiddenPages(command, book)
         case "eval":
@@ -153,6 +154,20 @@ final class TestControl {
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    /// `{"cmd":"pageMenu"}`: the menu the page asked for, which waits unseen; `choose` answers it with the entry of that title, `dismiss` with none.
+    /// `show` opens it on the screen, where it stays until one of these.
+    private func pageMenu(_ command: [String: Any], _ book: BookWindowController) {
+        guard let menu = book.pageMenu.menu else { return reply(["open": false]) }
+        let titles = Self.menuTitles(menu.items)
+        if let title = command["choose"] as? String {
+            guard let item = Self.menuItem(titled: title, in: menu.items), item.isEnabled else { return reply(["error": "no enabled menu item " + title]) }
+            _ = item.target?.perform(item.action, with: item)
+            book.pageMenu.close()
+        } else if command["dismiss"] as? Bool == true { book.pageMenu.close()
+        } else if command["show"] as? Bool == true { book.pageMenu.track() }
+        reply(["open": true, "menu": titles, "place": book.pageMenu.place.map { [Double($0.x), Double($0.y)] } ?? []])
     }
 
     /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.

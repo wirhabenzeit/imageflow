@@ -82,20 +82,6 @@ const captionPanel = {
   })()`,
   enter: `(document.querySelector('.caption-field textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })), 'true')`,
 };
-/** Presses the button of a story's text, and answers its menu, which the system would show, with the entry that is named so. */
-const textMenu = label => `(() => {
-  const { popupMenu } = window.imageflow;
-  let found = false;
-  window.imageflow.popupMenu = async items => {
-    window.imageflow.popupMenu = popupMenu;
-    const chosen = items.flatMap(item => item.submenu ?? [item]).find(item => item.label === ${JSON.stringify(label)});
-    found = !!chosen;
-    return chosen?.id ?? null;
-  };
-  document.querySelector('.edit-popover .text-source-menu .action-menu-trigger').click();
-  return String(found);
-})()`;
-
 /** Drives one window. `tell(command)` sends a command of `TestControl` to it. */
 export function windowOf(tell, until) {
   const evaluate = async script => JSON.parse((await tell({ cmd: 'eval', script })).result);
@@ -187,6 +173,25 @@ export function windowOf(tell, until) {
         await evaluate(`(() => {
           const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
           document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
+          return 'true';
+        })()`);
+      }
+    },
+    /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
+    async chooses(open, title) {
+      await open();
+      const { menu, place } = await until('the menu', async () => { const now = await tell({ cmd: 'pageMenu' }); return now.open && now; }, 10);
+      await tell({ cmd: 'pageMenu', ...(title === null ? { dismiss: true } : { choose: title }) });
+      return { menu, place };
+    },
+    /** A press of the other button of the mouse, which asks for the menu of what is there. */
+    async rightClick(x, y) {
+      try { await tell({ cmd: 'surface', mouse: 'right', x, y }); }
+      catch (error) {
+        if (error.message !== 'no document surface') throw error;
+        await evaluate(`(() => {
+          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, cancelable: true, button: 2 };
+          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent('contextmenu', at));
           return 'true';
         })()`);
       }
@@ -527,7 +532,8 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const choose = async label => {
       if (!await window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`)) await window.inspector('selectContent', { id: story.id });
       await until('the menu of the text', () => window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`), 10);
-      assert.equal(await window.evaluate(textMenu(label)), true, label);
+      const { place } = await window.chooses(() => window.evaluate(`(document.querySelector('.edit-popover .text-source-menu .action-menu-trigger').click(), 'true')`), label);
+      assert.equal(place.length, 2, 'it opens at its button');
     };
     const texts = async () => Object.values(boxesOf(sheetOf((await agreed('text')).saved, 'notebook'))).map(one => one.text ?? null);
     const was = await texts(), other = Object.keys(start.texts).find(id => !was.includes(id));
@@ -543,6 +549,47 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.match((await state()).undo, /^Text removed from /);
     assert.equal((await texts()).filter(Boolean).length, was.length - 1);
     await edit('undo of taking it out', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+  });
+  await check('edits: the menu of a photo on the page turns it, resets its crop and removes it, and that of a sheet is for its spread', async () => {
+    const { sheet, id, place: [x, y] } = await window.findPhoto();
+    await window.finishCrop();
+    await window.settled();
+    const start = await project(), was = JSON.stringify(sheetOf(start, id));
+    const from = title => () => window.chooses(() => window.rightClick(x, y), title);
+    const { menu: titles } = await from(null)();
+    for (const title of ['Adjust Crop', 'Reset Crop', 'Rotate Left', 'Rotate Right', 'Flip Horizontally', 'Flip Vertically', 'Remove Photo']) assert.ok(titles.some(one => one.includes(title)), title + ' in ' + titles);
+    // The page could do nothing with these here.
+    for (const title of ['Choose Photo File…', 'Quick Look', 'Show in Assets']) assert.ok(!titles.some(one => one.includes(title)), title);
+    assert.deepEqual(await project(), start, 'closed without a choice');
+    const photosOf = book => boxesOf(sheetOf(book, id)), changed = after => Object.keys(photosOf(start)).filter(key => JSON.stringify(photosOf(after)[key]) !== JSON.stringify(photosOf(start)[key]));
+    const turned = await edit('turned by the menu', from('Rotate Right'));
+    const [box] = changed(turned.saved);
+    assert.equal(changed(turned.saved).length, 1);
+    assert.equal(photosOf(turned.saved)[box].rotation ?? 0, ((photosOf(start)[box].rotation ?? 0) + 90) % 360);
+    await edit('undo of the turn', () => menu('undoBook:'));
+    assert.equal(JSON.stringify(sheetOf(await project(), id)), was);
+    const flipped = await edit('flipped by the menu', from('Flip Horizontally'));
+    assert.notEqual(!!photosOf(flipped.saved)[box].mirror, !!photosOf(start)[box].mirror);
+    await edit('undo of the flip', () => menu('undoBook:'));
+    const removed = await edit('removed by the menu', from('Remove Photo'));
+    assert.ok(!photosOf(removed.saved)[box]?.photo);
+    assert.match(removed.undo, /^Photo removed from /);
+    await edit('undo of the removal', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+    // Beside the photos: the sheet's own menu, whose commands are the window's.
+    const beside = await window.find(async (sheet) => {
+      await window.settled();
+      for (const at of [[0.03, 0.03], [0.5, 0.05], [0.97, 0.97], [0.25, 0.5]]) {
+        const { menu: titles } = await window.chooses(() => window.rightClick(...at), null);
+        if (titles.includes('Duplicate Spread')) return { sheet, at };
+      }
+    });
+    const copied = await edit('duplicated by the menu', () => window.chooses(() => window.rightClick(...beside.at), 'Duplicate Spread'));
+    assert.equal(copied.saved.spreads.length, start.spreads.length + 1);
+    assert.equal(copied.undo, 'Spread duplicated');
+    await until('the copy is selected', async () => (await window.settled()).selection === beside.sheet + 1, 30);
+    await edit('undo of the copy', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
   await check('edits: a setting of a photo in its box is for that photo alone', async () => {

@@ -7,6 +7,7 @@
 import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
 import { createHostEdits } from '../../src/host-edits';
+import { createPageMenus } from './page-menus';
 
 type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
 type Drag = { move(kind: string, id: string, x: number, y: number): Result<'dragMove'>;
@@ -24,6 +25,8 @@ type Host = {
   __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }> };
   // For editor-bridge.js, where the app edits the book itself.
   __imageflowHostEdits?: (service: Parameters<typeof createHostEdits>[1]) => ReturnType<typeof createHostEdits>;
+  /** For editor-bridge.js: the menus of the page, and the commands in them that the window carries out. */
+  __imageflowMenus?: ReturnType<typeof createPageMenus>;
 };
 const host = window as unknown as Host;
 
@@ -52,6 +55,7 @@ channel.answer('dragMove', ({ kind, id, x, y }) => host.__imageflowDrag?.move(ki
 channel.answer('dragDrop', ({ kind, id, x, y }) => host.__imageflowDrag?.drop(kind, id, x, y) ?? { dropped: false });
 channel.answer('dragCancel', () => host.__imageflowDrag?.cancel() ?? { cancelled: false });
 
+host.__imageflowMenus = createPageMenus(channel);
 host.__imageflowHostEdits = (service) => createHostEdits(channel, service);
 channel.answer('finishEditing', async () => {
   const finished = await host.__imageflowEmbedded?.finishEditing();

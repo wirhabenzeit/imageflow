@@ -650,6 +650,13 @@ project; here it sends the operations (`requestEdit`) with the revision that it 
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 refused as well (`ifStale: .refuse`): it may mean another box than there is now.
 
+### Menus of the page
+
+The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
+`--swift-document` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
+passes them on (`spreadCommand`), and the window does what the sidebar does for them. Commands that the app cannot carry out for the page are left out (`missing`): choosing a file for a box, Edit Text…, Quick Look,
+Show in Assets, Show in Lightroom Classic and in Photos, Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
+
 ### Edits from the native controls
 
 A control sends with its edit what it showed when the user began: the revision of the book, the spread, the page, the layout and, for a photo, its box and file (`ControlBasis`).
@@ -659,6 +666,8 @@ The service names the revision (`followed`) and the layout in its answers for th
 | --- | --- |
 | Undo, Redo | `.apply`: they mean whatever came last. |
 | Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.refuse`, as every edit from the page: the box may hold something else by now. |
+| New Spread, Duplicate, Delete, Move and Swap Pages in the page's menu | `.apply`: the window's own commands, by the spread's id. |
 | The first spreads of an empty book | `.applyIfEmpty`: pressed twice, they are added once. An unrelated newer book does not matter. |
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
