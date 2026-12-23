@@ -13,7 +13,7 @@ import { photoDetails } from '../desktop/photos';
 import { fileStamp } from '../desktop/file-stamp';
 import { importIntoProject, loadProject } from '../desktop/project';
 import { AssetFacts } from '../desktop/asset-facts';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import './persistence-root';
 
 // What the provider refactor (ADR 0011) moves and must not change.
@@ -33,7 +33,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   await Promise.all([mkdir(external), mkdir(cache)]);
   configureSourceStore(join(root, 'source-cache'));
   configureSourceAccess(join(root, 'source-access'));
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const picture = async (name: string, background: string) => {
     const path = join(external, name);
     await sharp({ create: { width: 120, height: 80, channels: 3, background } }).png().toFile(path);

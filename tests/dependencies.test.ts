@@ -8,6 +8,7 @@ import { esbuildBuild } from '../desktop/esbuild-idle';
 import { readDependencyManifest, rebuildDependencies, templateImports, templatePackages } from '../desktop/dependencies';
 import { bundleTemplate } from '../desktop/project';
 import { checkTemplateTypes } from '../desktop/typecheck';
+import { nightly } from './nightly';
 
 // npm dependencies of templates (ADR 0006): an explicit rebuild saves them into template/vendor/, and books use only
 // that saved bundle, for rendering and type checking alike.
@@ -152,7 +153,7 @@ test('the type check resolves packages from the saved declarations, without node
   assert.ok(!result.files.some((path) => path.includes('vendor')));
 });
 
-test('declarations exposed only through package exports, subpaths and linked packages type-check without shims', async (t) => {
+test('declarations exposed only through package exports, subpaths and linked packages type-check without shims', nightly, async (t) => {
   const { folder, root } = await fixture(t);
   const modules = join(root, 'node_modules');
   // Types only through `exports`, as @tanstack/charts and react-map-gl ship them: no top-level `types`, and a subpath
@@ -235,7 +236,7 @@ test('code editors keep the SDK’s mappings and reach type-only package subpath
   assert.deepEqual(JSON.parse(await readFile(join(root, 'tsconfig.json'), 'utf8')), tsconfig);
 });
 
-test('a linked package in template/packages bundles and type-checks from its TypeScript source, without a build', async (t) => {
+test('a linked package in template/packages bundles and type-checks from its TypeScript source, without a build', nightly, async (t) => {
   const { folder, root } = await fixture(t);
   const linked = join(root, 'packages/geo');
   await mkdir(join(linked, 'src'), { recursive: true });

@@ -21,7 +21,7 @@ import { checkProject } from '../desktop/check';
 import { saveDocumentCopy } from '../desktop/source-actions';
 import { loadProject, projectSummary, updateProject } from '../desktop/project';
 import { backgroundPreviews, providedChanges } from '../desktop/provided-photos';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import type { Materialized, Observed, Previewed, SourceRef } from '../desktop/source-provider';
 import type { LightroomLocator } from '../src/source-locator';
 import { lightroomLocator } from '../src/source-locator';
@@ -31,6 +31,7 @@ import { catalogId, FakeLightroom, otherCatalogId, uuid } from './lightroom-fake
 import './persistence-root';
 import { forgetPlaceZones } from '../desktop/place-zones';
 import type { PlaceZone } from '../desktop/place-zones';
+import { nightly } from './nightly';
 
 // The Lightroom Classic provider (ADR 0011) over the real loopback bridge, against a fake plugin that speaks the
 // bridge protocol over HTTP. No Lightroom runs and nothing is written outside temporary folders.
@@ -348,7 +349,7 @@ test('an abort takes effect between sessions, and a plugin that goes away fails 
   assert.deepEqual(offline.map((result) => (result as { state: string }).state), ['offline', 'offline']);
 });
 
-test('watch reports changed photos, and every photo when Lightroom goes away or comes back', async (t) => {
+test('watch reports changed photos, and every photo when Lightroom goes away or comes back', nightly, async (t) => {
   const { provider, fake, bridge } = await setup(t);
   const reported: string[][] = [];
   const stop = provider.watch('/book', [ref('a', uuid(1)), ref('b', uuid(2)), ref('again', uuid(1))], (ids) => reported.push(ids));
@@ -416,7 +417,7 @@ test('a book with Lightroom photos loads through the provider and the plugin, sh
   configureSourceAccess(join(root, 'source-access'));
   const proxies = await configureProxyStore(join(root, 'proxies'));
   const unregister = registerProvider(provider);
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const release = await acquireProjectLock(folder);
   t.after(async () => { await SourceStore.drain(); await AssetFacts.release(folder); await release(); unregister(); configureProxyStore(undefined); });
   const plugin = fake();
@@ -476,7 +477,7 @@ async function bookWithLightroom(t: Parameters<typeof setup>[0]) {
   configureSourceAccess(join(root, 'source-access'));
   const proxies = await configureProxyStore(join(root, 'proxies'));
   const unregister = registerProvider(provider);
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const release = await acquireProjectLock(folder);
   t.after(async () => { await SourceStore.drain(); await AssetFacts.release(folder); await release(); unregister(); configureProxyStore(undefined); });
   const plugin = fake('1.1.0');
@@ -553,7 +554,7 @@ test('a metadata edit asks for no preview, and an undone edit clears the mark', 
   assert.equal((await f.load()).sources!['photo:lr1'].outOfDate, undefined);
 });
 
-test('a thumbnail that still shows the photo before its edit is not taken for the new one: the photo is rendered', async (t) => {
+test('a thumbnail that still shows the photo before its edit is not taken for the new one: the photo is rendered', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   const before = f.facts.get('lr1')!;
   f.plugin.keptColor.set(uuid(1), '#ff0000');
@@ -593,7 +594,7 @@ test('Show in Lightroom Classic selects the photos there and says what could not
   assert.equal(fronted, 2);
 });
 
-test('Refresh from Lightroom renders anew, and a failed one keeps the picture and says why', async (t) => {
+test('Refresh from Lightroom renders anew, and a failed one keeps the picture and says why', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   f.plugin.refused.add(uuid(1));
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
@@ -616,7 +617,7 @@ test('Refresh from Lightroom renders anew, and a failed one keeps the picture an
   assert.equal((await f.load()).sources!['photo:lr1'].state, 'available');
 });
 
-test('a thumbnail too small to lay out by is replaced by a render', async (t) => {
+test('a thumbnail too small to lay out by is replaced by a render', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   f.plugin.keptEdge.set(uuid(1), 360);
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
@@ -640,7 +641,7 @@ test('a provisional picture at the photo’s full size, as Lightroom gives just 
   assert.equal(fact.revisions?.contentRevision, f.plugin.developHash(uuid(1)));
 });
 
-test('a preview level up to twice the edge asked for, as of a Standard Preview Size of Auto on a 5K display, is taken as it is', async (t) => {
+test('a preview level up to twice the edge asked for, as of a Standard Preview Size of Auto on a 5K display, is taken as it is', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   f.plugin.keptEdge.set(uuid(1), 2560);
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
@@ -648,7 +649,7 @@ test('a preview level up to twice the edge asked for, as of a Standard Preview S
   assert.equal(renderJobs(f.plugin).length, 0);
 });
 
-test('a provisional picture is not stored as a photo’s first preview either: the photo is rendered (F-057)', async (t) => {
+test('a provisional picture is not stored as a photo’s first preview either: the photo is rendered (F-057)', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   await rm((await f.proxies.path(f.facts.get('lr1')!.digest))!);
   f.plugin.keptEdge.set(uuid(1), 6000);
@@ -660,7 +661,7 @@ test('a provisional picture is not stored as a photo’s first preview either: t
   assert.ok(dominant.g > 200 && dominant.r < 50, 'the render, not the provisional picture');
 });
 
-test('a title changed with an edit whose render shows the same picture is reported, though a provisional picture came first', async (t) => {
+test('a title changed with an edit whose render shows the same picture is reported, though a provisional picture came first', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   f.plugin.keptEdge.set(uuid(1), 6000);
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
@@ -676,7 +677,7 @@ test('a title changed with an edit whose render shows the same picture is report
   assert.equal(f.facts.get('lr1')!.provided?.title, 'Harbour at dusk');
 });
 
-test('a small thumbnail of a panorama is too small by the panorama’s long edge, and its new shape is still reported', async (t) => {
+test('a small thumbnail of a panorama is too small by the panorama’s long edge, and its new shape is still reported', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   f.plugin.keptEdge.set(uuid(1), 800);
   f.plugin.edit(uuid(1), { develop: { CropTop: 0.4 }, crop: { width: 6000, height: 800 }, color: '#00ff00' });
@@ -687,7 +688,7 @@ test('a small thumbnail of a panorama is too small by the panorama’s long edge
   assert.equal(f.facts.get('lr1')!.height, 800);
 });
 
-test('a photo that cannot be observed has its problem reported, with its state', async (t) => {
+test('a photo that cannot be observed has its problem reported, with its state', nightly, async (t) => {
   const f = await bookWithLightroom(t);
   await f.plugin.quit();
   const changes = await f.changes(f.loaded);
@@ -813,7 +814,7 @@ test('a check of a book whose previews are being fetched waits for none and asks
   assert.deepEqual(f.wanted, [], 'a check wants no previews');
 });
 
-test('a check that is given up ends while Lightroom has not answered yet', async (t) => {
+test('a check that is given up ends while Lightroom has not answered yet', nightly, async (t) => {
   const f = await bookFetchingPreviews(t, 1);
   t.after(async () => f.open());
   const observe = f.provider.observe;
@@ -843,7 +844,7 @@ test('an observation that is given up ends its request to the plugin', async (t)
   assert.equal(plugin.jobs.filter(({ type }) => type === 'metadata').length, 0);
 });
 
-test('a photo is known to commands by its size and its source’s caption, also while its preview loads', async (t) => {
+test('a photo is known to commands by its size and its source’s caption, also while its preview loads', nightly, async (t) => {
   const f = await bookFetchingPreviews(t, 1);
   t.after(async () => f.open());
   f.plugin.photos.get(uuid(3))!.caption = 'From Lightroom';
@@ -859,7 +860,7 @@ test('a photo is known to commands by its size and its source’s caption, also 
   assert.equal(loadedPhoto(pending)('none'), undefined);
 });
 
-test('Save a Copy waits for no previews, and previews that come meanwhile do not fail it', async (t) => {
+test('Save a Copy waits for no previews, and previews that come meanwhile do not fail it', nightly, async (t) => {
   const f = await bookFetchingPreviews(t, 20);
   const asked = f.asked();
   // Held until the copy is done: one that waited for the previews would never end.

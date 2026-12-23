@@ -19,7 +19,7 @@ import { compactPreview, providedChanges, refreshProvided, strippedPreview, visi
 import { coverPhotos, materializePhotos, placedPhotos } from '../desktop/materialized-photos';
 import { collectSources, saveDocumentCopy } from '../desktop/source-actions';
 import type { Materialized, MaterializeOptions, Observed, Revisions, SourceProvider, SourceRef, Unavailable } from '../desktop/source-provider';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
 import { registerLocatorKind } from '../src/source-locator';
 import type { LightroomLocator, Locator, LocatorKind, PhotosLocator } from '../src/source-locator';
@@ -28,6 +28,7 @@ import type { PhotoSourceEntry } from '../src/source-locations';
 import { assetMenu } from '../src/asset-menu';
 import { assetFactSchema, assetsMetaSchema } from '../src/asset-facts';
 import './persistence-root';
+import { nightly } from './nightly';
 
 // Photos without a file (ADR 0011): the host's side, built against a provider that keeps its photos in memory and
 // exists only here. Nothing in it is Lightroom's.
@@ -154,7 +155,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   const proxies = await configureProxyStore(join(root, 'proxies'));
   const provider = new MemoryProvider();
   const unregister = [registerLocatorKind(memoryLocator), registerProvider(provider)];
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const release = await acquireProjectLock(folder);
   t.after(async () => {
     await SourceStore.drain();
@@ -198,7 +199,7 @@ test('assets-meta.json keeps fields this version does not know, and is never wri
   const root = await realpath(await mkdtemp(join(tmpdir(), 'if-meta-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const folder = join(root, 'Book.imageflow');
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const release = await acquireProjectLock(folder);
   t.after(async () => { await AssetFacts.release(folder); await release(); });
   const digest = 'a'.repeat(64);
@@ -301,7 +302,7 @@ test('a preview is kept as a compact JPEG of at most 1400 px with its colour pro
   assert.ok((await compactPreview(small)).length <= strippedPreview(small).length);
 });
 
-test('titles come from the provider unless photos.json overrides them; an empty override blanks', async (t) => {
+test('titles come from the provider unless photos.json overrides them; an empty override blanks', nightly, async (t) => {
   const f = await fixture(t);
   assert.equal(f.book.photos.get('mem1')!.title, 'Harbour at dawn');
   assert.equal(f.book.photos.get('mem1')!.caption, 'From Lightroom-like metadata');
@@ -417,7 +418,7 @@ async function markedFixture(t: Parameters<typeof fixture>[0]) {
   return { ...f, book, photos, lightroom, changes };
 }
 
-test('a favourite changed at an unchanged revision reloads the book, and changes no render input', async (t) => {
+test('a favourite changed at an unchanged revision reloads the book, and changes no render input', nightly, async (t) => {
   const f = await markedFixture(t);
   const asset = f.photos.assets.get('photos-asset-0001')!;
   const previews = f.photos.previewed.length;
@@ -436,7 +437,7 @@ test('a favourite changed at an unchanged revision reloads the book, and changes
   assert.equal((await AssetFacts.forBook(f.folder)).get('fav')!.extra?.type, 'video');
 });
 
-test('a capture time corrected at an unchanged revision is recorded and reloads the book, as the time zone of an Apple Photos photo', async (t) => {
+test('a capture time corrected at an unchanged revision is recorded and reloads the book, as the time zone of an Apple Photos photo', nightly, async (t) => {
   const f = await markedFixture(t);
   const asset = f.photos.assets.get('photos-asset-0001')!;
   const previews = f.photos.previewed.length;
@@ -450,7 +451,7 @@ test('a capture time corrected at an unchanged revision is recorded and reloads 
   assert.equal(f.photos.previewed.length, previews, 'no preview');
 });
 
-test('a guessed offset of the same instant does not replace the recorded own offset, as on the next launch of Apple Photos', async (t) => {
+test('a guessed offset of the same instant does not replace the recorded own offset, as on the next launch of Apple Photos', nightly, async (t) => {
   const f = await markedFixture(t);
   const asset = f.photos.assets.get('photos-asset-0001')!;
   const extra = { ...asset.extra };
@@ -471,7 +472,7 @@ test('a guessed offset of the same instant does not replace the recorded own off
   assert.equal(fact.extra?.offsetGuessed, true);
 });
 
-test('a Lightroom Classic rating that moves the revision reloads the book and revises the photo', async (t) => {
+test('a Lightroom Classic rating that moves the revision reloads the book and revises the photo', nightly, async (t) => {
   const f = await markedFixture(t);
   const asset = f.lightroom.assets.get('LR-UUID-0001')!;
   const previews = f.lightroom.previewed.length;
@@ -484,7 +485,7 @@ test('a Lightroom Classic rating that moves the revision reloads the book and re
   assert.deepEqual(await f.changes(f.lightroom, 'lr'), { reload: [], revised: ['lr'], reshaped: [] });
 });
 
-test('the summary carries the declared marks of available and unavailable photos, and render data none of extra', async (t) => {
+test('the summary carries the declared marks of available and unavailable photos, and render data none of extra', nightly, async (t) => {
   const f = await markedFixture(t);
   const summary = projectSummary(f.book, 'view');
   // Only the declared keys: neither `type`, `fileName` and `orientation`, nor a `color` that is no colour label.
@@ -504,7 +505,7 @@ test('the summary carries the declared marks of available and unavailable photos
   assert.doesNotMatch(JSON.stringify(data.photos), /favorite|rating|orientation/);
 });
 
-test('a crop in the source that changes the aspect ratio is reported for the photo', async (t) => {
+test('a crop in the source that changes the aspect ratio is reported for the photo', nightly, async (t) => {
   const f = await fixture(t);
   const asset = f.provider.assets.get('a1')!;
   asset.revision = 'r2'; asset.content = 'c2'; asset.width = 4000; asset.height = 4000; asset.color = '#ffff00';
@@ -513,7 +514,7 @@ test('a crop in the source that changes the aspect ratio is reported for the pho
   assert.equal((await AssetFacts.forBook(f.folder)).get('mem1')!.width, 4000);
 });
 
-test('a preview made while the photo changed is discarded and asked for again', async (t) => {
+test('a preview made while the photo changed is discarded and asked for again', nightly, async (t) => {
   const f = await fixture(t);
   const asset = f.provider.assets.get('a1')!;
   asset.revision = 'r2'; asset.content = 'c2'; asset.color = '#00ffff';
@@ -529,7 +530,7 @@ test('a preview made while the photo changed is discarded and asked for again', 
   assert.equal(fact.provided?.title, 'Edited meanwhile');
 });
 
-test('facts a provider reports that are not valid leave the photo unreadable, not laid out from them', async (t) => {
+test('facts a provider reports that are not valid leave the photo unreadable, not laid out from them', nightly, async (t) => {
   const f = await fixture(t);
   f.provider.assets.set('a3', { revision: 'r1', content: 'c1', width: 0, height: 10, color: '#ffffff' });
   const files = structuredClone({ project: f.book.project, photoIndex: f.book.photoIndex });
@@ -571,7 +572,7 @@ test('an offline provider shows its photos from their proxies, offers its own re
   assert.deepEqual((await changesOf(f, ['mem1'], () => false)).reload, ['mem1']);
 });
 
-test('a provider that cannot read its photos shows them from their proxies, as Apple Photos failing as a whole on 27 Nov', async (t) => {
+test('a provider that cannot read its photos shows them from their proxies, as Apple Photos failing as a whole on 27 Nov', nightly, async (t) => {
   const f = await fixture(t);
   await settle(f.book);
   f.provider.unreadable.add('a1');
@@ -589,7 +590,7 @@ test('a provider that cannot read its photos shows them from their proxies, as A
 
 // --- Export -------------------------------------------------------------------------------------------------------
 
-test('an export load draws an unplaced photo without a file from its preview, and materializes nothing for it', async (t) => {
+test('an export load draws an unplaced photo without a file from its preview, and materializes nothing for it', nightly, async (t) => {
   const f = await fixture(t);
   await settle(f.book);
   const job = join(f.cache, 'job'); await mkdir(job);
@@ -620,7 +621,7 @@ test('saving writes the format the photo index needs, and a save that would not 
   await assert.rejects(persistProjectManifests(f.folder, before, { ...before, 'photos.json': Buffer.from(JSON.stringify(photos)) }), /book format 4/);
 });
 
-test('refreshing a provider without previews leaves its photos unreadable with their last fact', async (t) => {
+test('refreshing a provider without previews leaves its photos unreadable with their last fact', nightly, async (t) => {
   const f = await fixture(t);
   const facts = await AssetFacts.forBook(f.folder);
   const { preview: _preview, ...rest } = f.provider;
@@ -684,7 +685,7 @@ test('an original is materialized into the source cache once, and reused while i
   assert.equal(f.provider.materialized.length, 1);
 });
 
-test('an original is materialized again once its revision moved', async (t) => {
+test('an original is materialized again once its revision moved', nightly, async (t) => {
   const f = await fixture(t);
   const before = (await materialize(f, ['mem1'])).get('mem1') as { stored: { digest: string } };
   const asset = f.provider.assets.get('a1')!;
@@ -721,7 +722,7 @@ test('an original made while its photo changed is discarded and asked for again,
   assert.deepEqual(await leftovers(f), []);
 });
 
-test('a photo whose original cannot be made fails alone, and its files are removed with the staging folder', async (t) => {
+test('a photo whose original cannot be made fails alone, and its files are removed with the staging folder', nightly, async (t) => {
   const f = await fixture(t);
   f.provider.failOriginal.add('a1');
   const progress: string[] = [];
@@ -734,7 +735,7 @@ test('a photo whose original cannot be made fails alone, and its files are remov
   assert.deepEqual(await leftovers(f), [], 'the half-written file of the failed photo is gone too');
 });
 
-test('a cancelled materialization stores nothing more, and leaves no staging files or partial entries', async (t) => {
+test('a cancelled materialization stores nothing more, and leaves no staging files or partial entries', nightly, async (t) => {
   const f = await fixture(t);
   // Cancelled after the first original was taken: the second is never made.
   const job = new AbortController();
@@ -757,7 +758,7 @@ test('a cancelled materialization stores nothing more, and leaves no staging fil
   assert.deepEqual(content, [(results.get('mem1') as { stored: { digest: string } }).stored.digest + '.jpg'], 'only the whole original is in the cache');
 });
 
-test('Export Cover PDF materializes only the photos the cover can show, not the interior\'s (F-060)', async (t) => {
+test('Export Cover PDF materializes only the photos the cover can show, not the interior\'s (F-060)', nightly, async (t) => {
   const f = await fixture(t);
   await place(f, ['mem1']);
   const files = structuredClone({ project: f.book.project, photoIndex: f.book.photoIndex });
@@ -835,7 +836,7 @@ test('a cancelled export load leaves no staging files and no original of the pho
   assert.deepEqual((await readdir(join(f.root, 'source-cache', 'content'))).filter((name) => name.endsWith('.jpg')), [], 'no original in the cache');
 });
 
-test('the export guard follows the revision token of a materialized photo', async (t) => {
+test('the export guard follows the revision token of a materialized photo', nightly, async (t) => {
   const f = await fixture(t);
   await place(f, ['mem1']);
   const before = await captureProjectInputs(f.folder);
@@ -886,7 +887,7 @@ test('Copy into Book materializes a photo without a file and makes it an owned p
   assert.equal(fact.revisions, undefined);
 });
 
-test('Copy into Book keeps the entry of a photo its provider cannot produce, and a cancelled copy changes nothing', async (t) => {
+test('Copy into Book keeps the entry of a photo its provider cannot produce, and a cancelled copy changes nothing', nightly, async (t) => {
   const f = await fixture(t);
   f.provider.failOriginal.add('a2');
   const failed: string[] = [];
@@ -906,7 +907,7 @@ test('Copy into Book keeps the entry of a photo its provider cannot produce, and
   await assert.rejects(collectSources(copied, ['photo:mem2']), /Cannot include all assets/);
 });
 
-test('the Assets menu offers Copy into Book for a photo without a file', async (t) => {
+test('the Assets menu offers Copy into Book for a photo without a file', nightly, async (t) => {
   const f = await fixture(t);
   const menu = assetMenu(projectSummary(f.book, 'view'), ['photo:mem1', 'photo:mem2']);
   const copy = menu.find((item) => (item as { command?: string }).command === 'asset-copy') as { enabled: boolean; label?: string };
@@ -914,7 +915,7 @@ test('the Assets menu offers Copy into Book for a photo without a file', async (
   assert.equal(copy.label, 'Copy 2 into Book…');
 });
 
-test('Save a Copy with all files included copies photos without a file into the new book', async (t) => {
+test('Save a Copy with all files included copies photos without a file into the new book', nightly, async (t) => {
   const f = await fixture(t);
   await settle(f.book);
   const destination = await saveDocumentCopy(f.book, join(f.root, 'Portable.imageflow'), true);

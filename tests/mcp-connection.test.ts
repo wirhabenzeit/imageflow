@@ -14,6 +14,7 @@ import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { callFailure, createMcpConnection, McpAppClient, McpConnectionError } from '../desktop/mcp-connection';
 import { advertisedSchemas, mcpCatalog, mcpCatalogCall, mcpErrorCode, mcpFormerToolNames, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
+import { nightly } from './nightly';
 
 type ConnectionOptions = Parameters<typeof createMcpConnection>[0];
 const hash = 'a'.repeat(64);
@@ -299,7 +300,7 @@ const formerNames = Object.keys(mcpFormerToolNames);
 const currentNames = mcpTools.map(({ name }) => name).sort();
 const listed = async (client: Client) => (await client.listTools()).tools.map(({ name }) => name).sort();
 
-test('the two former tool names are accepted and behave as the tools they name, without being listed', async (t) => {
+test('the two former tool names are accepted and behave as the tools they name, without being listed', nightly, async (t) => {
   assert.deepEqual(mcpFormerToolNames, { list_projects: 'list_books', apply_project_changes: 'apply_book_changes' });
   const applied = { project: 'book', expectedRevision: hash, idempotencyKey: 'former', label: ' Title ', operations: [{ op: 'set_title', title: 'New' }] };
   assert.deepEqual(parseMcpArguments('apply_project_changes', applied), parseMcpArguments('apply_book_changes', applied));

@@ -10,6 +10,7 @@ import { build } from 'esbuild';
 import { PDFDocument } from 'pdf-lib';
 import { mm, pdfPoints, printFormat, resolveFormat } from '../src/format';
 import { protocolVersion } from '../src/service-protocol';
+import { nightly } from './nightly';
 
 // A document service whose app hosts the pages for template code never loads Playwright, the other host
 // (mac/service/pages.ts): here loading it fails. No browser is started.
@@ -99,7 +100,7 @@ async function wire(t: TestContext, hiddenPages: boolean) {
   return { opened, request, asked, sent, until, work };
 }
 
-test('with the app’s pages the book opens, is checked and exported, and Playwright is never loaded', async (t) => {
+test('with the app’s pages the book opens, is checked and exported, and Playwright is never loaded', nightly, async (t) => {
   const app = await wire(t, true);
   assert.equal(app.opened.error, undefined);
   await app.request('checkBook');
