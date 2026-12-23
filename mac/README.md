@@ -620,6 +620,8 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
+The asset strip is asked for again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
+not after a parameter that names no source, nor after a crop. The Book check draws the whole book, so it waits until 4 s after the last edit (1 s after any other change).
 
 - **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
   still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,

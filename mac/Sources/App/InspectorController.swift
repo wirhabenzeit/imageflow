@@ -188,9 +188,15 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         // Every section folds alike, and each fold is remembered across launches.
         layoutPicker.collapsed = PanelPreferences.flag(Self.templateCollapsedKey)
-        layoutPicker.onCollapsedChange = { PanelPreferences.setFlag(Self.templateCollapsedKey, $0) }
+        layoutPicker.onCollapsedChange = { [weak self] in
+            PanelPreferences.setFlag(Self.templateCollapsedKey, $0)
+            self?.tilesMayBeDue()
+        }
         contentsView.collapsed = PanelPreferences.flag(Self.contentsCollapsedKey)
-        contentsView.onCollapsedChange = { PanelPreferences.setFlag(Self.contentsCollapsedKey, $0) }
+        contentsView.onCollapsedChange = { [weak self] in
+            PanelPreferences.setFlag(Self.contentsCollapsedKey, $0)
+            self?.tilesMayBeDue()
+        }
         parameterInspector.collapsed = PanelPreferences.flag(Self.parametersCollapsedKey)
         parameterInspector.onCollapsedChange = { PanelPreferences.setFlag(Self.parametersCollapsedKey, $0) }
         layoutPicker.onChooseLayout = { [weak self] definition in self?.perform(definition) }
@@ -288,6 +294,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         pane.needsLayout = true
         PanelPreferences.save("inspector", mode: next, size: savedWidth)
         book.refreshChrome()
+        tilesMayBeDue()
     }
 
     /// A divider drag resized the expanded pane: remember the width it ended at.
@@ -314,10 +321,22 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let cached = LayoutPreviewCache.shared.cached(for: state.previewKey)
         layoutPicker.apply(state, images: cached)
         refreshContents()
+        tilesAreDue = false
         if cached == nil, state.previewKey != book.renderingLayoutKey,
            !state.previewKey.isEmpty, !state.batchRenderURL.isEmpty, !state.choices.isEmpty {
-            book.renderLayoutPreviews(state, sheet: sheet)
+            if needsTiles { book.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
         }
+    }
+    /// Whether anything in view comes from the batch: the tiles, or the texts it finds for On this spread. Drawing it takes a second or two of work,
+    /// after every edit.
+    private var needsTiles: Bool { mode == .compact || mode == .expanded && !(layoutPicker.collapsed && contentsView.collapsed) }
+    /// The sheet's tiles were not drawn because nobody would have seen them.
+    private var tilesAreDue = false
+    private func tilesMayBeDue() {
+        guard tilesAreDue, needsTiles else { return }
+        tilesAreDue = false
+        // Asked again: the address of the batch is of the book as it was then.
+        book.refreshLayouts()
     }
 
     /// Installs the standalone marked text targets the layout preview batch reported for `previewKey`. The list
