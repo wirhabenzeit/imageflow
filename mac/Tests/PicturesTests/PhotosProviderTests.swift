@@ -151,7 +151,8 @@ final class PhotosProviderTests: PicturesTestCase {
         XCTAssertEqual(all.count, 9)
         XCTAssertTrue(all.values.allSatisfy { if case .unavailable(let problem) = $0 { return problem.state == .offline }; return false })
         await eventually("cancelled") { library.cancelledImages == 9 }
-        // A slow one that goes on is waited for: progress comes in quarters.
+        // A slow one that goes on is waited for: progress comes in quarters. That takes three seconds, so only in the full run.
+        guard isFullRun else { return }
         library.imageDelay = .milliseconds(3200)
         let slow = PhotosProvider(library: library, stall: .seconds(3)), later = Made()
         await slow.previews(of: [reference(1)], rendering: .fallback, staging: folder) { await later.add($0, $1) }

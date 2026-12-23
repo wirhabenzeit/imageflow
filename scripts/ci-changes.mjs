@@ -29,6 +29,24 @@ export function desktopRelevant(files) {
   return files.length === 0 || files.some((file) => !ignored.some((pattern) => pattern.test(file)));
 }
 
+// package.json holds the commands of the native app's own runs (`test:mac`, `test:mac:headless`, `start:mac`) beside
+// everything the desktop job installs and runs. A change to those commands alone changes nothing that job reads, so
+// it is taken out of the list; any other difference, or a file that cannot be read, leaves package.json in.
+const macScript = /^(?:test|start):mac(?::|$)/;
+
+export function onlyMacScriptsDiffer(before, after) {
+  try {
+    const rest = (text) => {
+      const manifest = JSON.parse(text);
+      manifest.scripts = Object.fromEntries(Object.entries(manifest.scripts ?? {}).filter(([name]) => !macScript.test(name)));
+      return JSON.stringify(manifest);
+    };
+    return rest(before) === rest(after);
+  } catch {
+    return false;
+  }
+}
+
 // The native app's Swift package (`swift test --package-path mac`) reads nothing outside `mac/`: its libraries hold a
 // user's book, so every change to them is tested before it merges. ci.yml defines the job and this file decides it.
 const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^\.github\/workflows\/ci\.yml$/, /^scripts\/ci-changes\.mjs$/];
@@ -43,7 +61,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (EVENT_NAME === 'pull_request' && BASE_SHA && HEAD_SHA) {
     try {
       const files = execFileSync('git', ['diff', '--name-only', BASE_SHA + '...' + HEAD_SHA], { encoding: 'utf8' }).split('\n').filter(Boolean);
-      relevant = desktopRelevant(files);
+      let desktopFiles = files;
+      if (files.length > 1 && files.includes('package.json')) {
+        const base = execFileSync('git', ['merge-base', BASE_SHA, HEAD_SHA], { encoding: 'utf8' }).trim();
+        const at = (commit) => execFileSync('git', ['show', commit + ':package.json'], { encoding: 'utf8' });
+        if (onlyMacScriptsDiffer(at(base), at(HEAD_SHA))) desktopFiles = files.filter((file) => file !== 'package.json');
+      }
+      relevant = desktopRelevant(desktopFiles);
       swift = swiftRelevant(files);
       console.log(`${files.length} changed file(s); desktop smoke tests ${relevant ? 'needed' : 'skipped (no change they read)'}; Swift tests ${swift ? 'needed' : 'skipped (nothing in the Swift package changed)'}.`);
     } catch (error) {

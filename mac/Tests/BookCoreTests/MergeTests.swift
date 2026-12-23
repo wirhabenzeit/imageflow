@@ -3,11 +3,25 @@ import XCTest
 
 /// The merge of two versions of a book as src/sync-merge.ts does it: the files byte for byte, and every word it shows.
 final class MergeTests: XCTestCase {
+    /// The first case of each kind, each order of the two sides for each file, and the first with each kind of conflict that a side wins.
+    private func sample(_ family: Golden, _ sample: inout CaseSample) -> [JSON] {
+        sample.of(family) { item in
+            let conflicts = (item.array("runs")?.items ?? []).flatMap { $0.object?.array("conflicts")?.items ?? [] }.compactMap(\.array?.items)
+            return [CaseSample.family(item), "\(family.name), \(item.string("order") ?? "")"] + conflicts.map { "\($0[0].string ?? "") won by \($0[2].string ?? "")" }
+        }
+    }
+
     func testMergesAsTypeScript() throws {
+        var sample = CaseSample()
         for book in try Golden.books(.merges) {
             let merges = try MergeReplay(book.start)
-            for family in book.files { family.replay("merged books", family.items("cases"), of: "merge " + book.book, run: merges.problem) }
-            print("GOLDEN merge \(book.book) | \(book.cases.count) merged books, \(merges.runs) merges, \(merges.conflicts) conflicts")
+            var cases = 0
+            for family in book.files {
+                let some = self.sample(family, &sample)
+                cases += some.count
+                family.replay("merged books", some, of: "merge " + book.book, run: merges.problem)
+            }
+            print("GOLDEN merge \(book.book) | \(cases) merged books, \(merges.runs) merges, \(merges.conflicts) conflicts")
         }
     }
 
@@ -27,10 +41,10 @@ final class MergeTests: XCTestCase {
     func testReplayNoticesAMistake() throws {
         let goldens = try Golden.merges(of: "starter"), merges = try MergeReplay(goldens.start)
         // The two sides exchanged: only cases that are the same both ways may pass.
-        let cases = goldens.cases.map { $0.clone() }
+        let files = isFullRun ? goldens.files : goldens.files.filter { $0.name == "same-parameter" }, cases = files.flatMap(\.cases).map { $0.clone() }
         for item in cases { for run in item.array("runs")?.items ?? [] { run.object?["choices"] = .record([("defaultSide", .string("local"))]) } }
         let differ = cases.filter { (try? merges.problem(.object($0))) != nil }.count
-        XCTAssertGreaterThan(differ, 100, "the preferred side makes no difference")
+        XCTAssertGreaterThan(differ, isFullRun ? 100 : 5, "the preferred side makes no difference")
     }
 }
 

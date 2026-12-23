@@ -35,8 +35,9 @@ final class PortabilityTests: XCTestCase {
         XCTAssertEqual(Self.problems(in: "import Foundation\nimport struct Foundation.Data\n// import AppKit\nlet important = 1"), [])
     }
 
-    /// The same sources for an iPad: compiled as far as their types, which takes seconds. Left out where no iOS SDK is installed.
+    /// The same sources for an iPad: compiled as far as their types, which takes seconds. Only in the full run, and left out where no iOS SDK is installed.
     func testTheCoreCompilesForIOS() throws {
+        try XCTSkipUnless(isFullRun, "IMAGEFLOW_FULL_TESTS=1 compiles it")
         func run(_ arguments: [String]) throws -> (status: Int32, output: String) {
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")

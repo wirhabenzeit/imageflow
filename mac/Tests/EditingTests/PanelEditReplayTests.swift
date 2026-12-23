@@ -10,9 +10,9 @@ final class PanelEditReplayTests: EditingTestCase {
     private static let commands = ["move_spread", "set_parameter", "switch_layout"]
 
     /// Opening a book for each case takes most of the time. So the cases that leave the book as it is share one, and of the others
-    /// the first few of each command and book run, or all of them with `IMAGEFLOW_EDITING_REPLAY=all`.
+    /// the first few of each command and book run, or all of them in the full run (`IMAGEFLOW_FULL_TESTS=1`) or with `IMAGEFLOW_EDITING_REPLAY=all`.
     func testPanelEditsAsTypeScript() async throws {
-        let most = ProcessInfo.processInfo.environment["IMAGEFLOW_EDITING_REPLAY"] == "all" ? Int.max : 6
+        let given = ProcessInfo.processInfo.environment, most = given["IMAGEFLOW_FULL_TESTS"] == "1" || given["IMAGEFLOW_EDITING_REPLAY"] == "all" ? Int.max : 6
         var counts: [String: Int] = [:]
         for name in try EditGolden.names() {
             let golden = try EditGolden(name), drawn = Drawn(), shared = try await open(golden, random: RandomBytes { drawn.next($0) })

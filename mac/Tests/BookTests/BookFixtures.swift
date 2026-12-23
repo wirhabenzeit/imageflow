@@ -2,6 +2,9 @@ import CryptoKit
 import XCTest
 @testable import ImageFlowBook
 
+/// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
+let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
+
 /// Stands in for the document rules: a command is the new contents of files, as JSON.
 struct TestRules: BookRules {
     struct Command: Codable {

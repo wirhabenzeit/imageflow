@@ -203,7 +203,7 @@ extension BookTestCase {
 
 let noSpace = BookFiles.failure("Writing", "x", ENOSPC)
 
-/// A disk image, connected and removed again.
+/// A disk image, connected and removed again. Making one is slow and depends on the machine: only in the full run.
 final class TestDisk {
     private static let isStuck = Box(false)
     private let place: URL
@@ -211,6 +211,7 @@ final class TestDisk {
     var mount: String { place.path + "/mount" }
 
     init(_ kind: String) throws {
+        try XCTSkipUnless(isFullRun, "IMAGEFLOW_FULL_TESTS=1 makes disk images")
         place = try TestFolder.of(FileManager.default.temporaryDirectory).appendingPathComponent("disk-" + UUID().uuidString)
         try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
         try run("create", "-size", "20m", "-fs", kind, "-volname", "BOOKTEST", image)

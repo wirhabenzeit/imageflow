@@ -2,6 +2,9 @@ import XCTest
 import Foundation
 @testable import ImageFlowBookCore
 
+/// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
+let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
+
 /// The files in Fixtures/, which Generator/generate.mjs writes from the TypeScript rules, and those of the folders named by
 /// IMAGEFLOW_BOOK_GOLDENS (separated by colons), which stay outside the repository.
 struct Golden {
@@ -64,6 +67,28 @@ struct Golden {
         if problems.isEmpty { return }
         let first = isPrivate ? "" : ":\n" + problems.prefix(10).map { String($0.prefix(1200)) }.joined(separator: "\n")
         XCTFail("\(name): \(problems.count) of \(cases.count) \(what) differ\(first)", file: file, line: line)
+    }
+}
+
+/// Leaves out, but for the full run, the cases that show nothing new: a case stays if it is the first of one of its kinds, the
+/// cases of a file with the fewest steps looked at first. So what is left follows from the fixtures alone and has every kind in it.
+/// The cases of a book outside the repository all stay.
+struct CaseSample {
+    private var seen: Set<String> = []
+    mutating func of(_ golden: Golden, kinds: (JObject) -> [String]) -> [JSON] {
+        if isFullRun || golden.isPrivate { return golden.items("cases") }
+        func steps(_ item: JSON) -> Int { item.object?.array("steps")?.items.count ?? 0 }
+        let cases = golden.items("cases"), order = cases.indices.sorted { (steps(cases[$0]), $0) < (steps(cases[$1]), $1) }
+        return order.map { cases[$0] }.filter { item in
+            let new = Set(item.object.map(kinds) ?? []).subtracting(seen)
+            seen.formUnion(new)
+            return !new.isEmpty
+        }
+    }
+    /// The generator numbers the cases it makes in one way: "page 1", "page 2".
+    static func family(_ item: JObject) -> String {
+        let name = item.string("name") ?? "", words = name.split(separator: " ")
+        return words.last.flatMap { Int($0) } == nil ? name : words.dropLast().joined(separator: " ")
     }
 }
 
