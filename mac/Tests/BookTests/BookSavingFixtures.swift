@@ -122,7 +122,8 @@ final class Listener<Value: Sendable>: @unchecked Sendable {
         }
     }
 
-    var all: [Value] { lock.withLock { values } }
+    /// Private, as it runs behind: what was said just now may not be in it yet. Tests wait for a value, or for the end.
+    private var all: [Value] { lock.withLock { values } }
     /// Everything there was, once the stream has ended.
     func rest() async -> [Value] { await task?.value; return all }
 

@@ -21,15 +21,16 @@ final class BookSafetyTests: BookTestCase {
             book.clock.advance(3)
             let answer = await caller.value
             XCTAssertEqual(answer, .stillSaving)
-            XCTAssertEqual(book.events.all, [])
             gate.release(failing: noSpace)
             _ = try await book.events.first { $0 == .saveFailed(.diskFull) }
             await session.setProbe { if $0 == .checked { throw noSpace } }
-            // Said once.
+            // Said once, and nothing before.
             try await book.clock.sleeper(for: 2)
             book.clock.advance(2)
             try await book.clock.sleeper(for: 5)
-            XCTAssertEqual(book.events.all, [.saveFailed(.diskFull)])
+            await session.abandon()
+            let said = await book.events.rest()
+            XCTAssertEqual(said, [.saveFailed(.diskFull)])
         }
     }
 
@@ -42,7 +43,9 @@ final class BookSafetyTests: BookTestCase {
         try await book.clock.sleeper(for: 2)
         book.clock.advance(2)
         try await book.clock.sleeper(for: 5)
-        XCTAssertEqual(book.events.all, [])
+        await session.abandon()
+        let said = await book.events.rest()
+        XCTAssertEqual(said, [])
     }
 
     // MARK: - A save that ended half-way
@@ -81,7 +84,9 @@ final class BookSafetyTests: BookTestCase {
             _ = try await book.states.first { $0.durable == two.snapshot.revision && !$0.hasUnsavedEdits }
             XCTAssertEqual(try BookDisk.read(folder).documents, two.snapshot.documents)
             // Nor is there anything to say, least of all where the record is.
-            XCTAssertEqual(book.events.all, [])
+            await session.close()
+            let said = await book.events.rest()
+            XCTAssertEqual(said, [])
         }
     }
 
@@ -430,7 +435,6 @@ final class BookSafetyTests: BookTestCase {
                 await session.checkOutside()
                 let state = await session.current
                 XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Taken in".utf8))
-                XCTAssertEqual(book.events.all.filter { Self.isBad($0) }, [])
 
                 try await edit(session, ["texts/intro.md": "Mine again"])
                 next.value = "Theirs"
@@ -438,6 +442,9 @@ final class BookSafetyTests: BookTestCase {
                 XCTAssertEqual(text(folder, "texts/intro.md"), "Theirs")
             }
             await session.abandon()
+            let bad = await book.events.rest().filter { Self.isBad($0) }
+            guard bad.count == 1, case .conflict(let change) = bad[0] else { return XCTFail("\(bad)") }
+            XCTAssertEqual(change.paths, ["texts/intro.md"])
         }
     }
 
@@ -465,9 +472,10 @@ final class BookSafetyTests: BookTestCase {
                     XCTAssertNotEqual(state.snapshot.revision, saved.revision)
                     XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
                     XCTAssertEqual(try BookDisk.read(folder).documents, state.snapshot.documents)
-                    XCTAssertEqual(book.events.all.filter { Self.isBad($0) }, [])
                     let answer = try await closes(session)
                     XCTAssertEqual(answer, .closed)
+                    let said = await book.events.rest()
+                    XCTAssertEqual(said.filter { Self.isBad($0) }, [])
                 }
                 XCTAssertEqual(made.value, [.open, .look, .read, .write, .flush, .rename, .remove, .list, .lock])
                 XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
@@ -626,10 +634,11 @@ final class BookSafetyTests: BookTestCase {
                 await session.checkOutside()
                 state = await session.current
                 XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
-                XCTAssertEqual(book.events.all.filter { if case .missing = $0 { return true } else { return false } }, [])
             }
             let answer = try await closes(session)
             XCTAssertEqual(answer, .closed)
+            let said = await book.events.rest()
+            XCTAssertFalse(said.contains(.missing))
         }
     }
 
@@ -650,9 +659,10 @@ final class BookSafetyTests: BookTestCase {
             try await session.save()
         }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
-        XCTAssertEqual(book.events.all.filter { if case .missing = $0 { return true } else { return false } }, [])
         let answer = try await closes(session)
         XCTAssertEqual(answer, .closed)
+        let said = await book.events.rest()
+        XCTAssertFalse(said.contains(.missing))
     }
 
     /// The only copy of what another program wrote stays where it is until it can be given a name of its own.

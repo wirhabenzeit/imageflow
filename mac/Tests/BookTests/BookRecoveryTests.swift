@@ -82,8 +82,9 @@ final class BookRecoveryTests: BookTestCase {
         let state = await session.current
         XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Hello\n".utf8))
         XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        XCTAssertEqual(book.events.all, [.notice(.broughtBack(path: "texts/intro.md"))])
         await session.close()
+        let said = await book.events.rest()
+        XCTAssertEqual(said, [.notice(.broughtBack(path: "texts/intro.md"))])
     }
 
     /// A save finds a file aside that it does not know. It is kept, and said, also when the save then fails.
@@ -139,8 +140,8 @@ final class BookRecoveryTests: BookTestCase {
                     await next.close()
                 } else {
                     try await session.save()
-                    notices = book.events.all.compactMap { if case .notice(let notice) = $0 { return notice } else { return nil } }
                     await session.close()
+                    notices = await book.events.rest().compactMap { if case .notice(let notice) = $0 { return notice } else { return nil } }
                 }
                 guard case .kept(path: "texts/intro.md", at: let place)? = notices.last else { return XCTFail("\(notices)") }
                 XCTAssertEqual(try String(contentsOf: place, encoding: .utf8), "Theirs")

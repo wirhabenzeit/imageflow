@@ -150,8 +150,9 @@ final class BookBackgroundTests: BookTestCase {
                 XCTAssertNil(change.problem)
 
                 _ = try await session.resolve(change.id, keeping: side)
+                let decided = await session.current.snapshot.revision
                 try await rest(race)
-                _ = try await race.states.first(from: race.states.all.count - 1) { !$0.hasUnsavedEdits }
+                _ = try await race.states.first { $0.durable == decided && !$0.hasUnsavedEdits }
                 XCTAssertEqual(text(folder, "project.json"), side == .mine ? newest : Self.project("Theirs"), there)
                 XCTAssertEqual(text(folder, "texts/intro.md"), "More", there)
                 if side == .outside {

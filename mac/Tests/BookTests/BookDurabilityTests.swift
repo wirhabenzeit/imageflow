@@ -186,13 +186,13 @@ final class BookDurabilityTests: BookTestCase {
         try await clock.only()
 
         // Edits that never pause are saved all the same.
-        let seen = states.all.count
         for number in 1...10 {
             try await edit(session, ["project.json": Self.project("more \(number)")])
             try await clock.sleeper(for: 0.3)
             clock.advance(0.2)
         }
-        _ = try await states.first(from: seen) { !$0.hasUnsavedEdits }
+        let last = await session.current.snapshot.revision
+        _ = try await states.first { $0.durable == last && !$0.hasUnsavedEdits }
         XCTAssertEqual(saves.value, 2)
         XCTAssertEqual(text(folder, "project.json"), Self.project("more 10"))
         // Undo is not of saves: each edit is a step of its own.
@@ -494,7 +494,8 @@ final class BookDurabilityTests: BookTestCase {
         gate.open()
         await session.abandon()
         XCTAssertEqual(try documents(folder), edited.snapshot.documents)
-        XCTAssertFalse(states.all.dropFirst().contains { !$0.hasUnsavedEdits }, "dropped edits were called saved")
+        let said = await states.rest()
+        XCTAssertFalse(said.dropFirst().contains { !$0.hasUnsavedEdits }, "dropped edits were called saved")
         let next = try await open(folder)
         XCTAssertEqual(next.openNotices, [])
         await next.close()
