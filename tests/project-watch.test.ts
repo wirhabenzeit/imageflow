@@ -80,9 +80,9 @@ async function setup(t: TestContext, watchFolder?: WatchFolder) {
   const kinds = () => state.changes.map((change) => 'building' in change ? change.quiet ? 'quiet' : 'building'
     : 'value' in change ? 'value:' + change.value.project.title : 'error');
   /** Waits until the watcher has compared what it saw, then asserts that it told the editor nothing more. */
-  const ignored = async (event: () => void, expected: string[] = []) => {
+  const ignored = async (event: () => void | Promise<void>, expected: string[] = []) => {
     const asked = state.asked;
-    event();
+    await event();
     await until(() => state.asked >= asked + 2);
     await sleep(10);
     assert.deepEqual(kinds(), expected);
@@ -96,16 +96,27 @@ async function setup(t: TestContext, watchFolder?: WatchFolder) {
 
 describe('project watch', { concurrency: true }, () => {
   test('an outside change of project.json reloads the book once, through the system watcher', async (t) => {
-    const book = await setup(t, (folder, changed) => watch(folder, { recursive: true }, (_event, file) => changed(file)));
-    // The system may miss a write made while its watcher starts; writing the same bytes again is not another change.
-    for (const deadline = Date.now() + 10_000; !book.state.changes.length && Date.now() < deadline;) {
-      await book.write('project.json', '{"title":"Two"}');
-      await sleep(400);
+    let events = 0;
+    const book = await setup(t, (folder, changed) => watch(folder, { recursive: true }, (_event, file) => { events++; changed(file); }));
+    // The system may miss a write made while its watcher starts. The bytes the book has are written until one is seen and
+    // compared, which is not a change; the change itself is then written once.
+    const one = await readFile(join(book.folder, 'project.json'), 'utf8');
+    for (const deadline = Date.now() + 10_000; !events && Date.now() < deadline;) {
+      await book.write('project.json', one);
+      await sleep(10);
     }
-    await book.told(['building', 'value:Two']);
-    await sleep(300);
-    // Not the number of loads: a repeated write that lands during the load is read once more, and found unchanged.
-    assert.deepEqual(book.kinds(), ['building', 'value:Two']);
+    await until(() => book.state.asked >= 2);
+    assert.deepEqual(book.kinds(), []);
+    await book.write('project.json', '{"title":"Two"}');
+    await until(() => book.kinds().some((kind) => kind !== 'building') && !book.state.busy);
+    // The system may report one write in several events. One that arrives while the book loads is read again before the
+    // book is shown, and says `building` again; the editor still gets one book, with the new title.
+    const told = book.kinds();
+    assert.deepEqual(told.filter((kind) => kind !== 'building'), ['value:Two']);
+    assert.equal(told[0], 'building');
+    assert.equal(told.at(-1), 'value:Two');
+    // The next comparison takes any event still on its way with it, and finds nothing to reload.
+    await book.ignored(() => book.write('project.json', '{"title":"Two"}'), told);
   });
 
   test('the app’s own save, with the bytes the loaded book has, does not reload', async (t) => {

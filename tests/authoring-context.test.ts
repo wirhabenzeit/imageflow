@@ -20,6 +20,7 @@ import { PreviewError } from '../src/preview';
 import { docTopics } from '../src/doc-topics';
 import { parseMcpArguments } from '../src/mcp-contract';
 import './persistence-root';
+import { nightly } from './nightly';
 
 const source = 'export default {};';
 const project = { schemaVersion: 1, title: 'Context book', template: { id: 'test', version: '1' }, spreads: [{ id: 'one', definition: 'main' }] };
@@ -576,7 +577,7 @@ test('a delayed watcher event gets one fresh attempt and preserves compiler diag
   assert.ok((result.diagnostics as AuthoringDiagnostic[]).some(({ code, location }) => code === 'template-compile-error' && location?.line === 1));
 });
 
-test('continued watcher churn is rejected after four calls of two full attempts, naming what changed', async (t) => {
+test('continued watcher churn is rejected after four calls of two full attempts, naming what changed', nightly, async (t) => {
   const { hooks, call, session } = await fixture(t);
   const check = hooks.check;
   let attempts = 0;

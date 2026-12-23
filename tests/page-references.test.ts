@@ -8,7 +8,7 @@ import { configureSourceStore } from '../desktop/source-store';
 import { configureSourceAccess } from '../desktop/source-access';
 import { importIntoProject, loadProject, updateProject } from '../desktop/project';
 import { removeSources } from '../desktop/source-actions';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { assetUsage, clearFileAssignments, fileAssigned } from '../src/asset-usage';
 import { sourceUsage } from '../src/editing';
 import { keptOutside } from '../src/layouts';
@@ -72,7 +72,7 @@ test('removing sources referenced from pages, replaced content and the cover lea
   await Promise.all([mkdir(external), mkdir(cache)]);
   configureSourceStore(join(root, 'source-cache'));
   configureSourceAccess(join(root, 'source-access'));
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   // Different pictures: an import adds a file the book already holds, by path or by content, only once.
   for (const [name, background] of [['one', '#336699'], ['two', '#993366'], ['cover', '#669933']]) await sharp({ create: { width: 60, height: 40, channels: 3, background } }).png().toFile(join(external, name + '.png'));
   await writeFile(join(external, 'story.md'), '# Story');
