@@ -180,6 +180,11 @@ menu model for right-click and Control-click. AppKit displays it and returns the
 Dropdown widgets paint into a separate layer in sheet coordinates. A wheel over a dropdown scrolls
 the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop editor can handle the gesture.
 
+Text goes into the frames of the template too (a heading edited on the page). `checks/template-text.mjs` types, inserts and
+composes in one and reads back what an input method would. It holds whether such a frame shares the editor page's
+renderer process, as now, or has its own: Chromium then leaves the sizes of composed characters unscaled and does not report
+a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
+
 `checks/popups.mjs` runs through the assets check. In test mode the menu is built normally but
 the harness chooses or cancels its command without entering AppKit's modal menu loop. For a manual
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
