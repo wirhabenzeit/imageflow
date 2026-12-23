@@ -285,6 +285,28 @@ async function documents() {
     const { offers } = await app.request({ cmd: 'validate', book: 'Alpha', actions: [...off, ...on] });
     assert.deepEqual(Object.keys(offers).filter(action => offers[action].enabled).sort(), on.sort());
   });
+  await check('a book that cannot be saved says so in its window until it can', async () => {
+    const status = async () => (await app.request({ cmd: 'editing', book: 'Alpha' })).status;
+    const file = join(alpha, 'project.json');
+    await block(alpha, true);
+    try {
+      await app.edit('Alpha', 'edit on a locked disk');
+      await app.failing('Alpha');
+      assert.match(await status(), /not saved.*cannot be changed/i);
+      await app.request({ cmd: 'window', book: 'Alpha', command: { cmd: 'sidebar', op: 'delete', sheet: 1 } });
+      await app.edit('Alpha', 'another');
+      assert.match(await status(), /not saved/i, 'still there after other messages');
+      // The files themselves can be written: so another program changes one beside the edits.
+      const before = await readFile(file);
+      await writeFile(file, String(before).replace('"title"', '"title" '));
+      await app.when('Alpha', 'the conflict', one => one?.problem?.includes('unresolvedConflict'));
+      assert.match(await status(), /not saved.*changed outside/i);
+      await writeFile(file, before);
+    } finally { await block(alpha, false); }
+    await app.saved('Alpha');
+    await until('the message is gone', async () => !/not saved/i.test(await status()), 5);
+    assert.ok(await has(alpha, 'another'));
+  });
   await check('a move from the title bar and one by another program keep an edit that waits', async () => {
     const [renamed, elsewhere] = ['Renamed', 'Elsewhere'].map(name => join(copies, 'books', name + '.imageflow'));
     await app.edit('Alpha', 'edit before the move');

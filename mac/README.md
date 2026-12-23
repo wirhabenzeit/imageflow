@@ -598,7 +598,8 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **The type.** `build.sh` declares `ch.wirhabenzeit.imageflow.book` as imported and with rank Alternate; the Electron app exports it and is the Owner. As an owner a
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
-- **Not there yet:** the edits that have no command yet (below), messages about conflicts, a missing book or a failed save (there is only the dot),
+- **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
+- **Not there yet:** the edits that have no command yet (below), a choice between the two versions of a conflict (closing the book offers what there is),
   Open Recent, and Ctrl-C as a quit.
 
 `build.sh` compiles the five book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
@@ -614,8 +615,10 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 
-- **Before an edit of a native control, ⌘S, closing, quitting, an export and a check** the page ends what it has open, so an open crop or text is saved. A page that keeps it, as
-  it cannot be saved, stops that step and says why.
+- **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, waits for the edits of its own controls,
+  and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused, that step stops and says why. A page that has told
+  of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
+- **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
 - **Edited so far:** moving spreads, the Inspector's and the document's parameters, the parameters of a photo in its box, layouts; on the page crops, turning, dropping, swapping and
   removing photos, and the texts that are parameters. **Everything else is refused** with a message and changes nothing: adding, duplicating and deleting
   spreads, swapping pages, the format, captions, Markdown texts, photo sets' own fields, imports and source repairs.
@@ -624,12 +627,14 @@ panels follow when the service has the book, and the previews of the changed she
 ### Edits from the page
 
 `src/host-edits.ts` is the page's side. The editor makes an edit as it does in Electron, and names the same change as operations of `src/project-commands.ts`. With the document service it saves the
-project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. An edit from a page that shows an older book is
+project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. Edits queue in the page, so operations that say something of
+the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 refused as well (`ifStale: .refuse`): it may mean another box than there is now. Undo and Redo apply to the book as it is.
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
-`taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. `order` counts the books in both, and what is not newer is left out.
+`taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
+that came first would load the page again, and close what is open there. `order` counts the books in both, and what is not newer is left out.
 
 `checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents]` runs all this on copies; `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
