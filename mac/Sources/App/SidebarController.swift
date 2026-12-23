@@ -468,6 +468,11 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         sync()
     }
 
+    func isPreviewOwed(_ index: Int) -> Bool {
+        guard let state, state.ids.indices.contains(index) else { return false }
+        return dirtyIDs.contains(state.ids[index])
+    }
+
     private func refresh(_ urls: [String], ids: [String], first: Int) {
         let dirty = Set(ids.indices.filter { dirtyIDs.contains(ids[$0]) })
         guard !dirty.isEmpty else { return }

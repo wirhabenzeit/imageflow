@@ -54,6 +54,7 @@ protocol PreviewRenderer: AnyObject {
 }
 
 struct SheetPreview {
+    /// What became of the pictures the sheet's template draws.
     enum Pictures: String {
         /// All drawn, or the sheet has none.
         case drawn
@@ -293,7 +294,7 @@ enum LiveSheetSnapshot {
     private static let hideID = "imageflow-native-sheet-snapshot-hide"
 
     @MainActor
-    static func capture(_ view: NSView, engine: EditorEngine, revision: String?, spread: String?) async throws -> Data {
+    static func capture(_ view: NSView, engine: EditorEngine, revision: String?, spread: String?) async throws -> SheetPreview {
         let hide = PreviewImage.jsonLiteral(hideID)
         let prepare = """
         (async () => {
@@ -336,10 +337,17 @@ enum LiveSheetSnapshot {
             .canvas-sheet-hover, .sheet-hover { visibility: hidden !important; }
             html, body, iframe.canvas-live-frame { caret-color: transparent !important; }
           `;
+          // The frame has another origin, so it is asked. One that does not answer in time may still be drawing.
+          const pictures = await new Promise((resolve) => {
+            const { port1, port2 } = new MessageChannel();
+            const timer = setTimeout(() => { port1.close(); resolve('drawing'); }, 1000);
+            port1.onmessage = ({ data }) => { clearTimeout(timer); port1.close(); resolve(data); };
+            frame.contentWindow.postMessage({ type: 'sheet-pictures' }, new URL(frame.src).origin, [port2]);
+          });
           await raf();
           await raf();
           const rect = frame.getBoundingClientRect();
-          return JSON.stringify({ ok: true, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+          return JSON.stringify({ ok: true, pictures, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
         })()
         """
         let restore = "(() => { document.getElementById(\(hide))?.remove(); return true; })()"
@@ -355,7 +363,7 @@ enum LiveSheetSnapshot {
         do {
             let png = try await engine.captureLiveSheet(view, rect: CGRect(x: x, y: y, width: width, height: height))
             _ = try? await engine.evaluate(view, restore)
-            return png
+            return SheetPreview(png: png, pictures: (object["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawing)
         } catch {
             _ = try? await engine.evaluate(view, restore)
             throw EditorError("Could not capture the live sheet: \(error.localizedDescription)")

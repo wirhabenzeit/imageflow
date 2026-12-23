@@ -71,7 +71,10 @@ template draws itself (`<RenderedImage>`, a map from network tiles, say): its pr
 is rendered again, waiting for them, in a second hidden page beside the first. That page starts once every visible sheet
 has a preview, so it delays none of them, and takes visible sheets first: a map that is looked at does not wait for the
 rest of the book. While pictures of the book arrive (Lightroom, Photos) the sheets are drawn again: out of view, those
-without any preview come before those with an older one. Only a preview with all its pictures is kept for the next launch. `checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
+without any preview come before those with an older one. Only a preview with all its pictures is kept for the next launch.
+The picture taken of a sheet as it leaves the live editor follows the same rule: the app asks the sheet's frame whether its
+pictures are drawn (`sheet-pictures`), and one that lacks some is shown for now, while the sheet waits for the second page.
+`checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
 which load from the render server with the editor's session.
 
 The app's own browsers run the template too, in the live editor and in the WebKit build's previews:
