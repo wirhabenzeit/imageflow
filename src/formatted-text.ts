@@ -94,6 +94,9 @@ export function parseFormatted(source: string): Segment[] {
 
 /** The value as plain text, without markers: what `maxLength` counts and what a reader sees. */
 export function plainFormatted(source: string) {
+  // Most values have no marker and are their own plain text. A template's layout may ask for the same few titles
+  // hundreds of thousands of times in one render (`plainText`), on the thread the editor runs on.
+  if (typeof source === 'string' && !/[*~\\]/.test(source)) return source;
   return parseFormatted(source).map(({ text }) => text).join('');
 }
 

@@ -48,6 +48,7 @@ import type { PhotoChoice } from '../src/photo-sheet';
 import { closestIds } from '../src/closest-ids';
 import { templateFiles, templateHash } from './template-library';
 import { docTopics } from '../src/doc-topics';
+import { slowLayoutCode } from '../src/layout-time';
 import { mcpFormerToolNames } from '../src/mcp-contract';
 import type { McpToolArguments } from '../src/mcp-contract';
 
@@ -109,7 +110,10 @@ const shownOccurrences = 3;
 
 // Connections remembered by `diagnosticsSince`, the most recent ones: a session lasts as long as its client is attached.
 const sessionsKept = 64;
-const findingKey = (diagnostic: AuthoringDiagnostic) => createHash('sha256').update(JSON.stringify(diagnostic)).digest('hex');
+// A slow layout's measured time differs in every check: it is the same finding all the same.
+const lasting = (diagnostic: AuthoringDiagnostic) => diagnostic.code === slowLayoutCode
+  ? { code: diagnostic.code, location: diagnostic.location, layout: diagnostic.details?.layout } : diagnostic;
+const findingKey = (diagnostic: AuthoringDiagnostic) => createHash('sha256').update(JSON.stringify(lasting(diagnostic))).digest('hex');
 /**
  * The diagnostics of a reply, as what changed since this connection was last given the book's findings: those new or
  * different since then are listed, those it has seen already are counted, as are those that went. Previews, close-ups

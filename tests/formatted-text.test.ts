@@ -28,6 +28,10 @@ test('unmatched and spaced markers stay literal', () => {
 
 test('plain text drops markers and escapes', () => {
   assert.equal(plainFormatted('**Bold** \\*star\\*'), 'Bold *star*');
+  // A value without a marker is returned as it is, without being parsed; it must read as the parser reads it.
+  for (const saved of ['', 'Plain', ' two  words\n', '# _x_ [no](link)', 'é 👩‍👧 \ud83d', '5 * 3', '**open', 'a\\b', '~~gone~~', '~single~']) {
+    assert.equal(plainFormatted(saved), parseFormatted(saved).map(({ text }) => text).join(''), saved);
+  }
 });
 
 test('serializing round-trips and escapes only where needed', () => {

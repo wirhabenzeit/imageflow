@@ -76,6 +76,19 @@ const track = parseGpx(file(params.track)!.text);
 - **Bounded and cleared when the template changes.** Each memoized function keeps up to 128 results (`{ maxEntries }` sets another positive limit), dropping the least recently used. The cache lives in the render frame's template module. The editor's live sheet, the hidden Book check and the artwork capture windows stay alive across ordinary edits of the same book and template, so identical calls reuse results across edits in each view; a changed template bundle, network permission list, print format, reload or render error reloads the frame. A warm result is always identical to computing it afresh, so checks and exports print the same book.
 - **Keep no other state at module level.** A cache keyed by its inputs stays correct across edits, while mutable module state that depends on the previous revision would carry over once frames are reused. Templates without the `memoize` capability may still keep a `Map` at module level keyed by the input text, under the same rules.
 
+The Book check warns (`layout-slow`) when a layout takes 0.5 s or longer to render on a sheet, with the measured time. The usual cause is a layout that tries many candidate arrangements and does the same work again for each. Do what does not depend on the candidate once per render, before the search, and memoize pure calculations that repeat across sheets:
+
+```ts
+// Slow: every candidate fits the same titles again.
+const best = candidates.find((columns) => photos.every((photo) => fits(columns, titleLines(photo.caption))));
+
+// Once per render, before the search:
+const lines = photos.map((photo) => titleLines(photo.caption));
+const best = candidates.find((columns) => lines.every((title) => fits(columns, title)));
+```
+
+The time covers `render` and the components it returns, not photos, `<RenderedImage>` drawings or text flow. A memoized result counts once, on the sheet that uses it first.
+
 ## Photo metadata
 
 `photo.captured`, `photo.location` and `photo.camera` come from the photo file's EXIF data. Each is present only when the file records it in a usable form, and all three are read-only:
