@@ -29,6 +29,8 @@ final class ServiceFollower: BookPanels {
     private var approvals: Data?
     private var templateHash: String?
     private var following: [Task<Void, Never>] = []
+    /// How often the service has read again what is not in the app's book: pictures, linked files, the sites the template may reach.
+    private var loads = 0
     private var isSending = false, isDue = false
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
     /// Why the service does not show the newest book.
@@ -44,6 +46,7 @@ final class ServiceFollower: BookPanels {
     func open(_ service: DocumentService) async throws -> OpenedBook {
         stop()
         self.service = service
+        loads += 1
         let books = queue.follow()
         guard let first = await books.next() else { throw BookError.closed }
         // The service reads the folder. What cannot be saved, it is sent below.
@@ -154,6 +157,7 @@ final class ServiceFollower: BookPanels {
         guard self.service === service else { throw CancellationError() }
         order.took(send, drawing: answer.revision)
         order.drew(state.revision, send.number)
+        if answer.reloaded { loads += 1 }
         shown = book.revision
         sheets = state.sidebar.ids
         lookAtTemplate(answer.templateHash)
@@ -163,6 +167,7 @@ final class ServiceFollower: BookPanels {
     /// The service tells of a change by itself: a picture it has now, a template it read again. False when that is of an older book.
     func isNews(_ change: BookChanged) -> Bool {
         guard let drawing = change.revision else { return true }
+        loads += 1
         if let followed = change.followed, let number = order.number(of: followed) { order.drew(drawing, number) }
         guard order.isCurrent(drawing) else { return false }
         if let ids = change.sidebar?.ids { sheets = ids }
@@ -194,6 +199,14 @@ final class ServiceFollower: BookPanels {
     }
 
     private static func words(_ error: Error) -> String { (error as? ServiceFailure)?.message ?? error.localizedDescription }
+
+    /// Everything a Book check depends on: the book, and what the service has read besides. Not of a later book than the check, if asked for before it.
+    func checkedState() async -> String {
+        let loads = loads
+        return await "\(loads) " + Self.contents(session.current.snapshot)
+    }
+    /// Not on the main thread: it reads the whole book.
+    nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
 
     // MARK: What the panels show
 

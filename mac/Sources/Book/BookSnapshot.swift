@@ -35,6 +35,16 @@ public struct BookSnapshot: Sendable {
 
     public var project: Data { documents[BookPath.project] ?? Data() }
     public var photos: Data { documents[BookPath.photos] ?? Data() }
+    /// Tells what the book is made of from what another one is: the same for the book that Undo returns to, unlike `revision`. The files in
+    /// `resources` count as they were last seen. Of what is outside the folder it says nothing.
+    public var contents: String {
+        var documents = documents
+        // A book without an id gets one with its first save.
+        if let bookID { documents[BookPath.project] = BookFormat.with(id: bookID, project) }
+        let files = documents.map { "\($0.key)\0\(BookFiles.digest($0.value))" }
+            + resources.map { "\($0.key)\0\($0.value.inode) \($0.value.size) \($0.value.modified) \($0.value.changed)" }
+        return BookFiles.digest(Data(files.sorted().joined(separator: "\0\0").utf8))
+    }
     public func url(of path: String) -> URL { folder.appendingPathComponent(path) }
 }
 
