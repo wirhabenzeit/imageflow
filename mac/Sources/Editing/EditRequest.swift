@@ -3,7 +3,8 @@ import ImageFlowBook
 import ImageFlowBookCore
 
 /// Names one request, so that sending it again does nothing twice. Whoever makes the request chooses it: a page or a panel that
-/// had no answer in time repeats the request with the same one.
+/// had no answer in time repeats the request with the same one. For another edit it needs another id: a page that counts from 1 would use its
+/// ids again after it was loaded anew.
 public struct OperationID: Hashable, Sendable {
     public let text: String
     public init(_ text: String) { self.text = text }
@@ -26,13 +27,13 @@ public struct RenderID: Hashable, Sendable {
 }
 
 /// An edit somebody asks for: a panel, a menu, the page.
-public struct EditRequest: Sendable {
-    public enum Edit: Sendable {
+public struct EditRequest: Equatable, Sendable {
+    public enum Edit: Equatable, Sendable {
         /// One batch, which is carried out whole or not at all and is one step of Undo.
         case operations([EditOperation])
         case undo, redo
     }
-    /// What to do with an edit that was chosen against an older book than the one it meets. `EditQueue.revision(for:)` decides by it.
+    /// What to do with an edit that was chosen against an older book than the one it meets. `EditQueue.commit` and the session decide by it.
     /// A later rule, such as "apply it if this box still holds that photo", is another case here with its expectations, and is checked there.
     public enum StaleRule: Sendable {
         /// Carry it out if it is valid in the book as it is now. For the small commands of the native panels, which name what they change.

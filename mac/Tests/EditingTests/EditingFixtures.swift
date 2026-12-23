@@ -5,6 +5,14 @@ import ImageFlowBookCore
 import ImageFlowBookRules
 import ImageFlowEditing
 
+/// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
+func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable () async -> Value) async throws -> Value {
+    do { return try await RulesCall<Value>.answer(within: 30) { await work() } } catch {
+        XCTFail("\(what) did not end", file: file, line: line)
+        throw error
+    }
+}
+
 /// Books of the edit goldens (Tests/BookCoreTests/Fixtures/edits) as folders, open behind an edit queue.
 class EditingTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/")
@@ -13,7 +21,13 @@ class EditingTestCase: XCTestCase {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-editing-" + UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     }
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: work) }
+    /// One that a failed test left open is ended after it.
+    override func tearDown() async throws {
+        for session in sessions { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        sessions = []
+        try FileManager.default.removeItem(at: work)
+    }
+    private var sessions: [BookSession] = []
 
     struct Open {
         let folder: URL, session: BookSession, queue: EditQueue, rules: SwiftBookRules
@@ -21,7 +35,8 @@ class EditingTestCase: XCTestCase {
 
         func ask(_ operations: EditOperation..., label: String? = nil) async -> EditOutcome { await ask(.operations(operations), label: label) }
         func ask(_ edit: EditRequest.Edit, label: String? = nil, context: RulesContext = RulesContext()) async -> EditOutcome {
-            await queue.request(EditRequest(basedOn: await revision, edit: edit, label: label, context: context))
+            let request = EditRequest(basedOn: await revision, edit: edit, label: label, context: context)
+            return (try? await soon("the edit") { await queue.request(request) }) ?? .unchanged(BookRevision(id: "none"), BookHistoryState(undo: nil, redo: nil))
         }
         func file(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
     }
@@ -45,7 +60,15 @@ class EditingTestCase: XCTestCase {
         saving.watches = false
         let locations = BookLocations(books: work.appendingPathComponent("state-of-" + folder.lastPathComponent, isDirectory: true))
         let session = try await BookSession.open(folder, locations: locations, rules: wrap(rules), saving: saving)
+        sessions.append(session)
         return Open(folder: folder, session: session, queue: EditQueue(session, rules: rules, maximumAnswers: maximumAnswers), rules: rules)
+    }
+}
+
+extension FollowerBooks {
+    func book(_ file: StaticString = #filePath, _ line: UInt = #line) async throws -> FollowerBook {
+        let book = try await soon("the wait for a book", file, line) { await self.next() }
+        return try XCTUnwrap(book, "the listener was sent away", file: file, line: line)
     }
 }
 
@@ -74,7 +97,8 @@ struct EditGolden {
         func file(_ saved: String, _ read: String) throws -> Data { Data(try XCTUnwrap(book.string(saved) ?? book.string(read)).utf8) }
         (project, photos) = (try file("savedProject", "project"), try file("savedPhotos", "photos"))
         newID = try XCTUnwrap(book.string("bookID"))
-        declarations = try DefaultFormatDeclarations(readFor: DefaultFormatDeclarations.readFor, declarations: String(decoding: JSONText.compact(Value(try XCTUnwrap(book["template"]))), as: UTF8.self))
+        let template = try XCTUnwrap(book.object("template"))
+        declarations = try DefaultFormatDeclarations(readFor: DefaultFormatDeclarations.readFor, defaultFormatID: try XCTUnwrap(template.string("formatId")), declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
     }
     private static func read(_ folder: URL, _ file: String) throws -> JObject? {
         let url = folder.appendingPathComponent(file + ".json")
@@ -133,20 +157,36 @@ struct TestRules: BookRules {
     struct Broken: Error {}
 }
 
-/// Holds each edit until the test lets it go.
+/// Holds each edit until the test lets it go. Whatever waits here for ever, because the test or the queue is wrong, fails after a while and goes on.
 actor Gate {
-    private var begun: [String] = [], held: [CheckedContinuation<Void, Never>] = [], waiting: [CheckedContinuation<Void, Never>] = []
+    private var begun: [String] = [], held: [RulesCall<Void>] = [], waiting: [RulesCall<Void>] = []
 
     func pass(_ name: String) async {
         begun.append(name)
-        for waiter in waiting { waiter.resume() }
+        for waiter in waiting { waiter.end(.success(())) }
         waiting = []
-        await withCheckedContinuation { held.append($0) }
+        let call = RulesCall<Void>()
+        held.append(call)
+        await wait(call, "nobody let \(name) go")
     }
     /// The edits that have begun, once there are `count`.
     func begun(_ count: Int) async -> [String] {
-        while begun.count < count || held.isEmpty { await withCheckedContinuation { waiting.append($0) } }
+        while begun.count < count || held.isEmpty {
+            let call = RulesCall<Void>()
+            waiting.append(call)
+            guard await wait(call, "\(begun.count) edits began, not \(count)") else { break }
+        }
         return begun
     }
-    func letGo() { held.removeFirst().resume() }
+    func letGo() {
+        guard !held.isEmpty else { return XCTFail("no edit waits") }
+        held.removeFirst().end(.success(()))
+    }
+    @discardableResult
+    private func wait(_ call: RulesCall<Void>, _ what: @autoclosure () -> String) async -> Bool {
+        let limit = DispatchWorkItem { call.end(.failure(BookError.rulesSilent)) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: limit)
+        defer { limit.cancel() }
+        do { try await call.answer(); return true } catch BookError.rulesSilent { XCTFail(what()); return false } catch { return false }
+    }
 }

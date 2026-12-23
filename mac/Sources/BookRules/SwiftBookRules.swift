@@ -16,16 +16,26 @@ public actor SwiftBookRules: BookRules {
     private static let maximumStates = 101
     private var declared: (template: Template, reading: UUID)?
     private let source: (any TemplateDeclarationsSource)?
+    private let patience: TimeInterval
+    /// The source is being asked.
+    private var reading: Task<Void, Error>?
     private let random: RandomBytes
 
     /// `random` is for tests: what new names are made of.
     public init(template: DefaultFormatDeclarations, random: RandomBytes = .system) {
-        (declared, source, self.random) = ((template.template, UUID()), nil, random)
+        (declared, source, patience, self.random) = ((template.template, UUID()), nil, 0, random)
     }
-    /// Rules that ask for the declarations when they first need them. That is when the store validates the book it opens: it has the
-    /// book's lock by then, and has finished an interrupted save, so another process may read the folder. The answer counts as part of
-    /// that call and its time limit (`rulesPatience` of `BookSession.open`). A source that fails is asked again by the next call.
-    public init(template source: any TemplateDeclarationsSource) { (declared, self.source, random) = (nil, source, .system) }
+    /// Rules that ask for the declarations when the store validates the book it opens: it has the book's lock by then, and has finished
+    /// an interrupted save, so another process may read the folder.
+    ///
+    /// **The book opens without them**, also when its template is broken, since showing a book takes none. An edit needs them. It waits for a source that is being
+    /// asked, at most `patience` seconds, and is then refused as `late`; the source goes on, so a later edit finds its answer. After a source
+    /// failed, an edit asks it once more, and is refused with its error if it fails again. `use(template:)` ends all that at any time.
+    ///
+    /// `patience` has to be shorter than `rulesPatience` of `BookSession.open`, or the edit ends with the general words for rules that do not answer.
+    public init(template source: any TemplateDeclarationsSource, patience: TimeInterval = 20) {
+        (declared, self.source, self.patience, random) = (nil, source, patience, .system)
+    }
 
     /// The template was edited. That the book has another of its formats needs no call: a state goes by its own choice, and
     /// one without a choice by the default format.
@@ -33,11 +43,33 @@ public actor SwiftBookRules: BookRules {
         declared = (template.template, UUID())
         states = []
     }
+    /// Asks the source unless it is being asked.
+    private func read(for book: BookSnapshot) -> Task<Void, Error>? {
+        guard declared == nil, let source else { return nil }
+        if let reading { return reading }
+        let task = Task {
+            defer { reading = nil }
+            let found = try await source.defaultFormatDeclarations(for: book)
+            // `use` may have been faster, and has the newer ones.
+            if declared == nil { use(template: found) }
+        }
+        reading = task
+        return task
+    }
     private func prepare(for book: BookSnapshot) async throws {
-        guard declared == nil, let source else { return }
-        let found = try await source.defaultFormatDeclarations(for: book)
-        // `use`, or another call, may have been faster.
-        if declared == nil { use(template: found) }
+        guard let reading = read(for: book) else { return }
+        // Whichever is first; the end without a value is that of the asking task.
+        let (ends, end) = AsyncStream<Result<Void, Error>>.makeStream()
+        Task { end.yield(await reading.result) }
+        let limit = DispatchWorkItem { end.yield(.failure(TemplateDeclarationsError.late)) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit)
+        defer { limit.cancel() }
+        for await result in ends {
+            // Also after an error of the source `use` may have given them.
+            if case .failure(let error) = result, declared == nil { throw TemplateDeclarationsError.reading(error) }
+            return
+        }
+        throw CancellationError()
     }
 
     private func book(_ snapshot: BookSnapshot) throws -> LiveBook {
@@ -58,9 +90,10 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
+    /// Whether a book can be shown does not depend on its template: nothing here waits for that.
     public func validate(_ book: BookSnapshot) async throws {
-        try await prepare(for: book)
-        _ = try self.book(book)
+        _ = read(for: book)
+        if declared == nil { _ = try BookSchema.load(project: Array(book.project), photos: Array(book.photos)) } else { _ = try self.book(book) }
     }
 
     /// `commands` is `{ "operations": [...], "label": "..." }`, with the operations of `apply_book_changes`; the label is
@@ -95,6 +128,8 @@ public actor SwiftBookRules: BookRules {
         let known = try context.originals()
         for (index, operation) in replaced {
             let photos = ["source", "with"].compactMap { operation.object?.string($0).map(ExactString.init) }
+            // Replaced with itself it stays, whatever its size.
+            if photos.count == 2, photos[0] == photos[1] { continue }
             // Photos the book does not list are the core's to refuse.
             for photo in photos where book.photos[photo] != nil && !known.keys.contains(photo) {
                 throw CommandError("ORIGINALS_UNKNOWN", "ImageFlow does not know the size of these photos yet, so it cannot tell whether their crops still fit. Try again in a moment.",
@@ -180,14 +215,13 @@ public actor SwiftBookRules: BookRules {
     /// What lies between two states of the store, in the form of an edit's reply. The store takes most steps back itself
     /// and has no reply for those; whoever shows the book asks here.
     public func change(from old: BookSnapshot, to new: BookSnapshot) async throws -> Data {
-        let (before, after) = try await books(old, new)
+        try await prepare(for: new)
+        let (before, after) = try books(old, new)
         return encoded(record(of: LiveChange(from: before, to: after), after))
     }
-    /// Two states of the store as the core holds them, to compare.
-    public func books(_ old: BookSnapshot, _ new: BookSnapshot) async throws -> (LiveBook, LiveBook) {
-        try await prepare(for: new)
-        return (try book(old), try book(new))
-    }
+    /// Two states of the store as the core holds them, to compare. Throws `TemplateDeclarationsError.missing` while there are no declarations, and does not
+    /// wait for them.
+    public func books(_ old: BookSnapshot, _ new: BookSnapshot) throws -> (LiveBook, LiveBook) { (try book(old), try book(new)) }
     private func record(of change: LiveChange, _ book: LiveBook) -> Record {
         var reply = Record()
         reply.set("change", .record(change.record(with: book)))

@@ -1,9 +1,9 @@
 import XCTest
 import Foundation
-import ImageFlowBook
+@testable import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
-import ImageFlowEditing
+@testable import ImageFlowEditing
 
 final class EditQueueTests: EditingTestCase {
     private let title = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string("Another title"))])))
@@ -11,8 +11,8 @@ final class EditQueueTests: EditingTestCase {
     private func operation(_ text: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data(text.utf8)).object))) }
     private func count(_ value: Double) -> EditOperation { .setParameter(ParameterAddress(sheet: "every", key: "count"), to: .number(value)) }
 
-    private func applied(_ answer: Task<EditOutcome, Never>) async throws -> AppliedEdit {
-        let outcome = await answer.value
+    private func applied(_ answer: EditAnswer) async throws -> AppliedEdit {
+        let outcome = try await soon("the edit") { await answer.value }
         return try XCTUnwrap(outcome.edit, "\(outcome)")
     }
 
@@ -34,20 +34,14 @@ final class EditQueueTests: EditingTestCase {
         XCTAssertEqual(edits.map(\.history.redo), [nil, nil, nil, nil, "Edit 4"])
         XCTAssertEqual(edits[4].follower.project, edits[2].follower.project)
         XCTAssertEqual(Set(edits.map(\.revision)).count, 5, "also Undo leads to a new revision")
-        // The follower's feed has each of them once, in order.
-        var fed: [BookRevision] = []
-        for await edit in book.queue.applied {
-            fed.append(edit.revision)
-            if fed.count == 5 { break }
-        }
-        XCTAssertEqual(fed, edits.map(\.revision))
+        XCTAssertEqual(edits.map(\.follower.number), Array((edits[0].follower.number..<edits[0].follower.number + 5)), "in the session's order")
         await book.session.abandon()
     }
 
     func testARepeatedRequestGetsTheFirstAnswer() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
         let id = OperationID()
-        func send(_ value: Double) -> Task<EditOutcome, Never> { book.queue.submit(EditRequest(operationID: id, basedOn: start, edit: .operations([count(value)]))) }
+        func send(_ value: Double) -> EditAnswer { book.queue.submit(EditRequest(operationID: id, basedOn: start, edit: .operations([count(value)]))) }
         let first = send(1)
         _ = await gate.begun(1)
         // While the first is carried out, and after it.
@@ -75,6 +69,36 @@ final class EditQueueTests: EditingTestCase {
         }
         let history = await book.session.current.history
         XCTAssertEqual(history.undo, "Edit 2")
+        await book.session.abandon()
+    }
+
+    /// A page that counts its requests from 1 again after it was loaded anew.
+    func testAnIDThatWasUsedForAnotherEdit() async throws {
+        let book = try await open(EditGolden("everything")), id = OperationID("1"), start = await book.revision
+        let first = EditRequest(operationID: id, basedOn: start, edit: .operations([count(8)]))
+        _ = await book.queue.request(first)
+        let now = await book.revision
+        for other in [EditRequest(operationID: id, basedOn: start, edit: .operations([title])), EditRequest(operationID: id, basedOn: start, edit: .undo),
+                      EditRequest(operationID: id, basedOn: now, edit: .operations([count(8)]))] {
+            let refusal = await book.queue.request(other).refusal
+            XCTAssertEqual(refusal?.code, EditRefusal.reused)
+            XCTAssertEqual(refusal?.message, "ImageFlow could not carry out this change. The book was not changed.")
+        }
+        let same = await book.queue.request(first).edit?.revision, after = await book.revision
+        XCTAssertEqual([same, after], [now, now])
+        await book.session.abandon()
+    }
+
+    /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
+    func testASenderThatGivesUp() async throws {
+        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }
+        let request = EditRequest(basedOn: await book.revision, edit: .operations([count(8)]))
+        let one = Task { await book.queue.request(request) }, other = book.queue.submit(request)
+        _ = await gate.begun(1)
+        one.cancel()
+        await gate.letGo()
+        let edit = try await applied(other), again = await book.queue.request(request).edit?.revision
+        XCTAssertEqual(again, edit.revision)
         await book.session.abandon()
     }
 
@@ -127,6 +151,29 @@ final class EditQueueTests: EditingTestCase {
         let project = try await JSONParser.parse(applied(edit).follower.project).object
         XCTAssertEqual(project?.string("title"), "By another way")
         await book.session.abandon()
+    }
+
+    /// The undo waits in the session behind another writer's edit, which it was not meant for.
+    func testAnUndoThatWaitsBehindAnotherEdit() async throws {
+        for edit in [EditRequest.Edit.undo, .redo] {
+            let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }
+            let first = book.queue.submit(EditRequest(basedOn: await book.revision, edit: .operations([count(1)])))
+            _ = await gate.begun(1)
+            await gate.letGo()
+            _ = try await applied(first)
+            if edit == .redo { _ = await book.ask(.undo) }
+            let start = await book.revision, session = book.session
+            let other = Task { try await session.apply(Data(#"{"operations":[{"op":"set_title","title":"By another way"}],"label":"other"}"#.utf8), basedOn: start) }
+            _ = await gate.begun(2)
+            let step = book.queue.submit(EditRequest(basedOn: start, edit: edit, ifStale: .refuse))
+            try await soon("the step's wait for its turn") { while await session.waiting.edits == 0 { await Task.yield() } }
+            await gate.letGo()
+            _ = try await other.value
+            let outcome = try await soon("the step") { await step.value }, project = await session.current.snapshot.project
+            XCTAssertEqual(outcome.refusal?.code, EditRefusal.stale, "\(edit): \(outcome)")
+            XCTAssertEqual(try title(project), "By another way")
+            await session.abandon()
+        }
     }
 
     // MARK: Refusals
@@ -239,17 +286,243 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
-    func testAReloadOutlivesABookThatWasLeftOut() async throws {
-        let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }
-        let text = await book.ask(try test(#""text":{"path":"texts/arrival.md","content":"Another text.\n"}"#)), move = await book.ask(.moveSpread("every", after: "pages"))
-        let first = try XCTUnwrap(text.edit).follower, second = try XCTUnwrap(move.edit).follower
-        XCTAssertFalse(second.needsReload)
-        let sent = second.insteadOf(first)
-        XCTAssertTrue(sent.needsReload)
-        XCTAssertEqual(sent.project, second.project)
-        XCTAssertEqual(sent.revision, second.revision)
-        XCTAssertFalse(second.insteadOf(second).needsReload)
+    // MARK: The follower
+
+    private func title(_ project: Data) throws -> String? { try JSONParser.parse(project).object?.string("title") }
+    private func setTitle(_ title: String) throws -> EditOperation { try operation(#"{"op":"set_title","title":"\#(title)"}"#) }
+    private func writeTitle(_ title: String, _ book: Open) throws {
+        let project = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
+        project["title"] = .string(title)
+        try Data(JSONText.file(project)).write(to: book.folder.appendingPathComponent("project.json"))
+    }
+
+    /// An edit nobody has fetched yet, then another program's change: the follower ends with the latter, as the session does.
+    func testTheFollowerEndsWithTheLatestBookWhoeverChangedIt() async throws {
+        let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()
+        XCTAssertTrue(first.needsReload)
+        let mine = try await applied(book.queue.submit(EditRequest(basedOn: first.revision, edit: .operations([setTitle("Mine")])))).follower
+        try await book.queue.saveNow()
+        try writeTitle("Theirs", book)
+        await book.session.checkOutside()
+        let now = await book.queue.current(), sent = try await follower.book()
+        XCTAssertEqual(try title(sent.project), "Theirs")
+        XCTAssertEqual([sent.revision.id, String(sent.number)], [now.revision.id, String(now.number)])
+        XCTAssertLessThan(first.number, mine.number)
+        XCTAssertLessThan(mine.number, now.number, "whoever has the book of the session leaves out the edit before it")
+
+        try Data("Their text.\n".utf8).write(to: book.folder.appendingPathComponent("texts/arrival.md"))
+        await book.session.checkOutside()
+        let text = try await follower.book()
+        XCTAssertGreaterThan(text.number, sent.number)
+        XCTAssertTrue(text.needsReload)
+
+        // What changes the book besides, each without an edit of the queue.
+        var last = text
+        func check(_ expected: String, _ what: String) async throws {
+            let book = try await follower.book()
+            XCTAssertEqual(try title(book.project), expected, what)
+            XCTAssertGreaterThan(book.number, last.number, what)
+            last = book
+        }
+        _ = await book.ask(try setTitle("Unsaved"))
+        try await check("Unsaved", "an edit")
+        try writeTitle("Theirs again", book)
+        await book.session.checkOutside()
+        let state = await book.session.current
+        _ = try await book.session.resolve(try XCTUnwrap(state.outsideChange).id, keeping: .outside)
+        try await check("Theirs again", "a decided conflict")
+        _ = try await book.session.revert(to: .opened)
+        try await check(XCTUnwrap(title(first.project)), "the book as it was opened")
         await book.session.abandon()
+    }
+
+    /// The service was started again: whoever fed the old one was cancelled.
+    func testAListenerComesAndGoes() async throws {
+        let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()
+        for n in 1...3 {
+            let listening = Task { await follower.next() }, session = book.session
+            try await soon("the listener's wait") { while await session.waitingElsewhere.updates == 0 { await Task.yield() } }
+            listening.cancel()
+            let none = try await soon("a cancelled wait") { await listening.value }
+            XCTAssertNil(none)
+            let edit = await book.ask(try setTitle("Edit \(n)")), new = book.queue.follow(), start = try await new.book()
+            XCTAssertEqual(start.revision, edit.edit?.revision)
+            XCTAssertTrue(start.needsReload, "a new listener knows nothing")
+            let next = try await follower.book()
+            XCTAssertEqual(next.revision, edit.edit?.revision, "the old one goes on")
+            XCTAssertFalse(next.needsReload)
+            let second = await book.ask(try setTitle("Next \(n)")), sent = try await new.book()
+            XCTAssertEqual(sent.revision, second.edit?.revision)
+            XCTAssertFalse(sent.needsReload)
+            _ = try await follower.book()
+        }
+        // One that waits is told, and then sent away when the book closes.
+        let waiting = Task { await follower.next() }, edit = await book.ask(title), told = try await soon("the wait") { await waiting.value }
+        XCTAssertEqual(told?.revision, edit.edit?.revision)
+        XCTAssertGreaterThan(told?.number ?? 0, first.number)
+        let last = Task { await follower.next() }
+        await book.session.abandon()
+        let end = try await soon("the last wait") { await last.value }, late = try await soon("a late listener") { await book.queue.follow().next() }
+        XCTAssertNil(end)
+        XCTAssertNil(late)
+    }
+
+    /// Only the latest book is kept for a listener that is behind, with the reload that one before it needed.
+    func testAListenerThatIsBehind() async throws {
+        let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, follower = book.queue.follow()
+        _ = try await follower.book()
+        func text(_ content: String) throws -> EditOperation { try test(#""text":{"path":"texts/arrival.md","content":"\#(content)\n"}"#) }
+        func check(_ edits: [EditOperation], needsReload: Bool, _ what: String) async throws {
+            var last: AppliedEdit?
+            for edit in edits { last = try await applied(book.queue.submit(EditRequest(basedOn: book.revision, edit: .operations([edit])))) }
+            let sent = try await follower.book()
+            XCTAssertEqual(sent.revision, last?.revision, what)
+            XCTAssertEqual(sent.project, last?.follower.project, what)
+            XCTAssertEqual(sent.needsReload, needsReload, what)
+        }
+        try await check([count(1), count(2), title], needsReload: false, "three edits")
+        try await check([text("Another text."), count(3)], needsReload: true, "a text, and then something else")
+        try await check([text("For a moment."), text("Another text.")], needsReload: true, "a text and back: the service may have read it in between")
+        try await check([count(4)], needsReload: false, "the reload was passed on")
+        try await check(try (0..<UpdateReport.mostSteps + 5).map { try setTitle("Edit \($0)") }, needsReload: true, "more than are looked at one by one")
+        try await check([count(5)], needsReload: false, "it has caught up")
+        await book.session.abandon()
+    }
+
+    /// Undo of an import leaves the photo listed, so the book stays; but it cannot be undone twice.
+    func testTheFollowerHearsOfTheHistoryAlone() async throws {
+        let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, follower = book.queue.follow()
+        let outcome = await book.ask(try test(#""photos":{"added.path":"photos/added.jpg"}"#)), added = try XCTUnwrap(outcome.edit)
+        let before = try await follower.book()
+        XCTAssertTrue(before.history.canUndo)
+        let undo = await book.ask(.undo)
+        guard case .unchanged(_, let history) = undo else { return XCTFail("\(undo)") }
+        let after = try await follower.book()
+        XCTAssertEqual(after.history, history)
+        XCTAssertFalse(after.history.canUndo)
+        XCTAssertTrue(after.history.canRedo)
+        XCTAssertEqual(after.revision, added.revision)
+        XCTAssertFalse(after.needsReload)
+        XCTAssertGreaterThan(after.number, before.number)
+        await book.session.abandon()
+    }
+
+    // MARK: Closing
+
+    func testClosingWaitsForTheEditsBefore() async throws {
+        let book = try await open(EditGolden("everything")), start = await book.revision
+        let answers = try (1...20).map { book.queue.submit(EditRequest(basedOn: start, edit: .operations([try setTitle("Edit \($0)")]))) }
+        let closed = await book.session.close()
+        XCTAssertEqual(closed, .closed)
+        var last: AppliedEdit?
+        for answer in answers { last = try await applied(answer) }
+        XCTAssertEqual(try book.file("project.json"), last?.follower.project)
+        let late = await book.queue.request(EditRequest(basedOn: start, edit: .operations([count(1)])))
+        XCTAssertEqual(late.refusal?.code, EditRefusal.closed)
+    }
+
+    /// The user is asked about another book meanwhile, and does not quit; or does.
+    func testAnEditOfABookThatIsPreparedToClose() async throws {
+        for quits in [false, true] {
+            let book = try await open(EditGolden("everything")), problem = await book.session.prepareToClose()
+            XCTAssertNil(problem)
+            let session = book.session
+            let edit = book.queue.submit(EditRequest(basedOn: await book.revision, edit: .operations([count(8)]))), next = book.queue.submit(EditRequest(basedOn: await book.revision, edit: .undo))
+            try await soon("the edit's wait") { while await session.waitingElsewhere.door == 0 { await Task.yield() } }
+            if quits {
+                let result = await book.session.finish()
+                XCTAssertEqual(result, .closed)
+                for answer in [edit, next] {
+                    let outcome = try await soon("the edit") { await answer.value }
+                    XCTAssertEqual(outcome.refusal?.code, EditRefusal.closed)
+                }
+            } else {
+                await book.session.resume()
+                _ = try await applied(edit)
+                _ = try await applied(next)
+                await book.session.abandon()
+            }
+        }
+    }
+
+    /// An edit that takes too long keeps the book open; it is not dropped.
+    func testClosingDoesNotDropAnEditThatTakesLong() async throws {
+        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }
+        let edit = book.queue.submit(EditRequest(basedOn: await book.revision, edit: .operations([count(8)])))
+        _ = await gate.begun(1)
+        let result = await book.session.close(within: 0.05)
+        XCTAssertEqual(result, .notSaved(.stillEditing))
+        await gate.letGo()
+        let project = try await applied(edit).follower.project
+        let closed = await book.session.close()
+        XCTAssertEqual(closed, .closed)
+        XCTAssertEqual(try book.file("project.json"), project)
+    }
+
+    /// Quitting with a book that cannot be saved: it and the others stay open, and their edits count.
+    func testQuittingWithSeveralBooks() async throws {
+        let golden = try EditGolden("everything"), stuck = try await open(golden), others = [try await open(golden), try await open(golden)]
+        _ = await stuck.ask(try setTitle("Mine"))
+        try writeTitle("Theirs", stuck)
+        await stuck.session.checkOutside()
+        func submit(_ book: Open) async throws -> [EditAnswer] {
+            let start = await book.revision
+            return try (1...20).map { book.queue.submit(EditRequest(basedOn: start, edit: .operations([try setTitle("Edit \($0)")]))) }
+        }
+        var answers: [EditAnswer] = []
+        for book in others { answers += try await submit(book) }
+        let unsaved = await BookSession.closeAll()
+        XCTAssertEqual(unsaved.map { ObjectIdentifier($0.session) }, [ObjectIdentifier(stuck.session)])
+        for answer in answers { _ = try await applied(answer) }
+        for book in others {
+            let next = await book.ask(title)
+            XCTAssertNotNil(next.edit)
+        }
+        // The user decides, and quits again.
+        let state = await stuck.session.current
+        _ = try await stuck.session.resolve(try XCTUnwrap(state.outsideChange).id, keeping: .mine)
+        answers = []
+        for book in others { answers += try await submit(book) }
+        let left = await BookSession.closeAll()
+        XCTAssertEqual(left.count, 0)
+        for answer in answers { _ = try await applied(answer) }
+        for book in others { XCTAssertEqual(try title(book.file("project.json")), "Edit 20") }
+    }
+
+    // MARK: The template
+
+    /// A broken template, whose error comes when the gate, if there is one, lets it.
+    private struct Broken: TemplateDeclarationsSource {
+        struct Failure: LocalizedError { var errorDescription: String? { "Template → version: Too short." } }
+        var gate: Gate?
+        func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations {
+            await gate?.pass("template")
+            throw Failure()
+        }
+    }
+
+    /// The book opens without waiting for its template, which is then broken, and can be edited once that is repaired.
+    func testABookWhoseTemplateDoesNotLoad() async throws {
+        let golden = try EditGolden("everything"), made = try await open(golden), gate = Gate()
+        await made.session.close()
+        for (source, patience, message) in [
+            (Broken(gate: gate), 0.05, "ImageFlow is still reading the template of this book. The book was not changed."),
+            (Broken(), 20, "The template of this book cannot be read, so the book cannot be edited. Template → version: Too short.")] {
+            let rules = SwiftBookRules(template: source, patience: patience), book = try await open(made.folder, rules), before = await book.revision
+            let refusal = await book.ask(count(8)).refusal, after = await book.revision
+            XCTAssertEqual(refusal?.code, EditRefusal.template)
+            XCTAssertEqual(refusal?.message, message)
+            XCTAssertEqual(before, after)
+            // The app reads the template again when it changes. The book stays open.
+            await rules.use(template: golden.declarations)
+            let repaired = await book.ask(count(8))
+            XCTAssertNotNil(repaired.edit, "\(repaired)")
+            await book.session.abandon()
+        }
+        // It was asked once, by the opening, and still has not answered.
+        let asked = await gate.begun(1)
+        XCTAssertEqual(asked, ["template"])
+        await gate.letGo()
     }
 
     // MARK: Ids and commands

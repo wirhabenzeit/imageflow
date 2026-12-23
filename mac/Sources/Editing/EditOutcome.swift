@@ -14,29 +14,32 @@ public enum EditOutcome: Sendable {
 /// A committed edit, with what the app has to pass on. It need not be saved yet.
 public struct AppliedEdit: Sendable {
     public let follower: FollowerBook
-    /// What Undo and Redo offer now.
-    public let history: BookHistoryState
+    /// What Undo and Redo offered right after it.
+    public var history: BookHistoryState { follower.history }
     public var revision: BookRevision { follower.revision }
 }
 
 /// The book as the document service has to show it: what the session will save, before it does.
 public struct FollowerBook: Equatable, Sendable {
+    /// Orders the states of one open book: of two, the one with the higher number is the later one, whatever changed the book. So whoever
+    /// has one already leaves out any with a lower number. It is for the app and no part of what the service is sent; the count starts
+    /// anew when the book is opened again.
+    public let number: Int
     /// `revision.id` has the form the render routes want.
     public let revision: BookRevision
     /// The bytes of project.json and photos.json.
     public let project: Data
     public let photos: Data
+    /// What Undo and Redo offer. It can change while the book stays, which is then a book with the revision of the one before.
+    public let history: BookHistoryState
     /// The two files are not enough: texts, sources or the template are others, which the service reads from the folder. So the app has the
     /// queue save first (`EditQueue.saveNow`).
     public let needsReload: Bool
 
-    init(_ snapshot: BookSnapshot, needsReload: Bool) {
-        (revision, project, photos, self.needsReload) = (snapshot.revision, snapshot.project, snapshot.photos, needsReload)
+    init(_ snapshot: BookSnapshot, _ history: BookHistoryState, number: Int, needsReload: Bool) {
+        (revision, project, photos) = (snapshot.revision, snapshot.project, snapshot.photos)
+        (self.number, self.history, self.needsReload) = (number, history, needsReload)
     }
-    private init(_ book: FollowerBook, needsReload: Bool) { (revision, project, photos, self.needsReload) = (book.revision, book.project, book.photos, needsReload) }
-
-    /// This book for a service that was never sent the one before: a reload that one needed is still needed.
-    public func insteadOf(_ skipped: FollowerBook) -> FollowerBook { FollowerBook(self, needsReload: needsReload || skipped.needsReload) }
 }
 
 /// Why an edit was not carried out.
@@ -54,16 +57,21 @@ public struct EditRefusal: Equatable, Sendable {
     public static let stale = "STALE_REVISION"
     /// The book is closed, or is being closed.
     public static let closed = "BOOK_CLOSED"
+    /// The id of the request is that of another one, which was asked before.
+    public static let reused = "OPERATION_ID_REUSED"
+    /// The template of the book cannot be read, or is still being read, so no edit can be judged.
+    public static let template = "TEMPLATE_UNAVAILABLE"
     /// The request was answered too long ago for the answer to be remembered.
     public static let answered = "ALREADY_ANSWERED"
     /// Another reason of the session or the rules.
     public static let failed = "EDIT_FAILED"
 
+    static let general = "ImageFlow could not carry out this change. The book was not changed."
     init(_ code: String, _ message: String, suggestion: String? = nil, detail: String? = nil) {
         (self.code, self.message, self.suggestion, self.detail) = (code, message, suggestion, detail)
     }
     init(_ error: Error) {
-        let general = "ImageFlow could not carry out this change. The book was not changed."
+        let general = Self.general
         switch error {
         // The words for a malformed operation are for whoever wrote it.
         case let error as CommandError where error.code == "INVALID_OPERATION": self.init(error.code, general, detail: error.message)
@@ -72,7 +80,8 @@ public struct EditRefusal: Equatable, Sendable {
             let code = error == .staleRevision ? Self.stale : error == .closed ? Self.closed : Self.failed
             self.init(code, error.localizedDescription, suggestion: error.recoverySuggestion)
         case let error as DocumentError: self.init(Self.failed, general, detail: error.localizedDescription)
-        case let error as TemplateDeclarationsError: self.init(Self.failed, general, detail: error.localizedDescription)
+        case let error as TemplateDeclarationsError:
+            self.init(Self.template, error.localizedDescription, suggestion: error.recoverySuggestion, detail: error.failureReason)
         default: self.init(Self.failed, general, detail: String(describing: error))
         }
     }
@@ -81,8 +90,11 @@ public struct EditRefusal: Equatable, Sendable {
 extension FollowerBook {
     /// Whether an edit changed more than the service can take from the two files. `withProjectFiles` of desktop/project.ts takes the
     /// layout, the title and settings, how photos are described, and that sources are gone; what it has loaded of the others stays as it was.
-    static func needsReload(_ paths: [String], from old: LiveBook, to new: LiveBook) -> Bool {
+    /// If the rules cannot say what changed, everything is read again.
+    static func needsReload(_ paths: [String], from before: BookSnapshot, to after: BookSnapshot, _ rules: SwiftBookRules) async -> Bool {
         if paths.contains(where: { $0 != "project.json" && $0 != "photos.json" }) { return true }
+        guard !paths.isEmpty else { return false }
+        guard let (old, new) = try? await rules.books(before, after) else { return true }
         let change = LiveChange(from: old, to: new)
         if change.fields.contains(where: { $0.key == "template" }) { return true }
         return change.sources.contains { source in

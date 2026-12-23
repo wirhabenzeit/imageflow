@@ -31,8 +31,12 @@ final class SwiftBookRulesTests: XCTestCase {
         }
         return try Self.declarations(try XCTUnwrap(golden.object("template")))
     }
+    private func template() throws -> JObject {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/everything/book.json")
+        return try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object?.object("template"))
+    }
     private static func declarations(_ template: JObject) throws -> DefaultFormatDeclarations {
-        try DefaultFormatDeclarations(readFor: "defaultFormat", declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
+        try DefaultFormatDeclarations(readFor: "defaultFormat", defaultFormatID: "square", declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
     }
     private func open(_ rules: any BookRules) async throws -> BookSession {
         try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules)
@@ -226,8 +230,12 @@ final class SwiftBookRulesTests: XCTestCase {
     /// What the service's `templates.info(book)` answers, in the format the book chose, is not taken.
     func testDeclarationsOfAnotherFormatAreRefused() throws {
         for readFor in ["bookFormat", "landscape", ""] {
-            XCTAssertThrowsError(try DefaultFormatDeclarations(readFor: readFor, declarations: "{}")) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat(readFor)) }
+            XCTAssertThrowsError(try DefaultFormatDeclarations(readFor: readFor, defaultFormatID: "default", declarations: "{}")) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat(readFor)) }
         }
+        // Said to be for the default format, but they are not.
+        let chosen = try template()
+        chosen["formatId"] = .string("landscape")
+        XCTAssertThrowsError(try Self.declarations(chosen)) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat("landscape")) }
     }
     /// A book that chose another format than the default one, and goes back to none: it is judged by the default format again. The
     /// template's square format, the default, has a cover, and landscape has none.
@@ -254,14 +262,42 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(source.asked, [place], "asked once, for the folder of the book")
         await again.close()
     }
-    /// Declarations that cannot be had keep the book closed, and the next attempt asks again.
+    /// Without declarations the book opens, takes in what another program changes and refuses edits; each asks the source again.
     func testASourceOfDeclarationsThatFails() async throws {
         let source = Source(declarations: try writeBook()), rules = SwiftBookRules(template: source)
         source.fails = true
-        do { _ = try await open(rules); XCTFail("opened without a template") } catch { XCTAssertTrue(error is Source.Failure, "\(error)") }
+        let session = try await open(rules)
+        do { _ = try await apply(session, count); XCTFail("edited without a template") } catch {
+            guard case .unreadable(reason: nil, _)? = error as? TemplateDeclarationsError else { return XCTFail("\(error)") }
+        }
+        let file = folder.appendingPathComponent("project.json"), good = try Data(contentsOf: file), project = try XCTUnwrap(JSONParser.parse(good).object)
+        project["title"] = .string("Theirs")
+        try Data(JSONText.file(project)).write(to: file)
+        await session.checkOutside()
+        let taken = await session.current.snapshot.project
+        XCTAssertEqual(try JSONParser.parse(taken).object?.string("title"), "Theirs")
         source.fails = false
-        await (try await open(rules)).close()
-        XCTAssertEqual(source.asked.count, 2)
+        _ = try await apply(session, count)
+        XCTAssertGreaterThanOrEqual(source.asked.count, 2)
+        await session.close()
+
+        // What is wrong with the book itself is still found.
+        source.fails = true
+        try Data(String(decoding: good, as: UTF8.self).replacingOccurrences(of: "\"id\": \"every\"", with: "\"id\": \"pages\"").utf8).write(to: file)
+        do { _ = try await open(SwiftBookRules(template: source)); XCTFail("two spreads have one ID") } catch { XCTAssertTrue("\(error) \(error.localizedDescription)".contains("Spread IDs must be unique."), "\(error)") }
+    }
+    /// The template was edited: a state the store kept from before is read again, by the new declarations.
+    func testAStateIsOfNoUseAfterOtherDeclarations() async throws {
+        let rules = try makeBook(), session = try await open(rules), panorama = #"{"op":"insert_spread","definition":"panorama","after":"every"}"#
+        let edit = try await apply(session, count)
+        XCTAssertNotNil(edit.snapshot.rulesState)
+        let changed = try template(), spreads = try XCTUnwrap(changed.object("spreads"))
+        spreads["panorama"] = nil
+        await rules.use(template: try Self.declarations(changed))
+        do { _ = try await apply(session, panorama); XCTFail("a layout that is gone") } catch { XCTAssertEqual((error as? CommandError)?.code, "LAYOUT_NOT_FOUND", "\(error)") }
+        await rules.use(template: try Self.declarations(template()))
+        _ = try await apply(session, panorama)
+        await session.close()
     }
     private final class Source: TemplateDeclarationsSource, @unchecked Sendable {
         struct Failure: Error {}
@@ -292,11 +328,14 @@ final class SwiftBookRulesTests: XCTestCase {
             try await session.apply(command, basedOn: await session.current.snapshot.revision, context: originals.map(RulesContext.init(originals:)) ?? RulesContext())
         }
         let wide = PhotoOriginal(width: 6000, height: 4000, caption: "Its own"), small = PhotoOriginal(width: 3000, height: 2000), tall = PhotoOriginal(width: 4000, height: 6000)
-        for known: [ExactString: PhotoOriginal?]? in [nil, [:], [ExactString(old): wide]] {
+        for known: [ExactString: PhotoOriginal?]? in [nil, [:], [ExactString(old): wide], [ExactString(new): small]] {
             do { _ = try await replace(known); XCTFail("replaced without knowing the photos") } catch { XCTAssertEqual((error as? CommandError)?.code, "ORIGINALS_UNKNOWN", "\(error)") }
         }
         let untouched = await session.current.snapshot
         XCTAssertEqual(untouched.documents, start.documents)
+        // With itself, which changes nothing: as in TypeScript nobody asks for its size.
+        let itself = try await apply(session, #"{"op":"replace_source","source":"\#(old)","with":"\#(old)"}"#)
+        XCTAssertEqual(itself.paths, [])
 
         let kept = try box(try await replace([ExactString(old): wide, ExactString(new): small]).snapshot)
         XCTAssertEqual(kept?.string("photo"), new)
