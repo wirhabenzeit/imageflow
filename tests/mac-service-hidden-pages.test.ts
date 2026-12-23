@@ -133,6 +133,54 @@ test('a kept page names the sheets of later revisions, and takes its book’s va
   await assert.rejects(app.resource(asked[0].params.page, 'https://render/assets/render-1.js'), /no such resource/);
 });
 
+test('a kept page is sent the photos and texts again only when they changed', async (t) => {
+  const { dist, book } = await fixture(t);
+  let failing = false;
+  const sent: any[] = [];
+  const { app } = scripted((op, { script }) => {
+    if (op === 'openHiddenPage') return declared;
+    // As the page reads it: the argument is a JavaScript string of the JSON.
+    sent.push(JSON.parse(JSON.parse(/JSON\.parse\((".*")\)\)\)$/s.exec(script)![1])));
+    return failing ? { failure: 'failed', message: 'A title that throws.' } : { value: '{}' };
+  });
+  const reader = createTemplateReader({ frames: app.frames(), dist });
+  t.after(() => reader.close());
+  const photo = (more: object = {}) => ({ width: 3, height: 2, title: 'One', location: { latitude: 1, longitude: 2 }, key: 'k', ...more });
+  const revision = (change: (book: any) => void = () => {}) => {
+    const next = book() as any;
+    next.photos = new Map([['a', photo()], ['b', photo()]]);
+    next.texts = { t: 'Text' };
+    next.files = { f: { name: 'f.gpx', extension: '.gpx', text: 'x' } };
+    next.sources = { 'photo:a': { state: 'available' } };
+    change(next);
+    return next as OpenProject;
+  };
+  const keys = async (next: OpenProject) => { await reader.titles(next).catch(() => {}); return 'photos' in sent.at(-1) ? 'whole' : Object.keys(sent.at(-1)).join(); };
+  assert.equal(await keys(revision()), 'whole');
+  assert.equal(await keys(revision(({ project }) => { project.title = 'Another'; })), 'project');
+  assert.equal(sent.at(-1).project.title, 'Another');
+  assert.equal(await keys(revision(({ photos }) => { photos.get('a').key = 'another rendition'; })), 'project');
+  for (const change of [
+    ({ photos }: any) => { photos.get('b').caption = 'New'; },
+    ({ photos }: any) => { photos.get('b').location = { latitude: 1, longitude: 3 }; },
+    ({ photos }: any) => { photos.delete('b'); },
+    (next: any) => { next.photos = new Map([...next.photos].reverse()); },
+    ({ texts }: any) => { texts.t = 'Other text'; },
+    ({ texts }: any) => { texts.u = 'More'; },
+    ({ files }: any) => { files.f.text = 'y'; },
+    ({ sources }: any) => { sources['photo:a'].state = 'missing'; },
+  ]) {
+    assert.equal(await keys(revision(change)), 'whole', change.toString());
+    assert.equal(await keys(revision(change)), 'project');
+    assert.equal(await keys(revision()), 'whole');
+  }
+  // What a page that failed still holds is not known.
+  failing = true;
+  assert.equal(await keys(revision()), 'project');
+  failing = false;
+  assert.equal(await keys(revision()), 'whole');
+});
+
 test('what the app answers for a page becomes the same kind of failure as Playwright’s pages have', async (t) => {
   const { dist, book } = await fixture(t);
   const failing = async (reply: Reply) => {

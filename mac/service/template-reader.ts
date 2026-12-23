@@ -119,7 +119,29 @@ export function readTitles(json: string, book: OpenProject): Record<string, stri
     .map(({ id }) => [id, titles[id].slice(0, 1000)]));
 }
 
-type Frame = { id: string; page: DeclarationsFrame; info: TemplateInfo };
+type Frame = { id: string; page: DeclarationsFrame; info: TemplateInfo;
+  /** The book the page was last sent whole; undefined when what it holds is not known. */
+  whole?: OpenProject };
+
+const alike = (a: unknown, b: unknown) => a === b || (!!a && typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
+const alikeEach = (a: Record<string, unknown> = {}, b: Record<string, unknown> = {}) => {
+  if (a === b) return true;
+  const keys = Object.keys(a), others = Object.keys(b);
+  return keys.length === others.length && keys.every((key, index) => key === others[index] && alike(a[key], b[key]));
+};
+// What `renderData` hands over of a photo besides its URL, which in one frame depends on its ID alone.
+const photoFields = ['width', 'height', 'caption', 'title', 'credit', 'altText', 'captured', 'location', 'camera'] as const;
+/** Whether two books of one template differ, as a frame is told of them, in their projects alone. Order counts: a
+ *  template sees it. */
+function onlyProjectDiffers(a: OpenProject, b: OpenProject) {
+  if (a.photos.size !== b.photos.size || !alikeEach(a.texts, b.texts) || !alikeEach(a.files, b.files) || !alikeEach(a.sources, b.sources)) return false;
+  const others = b.photos.entries();
+  for (const [id, photo] of a.photos) {
+    const [otherID, other] = others.next().value!;
+    if (id !== otherID || (photo !== other && !photoFields.every((field) => alike(photo[field], other[field])))) return false;
+  }
+  return true;
+}
 
 export function createTemplateReader({ frames: browser, dist }: { frames: Pick<DeclarationFrames, 'openDeclarations'>; dist: string }): TemplateReader {
   // Frames kept for the sheet names of later revisions, least recently used first, by template hash and format.
@@ -228,7 +250,19 @@ export function createTemplateReader({ frames: browser, dist }: { frames: Pick<D
       return known;
     },
     titles(book) {
-      return withFrame(book, async ({ id, page }) => readTitles(await page.titles(renderData(book, id, 'edit', [], origin)), book));
+      return withFrame(book, async (frame) => {
+        // An edit changes the project; the photos, which are most of a large book, stay in the page. Noted before the page
+        // answers: it takes its questions in order.
+        const { whole } = frame;
+        const known = !!whole && onlyProjectDiffers(whole, book);
+        if (!known) frame.whole = book;
+        try {
+          return readTitles(await frame.page.titles(known ? { project: book.project } : renderData(book, frame.id, 'edit', [], origin)), book);
+        } catch (error) {
+          frame.whole = undefined;
+          throw error;
+        }
+      });
     },
     async close() {
       const kept = [...frames.values()];

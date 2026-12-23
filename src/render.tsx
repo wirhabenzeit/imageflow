@@ -2936,7 +2936,12 @@ export async function startRender(root: HTMLElement) {
     // own, takes the declarations above, and asks here for the sheet names of each revision of the book; nothing is
     // drawn. The editor never opens it.
     if (book.mode === 'edit' && query.get('view') === 'declarations' && window.parent === window) {
-      window.imageflowSheetTitles = (next) => {
+      let last: RenderProject | undefined;
+      window.imageflowSheetTitles = (revision) => {
+        // Sent with the project alone, the book is otherwise as it was last sent whole.
+        if ('photos' in revision) last = revision;
+        else if (!last) throw new Error('This page was never sent the whole book.');
+        const next = { ...last, project: revision.project };
         completeCover(next);
         setTemplateFiles(next.files);
         const sequence = pageSequence(next.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
