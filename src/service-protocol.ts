@@ -355,6 +355,8 @@ const followedBook = named('FollowedBook', z.object({
   previews: z.array(string),
   /** The book's files were read again, rather than only its two manifests taken over. */
   reloaded: boolean,
+  /** Another one than before: the template changed, and with it what `getDefaultDeclarations` answers. */
+  templateHash: string.optional(),
 }));
 /** How the book stands after a command that can change it. */
 const bookEdit = named('BookEdit', z.object({
@@ -393,6 +395,15 @@ const checkStarted = named('CheckStarted', z.object({
   started: boolean,
   /** A check was running: one more follows it. */
   queued: boolean.optional(),
+}));
+const defaultDeclarations = named('DefaultDeclarations', z.object({
+  readFor: z.literal('defaultFormat'),
+  /** Which format that is, by the template itself: "default" where it declares only one. */
+  defaultFormatId: string,
+  /** The JSON of the declarations (`TemplateInfo`, src/desktop.ts), as a text: the order of the layouts counts. */
+  declarations: string,
+  /** The template they are of, as `FollowedBook` and `bookChanged` name it. */
+  templateHash: string.optional(),
 }));
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
@@ -513,6 +524,10 @@ export const serviceOperations = {
   setSelectedParameter: onBook({ ...pageEdit, ...selectedBox, path: string, value: parameterValue }, bookEdit),
   replacePhoto: onBook({ ...pageEdit, ...selectedBox, photo: string }, bookEdit),
   getAssets: onBook({}, bookAssets),
+  /** What the book's template declares in its default format, whatever format the book chose. It answers for the follows
+   * sent before it and does not wait for a sheet that is opening. It fails with what is wrong with the template, or after
+   * the time a template has to load (30 s, `declarationsLoadMs` in mac/service/pages.ts). */
+  getDefaultDeclarations: onBook({}, defaultDeclarations),
   getBookInfo: onBook({}, bookInfoResult),
   importFiles: onBook({ sheet, paths: z.array(string), mode: z.enum(['copy', 'link']).optional(),
     kind: z.enum(['photo', 'markdown', 'file']).optional(), accept: z.array(string).optional() }, bookEdit),
@@ -620,6 +635,8 @@ const bookChanged = named('BookChanged', z.object({
    * preview came). Absent before the first. Follows overtake this event: one that names an older revision than the app's
    * is out of date, and what changed is in the answers for the newer one. */
   followed: string.optional(),
+  /** As in `FollowedBook`: any load of the book can bring a changed template. */
+  templateHash: string.optional(),
   previews: z.array(string).optional(),
   sidebar: sidebarState.optional(),
   history: history.optional(),

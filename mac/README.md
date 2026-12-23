@@ -335,6 +335,11 @@ answer from it; the Book check is of the last save.
   the sheets while the request waits. The answer says where the spread is in the `revision` that the page drew. A spread
   that is gone by then is refused. The other queries still take an index, which counts the sheets of the revision they
   answer for; `getLayouts` and `getInspector` name the spread they describe (`spreadId`), to be compared.
+- **`getDefaultDeclarations {}`** answers `{readFor: "defaultFormat", defaultFormatId, declarations, templateHash}`: what the
+  template declares in its default format, whatever format the book chose, as JSON text, and which format that is by the
+  template itself. The panels' answers are in the book's format. `followBook` and `bookChanged` carry the `templateHash`
+  too: when it is another one, ask again. A template that does not compile refuses the follow, and the one before stays;
+  one that does not load fails the request with what is wrong. It takes at most 30 s (`declarationsLoadMs`).
 - **Save before a Book check.** It reads the folder, so it is of the last save, and where a save was cut off and is not
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.

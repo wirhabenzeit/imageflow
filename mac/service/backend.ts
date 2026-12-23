@@ -628,10 +628,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // The `order` of the last follow that gave one.
   let followedOrder: number | undefined;
 
+  /** What tells one state of a book's template from another. */
+  const templateOf = ({ templateHash }: OpenProject) => (templateHash === undefined ? {} : { templateHash });
+
   /** The answer of a command with the revision it is of, and the app's own one of a followed book. A state is of the book
    *  on show when it was asked for, which a load may replace meanwhile (`saved`); an edit, of the book it left. */
   async function stamped<T>(request: { op?: unknown } | undefined, command: () => Promise<T>) {
-    const onShow = () => ({ revision: activeId, ...(followed === undefined ? {} : { followed }) });
+    const onShow = () => ({ revision: activeId, ...templateOf(session.book), ...(followed === undefined ? {} : { followed }) });
     const asked = onShow();
     const value = await command();
     return { value, ...(request?.op === 'state' ? asked : onShow()) };
@@ -662,7 +665,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before);
     if (again && !reloaded) {
       followedOrder = order ?? followedOrder;
-      return { revision: activeId, reloaded, sheets: await sheetIds(before) };
+      return { revision: activeId, ...templateOf(before), reloaded, sheets: await sheetIds(before) };
     }
     const allowedBefore = allowed ? await replaceSourceAccess(bookFolder, request.approvals) : undefined;
     // Asked for by hand, as Retry is.
@@ -683,7 +686,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     followed = revision;
     followedBefore.add(revision);
     if (statusListener) emitProjectChanged();
-    return { revision: activeId, reloaded, sheets: await sheetIds(next) };
+    return { revision: activeId, ...templateOf(next), reloaded, sheets: await sheetIds(next) };
   }
 
   function originsFor(book: OpenProject) {
@@ -2743,6 +2746,16 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           const [request] = args as [CheckRequest];
           try {
             return { value: checkCommand(request) };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
+        }
+        case 'defaultDeclarations': {
+          // Not in the queue: the template of the book on show, which the answer names.
+          const book = session.book;
+          try {
+            const { info, defaultFormatId } = await templates.defaults(book);
+            return { value: { readFor: 'defaultFormat', defaultFormatId, declarations: JSON.stringify(info), ...templateOf(book) } };
           } catch (error) {
             return { error: errorMessage(error) };
           }

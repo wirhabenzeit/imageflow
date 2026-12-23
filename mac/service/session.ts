@@ -19,6 +19,7 @@ import type { RequestContext, ServiceHandlers } from './channel';
 import { createNodeBackend } from './backend';
 import type { BookMutation, JobEvent } from './backend';
 import type { Follow } from './follower';
+import { declarationsLoadMs, declarationsTimeout, within } from './pages';
 
 export { createNodeBackend };
 export { readLines } from './channel';
@@ -100,7 +101,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   /** The answer with the revision it is of, where the backend says so. */
   async function askStamped<T>(method: string, request?: object) {
-    const result = await backend!.call(method, request ? [request] : []) as { value?: T; error?: string; revision?: string; followed?: string };
+    const result = await backend!.call(method, request ? [request] : []) as { value?: T; error?: string; revision?: string; followed?: string; templateHash?: string };
     if (result.error) throw new Error(result.error);
     return { ...result, value: result.value as T };
   }
@@ -312,13 +313,13 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       return;
     }
     try {
-      const { value: { sidebar, revision, history }, followed } = await askStamped<BookMutation>('sidebar', { op: 'state', sheet: 0 });
+      const { value: { sidebar, revision, history }, followed, templateHash } = await askStamped<BookMutation>('sidebar', { op: 'state', sheet: 0 });
       if (!outdated(revision)) {
         showSheets(sidebar.ids);
         lastRevision = revision;
       }
       channel.event('bookChanged', book, {
-        revision, ...(followed ? { followed } : {}), previews: await previewURLs(revision, sidebar.ids), sidebar, history,
+        revision, ...(followed ? { followed } : {}), ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, sidebar.ids), sidebar, history,
         assets: await assetsForReply(revision), info: await bookInfoForReply(revision),
       });
     } catch (error) {
@@ -389,7 +390,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     // wait for that. The backend's own queue keeps it apart from the answers being made (backend.ts, `follow`).
     async followBook(params, context) {
       requireBook(context);
-      const handed = ask<{ revision: string; reloaded: boolean; sheets: string[] }>('follow', params).then((followed) => {
+      const handed = ask<{ revision: string; reloaded: boolean; sheets: string[]; templateHash?: string }>('follow', params).then((followed) => {
         if (!outdated(followed.revision)) {
           showSheets(followed.sheets);
           if (followed.revision !== lastRevision) refreshPending = true;
@@ -398,8 +399,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         return followed;
       });
       follows = handed.catch(() => {});
-      const { revision, reloaded, sheets: ids } = await handed;
-      return { revision, reloaded, previews: await previewURLs(revision, ids) };
+      const { revision, reloaded, templateHash, sheets: ids } = await handed;
+      return { revision, reloaded, ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, ids) };
     },
     openSheet: onBook(async ({ sheet, spread }: { sheet: number; spread?: string }) => {
       if (following) return await openFollowed(spread);
@@ -505,6 +506,15 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       const assets = await assetsForReply(revision);
       return { ...(assets ? { assets } : {}), ...(revision ? { revision } : {}) };
     }),
+    // Not in turn, as `followBook`; the page or the follow it waits for may take longer than the app was told to wait.
+    async getDefaultDeclarations(_params, context) {
+      requireBook(context);
+      const before = follows;
+      return await within((async () => {
+        await before;
+        return await ask<ServiceResult<'getDefaultDeclarations'>>('defaultDeclarations');
+      })(), declarationsLoadMs, declarationsTimeout());
+    },
     getBookInfo: onBook(async () => ({ info: await bookInfoForReply() })),
     importFiles: importing('files'),
     importPhotos: importing('provided'),

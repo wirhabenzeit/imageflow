@@ -68,6 +68,7 @@ async function app(t: TestContext, other: { project?: object; info?: TemplateInf
       read.add(book.assets);
       return other.info ?? info;
     },
+    defaults: () => Promise.reject(new Error('Nothing here asks for them.')),
     titles: async () => ({ first: 'May', last: 'June' }),
     close: async () => {},
   };

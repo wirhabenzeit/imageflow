@@ -10,6 +10,8 @@ import type { AskApp } from '../mac/service/app-frames';
 import { createNodeBackend } from '../mac/service/backend';
 import { TemplateTimeout } from '../mac/service/pages';
 import { createSession } from '../mac/service/session';
+import { chooseFormat, defaultFormatId, defineTemplate, templateInfo, templateSchema } from '../src/template';
+import type { TemplateDeclaration } from '../src/template';
 import { createTemplateReader, maxReply, templateFault } from '../mac/service/template-reader';
 import { mm, printFormat } from '../src/format';
 import { appOperations, protocolVersion, serviceOperations } from '../src/service-protocol';
@@ -21,7 +23,7 @@ const info = { id: 'isolation', version: '1', parameters: {}, formatId: 'default
   format: printFormat({ label: 'Square', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
     ends: 'inside-covers', pageCount: { min: 2, max: 100, step: 2 } }),
   spreads: { one: { label: 'Scripted', span: 'spread', parameters: {}, boxes: {}, elements: {} } } };
-const declared = { value: JSON.stringify({ info }) };
+const declared = { value: JSON.stringify({ info, defaultFormatId: 'default' }) };
 
 type Asked = { op: string; params: any };
 type Reply = { value?: string; failure?: 'timeout' | 'crashed' | 'closed' | 'too-large' | 'failed'; message?: string };
@@ -181,6 +183,44 @@ test('a kept page is sent the photos and texts again only when they changed', as
   assert.equal(await keys(revision()), 'whole');
 });
 
+test('the declarations of a template’s default format are read whatever format a book chose', async (t) => {
+  const { dist, book } = await fixture(t);
+  const format = (label: string, width: number) => printFormat({ label, trim: { width: mm(width), height: mm(100) }, bleed: mm(0), safe: mm(5), ends: 'inside-covers', pageCount: { min: 2, max: 100, step: 2 } });
+  // Layouts in an order of their own, which counts.
+  const declare = (formats: object) => templateSchema.parse(defineTemplate({ id: 'isolation', version: '1', contract: 1, ...formats,
+    spreads: { z: { label: 'Z', render: () => null }, a: { label: 'A', render: () => null }, m: { label: 'M', render: () => null } } } as TemplateDeclaration)) as Parameters<typeof chooseFormat>[0];
+  const large = format('Large', 300), small = format('Small', 100);
+  let declared = declare({ formats: { large, small }, defaultFormat: 'small' });
+  // The page: it loads the template for the book it is served, as src/render.tsx does.
+  const { app, ops } = scripted(async (_op, { page, url }) => {
+    const data = await app.resource(page, new URL(url).origin + new URL(url).pathname + '/data');
+    const { project } = JSON.parse(Buffer.from(data.body!, 'base64').toString());
+    return { value: JSON.stringify({ info: templateInfo(chooseFormat(declared, project.format)), defaultFormatId: defaultFormatId(declared) }) };
+  });
+  const reader = createTemplateReader({ frames: app.frames(), dist });
+  t.after(() => reader.close());
+  const loaded = (templateHash: string, chosen?: string) => {
+    const next = book();
+    return { ...next, templateHash, project: { ...next.project, ...(chosen ? { format: chosen } : {}) } } as OpenProject;
+  };
+  const chose = loaded('two', 'large');
+  assert.equal((await reader.info(chose)).formatId, 'large');
+  const defaults = await reader.defaults(chose);
+  assert.equal(defaults.defaultFormatId, 'small');
+  assert.equal(JSON.stringify(defaults.info), JSON.stringify(templateInfo(chooseFormat(declared))));
+  assert.deepEqual([defaults.info.formatId, Object.keys(defaults.info.spreads)], ['small', ['z', 'a', 'm']]);
+  assert.deepEqual(ops(), ['openHiddenPage', 'openHiddenPage', 'closeHiddenPage'], 'the page for them is not kept');
+  // Later states of the book open no page for the same template.
+  await reader.defaults(loaded('two', 'large'));
+  assert.equal(ops().length, 3);
+
+  declared = declare({ formats: { large, small } });
+  assert.equal((await reader.defaults(loaded('first', 'small'))).defaultFormatId, 'large', 'without a default, the first');
+  declared = declare({ format: small });
+  const only = await reader.defaults(loaded('one', 'large'));
+  assert.deepEqual([only.defaultFormatId, only.info.formatId], ['default', 'default']);
+});
+
 test('what the app answers for a page becomes the same kind of failure as Playwright’s pages have', async (t) => {
   const { dist, book } = await fixture(t);
   const failing = async (reply: Reply) => {
@@ -215,7 +255,7 @@ test('what the app answers for a page becomes the same kind of failure as Playwr
   }
   // A reply is checked like any other input from the book.
   for (const [value, expected] of [
-    [JSON.stringify({ info: { ...info, network: ['https://a.example; script-src *'] } }), /Template → network/],
+    [JSON.stringify({ info: { ...info, network: ['https://a.example; script-src *'] }, defaultFormatId: 'default' }), /Template → network/],
     [JSON.stringify({ error: 'It does not load.' }), /It does not load/],
   ] as const) {
     const invalid = await failing({ value });

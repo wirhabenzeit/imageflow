@@ -70,7 +70,7 @@ const placeOf = (entry: ReturnType<typeof sourceEntries>[number]) =>
 // What a followed book answers. Anything else is refused, so an operation added later does not write by default.
 const reads: Record<string, true | readonly string[]> = {
   currentProject: true, renderData: true, editorNetwork: true, requestBookStatus: true,
-  assets: true, bookInfo: true, export: true, check: true, follow: true,
+  assets: true, bookInfo: true, defaultDeclarations: true, export: true, check: true, follow: true,
   sidebar: ['state'], layouts: ['state'], inspector: ['state'],
   // Asking Lightroom Classic or opening it changes nothing.
   source: ['lightroom-state', 'lightroom-selection', 'show-lightroom', 'launch'],

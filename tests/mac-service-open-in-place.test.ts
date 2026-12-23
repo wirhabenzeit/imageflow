@@ -56,7 +56,7 @@ const exists = (path: string) => stat(path).then(() => true, () => false);
 // The two that run every time start no Chromium to read the template in (there is none where pull requests are
 // checked), and need nothing of it.
 const templates: NonNullable<Parameters<typeof createNodeBackend>[0]>['templates'] = {
-  info: () => Promise.reject(new Error('This test reads no template.')), titles: async () => ({}), close: async () => {},
+  info: () => Promise.reject(new Error('This test reads no template.')), defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {},
 };
 // Each test opens a book through the whole service, which takes seconds on a CI runner. The two that guard a real book
 // (the lock, and a path left in the environment) run every time; the rest run with IMAGEFLOW_TEST_FULL=1, which

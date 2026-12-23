@@ -90,7 +90,7 @@ export const declarationsTimeout = () =>
 /** Run in a declarations page once it is ready or has failed: what is read of it. Passed to the page as source. */
 export const reportDeclarations = () => {
   const status = window.imageflowRenderStatus;
-  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
+  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate, defaultFormatId: window.imageflowDefaultFormat }
     : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
       : { error: 'The template did not load.' });
 };

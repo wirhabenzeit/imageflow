@@ -391,6 +391,7 @@ struct FollowedBook: Codable, Equatable {
     let revision: String
     let previews: [String]
     let reloaded: Bool
+    var templateHash: String? = nil
 }
 
 struct BookEdit: Codable, Equatable {
@@ -455,6 +456,13 @@ struct DiscardedExport: Codable, Equatable {
 struct CheckStarted: Codable, Equatable {
     let started: Bool
     var queued: Bool? = nil
+}
+
+struct DefaultDeclarations: Codable, Equatable {
+    let readFor: String
+    let defaultFormatId: String
+    let declarations: String
+    var templateHash: String? = nil
 }
 
 struct BookInfoResult: Codable, Equatable {
@@ -522,6 +530,7 @@ struct BookChanged: Codable, Equatable {
     var error: String? = nil
     var revision: String? = nil
     var followed: String? = nil
+    var templateHash: String? = nil
     var previews: [String]? = nil
     var sidebar: SidebarState? = nil
     var history: BookHistory? = nil
@@ -791,6 +800,12 @@ struct ReplacePhotoRequest: ServiceRequest {
 struct GetAssetsRequest: ServiceRequest {
     typealias Reply = BookAssets
     static let operation = "getAssets"
+    static let concernsBook = true
+}
+
+struct GetDefaultDeclarationsRequest: ServiceRequest {
+    typealias Reply = DefaultDeclarations
+    static let operation = "getDefaultDeclarations"
     static let concernsBook = true
 }
 

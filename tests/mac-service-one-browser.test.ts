@@ -75,7 +75,7 @@ async function wire(t: TestContext, hiddenPages: boolean) {
       result = { value: '' };
     } else if (op !== 'closeHiddenPage') {
       const declarations = params.url?.includes('view=declarations');
-      result = { value: declarations ? JSON.stringify({ info }) : params.script?.includes('imageflowSheetTitles(') ? '{}' : status };
+      result = { value: declarations ? JSON.stringify({ info, defaultFormatId: 'default' }) : params.script?.includes('imageflowSheetTitles(') ? '{}' : status };
     }
     session!.receive(JSON.stringify({ kind: 'response', id, result }));
   };

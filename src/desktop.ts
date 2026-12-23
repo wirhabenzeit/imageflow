@@ -686,6 +686,8 @@ declare global {
     imageflowRunBookStatus?: (revisionData: RenderProject, revisionId: string) => Promise<{ status: RenderStatus; sheets?: SheetMetadata[]; superseded?: true }>;
     // Set by the native app's `view=declarations` frame once the template has loaded: the sheet names of a revision.
     imageflowSheetTitles?: (revision: TitledRevision) => Record<string, string>;
+    // Set with it: the template's default format, whichever format the book is in.
+    imageflowDefaultFormat?: string;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
     // is, and how many failed once all are done. The native app's sheet previews ask it.
     imageflowSheetPictures?: { drawing: () => boolean; settle: () => Promise<number> };

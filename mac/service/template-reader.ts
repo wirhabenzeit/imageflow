@@ -25,10 +25,14 @@ import type { DeclarationFrames, DeclarationsFrame, FrameResponse } from './page
 export type TemplateReader = {
   /** The declarations of the book's template for the book's format. */
   info(book: OpenProject): Promise<TemplateInfo>;
+  /** Those for its default format, whatever format the book chose, and which one that is as the template itself says. */
+  defaults(book: OpenProject): Promise<Declared>;
   /** The names the layouts give the book's sheets (`title`), by spread ID. */
   titles(book: OpenProject): Promise<Record<string, string>>;
   close(): Promise<void>;
 };
+
+export type Declared = { info: TemplateInfo; defaultFormatId: string };
 
 /** The template itself does not load: the message is the frame's, and loading the same book again would repeat it. */
 class TemplateError extends Error {}
@@ -83,7 +87,7 @@ const infoSchema = z.looseObject({
 
 const replySchema = z.union([
   z.strictObject({ error: z.string(), issue: z.looseObject({ path: z.string(), message: z.string() }).optional() }),
-  z.strictObject({ info: z.unknown() }),
+  z.strictObject({ info: z.unknown(), defaultFormatId: identifier }),
 ]);
 const titlesSchema = z.record(z.string(), z.string());
 
@@ -97,7 +101,7 @@ function parse(json: string): unknown {
 
 /** The declarations a frame reported, or the error it reported instead. The value itself is returned, not zod's copy,
  *  so nothing of it is reordered or dropped. */
-export function readDeclarations(json: string): TemplateInfo {
+export function readDeclarations(json: string): Declared {
   const reply = replySchema.parse(parse(json));
   if ('error' in reply) {
     // A template this app cannot run says what is wrong without saying where; the app names the place too.
@@ -109,7 +113,7 @@ export function readDeclarations(json: string): TemplateInfo {
     const [issue] = checked.error.issues;
     throw new TemplateError('Template' + (issue.path.length ? ' → ' + issue.path.map(String).join(' → ') : '') + ': ' + issue.message);
   }
-  return reply.info as TemplateInfo;
+  return { info: reply.info as TemplateInfo, defaultFormatId: reply.defaultFormatId };
 }
 
 /** The sheet names a frame reported, for the sheets the book has. */
@@ -119,7 +123,7 @@ export function readTitles(json: string, book: OpenProject): Record<string, stri
     .map(({ id }) => [id, titles[id].slice(0, 1000)]));
 }
 
-type Frame = { id: string; page: DeclarationsFrame; info: TemplateInfo;
+type Frame = { id: string; page: DeclarationsFrame; declared: Declared;
   /** The book the page was last sent whole; undefined when what it holds is not known. */
   whole?: OpenProject };
 
@@ -149,8 +153,10 @@ export function createTemplateReader({ frames: browser, dist }: { frames: Pick<D
   const maxFrames = 3;
   // The declarations by the same key, which outlive their frame, and by loaded book, which also holds a template's
   // own failure: every question about that book would otherwise load it again.
-  const infos = new Map<string, Promise<TemplateInfo>>();
-  const byBook = new WeakMap<OpenProject, Promise<TemplateInfo>>();
+  const infos = new Map<string, Promise<Declared>>();
+  const byBook = new WeakMap<OpenProject, Promise<Declared>>();
+  // The same books without the format they chose.
+  const unchosen = new WeakMap<OpenProject, OpenProject>();
   // Without a template hash nothing keys these to the content, and a reloaded book's changed template must not be
   // answered from an earlier one.
   const keyOf = (book: OpenProject) => book.templateHash === undefined ? undefined : book.templateHash + '\0' + (book.project.format ?? '');
@@ -186,7 +192,7 @@ export function createTemplateReader({ frames: browser, dist }: { frames: Pick<D
     };
     const page = await browser.openDeclarations(origin + '/render/' + id + '?view=declarations', serve);
     try {
-      return { id, page, info: readDeclarations(page.declarations) };
+      return { id, page, declared: readDeclarations(page.declarations) };
     } catch (error) {
       await page.close();
       throw error;
@@ -228,26 +234,39 @@ export function createTemplateReader({ frames: browser, dist }: { frames: Pick<D
     }
   }
 
-  return {
-    info(book) {
-      let known = byBook.get(book);
+  /** `keep`: the sheets of books in this format will be named too, so the page stays open for that. */
+  function declarations(book: OpenProject, keep: boolean): Promise<Declared> {
+    let known = byBook.get(book);
+    if (!known) {
+      const key = keyOf(book);
+      known = key === undefined ? undefined : infos.get(key);
       if (!known) {
-        const key = keyOf(book);
-        known = key === undefined ? undefined : infos.get(key);
-        if (!known) {
-          const loading = withFrame(book, async ({ info }) => info);
-          known = loading;
-          if (key !== undefined) {
-            infos.set(key, loading);
-            loading.catch(() => { if (infos.get(key) === loading) infos.delete(key); });
-          }
+        const loading = keep ? withFrame(book, async ({ declared }) => declared)
+          : open(book).then(async ({ page, declared }) => { await page.close(); return declared; });
+        known = loading;
+        if (key !== undefined) {
+          infos.set(key, loading);
+          loading.catch(() => { if (infos.get(key) === loading) infos.delete(key); });
         }
-        byBook.set(book, known);
-        // A renderer that did not start says nothing about the book: the next question tries again. One that the
-        // template kept busy would make every question about this book wait again.
-        known.catch((error) => { if (!templateFault(error)) byBook.delete(book); });
       }
-      return known;
+      byBook.set(book, known);
+      // A renderer that did not start says nothing about the book: the next question tries again. One that the
+      // template kept busy would make every question about this book wait again.
+      known.catch((error) => { if (!templateFault(error)) byBook.delete(book); });
+    }
+    return known;
+  }
+
+  return {
+    async info(book) { return (await declarations(book, true)).info; },
+    async defaults(book) {
+      if (book.project.format === undefined) return await declarations(book, true);
+      let plain = unchosen.get(book);
+      if (!plain) {
+        const { format: _format, ...project } = book.project;
+        unchosen.set(book, plain = { ...book, project });
+      }
+      return await declarations(plain, false);
     },
     titles(book) {
       return withFrame(book, async (frame) => {
