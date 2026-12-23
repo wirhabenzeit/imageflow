@@ -10,6 +10,7 @@ import { cp, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'n
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import { connect } from './service-client.mjs';
 
@@ -18,7 +19,7 @@ const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-follower-'))
 const book = join(work, 'Followed.imageflow');
 const linked = join(work, 'linked.md');
 const services = new Set();
-let compared = 0;
+let compared = 0, expected = 0;
 
 const text = (value) => JSON.stringify(value, null, 2) + '\n';
 
@@ -123,23 +124,36 @@ async function states(service) {
   return all;
 }
 
-try {
-  const { project, photos } = await makeBook();
+// A calendar: pages that do not face each other, in one of two formats. One small picture stands for all of its photos.
+async function makeCalendar() {
+  const folder = join(work, 'calendar/Followed.imageflow');
+  await cp(join(root, 'tests/compat/books/calendar'), folder, { recursive: true, filter: (path) => !path.endsWith('.jpg') || path.includes('/template/') });
+  const project = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
+  const photos = JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
+  for (const { path } of Object.values(photos)) {
+    await sharp({ create: { width: 600, height: 400, channels: 3, background: '#357' } }).jpeg().toFile(join(folder, path));
+  }
+  return { folder, project, photos };
+}
+
+/** Opens a book to follow, to hand its edits over and to compare it. The caller changes `project` and `photos`. */
+let copies = 0;
+async function follow(name, book, project, photos) {
   const before = await everything(book);
-  const follower = await start('follower', { follow: { folder: book } });
+  const follower = await start(name, { follow: { folder: book } });
   assert.equal(follower.opened.info.editsInPlace, undefined);
 
-  let sent;
+  let sent, order = 0;
   const hand = async (more = {}) => {
     sent = randomUUID();
-    const reply = await follower.ask('followBook', { revision: sent, project: text(project), photos: text(photos), ...more });
+    const reply = await follower.ask('followBook', { revision: sent, order: ++order, project: text(project), photos: text(photos), ...more });
     assert.equal(reply.revision, sent);
     assert.ok(reply.previews.every((url) => url.includes('/render/' + sent + '?')));
     return reply;
   };
   /** The followed book answers as a service does that has just loaded these files, open for editing. */
-  let copies = 0;
   const sameAsLoaded = async (what) => {
+    expected++;
     // By the same name, which layout previews are keyed by.
     const copy = join(work, 'loaded' + ++copies, 'Followed.imageflow');
     await cp(book, copy, { recursive: true, preserveTimestamps: true });
@@ -153,14 +167,25 @@ try {
     compared++;
   };
   await sameAsLoaded('as opened');
+  return { follower, before, hand, sameAsLoaded, sent: () => sent };
+}
+
+let browser;
+try {
+  const { project, photos } = await makeBook();
+  const { follower, before, hand, sameAsLoaded, sent } = await follow('follower', book, project, photos);
 
   const sheet = (id) => project.spreads.find((spread) => spread.id === id);
+  const countries = ['Norway', 'Sweden', 'Denmark', 'Iceland'].map((name, index) => ({ id: 'country-' + index, name, longitude: 10 + index, latitude: 60 }));
   const edits = {
     'a parameter': () => { sheet('coast').params.heading = 'Another heading'; project.title = 'Another title'; },
     'a layout switch': () => { sheet('settlements').pages.left = { definition: 'photo', params: {}, boxes: {}, elements: {} }; },
     'a moved spread': () => { const [moved] = project.spreads.splice(2, 1); project.spreads.splice(9, 0, moved); },
     'an assigned photo': () => { sheet('settlements').pages.left.boxes.hero = { photo: 'more3' }; },
     'a caption': () => { photos.more3.caption = 'Another caption'; },
+    // Items of a list, a kind of setting with items of their own IDs: added, then one moved, changed and removed.
+    'list items': () => { sheet('details').pages.right = { definition: 'mapPage', params: {}, boxes: {}, elements: { map: { params: { countries: countries.slice(0, 3) } } } }; },
+    'changed list items': () => { sheet('details').pages.right.elements.map.params.countries = [{ ...countries[2], name: 'Finland' }, countries[0], countries[3]]; },
     'a removed spread': () => { project.spreads.splice(project.spreads.indexOf(sheet('still')), 1); },
   };
   for (const [what, edit] of Object.entries(edits)) {
@@ -181,6 +206,30 @@ try {
   sheet('settlements').pages.left.boxes = boxes;
   assert.equal((await hand()).reloaded, true);
   await sameAsLoaded('a removal undone');
+
+  // A sheet opens by its spread in the page, though an edit moves it after it was asked for: while the page still opens
+  // another, and while that sheet waits its turn.
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await page.goto(follower.opened.url + '?sheet=2');
+  const place = (id) => project.spreads.findIndex((spread) => spread.id === id) + shift;
+  const shift = follower.opened.sidebar.ids[0] === '.cover' ? 1 : 0;
+  const spreadShown = () => page.evaluate(() => new URL(document.querySelector('iframe.canvas-live-frame[data-current]').src).searchParams.get('spread'));
+  for (const later of [0, 0, 60, 120, 240]) {
+    const one = follower.ask('openSheet', { sheet: place('coast'), spread: 'coast' });
+    const two = follower.ask('openSheet', { sheet: place('headlands'), spread: 'headlands' });
+    await new Promise((resolve) => setTimeout(resolve, later));
+    const [a, b] = [place('coast') - shift, place('headlands') - shift];
+    [project.spreads[a], project.spreads[b]] = [project.spreads[b], project.spreads[a]];
+    await hand();
+    assert.equal((await one).spread, 'coast');
+    assert.deepEqual(await two, { sheet: place('headlands'), spread: 'headlands', revision: sent() });
+    assert.equal(await spreadShown(), 'headlands');
+  }
+  await hand();
+  assert.equal((await follower.ask('finishSheet', { sheet: 0 })).sheet, place('headlands'));
+  await sameAsLoaded('after opening sheets');
+  await page.close();
 
   // Whatever would change the book is refused, asked by the app or by the page.
   const { ids } = (await follower.ask('getSidebar', { sheet: 0, assets: false })).sidebar;
@@ -203,9 +252,9 @@ try {
       headers: { 'content-type': 'application/json', 'x-imageflow-secret': secret, origin: new URL(follower.opened.url).origin }, body: JSON.stringify({ args }) });
     return await reply.text();
   };
-  assert.match(await bridge('currentProject'), new RegExp(sent));
-  assert.match(await bridge('saveProject', sent, { project, photoIndex: photos }, 'From the page'), /only follows this book/);
-  assert.match(await bridge('history', sent, 'undo'), /only follows this book/);
+  assert.match(await bridge('currentProject'), new RegExp(sent()));
+  assert.match(await bridge('saveProject', sent(), { project, photoIndex: photos }, 'From the page'), /only follows this book/);
+  assert.match(await bridge('history', sent(), 'undo'), /only follows this book/);
   assert.deepEqual(await everything(book), before, 'a refused operation changed the book’s folder');
 
   // The writer saves the first of two edits, and the original of a linked text changes: the service loads the book again
@@ -228,8 +277,8 @@ try {
   }
   const event = changed();
   assert.equal(event.error, undefined);
-  assert.equal(event.followed, sent);
-  assert.notEqual(event.revision, sent, 'another drawing has an ID of its own');
+  assert.equal(event.followed, sent());
+  assert.notEqual(event.revision, sent(), 'another drawing has an ID of its own');
   assert.equal(event.info.title, 'The second');
   const { project: shown, texts } = await follower.rendered(event.previews[0]);
   assert.equal(texts.linked, 'As changed since\n');
@@ -249,9 +298,9 @@ try {
   // A template change is one the manifests do not show.
   const styles = join(book, 'template/styles.css');
   await writeFile(styles, await readFile(styles, 'utf8') + '\n/* changed */\n');
-  const again = await follower.ask('followBook', { revision: sent, project: text(project), photos: text(photos), reload: true });
+  const again = await follower.ask('followBook', { revision: sent(), project: text(project), photos: text(photos), reload: true });
   assert.equal(again.reloaded, true);
-  assert.notEqual(again.revision, sent);
+  assert.notEqual(again.revision, sent());
 
   // The PDF is of the book as it was last followed, saved or not.
   project.spreads.splice(project.spreads.indexOf(sheet('headlands')), 1);
@@ -263,12 +312,26 @@ try {
   assert.ok((await stat(exported.path)).size > 10000);
   await follower.ask('discardExport', { token: exported.token });
 
+  // A book whose pages do not face each other, and a change of its format.
+  const calendar = await makeCalendar();
+  const months = await follow('calendar', calendar.folder, calendar.project, calendar.photos);
+  for (const [what, edit] of Object.entries({
+    'a removed page': () => { calendar.project.spreads.splice(4, 1); },
+    'another format': () => { calendar.project.format = 'a2'; },
+  })) {
+    edit();
+    assert.equal((await months.hand()).reloaded, false, what + ' reads nothing again');
+    await months.sameAsLoaded('the calendar, ' + what);
+  }
+  await months.follower.stop();
+
   await follower.stop();
   const left = await everything(book);
   const besides = (lines) => lines.filter((line) => !/^(?:\.|template|template\/styles\.css) /.test(line));
   assert.deepEqual(besides(left), besides(written), 'the service wrote into the book');
-  console.log('Follower: ' + compared + ' of ' + (Object.keys(edits).length + 3) + ' states equal those of a full load, and the book’s folder is as it was.');
+  console.log('Follower: ' + compared + ' of ' + expected + ' states equal those of a full load, and the book’s folder is as it was.');
 } finally {
+  await browser?.close();
   for (const worker of services) worker.kill('SIGKILL');
   await rm(work, { recursive: true, force: true });
 }

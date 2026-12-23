@@ -303,36 +303,48 @@ Sync proxies of originals that are not on this Mac are not read.
 
 Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
 service follows it (`service/follower.ts`). No window uses this yet. The app opens the book with
-`openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, project, photos,
-approvals?, reload?}`: the text of the two manifests, saved or not. The state queries, renders, Book check and PDF export
-then answer from it.
+`openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
+photos, approvals?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
+answer from it; the Book check is of the last save.
 
 - **Nothing is written into the book.** It is loaded read-only: no writer lock, no save journal or cut-off sync pull is
   finished (also not on a later load; they are the writer's), and its folder is not watched, which the app does. The
   service's state for it (history, approvals, caches) is in its temporary workspace. `approvals` is the text of the app's
   `approvals.json`; without it no linked original is read. The app adds the trust it was asked for (`confirmBookTrust`)
-  to that record itself.
+  to that record itself. Approvals that cannot be read are refused, and a follow that fails leaves the ones before it in
+  force: the app hands them over again with the next.
 - **The revision is the app's**, a lower-case UUID, and names the state in every render URL. A revision that was used
   for another state is refused, as is anything of another shape. When the service draws the same state anew (a linked
   original or a preview changed), it uses an ID of its own and says in `bookChanged` which revision it `followed`.
+  `order`, where the app gives one, counts its states up: a follow that is not newer than the last accepted one is
+  refused, unless it repeats that revision.
 - **When files are read again**: by itself when the manifests name a source the service has not read, which is one that is
   new, points at another file, or came back by Undo of a removal; and when `approvals` changed. The app asks with
-  `reload: true` for what the manifests cannot tell: anything under `template/`, or a changed text, picture or file. Every
-  load takes the manifests last handed over, never the ones on the disk, which may be older. A load that fails is refused
+  `reload: true` for what the manifests cannot tell: anything under `template/`, or a changed text, picture or file. That
+  also asks again for previews that failed. **It reads the disk, so save first**: a text the app has changed and not
+  written yet is read as it was. A new source in the book whose file is not there yet is missing until a follow after the
+  save that brings it; that one reads it by itself, but with no edit to follow, the app sends a reload. Every load takes the manifests last handed over, never the ones on the disk, which may be older. A load that fails is refused
   and the state before it stays, so the app sends it again once the cause is gone.
 - **Only reads are answered**, from a list (`followerRefusal`): saves, undo, imports, source repairs and reloads are
   refused, whether the app or the page asks. `history`, `canUndo` and `canRedo` say nothing about such a book, no answer
   calls it read-only, and `getBookInfo` leaves out `editsInPlace`.
-- **`followBook` does not wait** for a sheet that is opening. An answer names the revision it is of.
-- **Save before a Book check.** It reads the folder, so it is of the last save. A PDF export prints the manifests last
-  followed, with the other files as they are on the disk.
+- **`followBook` does not wait** for a sheet that is opening, nor for Lightroom Classic. Any other request answers for the
+  follows sent before it, and perhaps for a later one: an answer names the one revision that all of it is of. Assets or
+  book info of a revision that is no longer kept (24 are) are left out of it.
+- **A sheet is opened by its spread**: `openSheet {sheet, spread}`, where `sheet` is not looked at, because an edit can move
+  the sheets while the request waits. The answer says where the spread is in the `revision` that the page drew. A spread
+  that is gone by then is refused. The other queries still take an index, which counts the sheets of the revision they
+  answer for; `getLayouts` and `getInspector` name the spread they describe (`spreadId`), to be compared.
+- **Save before a Book check.** It reads the folder, so it is of the last save, and where a save was cut off and is not
+  finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
+  followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
 
 Known gaps: nobody updates `assets-meta.json` or `mirror/` in this mode, so facts of new photos and copies of linked texts
 are not recorded for other Macs; what the service learns of photos without a file it keeps in memory. The Mac's sync record is
 not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
 
 `getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
-compares a followed book's answers with those of a full load after edits of each kind.
+compares a followed book's answers with those of a full load after edits of each kind, also in a book without facing pages.
 
 ## Changes from outside
 
