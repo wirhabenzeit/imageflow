@@ -101,7 +101,7 @@ final class MergeRulesTests: XCTestCase {
         func random(_ n: Int) -> Int { state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int((state >> 33) % UInt64(n)) }
         let pieces = ["a", "b", ": ", ":", "- ", "-", "\n", "\n  ", "\n    ", " ", "\t", "\"", "'", "[", "]", "{", "}", ",", "&x ", "*x", "|", ">", "|-\n", ">+\n", "#", " # c", "? ", "!", "!!str ", "!!set ", "%", "---", "...", "é", "😀", "\\", "\\u12", "1", ".5", "~", "<<", "\r\n", "@", "`"]
         var values = 0
-        for _ in 0..<20_000 {
+        for _ in 0..<(isFullRun ? 20_000 : 2000) {
             let text = (0..<1 + random(14)).map { _ in pieces[random(pieces.count)] }.joined()
             // A front matter is a mapping; the package itself loses a space of a lone text.
             guard case .value(let value, _) = YAMLReader.read(text), value.object != nil else { continue }
@@ -109,8 +109,10 @@ final class MergeRulesTests: XCTestCase {
             guard case .value(let again, _) = YAMLReader.read(YAMLWriter.text(for: value)) else { return XCTFail("\(shown(.string(text))) is written as something else than YAML") }
             if !JSON.equal(value, again) { return XCTFail("\(shown(.string(text))) is \(shown(value)), and \(shown(again)) once written") }
         }
-        XCTAssertGreaterThan(values, 500)
-        for deep in [String(repeating: "[", count: 50_000), String(repeating: "- ", count: 50_000), String(repeating: "? ", count: 50_000), (0..<3000).map { String(repeating: " ", count: $0) + "a:\n" }.joined()] {
+        XCTAssertGreaterThan(values, isFullRun ? 500 : 50)
+        // The reader looks for the end of the line at each bracket: ten times as many take a hundred times as long.
+        let count = isFullRun ? 50_000 : 5000
+        for deep in [String(repeating: "[", count: count), String(repeating: "- ", count: count), String(repeating: "? ", count: count), (0..<(isFullRun ? 3000 : 1000)).map { String(repeating: " ", count: $0) + "a:\n" }.joined()] {
             if case .value = YAMLReader.read(deep) { XCTFail("nested too deeply") }
         }
     }

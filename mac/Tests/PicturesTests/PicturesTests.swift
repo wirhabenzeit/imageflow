@@ -5,6 +5,9 @@ import XCTest
 @testable import ImageFlowCanvas
 @testable import ImageFlowPictures
 
+/// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
+let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
+
 /// Folders and pictures for one test, and the fixtures the Electron app's code wrote (Fixtures/make.mjs).
 class PicturesTestCase: XCTestCase {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")

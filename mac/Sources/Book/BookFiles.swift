@@ -53,14 +53,16 @@ enum BookFiles {
         var attempt = 0
         while true {
             var code: Int32 = 0
-            if let given = fault?(kind, path) { code = given } else {
+            let given = fault?(kind, path)
+            if let given { code = given } else {
                 if body() { return true }
                 code = errno
             }
             if isTransient(code) {
                 if isDone() { return true }
                 if attempt + 1 < tries {
-                    wait(after: attempt)
+                    // What a test makes up does not pass with time.
+                    if given == nil { wait(after: attempt) }
                     attempt += 1
                     continue
                 }

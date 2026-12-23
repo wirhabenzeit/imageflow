@@ -179,7 +179,9 @@ final class LightroomListenerTests: LightroomTestCase {
         }
     }
 
+    /// It waits for real timeouts of a second.
     func testSilentConnectionsAreClosed() async throws {
+        try XCTSkipUnless(isFullRun, "IMAGEFLOW_FULL_TESTS=1 waits for them")
         try await listen { $0.idle = 1 }
         let bridge = try bridge(), silent = (0..<64).map { _ in connect(bridge.port) }
         defer { silent.forEach { close($0) } }

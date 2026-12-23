@@ -7,8 +7,9 @@ final class BookBackgroundTests: BookTestCase {
 
     /// Two saves of the session's own, with edits before, between and during them. What a crash leaves at each step is opened as the
     /// next launch would: it is a whole revision, and none before the last that was called safe.
+    /// Without the full run, only for every kind of change at once and the same name in another case.
     func testACrashAtAnyStepOfASaveOfItsOwnLeavesAWholeRevision() async throws {
-        for index in BookSaveTests.edits.indices {
+        for index in BookSaveTests.edits.indices where isFullRun || [2, 4].contains(index) {
             let folder = try makeBook("\(index).imageflow"), id = Self.id, clock = ManualClock()
             let session = try await open(folder, saving: clock.saving)
             let states = Listener(session.durability)

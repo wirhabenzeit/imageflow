@@ -20,10 +20,11 @@ final class BookSaveTests: BookTestCase {
     }
 
     /// What a crash leaves is what is on disk at that instant. The probe copies it at every step, and the copy is opened
-    /// as the next launch would.
+    /// as the next launch would. Without the full run, the ways of other volumes are tried with every kind of change at once only.
     func testACrashAtAnyStepLeavesTheOldBookOrTheNewOne() async throws {
         var number = 0
         for (index, way) in Self.edits.indices.flatMap({ index in BookSaver.Way.allCases.map { (index, $0) } }) where try way != .exchange || exchanges(work) {
+            guard isFullRun || way == .exchange || index == 2 else { continue }
             let name = Self.edits[index].name
             let folder = try makeBook("\(name) \(way).imageflow")
             let (files, id) = (Self.edits[index].files, Self.id)
@@ -101,13 +102,14 @@ final class BookSaveTests: BookTestCase {
 
     /// The disk stops answering at a step and stays that way until the save has given up; then all is well again. No
     /// version of a file is lost, and the next save tells the truth, also when another program wrote meanwhile.
+    /// Without the full run, the ways of other volumes are tried with every kind of change at once only.
     func testASaveThatCannotTellWhatIsOnDiskSaysSo() async throws {
         let theirs = Box("")
         for way in BookSaver.Way.allCases where try way != .exchange || exchanges(work) {
             let swaps = way == .exchange
             for writes in [nil, "project.json", "texts/intro.md"] as [String?] {
                 for (index, stop) in [(0, SaveStep.exchanged("project.json")), (1, .exchanged("photos.json")), (1, .exchanged("project.json")),
-                                      (2, .exchanged("texts/new.md")), (2, .exchanged("texts/old.md"))] {
+                                      (2, .exchanged("texts/new.md")), (2, .exchanged("texts/old.md"))] where isFullRun || swaps || index == 2 {
                     let there = "\(index), \(stop), \(writes ?? "nobody") writes, \(way)"
                     let folder = try makeBook("\(UUID().uuidString).imageflow")
                     let (files, state) = (Self.edits[index].files, Self.id)

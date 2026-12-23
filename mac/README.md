@@ -20,6 +20,9 @@ npm run test:mac     # Swift unit tests, the document service check and the wind
 npm run test:mac:headless  # the part that needs no window; it also runs nightly in CI (after npm run build)
 ```
 
+`swift test --package-path mac`, which each pull request runs, takes a little over a minute: it replays the golden cases of each kind once and skips disk images and long timeouts.
+`IMAGEFLOW_FULL_TESTS=1` runs everything, as `test:mac:headless` does each night. Set it after a change of the rules, their fixtures or how a book is saved.
+
 The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
 
 The CEF build needs no browser outside the app: template code runs in the app's own (see [Template code](#template-code)).
@@ -822,9 +825,9 @@ What cannot be made right:
 `BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. The tests of the
 session's own saves move the time themselves (`ManualClock`) and hold a save at any step (`Gate`). `BookFiles.fault` fails single calls of the system. With
 `IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
-elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Some tests make a
+elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. In the full run some tests make a
 small disk image with `hdiutil`, and are skipped where that fails or hangs. `IMAGEFLOW_BOOK_STRESS=<number>` is how many times another program writes a file beside constant
-saves (200 by default). Everything a run makes is in one folder `imageflow-book-tests-…`; a small process beside it removes that, and the images in it, however the run ends.
+saves (50 by default, 200 in the full run). Everything a run makes is in one folder `imageflow-book-tests-…`; a small process beside it removes that, and the images in it, however the run ends.
 
 ## The document core
 
@@ -909,7 +912,7 @@ book folder; `tests/book-core-session.test.ts` fails when the two part:
 ```sh
 npm ci
 node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 5 s
-swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
+IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
 ```
 
 The same sources give the same fixtures, so `git diff` shows what a rule change did. The tests themselves need neither Node
@@ -924,7 +927,7 @@ IMAGEFLOW_BOOK_GOLDENS=/tmp/large:/tmp/real swift test --package-path mac --filt
 
 Of a book given with `--book` the tests report only how many cases differ, never its content.
 
-`PortabilityTests` fails on any import other than Foundation, and type-checks the core for the iOS Simulator where Xcode has that SDK
+`PortabilityTests` fails on any import other than Foundation, and in the full run type-checks the core for the iOS Simulator where Xcode has that SDK
 (skipped elsewhere). That is not a build for iOS.
 
 ### Adding a command

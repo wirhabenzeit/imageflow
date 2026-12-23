@@ -25,11 +25,17 @@ final class BookDocumentRulesTests: XCTestCase {
     }
 
     /// Single changes of a book's files: accepted or refused as by the zod schemas, at the same place, and saved alike.
+    /// Without the full run, the first change of each kind: the last name on its way, whether it is accepted, and the message.
     func testSchemaAsTypeScript() throws {
+        var sample = CaseSample()
         for golden in try Golden.all("schema") {
             let project = try JSONParser.parse(golden.text("project")), photos = try JSONParser.parse(golden.text("photos"))
             let savedProject = try golden.base("savedProject"), savedPhotos = try golden.base("savedPhotos")
-            golden.replay("changed books", golden.items("cases")) { item in
+            let cases = sample.of(golden) { item in
+                let name = item.array("path")?.items.last { $0.string != nil }?.string ?? "", message = item.string("message")?.components(separatedBy: ": ").last
+                return ["\(item.string("file") ?? ""), \(name): \(message.map { $0.filter { !$0.isNumber } } ?? "accepted")"]
+            }
+            golden.replay("changed books", cases) { item in
                 let item = try XCTUnwrap(item.object), files = JSON.record([("project", project.clone()), ("photos", photos.clone())])
                 try change(XCTUnwrap(files.object?[item.string("file") ?? ""]), item.array("path")?.items ?? [], item["value"])
                 let what = "\(item.string("file") ?? "") \(shown(item["path"] ?? .null)) = \(item["value"].map(shown) ?? "nothing")"

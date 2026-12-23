@@ -304,7 +304,8 @@ final class BookElectronTests: BookTestCase {
         let live = try Owner(), silent = try Owner(answers: false), dead = try Owner()
         dead.kill()
         for (place, name) in [(state, "writer.lock"), (state, "writer-lock-acquire/owner.json"), (folder, ".imageflow/writer.lock")] {
-            for owner in [live, silent] {
+            // The silent one is waited for, three quarters of a second: without the full run in one place.
+            for owner in isFullRun || name == "writer.lock" ? [live, silent] : [live] {
                 try write(record(owner), place, name)
                 await assertThrows(.alreadyOpen) { try await self.open(folder) }
             }

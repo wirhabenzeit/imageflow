@@ -336,7 +336,8 @@ final class BookSafetyTests: BookTestCase {
         let theirs = Self.project("Theirs", id: "0f8fad5b-d9cb-469f-a165-70867728950e")
         let edits: [[String: String?]] = [["project.json": "mine"], ["project.json": "mine", "photos.json": "{}"], ["texts/old.md": nil], ["texts/old.md": "Mine"]]
         for way in BookSaver.Way.allCases where try way != .exchange || exchanges(work) {
-            for index in edits.indices {
+            // Without the full run, the ways of other volumes with one manifest and one text.
+            for index in edits.indices where isFullRun || way == .exchange || index % 2 == 1 {
                 let path = index < 2 ? "project.json" : "texts/old.md"
                 for step in [SaveStep.exchanged(path), .replaced(path), .synced, .forgotten] {
                     let there = "\(index), \(step), \(way)"
@@ -741,12 +742,12 @@ final class BookSafetyTests: BookTestCase {
     }
 
     /// Another program replaces a file again and again while it is saved without a pause. Each of its versions is seen by a save, or still there.
-    /// `IMAGEFLOW_BOOK_STRESS` is how many it writes.
+    /// `IMAGEFLOW_BOOK_STRESS` is how many it writes; otherwise 50, or 200 in the full run.
     func testNoOutsideWriteIsLostBesideConstantSaves() throws {
-        let given = ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_STRESS"].flatMap(Int.init)
+        let given = ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_STRESS"].flatMap(Int.init) ?? (isFullRun ? 200 : 50)
         for way in [nil, BookSaver.Way.aside] {
-            let lost = try stress(work.appendingPathComponent("Stress \(way == nil)", isDirectory: true), given ?? 200, way)
-            print("Outside writes beside saves: \(lost.count) of \(given ?? 200) lost, \(way.map { "\($0)" } ?? "as the volume can")")
+            let lost = try stress(work.appendingPathComponent("Stress \(way == nil)", isDirectory: true), given, way)
+            print("Outside writes beside saves: \(lost.count) of \(given) lost, \(way.map { "\($0)" } ?? "as the volume can")")
             // Where a name cannot be taken only if it is free, one can be: in the instant between the last look and the rename.
             let isSafe = try work.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]).volumeSupportsExclusiveRenaming == true
             if isSafe { XCTAssertEqual(lost, []) }

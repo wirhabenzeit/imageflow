@@ -3,12 +3,27 @@ import XCTest
 
 /// Every batch, Undo and Redo of the edit goldens on an open book, with the answers and the bytes of the TypeScript rules.
 final class EditReplayTests: XCTestCase {
+    /// The first case of each kind: one that the generator makes in a way of its own, a step with an operation that is refused with
+    /// another code or writes other files, and on each book one with each operation that does something.
+    private func sample(_ book: BookGoldens, _ sample: inout CaseSample) -> [(file: Golden, cases: [JSON])] {
+        book.files.map { file in
+            (file, sample.of(file) { item in
+                ["\(file.name) \(CaseSample.family(item))"] + (item.array("steps")?.items ?? []).compactMap(\.object).flatMap { step -> [String] in
+                    let outcome = step.string("refused") ?? ["project", "photos", "cover", "reflow", "renumbered"].filter { step.has($0) }.joined(separator: "+")
+                    let names = step.string("do").map { [$0] } ?? (step.array("do")?.items ?? []).map { $0.object?.string("op") ?? "none" }
+                    return names.map { "\($0): \(outcome)" } + (step.has("refused") ? [] : names.map { "\($0) on \(book.book)" })
+                }
+            })
+        }
+    }
+
     func testEditsAsTypeScript() throws {
         let books = try Golden.books(.edits)
         XCTAssertGreaterThanOrEqual(books.count, 7)
+        var sample = CaseSample()
         for book in books {
             let replay = try EditReplay(book.start, book.book)
-            for file in book.files { file.replay("cases", file.items("cases"), of: book.book, run: replay.problem) }
+            for (file, cases) in self.sample(book, &sample) where isFullRun || !cases.isEmpty { file.replay("cases", cases, of: book.book, run: replay.problem) }
             print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command; without effect: \(replay.idle) applied, \(replay.idleHistory) undone or redone")
         }
     }
@@ -33,11 +48,14 @@ final class EditReplayTests: XCTestCase {
     }
 
     /// The replay has to notice a mistake: with one declaration or one character of an answer changed it must not pass.
+    /// Without the full run, only the first of these, by the cases that are left.
     func testReplayNoticesAMistake() throws {
         let goldens = try Golden.edits(of: "everything"), golden = goldens.start
+        var sample = CaseSample()
+        let cases = self.sample(goldens, &sample).flatMap(\.cases)
         func assertNoticed(_ mistake: String, _ change: (JObject) throws -> Void) throws {
             let copy = golden.content.clone()
-            copy["cases"] = .list(goldens.files.flatMap { $0.items("cases") }.map { $0.clone() })
+            copy["cases"] = .list(cases.map { $0.clone() })
             try change(copy)
             let replay = try EditReplay(Golden(name: golden.name, content: copy, isPrivate: true), goldens.book)
             let isNoticed = (copy.array("cases")?.items ?? []).contains { item in
@@ -45,17 +63,18 @@ final class EditReplayTests: XCTestCase {
             }
             XCTAssertTrue(isNoticed, mistake)
         }
-        func layout(_ content: JObject, _ id: String) -> JObject? { content.object("template")?.object("spreads")?.object(id) }
-        try assertNoticed("another span of a layout") { try XCTUnwrap(layout($0, "photo"))["span"] = .string("spread") }
-        try assertNoticed("another maximum of a photo set") { try XCTUnwrap(layout($0, "dayByDayPage")?.object("boxes")?.object("days"))["max"] = .number(5) }
-        try assertNoticed("another limit of a parameter") { try XCTUnwrap($0.object("template")?.object("parameters")?.object("count"))["max"] = .number(13) }
-        try assertNoticed("another label of a box") { try XCTUnwrap(layout($0, "photo")?.object("boxes")?.object("hero"))["label"] = .string("Photograph") }
         try assertNoticed("one more space in a file") { content in
             let steps = (content.array("cases")?.items ?? []).flatMap { $0.object?.array("steps")?.items ?? [] }
             let delta = try XCTUnwrap(steps.compactMap { $0.object?.array("project") }.first { $0.items.contains { $0.string != nil } })
             let at = try XCTUnwrap(delta.items.firstIndex { $0.string != nil })
             delta.items[at] = .string((delta.items[at].string ?? "") + " ")
         }
+        guard isFullRun else { return }
+        func layout(_ content: JObject, _ id: String) -> JObject? { content.object("template")?.object("spreads")?.object(id) }
+        try assertNoticed("another span of a layout") { try XCTUnwrap(layout($0, "photo"))["span"] = .string("spread") }
+        try assertNoticed("another maximum of a photo set") { try XCTUnwrap(layout($0, "dayByDayPage")?.object("boxes")?.object("days"))["max"] = .number(5) }
+        try assertNoticed("another limit of a parameter") { try XCTUnwrap($0.object("template")?.object("parameters")?.object("count"))["max"] = .number(13) }
+        try assertNoticed("another label of a box") { try XCTUnwrap(layout($0, "photo")?.object("boxes")?.object("hero"))["label"] = .string("Photograph") }
     }
 }
 
