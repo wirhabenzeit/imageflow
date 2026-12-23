@@ -6,6 +6,8 @@ import { Choice } from './choice';
 import { parseFormatted, plainFormatted } from './formatted-text';
 import { splitParagraphs } from './inline-text';
 import { renderingSpread } from './purity';
+import { calculated, countMemoized, LayoutTimeEnd, layoutTimer } from './layout-time';
+import type { Memoized } from './layout-time';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { z } from 'zod';
 import { cssMM, formatSchema, hasFacingPages, inch, mm, pageSequence, printFormat, pt, resolveFormat, spanAllowedAt, spanFits, spanRequiredAt } from './format';
@@ -1475,7 +1477,7 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
   // The returned wrapper keeps this state alive; the registry holds only a weak reference so a discarded template
   // module and its memoized functions can be garbage-collected.
   const state = {
-    cache: new Map<string, Result>(),
+    cache: new Map<string, Memoized<Result>>(),
     symbols: new Map<symbol, number>(),
     nextSymbol: 0,
     clear: () => {},
@@ -1516,18 +1518,19 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
   return (...args: Args): Result => {
     const key = keyOf(args);
     if (state.cache.has(key)) {
-      const value = state.cache.get(key) as Result;
+      const known = state.cache.get(key)!;
       state.cache.delete(key);
-      state.cache.set(key, value);
-      return value;
+      state.cache.set(key, known);
+      countMemoized(known);
+      return known.value;
     }
-    const result = freezeMemoized(fn(...args));
+    const result = calculated(() => freezeMemoized(fn(...args)));
     if (state.cache.size >= maxEntries) {
       const oldest = state.cache.keys().next().value;
       if (oldest !== undefined) state.cache.delete(oldest);
     }
     state.cache.set(key, result);
-    return result;
+    return result.value;
   };
 }
 
@@ -1831,6 +1834,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
     facingRequested?.add(spread.id + ':' + facingSide);
     return facingPage;
   };
+  const timed = layoutTimer(spread.id, scopePage, spread.definition);
   renderingSpread(spread.id, scopePage);
   let content: ReturnType<typeof definition.render>;
   try {
@@ -1847,7 +1851,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
     renderingSpread(undefined);
   }
   return <SpreadData.Provider value={{ book, spread, format, renderPhotos, definition, documentParameters: template.parameters,
-    values, lazyPhotos, page: scopePage, side }}>{content}</SpreadData.Provider>;
+    values, lazyPhotos, page: scopePage, side }}>{content}{timed && <LayoutTimeEnd end={timed} />}</SpreadData.Provider>;
 }
 
 // Skips untouched layouts during a two-pass facing-page render: only a page whose `facingPage` changed re-renders.
@@ -1875,6 +1879,7 @@ function CoverLayoutView({ book, template, format, spread, index, definition, co
   definition: Template['spreads'][string]; cover: { geometry: ResolvedCover; interiorPages: number }; positions: Record<string, FlowPosition>;
 }) {
   const values = spreadValues(book, template, spread, positions);
+  const timed = layoutTimer(spread.id, undefined, spread.definition);
   renderingSpread(spread.id);
   let content: ReactNode;
   try {
@@ -1892,5 +1897,5 @@ function CoverLayoutView({ book, template, format, spread, index, definition, co
   }
   // Photos are sized for the cover's own output resolution.
   return <SpreadData.Provider value={{ book, spread, format: { ...format, resolution: cover.geometry.output.resolution }, renderPhotos: true, definition,
-    documentParameters: template.parameters, values, lazyPhotos: false }}>{content}</SpreadData.Provider>;
+    documentParameters: template.parameters, values, lazyPhotos: false }}>{content}{timed && <LayoutTimeEnd end={timed} />}</SpreadData.Provider>;
 }

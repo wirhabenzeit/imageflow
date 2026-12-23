@@ -60,6 +60,7 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `layout-format-mismatch` | A spread or page uses a layout whose `span` or `sides` do not fit the format. |
 | `layout-render-failed` | A spread or page layout threw while rendering. |
 | `layout-error` / `layout-warning` | General layout render error or warning without a narrower code. |
+| `layout-slow` | A layout takes 0.5 s or longer to render on a sheet ([Caching expensive calculations](render-function.md#caching-expensive-calculations)). |
 | `render-impure` | Render read time, randomness or other state outside its inputs. |
 | `outside-bleed` | A rendered box or element extends outside the spread's bleed. |
 | `parameter-invalid` | A saved parameter value does not fit the current declaration. |
