@@ -41,7 +41,11 @@ async function copyOf(name) {
   const folder = join(work, 'books', name + '.imageflow');
   await rm(folder, { recursive: true, force: true });
   await cp(source, folder, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: path => basename(path) !== 'node_modules' });
-  text ??= 'texts/' + (await readdir(join(folder, 'texts'))).filter(file => file.endsWith('.md')).sort()[0];
+  const texts = join(folder, 'texts');
+  await mkdir(texts, { recursive: true });
+  // A book without a text gets one to edit.
+  if (!(await readdir(texts)).some(file => file.endsWith('.md'))) await writeFile(join(texts, 'check.md'), 'Text\n');
+  text ??= 'texts/' + (await readdir(texts)).filter(file => file.endsWith('.md')).sort()[0];
   return folder;
 }
 const has = async (folder, line) => (await readFile(join(folder, text), 'utf8')).includes(line);
@@ -106,7 +110,14 @@ class App {
     });
   }
   state() { return this.request({ cmd: 'state' }); }
-  async document(book) { return (await this.state()).documents.find(one => one.book === book); }
+  async document(book) {
+    const { documents } = await this.state();
+    // A book whose template wants to reach sites asks first (--book). The answer is no.
+    if (!documents.some(one => one.sheets.some(sheet => sheet.buttons.includes('Not Now')))) return documents.find(one => one.book === book);
+    await this.request({ cmd: 'press', title: 'Not Now' });
+    await sleep(300);
+    return this.document(book);
+  }
   /** Waits until what `test` says of the document holds; undefined when it is not open. */
   async when(book, what, test, seconds) {
     let last;
@@ -388,7 +399,9 @@ try {
   for (const one of running) await one.stop();
   if (failures.length) await writeFile(join(tmpdir(), 'imageflow-swift-document.log'), running.map(one => one.log).join('\n----\n'));
   // LaunchServices has noted the bundle, as `open` launched it: a build of a checkout is not to be offered for books.
-  execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', bundle], { stdio: 'ignore' });
+  try {
+    execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', bundle], { stdio: 'ignore' });
+  } catch { /* it was not noted */ }
   for (const name of await readdir(join(work, 'books')).catch(() => [])) await block(join(work, 'books', name), false).catch(() => {});
   await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
