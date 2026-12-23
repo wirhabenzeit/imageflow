@@ -114,7 +114,7 @@ struct PreviewCache {
     /// Everything in the summary that can change rendered pixels.
     private static func stableContent(_ summary: [String: Any]) throws -> Data {
         var stable = summary
-        for key in ["id", "handle", "history", "viewKey", "photos", "folder", "photoRevisions"] {
+        for key in ["id", "handle", "history", "viewKey", "photos", "folder", "photoRevisions", "followed"] {
             stable.removeValue(forKey: key)
         }
         // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the

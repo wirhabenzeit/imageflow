@@ -302,13 +302,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   }
 
   // An outside change of the book, as the app refreshes from it: what a reload and a sidebar command answer.
-  async function reportBookChange(change: ProjectChange) {
+  async function reportBookChange({ change, redraw, fromDisk }: Extract<JobEvent, { kind: 'bookChanged' }>) {
+    const disk = fromDisk ? { fromDisk } : {};
     // Nobody is left to tell once the service is closing.
     if (appGone || cleaning || !backend) return;
     const book = backend.handle;
     if (!('value' in change)) {
       channel.event('bookChanged', book, 'error' in change ? { error: change.error }
-        : { building: true, ...(change.quiet ? { quiet: true } : {}) });
+        : { building: true, ...disk, ...(change.quiet ? { quiet: true } : {}) });
       return;
     }
     try {
@@ -318,7 +319,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         lastRevision = revision;
       }
       channel.event('bookChanged', book, {
-        revision, ...(followed ? { followed } : {}), ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, sidebar.ids), sidebar, history,
+        revision, ...disk, ...(redraw ? { redraw } : {}), ...(followed ? { followed } : {}), ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, sidebar.ids), sidebar, history,
         assets: await assetsForReply(revision), info: await bookInfoForReply(revision),
       });
     } catch (error) {
@@ -350,7 +351,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       } else if (event.kind === 'bookChanged') {
         // At once, not in turn: a command queued after the change must reload the mounted page at this revision.
         if ('value' in event.change) lastRevision = event.change.value.id;
-        void inTurn(() => reportBookChange(event.change))
+        void inTurn(() => reportBookChange(event))
           .catch((error) => console.error('ImageFlow document service:', error));
       }
     });

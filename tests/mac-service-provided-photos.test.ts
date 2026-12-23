@@ -94,6 +94,11 @@ test('a Lightroom plugin that connects after the book loaded brings its pictures
   assert.ok(photo(after, 'lr1')!.thumbnailPath && await exists(photo(after, 'lr1')!.thumbnailPath!), 'a thumbnail is on disk');
   assert.ok(photo(after, 'lr2')!.aspectRatio! < 1, 'laid out at its own shape');
   assert.ok(events.some((event) => event.kind === 'bookChanged' && 'value' in event.change), 'the app was told the book loaded again');
+  // No file changed, and no sheet holds these photos: nothing is drawn again.
+  for (const event of events) if (event.kind === 'bookChanged') {
+    assert.equal(event.fromDisk, undefined);
+    if ('value' in event.change) assert.deepEqual(event.redraw, []);
+  }
   assert.ok(events.some((event) => event.kind === 'previewProgress' && event.total), 'the app was told of the previews being fetched');
   assert.ok(events.some((event) => event.kind === 'previewProgress' && event.done === undefined && event.total === undefined), 'and that no more are');
   // The previews are in the store of the service's userData (the desktop app's `Cache/proxies`), under their digests.

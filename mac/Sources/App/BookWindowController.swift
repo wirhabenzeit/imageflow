@@ -168,6 +168,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
     var previewGeneration = 0
+    /// The service loaded the book again before the window had it.
+    private var changeBeforeOpen: BookChanged?
     var previewURLs: [String] = []
     /// The book revision in the latest render URLs, and the one when the live edit session opened.
     var currentRevision: String?
@@ -1461,7 +1463,19 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func receive(_ event: ServiceEvent) {
         switch event {
         case .bookChanged(let change):
-            if let editing, !editing.follower.isNews(change) { return }
+            // Before the window has the book: its first previews are to be of this one.
+            guard sidebar.state != nil else {
+                if change.previews != nil { changeBeforeOpen = change }
+                return
+            }
+            if let editing, !editing.follower.isNews(change) {
+                // The window shows a later book, but its previews lack what this one brought.
+                if change.previews != nil {
+                    sidebar.markDirty(Set(change.redraw ?? sidebar.state?.ids ?? []))
+                    refreshPreviewsSoon()
+                }
+                return
+            }
             apply(change.news)
             bookChanged(change)
         case .previewProgress(let progress): jobs.previewProgress(progress)
@@ -1526,27 +1540,36 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func opened(_ book: OpenedBook) {
+        var previews = book.previews, state = book.sidebar
+        if let change = changeBeforeOpen, editing?.follower.isNews(change) ?? true, let newer = change.previews, let sheets = change.sidebar {
+            apply(change.news)
+            (previews, state) = (newer, sheets)
+        }
+        changeBeforeOpen = nil
         supervisor.opened()
         loadDrafts(for: book)
         base = URL(string: book.url)
         cookieName = book.cookieName
         coordinator.serviceReady()
-        sidebar.accept(book.sidebar)
+        sidebar.accept(state)
         // A book opens on its first spread, as Electron's does, the cover being one click above it.
         if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
             coordinator.setRequested(1)
         }
         if canvas.document.sheets.isEmpty {
-            beginPreviewPass(book.previews, first: coordinator.requested)
+            beginPreviewPass(previews, first: coordinator.requested)
             return
         }
-        previewURLs = book.previews
-        currentRevision = book.previews.lazy.compactMap(ServiceURL.revision).first
+        previewURLs = previews
+        currentRevision = previews.lazy.compactMap(ServiceURL.revision).first
         select(coordinator.requested)
     }
 
     /// The book changed outside the app and the service loads it again (`bookChanged`). The page in the live
     /// editor follows by itself, so the live sheet stays unless its sheet moved or went.
+    ///
+    /// Only the sheets it draws differently are drawn again (`redraw`), and only a change on the disk is said to be one (`fromDisk`): pictures
+    /// that come, and a Lightroom or Photos library that answers, load the book again as it was.
     ///
     /// `isEdit`: an edit of the app itself, after which only the `dirty` sheets are drawn again, and nothing is said.
     func bookChanged(_ change: BookChanged, dirty: Set<String>? = nil, isEdit: Bool = false) {
@@ -1557,7 +1580,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return
         }
         if change.building == true {
-            report("Reading the changed book…")
+            if change.fromDisk == true { report("Reading the changed book…") }
             return
         }
         guard !coordinator.isClosing, let next = change.sidebar, let previous = sidebar.state, let urls = change.previews,
@@ -1576,7 +1599,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         coordinator.bookLoaded()
         let old = Dictionary(zip(ids, canvas.document.sheets), uniquingKeysWith: { first, _ in first })
         let before = canvas.document.sheets.map(\.id)
-        sidebar.bookChanged(next, dirty: dirty)
+        sidebar.bookChanged(next, dirty: dirty ?? change.redraw.map(Set.init))
         previewURLs = urls
         currentRevision = change.revision ?? currentRevision
         if moved && shown {
@@ -1597,8 +1620,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return advance()
         }
         // Without a first preview yet, this pass is the first.
-        beginPreviewPass(urls, first: requested, refreshing: shown ? Set(next.ids.indices) : nil)
-        if !isEdit { report("Loaded the book as it changed on disk.") }
+        if shown { drawOutdatedPreviews() } else { beginPreviewPass(urls, first: requested) }
+        if change.fromDisk == true { report("Loaded the book as it changed on disk.") }
         refreshLayouts()
         refreshInspector()
         advance()
