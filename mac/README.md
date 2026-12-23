@@ -500,7 +500,9 @@ the reason. (Except when a book breaks on the disk while others still save: then
 (`ProcessInfo.disableSuddenTermination`), from before an edit is answered until it is safe, so an app that supports it need not do anything itself.
 
 **Listening.** Each call of `events` and `durability` is a listener of its own. `durability` begins with the present state, `events` with what is wrong now (a conflict, a missing
-or unreadable folder, a failed save). Notices that came before anybody listened go to the first listener. `BookError.recoverySuggestion` says what the user can do.
+or unreadable folder, a failed save). Notices that came before anybody listened go to the first listener, that is, to the first use of `events`, whether it reads on or not.
+A listener that does not read misses the oldest of more than 1000. If a book cannot be opened after all, because it does not read or the rules refuse it, what the attempt
+put back or kept is not told: the files are there, and the next opening has nothing to say of them. `BookError.recoverySuggestion` says what the user can do.
 
 **Another program changes the book while a save is planned or under way:**
 
@@ -527,7 +529,9 @@ The questions of `session.question` are about which book a folder is; none was n
 - The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
   meanwhile: it goes back in place, and the save ends as a conflict. If it cannot go back, it is kept in the book folder as
   `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported. If even that name cannot be given, the state folder notes the file (`doubt-…`), and no staging
-  file is swept before it has one. (If that note cannot be written either, the file is swept.)
+  file is swept before it has one. If that note cannot be written either, the store remembers the file until the app quits, and only then may the next opening
+  sweep it. A book that was moved to another disk, or copied, has the notes of all state on this Mac looked through. **On another Mac there is no such note:**
+  a book that is opened there before it was opened again here loses the file.
 - A program that had the file open may write into the displaced one. It is read again when all files are in place (a change takes the whole save back) and
   once more just before it is deleted (a change takes back that file). What such a program writes after that instant is lost; nothing can tell.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
@@ -535,7 +539,8 @@ The questions of `session.question` are about which book a folder is; none was n
   the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. Where the record
   is not, on another Mac, the name itself says which file it is (the path in Base64; a path too long for that must be listed in `project.json`). Opening the book, or a look
   while it is open, puts a missing file back and says so (`broughtBack`). If the file is there, nobody knows which version is newer: the one that is aside is kept and
-  reported (`kept`). If the text was deleted after such a crash, it comes back. Read-only, the file is read where it is. A missing manifest is refused read-only as long as opening for
+  reported (`kept`), also where the new version had been saved and only the end of the save was cut off, so that nothing is lost and the notice says nothing new.
+  A file whose folder is a file now is kept, too. If the text was deleted after such a crash, it comes back. Read-only, the file is read where it is. A missing manifest is refused read-only as long as opening for
   editing can put it back.
 - exFAT, FAT and some network shares have neither. There the old file is kept open, so that writes into it are found as above. A file that *takes its
   place* between the last look (its inode, right before) and the rename is lost.

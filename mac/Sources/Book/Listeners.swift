@@ -1,6 +1,7 @@
 import Foundation
 
 /// Tells any number of listeners the same things in the same order. Each begins with `greeting`, how things stand when it comes.
+/// One that does not listen misses the oldest of more than `most`, never the last.
 final class Listeners<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var listeners: [UUID: AsyncStream<Value>.Continuation] = [:]
@@ -10,10 +11,12 @@ final class Listeners<Value: Sendable>: @unchecked Sendable {
     private var isFirst = true
     private var ended = false
 
+    static var most: Int { 1000 }
+
     init(_ greeting: [Value] = []) { self.greeting = greeting }
 
     func stream() -> AsyncStream<Value> {
-        let (stream, listener) = AsyncStream<Value>.makeStream()
+        let (stream, listener) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(Self.most))
         let id = UUID()
         listener.onTermination = { [weak self] _ in self?.leave(id) }
         let isOver = lock.withLock { () -> Bool in
@@ -33,7 +36,7 @@ final class Listeners<Value: Sendable>: @unchecked Sendable {
     func tell(_ value: Value, keeps: Bool = false, greeting change: ([Value]) -> [Value] = { $0 }) {
         lock.withLock {
             guard !ended else { return }
-            if keeps && isFirst { unheard.append(value) }
+            if keeps && isFirst { unheard = unheard.suffix(Self.most - 1) + [value] }
             greeting = change(greeting)
             for listener in listeners.values { listener.yield(value) }
         }

@@ -284,8 +284,17 @@ struct BookSaver: Sendable {
     private func endAside(_ path: String, unless known: [String?], isCut: Bool = false) throws {
         let aside = at(BookPath.aside(path))
         guard try BookFiles.infoIfPresent(aside) != nil else { return }
-        if try exclusiveRename(aside, at(path)) {
-            if isCut { found.add(.broughtBack(path: path)) }
+        do {
+            try makeParent(of: path)
+            if try exclusiveRename(aside, at(path)) {
+                if isCut { found.add(.broughtBack(path: path)) }
+                return
+            }
+            // Only beside a file that is there is it one too many.
+            guard try BookFiles.infoIfPresent(at(path)) != nil else { throw BookFiles.failure("Restoring", at(path), ENOENT) }
+        } catch where BookFiles.isMissing(error) {
+            // It has no place any more: a file is where its folder was, say.
+            if let place = try keep(aside, as: path, unless: []) { found.add(.kept(path: path, at: place)) }
             return
         }
         if let place = try keep(aside, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
@@ -303,7 +312,6 @@ struct BookSaver: Sendable {
                 if let place = try keep(at(name), as: BookPath.project, unless: []) { found.add(.kept(path: BookPath.texts, at: place)) }
                 continue
             }
-            try makeParent(of: path)
             try endAside(path, unless: [try read(at(path), as: path).map(BookFiles.digest)], isCut: true)
             paths.append(path)
         }
@@ -317,10 +325,13 @@ struct BookSaver: Sendable {
         }
     }
 
-    /// Brings such manifests back.
-    func restoreManifests() throws {
-        for name in BookPath.manifests where try BookFiles.infoIfPresent(at(name)) == nil { _ = try exclusiveRename(at(BookPath.aside(name)), at(name)) }
+    /// Brings such manifests back, and returns which.
+    func restoreManifests() throws -> [String] {
+        let restored = try BookPath.manifests.sorted().filter {
+            try BookFiles.infoIfPresent(at($0)) == nil && exclusiveRename(at(BookPath.aside($0)), at($0))
+        }
         try BookFiles.syncDirectory(folder)
+        return restored
     }
 
     /// Takes `forward` back: what it displaced returns to its place, unless another program has written the file since,
@@ -361,32 +372,97 @@ struct BookSaver: Sendable {
     private func lost(_ file: Exchange, _ error: Error) -> BookError {
         let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
         var place: URL?
-        do { place = try keep(file.slot, as: file.change.path, unless: known) } catch { doubt(file, known) }
-        return .saveInterrupted(error.localizedDescription + (place.map { " \(file.change.path) as it was found is kept in \($0.lastPathComponent)." } ?? ""))
+        var name: String?
+        do { place = try keep(file.slot, as: file.change.path, unless: known) } catch {
+            doubt(file, known)
+            name = (file.slot as NSString).lastPathComponent
+        }
+        name = place?.lastPathComponent ?? name
+        return .saveInterrupted(error.localizedDescription + (name.map { " \(file.change.path) as it was found is kept in \($0)." } ?? ""))
     }
 
     // MARK: - Files in doubt
 
+    /// A staging file that may hold the only copy of what another program wrote to `path`.
+    private struct Doubt {
+        let slot: String
+        /// nil when that is not known.
+        var path: String?
+        /// The digests of what need not be kept.
+        var known: [String?] = []
+    }
     private static let doubtPrefix = "doubt-"
+
+    /// Those of which not even a note could be written, for as long as this process runs. Staging names are never the same.
+    private final class Unnoted: @unchecked Sendable {
+        private let lock = NSLock()
+        private var doubts: [String: Doubt] = [:]
+        subscript(_ slot: String) -> Doubt? {
+            get { lock.withLock { doubts[slot] } }
+            set { lock.withLock { doubts[slot] = newValue } }
+        }
+    }
+    private static let unnoted = Unnoted()
 
     /// The staging file could not get a name that is never swept. The state folder notes that it must get one first.
     private func doubt(_ file: Exchange, _ known: [String?]) {
-        guard let state else { return }
-        let lines = known.map { $0 ?? "" } + [file.change.path]
-        try? BookFiles.writeDurably(Data(lines.joined(separator: "\n").utf8), to: state.path + "/" + Self.doubtPrefix + (file.slot as NSString).lastPathComponent)
+        let doubt = Doubt(slot: (file.slot as NSString).lastPathComponent, path: file.change.path, known: known)
+        do {
+            guard let state else { throw BookError.readOnly }
+            let lines = known.map { $0 ?? "" } + [file.change.path]
+            try BookFiles.writeDurably(Data(lines.joined(separator: "\n").utf8), to: state.path + "/" + Self.doubtPrefix + doubt.slot)
+        } catch { Self.unnoted[doubt.slot] = doubt }
+    }
+
+    private static func doubts(_ state: StateFolder) throws -> [Doubt] {
+        try BookFiles.names(in: state.path).filter { $0.hasPrefix(doubtPrefix) }.map { name in
+            let slot = String(name.dropFirst(doubtPrefix.count)), note = try state.bytes(name).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let lines = note.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            // The note was cut off, or is damaged: then it only says that there is a doubt.
+            guard lines.count == 3, BookPath.isDocument(lines[2]) else { return Doubt(slot: slot) }
+            return Doubt(slot: slot, path: lines[2], known: [lines[0], lines[1]])
+        }
+    }
+
+    private func settle(_ doubt: Doubt) throws {
+        guard BookPath.isStaging(doubt.slot), let place = try keep(at(doubt.slot), as: doubt.path ?? BookPath.project, unless: doubt.known) else { return }
+        found.add(.kept(path: doubt.path ?? BookPath.texts, at: place))
+    }
+
+    private func staged() throws -> [String] { try BookFiles.names(in: folder).filter(BookPath.isStaging) }
+
+    private func settleUnnoted() throws {
+        for slot in try staged() {
+            guard let doubt = Self.unnoted[slot] else { continue }
+            try settle(doubt)
+            Self.unnoted[slot] = nil
+        }
     }
 
     /// Before staging files are swept. Throws when one still cannot be kept: then none is swept.
     private func settleDoubts(_ state: StateFolder) throws {
-        for name in try BookFiles.names(in: state.path) where name.hasPrefix(Self.doubtPrefix) {
-            let slot = String(name.dropFirst(Self.doubtPrefix.count))
-            let note = try state.bytes(name).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            let lines = note.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            if lines.count == 3, BookPath.isStaging(slot), let place = try keep(at(slot), as: lines[2], unless: [lines[0], lines[1]]) {
-                found.add(.kept(path: lines[2], at: place))
-            }
-            BookFiles.remove(state.path + "/" + name)
+        try settleUnnoted()
+        for doubt in try Self.doubts(state) {
+            try settle(doubt)
+            BookFiles.remove(state.path + "/" + Self.doubtPrefix + doubt.slot)
         }
+    }
+
+    /// Sweeps a folder that has no state yet. It may have been moved or copied: `others`, all state on this Mac, may know of files in it that are
+    /// to be kept. What they say of them stays, as the book it is about may be another.
+    func sweep(asking others: () throws -> [StateFolder]) throws {
+        let slots = Set(try staged())
+        guard !slots.isEmpty else { return }
+        try settleUnnoted()
+        for state in try others() {
+            var doubts = try Self.doubts(state)
+            // Also those of a save that was cut off between an exchange and the look at what came out.
+            var pending: PendingSave?
+            do { pending = try PendingSave.find(state: state) } catch where BookFiles.isTransient(error) { throw error } catch {}
+            for file in pending?.files ?? [] { if let slot = file.slot { doubts.append(Doubt(slot: slot, path: file.path, known: [file.before, file.after])) } }
+            for doubt in doubts where slots.contains(doubt.slot) { try settle(doubt) }
+        }
+        try sweep()
     }
 
     /// Returns where it is kept; nil when nothing is there, or only what is known. Throws when that is not certain and it could not be
@@ -483,7 +559,7 @@ struct BookSaver: Sendable {
     func flush(_ paths: [String]) throws {
         for path in paths where try BookFiles.infoIfPresent(at(path), following: true) != nil { try BookFiles.syncFile(at(path)) }
         var folders = Set(paths.flatMap(BookPath.folders))
-        folders = try folders.filter { try BookFiles.infoIfPresent(at($0)) != nil }
+        folders = try folders.filter { try BookFiles.infoIfPresent(at($0), following: true).map(BookFiles.isDirectory) ?? false }
         for parent in folders { try BookFiles.syncDirectory(at(parent)) }
         try BookFiles.syncDirectory(folder)
     }
@@ -508,7 +584,7 @@ struct BookSaver: Sendable {
     }
 
     func sweep() throws {
-        for name in try BookFiles.names(in: folder) where BookPath.isStaging(name) {
+        for name in try staged() {
             if let info = try? BookFiles.info(at(name)), !BookFiles.isDirectory(info) { BookFiles.remove(at(name)) }
         }
     }

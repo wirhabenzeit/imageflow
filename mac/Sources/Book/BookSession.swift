@@ -69,7 +69,8 @@ public struct BookCommit: Sendable {
 /// File work runs off the main thread.
 public actor BookSession {
     /// Changes and problems from outside. Each call is a listener of its own, which first hears what is wrong now: a conflict, a missing or
-    /// unreadable folder, a save that failed. The first one also hears the notices since the book was opened. Ends when the book closes.
+    /// unreadable folder, a save that failed. The first one also hears the notices since the book was opened; so
+    /// do not ask for it without listening. Ends when the book closes. Of more than 1000 that wait to be heard, the oldest are dropped.
     public nonisolated var events: AsyncStream<BookEvent> { report.stream() }
     private nonisolated let report = Listeners<BookEvent>()
     /// `current.durability`, and then each change of it, in order. Each call is a listener of its own. Ends when the book closes.
@@ -200,13 +201,13 @@ public actor BookSession {
             identity = try FolderIdentity(path)
             if access == .edit {
                 let result = try Coordinated().write(folder) { url in
+                    var claim = BookClaim(url.path, locations)
                     // Here, since a save of another session may be under way until now.
                     if try BookSaver.isManifestAside(url.path) {
                         try BookFiles.checkWritable(url.path)
-                        try BookSaver(folder: url.path, state: nil).restoreManifests()
+                        claim.restored = try BookSaver(folder: url.path, state: nil).restoreManifests()
                     }
                     try Self.checkIsBook(url.path)
-                    var claim = BookClaim(url.path, locations)
                     return try claim.settle()
                 }
                 (state, home, lock, disk, notices) = (result.state, result.home, result.lock, result.disk, result.notices)

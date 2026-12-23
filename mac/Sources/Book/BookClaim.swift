@@ -32,6 +32,12 @@ struct BookClaim: Sendable {
     private var books: String { locations.books.path }
 
     static func url(_ id: String, _ locations: BookLocations) -> URL { locations.books.appendingPathComponent(id, isDirectory: true) }
+    /// Manifests that were put back before the claim began. It is news, unless a save of this Mac had moved them away.
+    var restored: [String] = []
+
+    private func states() throws -> [StateFolder] {
+        try BookFiles.names(in: books).filter { try BookFiles.infoIfPresent(books + "/" + $0).map(BookFiles.isDirectory) ?? false }.compactMap(state)
+    }
     private func state(_ name: String) throws -> StateFolder? { try StateFolder(existing: Self.url(name, locations)) }
 
     /// The state whose home is this folder, without changing anything. A folder can have several, when it held different
@@ -98,7 +104,9 @@ struct BookClaim: Sendable {
         var manifests: [String: Data] = [:]
         for name in BookPath.manifests { manifests[name] = try BookDisk.manifest(name, in: folder) }
         try BookFormat.check(manifests)
-        try BookSaver(folder: folder, state: nil).sweep()
+        let saver = BookSaver(folder: folder, state: nil)
+        try saver.sweep(asking: states)
+        notices += saver.found.all
 
         // 1.0 knew it by this one, and something took it out of the file.
         guard let id = found ?? theirs?.id else { return try make(BookFiles.newName(), from: electron) }
@@ -142,6 +150,7 @@ struct BookClaim: Sendable {
     private mutating func stay(_ state: StateFolder, _ home: BookHome, _ lock: FileLock? = nil) throws -> Result {
         let lock = try lock ?? FileLock.writer(state)
         if try state.sync()?.unfinished == true { throw BookError.unfinishedSync }
+        if let pending = try PendingSave.find(state: state) { restored.removeAll(where: pending.files.map(\.path).contains) }
         notices += try BookSaver(folder: folder, state: state, probe: probe).recover()
         var home = home
         if let question = home.question, try !stands(question) { home.question = nil }
@@ -307,7 +316,7 @@ struct BookClaim: Sendable {
         try home.note(disk, in: folder, id: state.name, template: try BookHome.template(of: disk, in: folder))
         let older = found.folder == home.folder && !found.content.isEmpty && found.content != home.content && home.changed < found.changed
         if home != found { try home.write(state.path) }
-        return Result(state: state, lock: lock, home: home, disk: disk, notices: notices + saver.found.all + (older ? [.olderBook] : []))
+        return Result(state: state, lock: lock, home: home, disk: disk, notices: restored.map { .broughtBack(path: $0) } + notices + saver.found.all + (older ? [.olderBook] : []))
     }
 
     // MARK: - Copies that are being made
