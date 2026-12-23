@@ -27,7 +27,8 @@ const dropPlace = id => `(async () => {
   let found = null;
   for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
     drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
-    await new Promise(done => { const timer = setTimeout(done, 150); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); done(); })); });
+    // Turns of the page's loop, not timers: WebKit gives a window behind a locked screen one of those a second, and no frame.
+    for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
     const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
     if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
   }
