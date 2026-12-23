@@ -177,12 +177,17 @@ final class ServiceChannelTests: XCTestCase {
         XCTAssertNil(channel.receive(line(#"{"kind":"event","event":"later","book":"one","data":{}}"#)))
         XCTAssertNil(channel.receive(line(#"{"kind":"event","event":"exportProgress","book":"one","data":{}}"#)))
         XCTAssertEqual(events, [.exportProgress(ServiceProgress(text: "Rendering…", done: 1, total: 4))])
-        deliver(channel, """
-        {"kind":"event","event":"checkFinished","book":"one","data":{"state":"ready","revision":null,"issues":[
-         {"severity":"warning","message":"Empty box","occurrences":[{"spread":"a","where":"Pages 2–3","page":"left"}]}]}}
-        """)
-        guard case .checkFinished(let report) = events.last else { return XCTFail("no report") }
-        XCTAssertEqual(report.issues?.first?.occurrences?.first?.place, "Pages 2–3")
+    }
+
+    func testAReportLastsUnlessSomethingMayLoadTheNextTime() throws {
+        func isLasting(_ state: String, _ issues: String) throws -> Bool {
+            try JSONDecoder().decode(CheckReport.self, from: Data(#"{"state":"\#(state)","revision":null,"issues":[\#(issues)]}"#.utf8)).isLasting
+        }
+        let empty = #"{"code":"photo-box-empty","severity":"warning","message":"Empty","occurrences":[{"spread":"a","where":"Pages 2–3","page":"left"}]}"#
+        XCTAssertTrue(try isLasting("ready", empty))
+        XCTAssertFalse(try isLasting("error", ""))
+        XCTAssertFalse(try isLasting("ready", empty + #",{"code":"rendered-image-failed","severity":"error","message":"No map"}"#))
+        XCTAssertTrue(try isLasting("ready", #"{"code":"rendered-image-failed","severity":"error","message":"No map","needsPermission":true}"#))
     }
 
     func testTheServiceCanAskTheApp() async {

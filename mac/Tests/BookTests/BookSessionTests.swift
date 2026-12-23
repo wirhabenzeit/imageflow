@@ -129,6 +129,30 @@ final class BookSessionTests: BookTestCase {
     }
 
     /// The copy of the photo stays in the book folder, so the book keeps listing it, as Electron does.
+    /// What a Book check is of (`ServiceFollower.checkedState`): unlike the revision, the same again after Undo.
+    func testUndoReturnsToTheContentsThatWere() async throws {
+        let folder = try makeBook()
+        let session = try await open(folder)
+        func contents() async -> String { await session.current.snapshot.contents }
+        let first = await contents()
+        try await edit(session, ["project.json": Self.project("After")])
+        let second = await contents()
+        XCTAssertNotEqual(first, second)
+        try await session.save()
+        let saved = await contents()
+        XCTAssertEqual(saved, second, "a save changes nothing, nor does the id the book gets with it")
+        _ = try await session.undo()
+        let undone = await contents()
+        XCTAssertEqual(undone, first)
+        _ = try await session.redo()
+        let redone = await contents()
+        XCTAssertEqual(redone, second)
+        try await edit(session, ["texts/new.md": "New\n"])
+        let text = await contents()
+        XCTAssertNotEqual(text, second)
+        await session.close()
+    }
+
     func testUndoOfAnImportKeepsThePhotoListed() async throws {
         let replays = Box<[BookStep.Direction]>([])
         let session = try await open(try makeBook(), rules: TestRules(replayed: { replays.value.append($0) }))

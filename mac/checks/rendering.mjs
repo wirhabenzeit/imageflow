@@ -58,14 +58,11 @@ async function withPlaywright(out) {
     { env, stdio: ['pipe', 'pipe', 'pipe'] });
   let log = '';
   worker.stderr.on('data', (chunk) => { log += chunk; });
-  const reports = [];
-  const client = connect(worker, { diagnostics: () => log.slice(-3000),
-    onEvent: (event, data) => { if (event === 'checkFinished') reports.push(data); } });
+  const client = connect(worker, { diagnostics: () => log.slice(-3000) });
   try {
     const opened = await client.open();
     assert.equal(opened.error, undefined, opened.error);
-    await client.request('checkBook');
-    const report = await until('the service’s check', () => reports.at(-1), Boolean, 300000);
+    const report = await client.request('checkBook', {}, 300000);
     const started = Date.now();
     const exported = await client.request('exportBook', {}, 300000);
     assert.equal(exported.error, undefined, exported.error);
@@ -248,8 +245,9 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
   await until('the app to settle', () => request({ cmd: 'sidebar', op: 'state' }), (s) => s.ready && s.rendered);
   const checked = await until('the check', () => request({ cmd: 'check', op: 'state' }), (s) => s.ready && !s.checking);
   assert.equal(checked.state, 'ready');
-  const report = (await readFile(sent, 'utf8')).split('\n').filter((line) => line.includes('"checkFinished"'))
-    .map((line) => JSON.parse(line)).findLast((message) => message.event === 'checkFinished').data;
+  // Of the answers only a check's has findings and what was checked.
+  const report = (await readFile(sent, 'utf8')).split('\n').filter((line) => line.includes('"issues"') && line.includes('"checks"'))
+    .map((line) => JSON.parse(line)).findLast(({ result }) => result?.checks && result.issues).result;
   // The two are of two disposable copies of one book, whose revisions say where and when each was made.
   const comparable = ({ revision: _, ...rest }) => JSON.parse(JSON.stringify(rest));
   assert.deepEqual(comparable(report), comparable(results.playwright.report), 'the check reports');

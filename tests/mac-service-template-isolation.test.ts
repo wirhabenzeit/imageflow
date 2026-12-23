@@ -142,9 +142,7 @@ test('a template runs in a restricted frame, never in the service, and its sheet
   // Built from the repository root, where the unit tests run.
   const { startEditor } = await import(pathToFileURL(resolve('mac/service/editor-server.mjs')).href);
   editor = await startEditor(backend);
-  const checked = new Promise<any>((done) => backend!.setJobListener((event) => { if (event.kind === 'checkDone') done(event.report); }));
-  await call('check', { op: 'run' });
-  const report = JSON.stringify(await checked);
+  const report = JSON.stringify(await call('check', { op: 'run' }));
   assert.doesNotMatch(report, /if_session|authoring-check-failed/);
 
   await new Promise((done) => setTimeout(done, 2000));
