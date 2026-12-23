@@ -18,10 +18,11 @@ import { configureProxyStore } from '../desktop/proxy-store';
 import { acquireProjectLock, readSaveLedger, recoverProjectSave } from '../desktop/persistence';
 import { ProjectSession } from '../desktop/project-session';
 import { sourceEntries, sourceFile } from '../src/source-locations';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { unlocatedPath } from '../src/source-locator';
 import { updateSyncState } from '../desktop/sync-pull';
 import './persistence-root';
+import { nightly } from './nightly';
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'if-linked-')));
@@ -40,7 +41,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   await Promise.all([mkdir(external), mkdir(cache)]);
   configureSourceStore(join(root, 'source-cache'));
   configureSourceAccess(join(root, 'source-access'));
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const photo = join(external, 'photo.png');
   const text = join(external, 'story.md');
   const file = join(external, 'route.gpx');
@@ -143,7 +144,7 @@ test('a HEIC that does not decode is not imported (#328)', { skip: process.platf
   assert.equal(result.counts.failed, 1);
 });
 
-test('a large linked import checks photos concurrently, keeps the chosen order and reports progress', async (t) => {
+test('a large linked import checks photos concurrently, keeps the chosen order and reports progress', nightly, async (t) => {
   const f = await fixture(t);
   const paths: string[] = [];
   for (let index = 0; index < 20; index++) {
@@ -172,7 +173,7 @@ test('proof source warnings and page marking use diagnostic codes rather than un
   assert.equal(isUnavailableSource({ code: 'file-unreadable' }), true);
 });
 
-test('copied photos keep the original file time as their estimated capture date, without writing it to photos.json', async (t) => {
+test('copied photos keep the original file time as their estimated capture date, without writing it to photos.json', nightly, async (t) => {
   const f = await fixture(t);
   const date = new Date('2020-04-05T12:34:56Z');
   await utimes(f.photo, date, date);
@@ -394,7 +395,7 @@ test('stores share concurrent updates and bounded cleanup preserves open inputs 
   assert.ok(entries.every((entry) => reopened.sources![entry.key].state === 'available'));
 });
 
-test('explicit Copy may import an already linked original as a separate owned source', async (t) => {
+test('explicit Copy may import an already linked original as a separate owned source', nightly, async (t) => {
   const f = await fixture(t);
   const linked = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
   const copied = await importIntoProject(linked.book, { kind: 'photo', mode: 'copy' }, [f.photo]);
@@ -403,7 +404,7 @@ test('explicit Copy may import an already linked original as a separate owned so
   assert.equal(copied.book.photoIndex[copied.imported[0]].linked, undefined);
 });
 
-test('a saved copy may retain missing links explicitly and preserve the document import default', async (t) => {
+test('a saved copy may retain missing links explicitly and preserve the document import default', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'markdown', mode: 'link' }, [f.text]);
   const files = structuredClone({ project: added.book.project, photoIndex: added.book.photoIndex });
@@ -419,7 +420,7 @@ test('a saved copy may retain missing links explicitly and preserve the document
   assert.equal(copy.sources![entry.key].state, 'missing');
 });
 
-test('partial writes retain last-good content and damaged caches rebuild without blocking the rest of a book', async (t) => {
+test('partial writes retain last-good content and damaged caches rebuild without blocking the rest of a book', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
   const id = added.imported[0];
@@ -451,7 +452,7 @@ test('partial writes retain last-good content and damaged caches rebuild without
   assert.ok(missing.photos.has('shore'));
 });
 
-test('permission loss is an actionable source state, including inaccessible parent directories', async (t) => {
+test('permission loss is an actionable source state, including inaccessible parent directories', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
   const id = added.imported[0];
@@ -467,7 +468,7 @@ test('permission loss is an actionable source state, including inaccessible pare
   assert.equal((await loadProject(f.folder, f.cache)).sources!['photo:' + id].state, 'available');
 });
 
-test('mixed imports infer every file type and use the book policy, with an explicit mode taking precedence', async (t) => {
+test('mixed imports infer every file type and use the book policy, with an explicit mode taking precedence', nightly, async (t) => {
   const f = await fixture(t);
   const files = { project: structuredClone(f.book.project), photoIndex: structuredClone(f.book.photoIndex) };
   files.project.importMode = 'link';
@@ -486,7 +487,7 @@ test('mixed imports infer every file type and use the book policy, with an expli
   assert.deepEqual(skipped.counts, { photos: 0, texts: 0, files: 0, skipped: 1, failed: 0 });
 });
 
-test('mixed imports skip invalid photos while keeping valid assets and reporting parameter files', async (t) => {
+test('mixed imports skip invalid photos while keeping valid assets and reporting parameter files', nightly, async (t) => {
   const f = await fixture(t);
   const bad = join(f.external, 'bad.jpg');
   const disguised = join(f.external, 'disguised.png');
@@ -519,7 +520,7 @@ test('files of types the template accepts import as files without a kind; other 
   assert.deepEqual(plain.counts, { photos: 0, texts: 0, files: 0, skipped: 1, failed: 0 });
 });
 
-test('removing an assigned file clears its assignments in one undoable edit that keeps the copied bytes', async (t) => {
+test('removing an assigned file clears its assignments in one undoable edit that keeps the copied bytes', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'file', accept: ['.gpx'] }, [f.file]);
   const [id] = added.imported;
@@ -604,7 +605,7 @@ test('Locate Folder reapproves exact originals with no approvals or cache, but n
   assert.equal(repaired.book.photoIndex[id].path, f.photo);
 });
 
-test('Locate Folder finds a moved linked photo by the digest recorded after it was read in place', async (t) => {
+test('Locate Folder finds a moved linked photo by the digest recorded after it was read in place', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
   const id = added.imported[0];
@@ -707,7 +708,7 @@ test('importing photos the book already holds, linked or copied, adds nothing un
   assert.equal(Object.keys(mixed.book.photoIndex).length, Object.keys(copied.book.photoIndex).length + 1);
 });
 
-test('texts that start out the same are each imported; a moved copy is recognised by its name and bytes (F-044)', async (t) => {
+test('texts that start out the same are each imported; a moved copy is recognised by its name and bytes (F-044)', nightly, async (t) => {
   const f = await fixture(t);
   // Notes made from one template: the same bytes under different names, linked as an Obsidian vault's are.
   const names = ['1105 Sagres - Silves.md', '1106 Silves - Tunes.md', '1107 Lisboa.md'];
@@ -766,7 +767,7 @@ async function settleFacts(f: { folder: string; cache: string }) {
 const readMeta = async (folder: string) => JSON.parse(await readFile(join(folder, 'assets-meta.json'), 'utf8')) as { version: number; assets: Record<string, Record<string, unknown>> };
 const stagingFiles = async (folder: string) => (await readdir(folder)).filter((name) => name.startsWith('.imageflow-write-'));
 
-test('background digests update assets-meta.json without a new revision, ledger record or pending journal', async (t) => {
+test('background digests update assets-meta.json without a new revision, ledger record or pending journal', nightly, async (t) => {
   const f = await fixture(t);
   await writable(t, f);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
@@ -798,7 +799,7 @@ test('background digests update assets-meta.json without a new revision, ledger 
   assert.equal((await readMeta(f.folder)).assets[id].verified, meta.assets[id].verified);
 });
 
-test('copied photos get facts too, and an in-place replacement refreshes the digest and dimensions', async (t) => {
+test('copied photos get facts too, and an in-place replacement refreshes the digest and dimensions', nightly, async (t) => {
   const f = await fixture(t);
   await writable(t, f);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
@@ -848,7 +849,7 @@ test('a missing original keeps its state and print blocking but still lays out f
   assert.deepEqual(summary.photoDates?.[id], { captured: '2024-06-01T18:20:30+02:00' });
 });
 
-test('an invalid assets-meta.json is ignored while opening and regenerated by the writer', async (t) => {
+test('an invalid assets-meta.json is ignored while opening and regenerated by the writer', nightly, async (t) => {
   const f = await fixture(t);
   await writable(t, f);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
@@ -866,7 +867,7 @@ test('an invalid assets-meta.json is ignored while opening and regenerated by th
   assert.deepEqual(await readAssetFacts(f.folder), {});
 });
 
-test('a book opened without the writer lock only reads assets-meta.json', async (t) => {
+test('a book opened without the writer lock only reads assets-meta.json', nightly, async (t) => {
   const f = await fixture(t);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
   const [id] = added.imported;
@@ -880,7 +881,7 @@ test('a book opened without the writer lock only reads assets-meta.json', async 
   await AssetFacts.release(f.folder);
 });
 
-test('Save a Copy carries assets-meta.json along, since it is keyed by asset ID and regenerates anyway', async (t) => {
+test('Save a Copy carries assets-meta.json along, since it is keyed by asset ID and regenerates anyway', nightly, async (t) => {
   const f = await fixture(t);
   await writable(t, f);
   const added = await importIntoProject(f.book, { kind: 'photo', mode: 'link' }, [f.photo]);
@@ -986,7 +987,7 @@ test('a second Mac renders pulled proxies with the originals\u2019 size and capt
   assert.equal(restored.photos.get('shore')!.original, mac.owned);
 });
 
-test('an original that is elsewhere is told from one that needs approval or is missing, from what this Mac knows alone (#308)', async (t) => {
+test('an original that is elsewhere is told from one that needs approval or is missing, from what this Mac knows alone (#308)', nightly, async (t) => {
   const f = await fixture(t);
   const mac = await secondMac(t, f);
   const release = await acquireProjectLock(f.folder);

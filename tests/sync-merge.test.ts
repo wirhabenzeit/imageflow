@@ -15,7 +15,7 @@ import { importIntoProject, loadProject, updateProject } from '../desktop/projec
 import type { OpenProject } from '../desktop/project';
 import { configureProxyStore } from '../desktop/proxy-store';
 import { configureRenditionCache } from '../desktop/rendition-cache';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { approveSource, configureSourceAccess } from '../desktop/source-access';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
 import { BookChangedDuringSyncError, describeSync, previewSyncConflicts, syncBook, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
@@ -27,6 +27,7 @@ import { memoryRemote, remoteTips } from '../desktop/sync-remote';
 import type { SyncRemote } from '../desktop/sync-remote';
 import { checkedOutput } from './mcp-output-check';
 import { persistenceRoot } from './persistence-root';
+import { nightly } from './nightly';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -662,7 +663,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   };
   const a = await mac('desktop');
   const b = await mac('laptop');
-  await copySample(resolve('sample/starter'), a.folder);
+  await copyLeanStarter(a.folder);
   return { root, a, b, remote: memoryRemote() };
 }
 
@@ -820,7 +821,7 @@ test('real conflict pauses automatic sync, and manual Sync Now merges all non-co
   assert.match(await readFile(join(b.folder, 'template', 'index.tsx'), 'utf8'), /Overview redesign/);
 });
 
-test('all-conflicting edits pull the remote tip without pushing a duplicate commit and keep a backup conflict copy', async (t) => {
+test('all-conflicting edits pull the remote tip without pushing a duplicate commit and keep a backup conflict copy', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -841,7 +842,7 @@ test('all-conflicting edits pull the remote tip without pushing a duplicate comm
   assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
-test('conflicting template edits pause auto-sync, while manual Sync Now still merges non-conflicting spreads', async (t) => {
+test('conflicting template edits pause auto-sync, while manual Sync Now still merges non-conflicting spreads', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -873,7 +874,7 @@ test('conflicting template edits pause auto-sync, while manual Sync Now still me
   assert.equal(afterA.project.spreads[1].params.fromB, true, 'remote spread edit preserved');
 });
 
-test('beforeApply=false defers a clean auto-merge without publishing a commit, and pushOnly never mutates the book', async (t) => {
+test('beforeApply=false defers a clean auto-merge without publishing a commit, and pushOnly never mutates the book', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -906,7 +907,7 @@ test('beforeApply=false defers a clean auto-merge without publishing a commit, a
   assert.equal((await manifests(a)).project.spreads[1].params.bOnly, 2);
 });
 
-test('deleting a template file on one Mac merges cleanly with spread edits on the other Mac', async (t) => {
+test('deleting a template file on one Mac merges cleanly with spread edits on the other Mac', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await writeFile(join(a.folder, 'template', 'helper.ts'), 'export const x = 1;\n');
   await sync(a, remote);
@@ -925,7 +926,7 @@ test('deleting a template file on one Mac merges cleanly with spread edits on th
   assert.equal((await manifests(a)).project.spreads[0].params.keepMe, 'yes');
 });
 
-test('interactive resolveConflicts lets the user pick per conflict (or cancel) without a conflict copy', async (t) => {
+test('interactive resolveConflicts lets the user pick per conflict (or cancel) without a conflict copy', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -980,7 +981,7 @@ test('interactive resolveConflicts lets the user pick per conflict (or cancel) w
   assert.equal((await manifests(b)).photos.shore.caption, 'Remote shore');
 });
 
-test('switching template identity falls back to whole-book conflict copy rather than merging', async (t) => {
+test('switching template identity falls back to whole-book conflict copy rather than merging', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -996,7 +997,7 @@ test('switching template identity falls back to whole-book conflict copy rather 
   assert.equal((await manifests(a)).project.title, 'Remote title');
 });
 
-test('previewSyncConflicts and executeResolveSyncConflicts inspect and resolve real conflicts end-to-end', async (t) => {
+test('previewSyncConflicts and executeResolveSyncConflicts inspect and resolve real conflicts end-to-end', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1057,7 +1058,7 @@ test('previewSyncConflicts and executeResolveSyncConflicts inspect and resolve r
   assert.deepEqual(done.conflicts, []);
 });
 
-test('previewSyncConflicts reports structural incompatibility and resolve_sync_conflicts falls back to a conflict copy', async (t) => {
+test('previewSyncConflicts reports structural incompatibility and resolve_sync_conflicts falls back to a conflict copy', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1089,7 +1090,7 @@ test('previewSyncConflicts reports structural incompatibility and resolve_sync_c
   assert.equal((await manifests(a)).project.title, 'Remote title');
 });
 
-test('automatic sync (fastForwardOnly) never falls through to keepBoth when an earlier pull was half-done', async (t) => {
+test('automatic sync (fastForwardOnly) never falls through to keepBoth when an earlier pull was half-done', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1247,7 +1248,7 @@ test('mergeBookStates keeps edited Markdown frontmatter when the other Mac remov
   assert.doesNotMatch(removedEntry.text, /Arrival in Lisbon/);
 });
 
-test('re-merge honours resolution.defaultSide for conflicts newly exposed in the second pass', async (t) => {
+test('re-merge honours resolution.defaultSide for conflicts newly exposed in the second pass', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1324,7 +1325,7 @@ test('mergeAndSync aborts instead of clobbering disk edits made while the confli
   assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on local-branch abort');
 });
 
-test('automatic sync (fastForwardOnly) defers instead of throwing when a file changes mid-merge', async (t) => {
+test('automatic sync (fastForwardOnly) defers instead of throwing when a file changes mid-merge', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1392,7 +1393,7 @@ test('keepBoth aborts with BookChangedDuringSyncError instead of clobbering disk
   assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on keepBoth abort');
 });
 
-test('a fast-forward pull aborts with BookChangedDuringSyncError instead of clobbering disk edits', async (t) => {
+test('a fast-forward pull aborts with BookChangedDuringSyncError instead of clobbering disk edits', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });
@@ -1463,7 +1464,7 @@ test('findCommonAncestor finds the nearest common ancestor across linear, forked
   assert.equal(findCommonAncestor(uneven, 'a', 'b')?.commitId, 'X');
 });
 
-test('two competing identical-state remote tips collapse cleanly and preserve subsequent local edits', async (t) => {
+test('two competing identical-state remote tips collapse cleanly and preserve subsequent local edits', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   const t0 = new Date('2026-12-07T18:04:00.000Z');
   await sync(a, remote, { now: () => t0 });
@@ -1515,7 +1516,7 @@ test('two competing identical-state remote tips collapse cleanly and preserve su
   assert.equal((await remoteTips(remote, bookId)).length, 1);
 });
 
-test('two competing remote tips with non-overlapping edits auto-merge cleanly without user prompts', async (t) => {
+test('two competing remote tips with non-overlapping edits auto-merge cleanly without user prompts', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
   await cp(a.folder, b.folder, { recursive: true });
@@ -1610,7 +1611,7 @@ test('two competing remote tips with overlapping edits surface per-item conflict
   assert.equal((await remoteTips(remote, bookId)).length, 1);
 });
 
-test('older-tip Mac defers briefly in auto-sync to prevent collapse ping-pong, then collapses after 15 s', async (t) => {
+test('older-tip Mac defers briefly in auto-sync to prevent collapse ping-pong, then collapses after 15 s', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
   await cp(a.folder, b.folder, { recursive: true });
@@ -1646,7 +1647,7 @@ test('older-tip Mac defers briefly in auto-sync to prevent collapse ping-pong, t
   assert.equal((await remoteTips(remote, bookId)).length, 1);
 });
 
-test('conflicting remote tips while a third Mac also has local edits falls back to keepBoth and uploads winning local mirror', async (t) => {
+test('conflicting remote tips while a third Mac also has local edits falls back to keepBoth and uploads winning local mirror', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   // Link a Markdown file on Mac A so mirror sync is exercised during keepBoth fork closure.
   const linkedNote = join(a.external, 'shared-notes.md');
@@ -1714,7 +1715,7 @@ test('conflicting remote tips while a third Mac also has local edits falls back 
   assert.equal(Buffer.from(uploadedMirrorBlob).toString('utf8'), updatedNote);
 });
 
-test('3-way merge batches state with commit when storesWithCommit is supported, and uploadAhead skips remote calls for pulls and metadata-only edits', async (t) => {
+test('3-way merge batches state with commit when storesWithCommit is supported, and uploadAhead skips remote calls for pulls and metadata-only edits', nightly, async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await cp(a.folder, b.folder, { recursive: true });

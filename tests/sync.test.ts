@@ -47,6 +47,7 @@ import type { CommitHeader, StateBlob } from '../src/sync-snapshot';
 import type { PhotoIndex, ProjectFiles } from '../src/project';
 import { printProblem } from '../src/source-locations';
 import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { canonicalJson } from '../src/canonical-json';
 import { computeBookStateRevision, computeLegacyMergeRevision } from '../src/book-revision';
 import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
@@ -80,7 +81,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   };
   const a = await mac('desktop');
   const b = await mac('laptop');
-  await copySample(resolve('sample/starter'), a.folder);
+  await copyLeanStarter(a.folder);
   return { root, a, b, remote: await newRemote(root) };
 }
 
@@ -1163,7 +1164,7 @@ core('a text missing on one Mac is unknown there, not removed: it comes back fro
   assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
-core('a push over iCloud is one read of what changed and one write of snapshot and commit together', async (t) => {
+test('a push over iCloud is one read of what changed and one write of snapshot and commit together', async (t) => {
   const { a, b } = await world(t);
   const native = new FakeCloudKit();
   // As the app has it: the key index and the headers read are kept.
@@ -1187,7 +1188,7 @@ core('a push over iCloud is one read of what changed and one write of snapshot a
   assert.equal((await manifests(b)).photos.shore.caption, 'Twice');
 });
 
-core('originals come down and go up a few at a time; the first goes up alone, and one that fails stops the rest', async (t) => {
+test('originals come down and go up a few at a time; the first goes up alone, and one that fails stops the rest', async (t) => {
   const { a, b, remote } = await world(t);
   /** The remote, with each call of `method` taking a moment, counting how many ran at once. */
   const atOnce = (method: string, fail?: (key: string) => boolean) => {
@@ -1258,7 +1259,7 @@ core('downloads side by side make the folders they share once, and each finds it
   await assert.rejects(Promise.all([bookPath(root, 'photos/file/a.jpg'), bookPath(root, 'photos/file/b.jpg')]), /through a file or link/);
 });
 
-core('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
+test('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await copyBook(a, b);
@@ -1283,7 +1284,7 @@ core('a pull downloads only the texts and files that changed: the rest is copied
   assert.equal(await captureBookStateRevision(b.folder), await captureBookStateRevision(a.folder));
 });
 
-core('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {
+test('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await copyBook(a, b);
@@ -1312,7 +1313,7 @@ core('a text missing everywhere does not stop the book syncing: one that never s
   assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
-core('a text missing here that the last sync had waits for a sync that may put it back, instead of being refused', async (t) => {
+test('a text missing here that the last sync had waits for a sync that may put it back, instead of being refused', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await copyBook(a, b);
@@ -1328,7 +1329,7 @@ core('a text missing here that the last sync had waits for a sync that may put i
   assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
 });
 
-core('a Mac whose pull of a beta.32 merge commit was given up there takes it after the update with one sync, without a conflict copy', async (t) => {
+test('a Mac whose pull of a beta.32 merge commit was given up there takes it after the update with one sync, without a conflict copy', async (t) => {
   const { a, remote } = await photoWithoutFileOnTwoMacs(t);
   const [tip] = await tips(remote, a);
   const legacy = await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
@@ -1344,7 +1345,7 @@ core('a Mac whose pull of a beta.32 merge commit was given up there takes it aft
   assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
-core('a Mac without a sync record whose book is exactly a beta.32 merge commit adopts it, without a conflict copy', async (t) => {
+test('a Mac without a sync record whose book is exactly a beta.32 merge commit adopts it, without a conflict copy', async (t) => {
   const { root, a, remote } = await photoWithoutFileOnTwoMacs(t);
   const [tip] = await tips(remote, a);
   await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
@@ -1360,7 +1361,7 @@ core('a Mac without a sync record whose book is exactly a beta.32 merge commit a
   assert.equal((await sync(third, remote)).action, 'in-sync');
 });
 
-core('a template file renamed only in case is taken by a Mac whose disk ignores case', async (t) => {
+test('a template file renamed only in case is taken by a Mac whose disk ignores case', async (t) => {
   const { a, b, remote } = await world(t);
   // Only such a disk (APFS by default) keeps a file renamed in case under its old name. On one that does not (Linux),
   // the template's own `import './styles.css'` would no longer resolve after the rename.
@@ -1659,7 +1660,7 @@ const libraryPhoto: LibraryPhoto = { revision: 'r1', content: 'c1', width: 3000,
 const marksOf = ({ extra }: AssetFact) => ({ favorite: extra?.favorite, fileName: extra?.fileName });
 const versionOf = ({ digest, width, height, revisions, verified }: AssetFact) => ({ digest, width, height, revisions, verified });
 
-coreEach('a favourite set in Photos syncs without a content change, and only the mark: a Mac without Photos shows it, and nothing diverges', async (t) => {
+each('a favourite set in Photos syncs without a content change, and only the mark: a Mac without Photos shows it, and nothing diverges', async (t) => {
   const { a, b, remote } = await world(t);
   const photos = fakePhotos(t);
   const desktopLibrary = new Map([[cloud(1), { ...libraryPhoto }]]);
@@ -2581,12 +2582,12 @@ const syncWith = async (mac: Mac, service: SyncService) => {
   return outcome;
 };
 
-core('two books sync through the one configured remote, without any setup of their own', async (t) => {
+test('two books sync through the one configured remote, without any setup of their own', async (t) => {
   const { root, a, b } = await world(t);
   const backend = await folderBackend(root, 'Sync');
   const service = new SyncService(() => backend);
   const other: Mac = { ...a, folder: join(a.base, 'Other.imageflow') };
-  await copySample(resolve('sample/starter'), other.folder);
+  await copyLeanStarter(other.folder);
   assert.equal((await service.standing(a.folder)).sync, 'off');
   assert.equal((await syncWith(a, service)).action, 'initial-push');
   assert.equal((await syncWith(other, service)).action, 'initial-push');
@@ -2616,7 +2617,7 @@ core('two books sync through the one configured remote, without any setup of the
   assert.equal((await manifests(a)).photos.shore.caption, 'From the laptop');
 });
 
-core('a copy of a synced book opens with no record of its own, is found by its lineage, and continues as the book or becomes a separate one', async (t) => {
+test('a copy of a synced book opens with no record of its own, is found by its lineage, and continues as the book or becomes a separate one', async (t) => {
   const { root, a } = await world(t);
   const backend = await folderBackend(root, 'Sync');
   const service = new SyncService(() => backend);
@@ -3059,7 +3060,7 @@ core('only a book made under this set-up, or turned on, starts by itself; one th
   assert.equal(await service.startsOnOpen(a.folder), false, 'without a backend nothing starts');
   setup = randomUUID();
   assert.equal(await service.startsOnOpen(a.folder), false, 'a trusted book that was there before sync was turned on');
-  await copySample(resolve('sample/starter'), b.folder);
+  await copyLeanStarter(b.folder);
   await trustBook(b.folder);
   assert.equal(await service.startsOnOpen(b.folder), false);
   assert.deepEqual(await readSyncState(b.folder), { version: 1 }, 'deciding writes nothing');
@@ -3150,7 +3151,7 @@ core('an installation from before the Sync window goes on syncing exactly what i
   const settingsFile = join(root, 'settings.json');
   const book = async (name: string, trust = true) => {
     const folder = join(a.base, name + '.imageflow');
-    await copySample(resolve('sample/starter'), folder);
+    await copyLeanStarter(folder);
     if (trust) await trustBook(folder);
     return folder;
   };
@@ -3229,7 +3230,7 @@ core('an installation from before the Sync window goes on syncing exactly what i
   for (const patch of [{ syncBooksUnchosen: null }, { syncSetup: randomUUID() }]) assert.match(syncPatchError(patch)!, /Settings → Sync/);
 });
 
-core('a book turned on while it is closed syncs without being opened, and lets go of the book when it is', async (t) => {
+test('a book turned on while it is closed syncs without being opened, and lets go of the book when it is', async (t) => {
   const { root, a } = await world(t);
   const backend = await folderBackend(root, 'Sync');
   const service = new SyncService(() => backend);
@@ -3659,7 +3660,7 @@ test('a first sync by itself that failed is tried again after the next save, and
   assert.equal(first.waiting, false);
   // Until an earlier version's question which books sync is settled, the retry starts nothing.
   const b: Mac = { ...a, folder: join(a.base, 'Second.imageflow') };
-  await copySample(resolve('sample/starter'), b.folder);
+  await copyLeanStarter(b.folder);
   await trustBook(b.folder);
   await updateSyncState(b.folder, (state) => ({ ...state, startWith: setup }));
   unchosen = true;
@@ -3808,7 +3809,7 @@ each('a cover-only push makes no commit when the cover cannot go up, and a later
   assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
 });
 
-coreEach('Download counts the files and previews it brings, and one that is cancelled leaves nothing behind', async (t) => {
+each('Download counts the files and previews it brings, and one that is cancelled leaves nothing behind', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   const [tip] = await tips(remote, a);
@@ -3860,7 +3861,7 @@ coreEach('Download counts the files and previews it brings, and one that is canc
   assert.deepEqual(seen, Array.from({ length: total + 1 }, (_, done) => [done, total]));
 });
 
-coreEach('Download fetches a few files and previews at once, not one after another (#304)', async (t) => {
+each('Download fetches a few files and previews at once, not one after another (#304)', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   const [tip] = await tips(remote, a);
@@ -4106,7 +4107,7 @@ each('a deletion that stops after its marker reads as not deleted, one that stop
   assert.deepEqual((await remote.listBook(id)).map(({ key }) => key), [tombstoneKey(id)]);
   // A deletion that stopped after its marker alone is finished the same way.
   const { b } = await world(t);
-  await copySample(resolve('sample/starter'), b.folder);
+  await copyLeanStarter(b.folder);
   await sync(b, remote);
   const other = await bookId(b);
   await remote.store.putIfAbsent(deletedMarkerKey(other), new TextEncoder().encode(JSON.stringify({ version: 1, bookId: other, deletedAt: '2026-11-23T10:00:00.000Z' })));
@@ -4651,7 +4652,7 @@ test('storage figures: what a book takes up, with the part that is originals, an
   assert.ok(left.bytes > 0 && left.originals === 0);
 });
 
-coreEach('Duplicate of a synced book copies its originals inside the store at the copy’s first sync, and uploads none where it can', async (t) => {
+each('Duplicate of a synced book copies its originals inside the store at the copy’s first sync, and uploads none where it can', async (t) => {
   const { a, remote } = await world(t);
   await sync(a, remote);
   const source = await bookId(a);
@@ -4749,7 +4750,7 @@ test('Clean Up over iCloud lists each book in the store itself, never from the k
   assert.equal(await remote.hasBlob(stray), false);
 });
 
-coreEach('what a book no longer uses is what Clean Up frees, now or from when it can (UI-009)', async (t) => {
+each('what a book no longer uses is what Clean Up frees, now or from when it can (UI-009)', async (t) => {
   const { a, remote } = await world(t);
   await sync(a, remote);
   const book = await bookId(a);
@@ -4884,7 +4885,7 @@ function recordTraffic(remote: Remote, delay = 5) {
   return traffic;
 }
 
-coreEach('a push uploads a few blobs at once, and asks for none that is not there', async (t) => {
+each('a push uploads a few blobs at once, and asks for none that is not there', async (t) => {
   const { a, remote } = await world(t);
   await manyPhotos(a, 24);
   const traffic = recordTraffic(remote);
@@ -4897,9 +4898,12 @@ coreEach('a push uploads a few blobs at once, and asks for none that is not ther
   for (const { digest } of Object.values(state.assetsMeta.assets)) assert.ok(state.proxies[digest], 'every photo has its preview');
 });
 
-coreEach('a template-heavy new book sends its small content files in batches ahead of the sync', async (t) => {
+each('a template-heavy new book sends its small content files in batches ahead of the sync', async (t) => {
   const { a, remote } = await world(t);
-  // The starter without its sample content: the same hundred or so template files as New Book, and no photo previews.
+  // The starter as it ships, with all its template files.
+  await rm(a.folder, { recursive: true });
+  await copySample(resolve('sample/starter'), a.folder);
+  // Without its sample content: the same hundred or so template files as New Book, and no photo previews.
   await edit(a, (files) => { files.project.texts = {}; files.project.files = {}; files.project.spreads = []; files.photoIndex = {}; });
   await on(a, () => ensureBookId(a.folder));
   const traffic = recordTraffic(remote);
@@ -4940,7 +4944,7 @@ coreEach('what goes up ahead of a sync changes nothing in the book, and the sync
   }
 });
 
-coreEach('an upload ahead of a sync stops with its signal and goes on where it stopped', async (t) => {
+each('an upload ahead of a sync stops with its signal and goes on where it stopped', async (t) => {
   const { a, remote } = await world(t);
   await manyPhotos(a, 24);
   await on(a, async (book) => {
@@ -4957,7 +4961,7 @@ coreEach('an upload ahead of a sync stops with its signal and goes on where it s
   });
 });
 
-coreEach('a preview Clean Up removes between what went up ahead and the sync is sent again', async (t) => {
+each('a preview Clean Up removes between what went up ahead and the sync is sent again', async (t) => {
   const { a, remote } = await world(t);
   await manyPhotos(a, 6);
   const id = await bookId(a);
@@ -4975,7 +4979,7 @@ coreEach('a preview Clean Up removes between what went up ahead and the sync is 
   for (const [digest, { ext, sha256 }] of Object.entries(state.proxies)) assert.equal(sha(await stored(remote, proxyBlobKey(id, digest, ext))), sha256);
 });
 
-coreEach('a book given a new lineage stores its previews anew, ahead of the sync', async (t) => {
+each('a book given a new lineage stores its previews anew, ahead of the sync', async (t) => {
   const { a, remote } = await world(t);
   await manyPhotos(a, 6);
   const ahead: UploadedPreviews = new Map();
@@ -4994,7 +4998,7 @@ coreEach('a book given a new lineage stores its previews anew, ahead of the sync
   });
 });
 
-coreEach('a photo whose file cannot be read while it goes up ahead is left to the sync', async (t) => {
+each('a photo whose file cannot be read while it goes up ahead is left to the sync', async (t) => {
   const { a, remote } = await world(t);
   await manyPhotos(a, 6);
   await on(a, async (book) => {

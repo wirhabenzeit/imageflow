@@ -19,8 +19,9 @@ import type { SourceStatus } from '../src/source-locations';
 import { assetMenu } from '../src/asset-menu';
 import { foundText } from '../src/export-errors';
 import type { ProjectSummary } from '../src/desktop';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import './persistence-root';
+import { nightly } from './nightly';
 
 // The mirror of linked texts and parameter files in the package (ADR 0015, section 1).
 
@@ -39,7 +40,7 @@ async function fixture(t: Hooks, lock = true) {
   await Promise.all([mkdir(external), mkdir(cache)]);
   configureSourceStore(join(root, 'source-cache'));
   configureSourceAccess(join(root, 'source-access'));
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const text = join(external, 'story.md');
   const file = join(external, 'route.gpx');
   await writeFile(text, '# External story\n\nFirst edition.');
@@ -161,7 +162,7 @@ test('the mirror is written only by the book’s writer, never over a newer form
   assert.equal(await readFile(join(f.folder, 'mirror.json'), 'utf8'), newer);
 });
 
-test('a source that is no longer linked loses its mirror, and Copy into Book works from the mirror', async (t) => {
+test('a source that is no longer linked loses its mirror, and Copy into Book works from the mirror', nightly, async (t) => {
   const f = await fixture(t);
   await loadProject(f.folder, f.cache);
   await rm(f.text); await rm(f.file);
@@ -181,7 +182,7 @@ test('a source that is no longer linked loses its mirror, and Copy into Book wor
   assert.deepEqual(await readdir(join(f.folder, 'mirror/files')), []);
 });
 
-test('one text is copied into the book from its mirror, and Save a Copy with all files takes the mirrored ones', async (t) => {
+test('one text is copied into the book from its mirror, and Save a Copy with all files takes the mirrored ones', nightly, async (t) => {
   const f = await fixture(t);
   await loadProject(f.folder, f.cache);
   await rename(f.text, join(f.external, 'moved'));
@@ -202,7 +203,7 @@ test('one text is copied into the book from its mirror, and Save a Copy with all
   await assert.rejects(relocateSource(owned, f.fileKey), /missing|unavailable/i);
 });
 
-test('a text the source cache still holds is mirrored when its book is first opened without the original', async (t) => {
+test('a text the source cache still holds is mirrored when its book is first opened without the original', nightly, async (t) => {
   // A book from before the mirror: read without the writer lock, so nothing was mirrored.
   const f = await fixture(t, false);
   await loadProject(f.folder, f.cache);
@@ -215,7 +216,7 @@ test('a text the source cache still holds is mirrored when its book is first ope
   assert.equal(await readFile(join(f.folder, 'mirror/texts', f.textId + '.md'), 'utf8'), '# External story\n\nFirst edition.');
 });
 
-test('the book’s copy of an away original stands over an older reading in this Mac’s source cache', async (t) => {
+test('the book’s copy of an away original stands over an older reading in this Mac’s source cache', nightly, async (t) => {
   const f = await fixture(t);
   await loadProject(f.folder, f.cache);
   // Another Mac read a later edition and mirrored it; the package comes back here, where the original is away and the

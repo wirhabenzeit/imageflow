@@ -22,8 +22,9 @@ import { contentBlobKey, newerStateBlob, stateBlobSchema } from '../src/sync-sna
 import type { StateBlob } from '../src/sync-snapshot';
 import { mirrorAhead, mirrorKey, mirrorWinner, snapshotMirror } from '../src/mirror';
 import { printProblem, sourceEntries, sourceLinked } from '../src/source-locations';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import './persistence-root';
+import { nightly } from './nightly';
 
 // The mirror of linked texts and parameter files in sync (ADR 0015, section 1): on two Macs over a memory remote.
 
@@ -39,7 +40,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
     return { base, folder: join(base, 'Book.imageflow'), cache: join(base, 'cache'), external: join(base, 'external') };
   };
   const a = await mac('desktop'), b = await mac('laptop');
-  await copySample(resolve('sample/starter'), a.folder);
+  await copyLeanStarter(a.folder);
   return { root, a, b, remote: memoryRemote() as StoreRemote };
 }
 async function use(mac: Mac) {
@@ -114,7 +115,7 @@ test('a snapshot carries the mirror of linked texts and files, and a Mac that do
   assert.equal(await commits(w.remote), count);
 });
 
-test('an edit of a linked original goes up by itself and reaches a Mac without it, with no commit after', async (t) => {
+test('an edit of a linked original goes up by itself and reaches a Mac without it, with no commit after', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   const revision = await captureBookStateRevision(w.a.folder);
   await use(w.a);
@@ -149,7 +150,7 @@ test('an edit of a linked original goes up by itself and reaches a Mac without i
   assert.equal(await commits(w.remote), count);
 });
 
-test('Locate Folder finds a synced text and file by name and mirrored content, and two Macs whose originals differ do not push in turn', async (t) => {
+test('Locate Folder finds a synced text and file by name and mirrored content, and two Macs whose originals differ do not push in turn', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   // The same files on Mac B, elsewhere, with a same-named file of other content beside them.
   await mkdir(join(w.b.external, 'notes')); await mkdir(join(w.b.external, 'other'));
@@ -198,7 +199,7 @@ test('a Mac that lost its original takes a later reading and keeps it over what 
   assert.equal(await commits(w.remote), count);
 });
 
-test('Locate Folder finds a moved text by the later reading its mirror holds, over an older one this Mac cached', async (t) => {
+test('Locate Folder finds a moved text by the later reading its mirror holds, over an older one this Mac cached', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   // Mac B reads the note in its own folder: its source cache holds the first edition.
   const own = join(w.b.external, 'story.md');
@@ -223,7 +224,7 @@ test('Locate Folder finds a moved text by the later reading its mirror holds, ov
   });
 });
 
-test('a pulled book that no longer links a text sends nothing for it', async (t) => {
+test('a pulled book that no longer links a text sends nothing for it', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   // Mac B copies the text into the book, from its mirror, and syncs; Mac A still reads the original.
   await on(w.b, async (book) => { await collectSources(book, [w.keys.text]); });
@@ -235,7 +236,7 @@ test('a pulled book that no longer links a text sends nothing for it', async (t)
   assert.deepEqual(Object.keys((await stateOf(w.remote, w.a)).mirror!), [w.keys.file]);
 });
 
-test('Locate Folder approves a synced parameter file that is at its recorded place on this Mac', async (t) => {
+test('Locate Folder approves a synced parameter file that is at its recorded place on this Mac', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   // The laptop was never asked about the file, and has it where the book says: the folder is chosen, nothing is searched.
   await on(w.b, async (book) => {
@@ -258,7 +259,7 @@ async function linkMore(w: Awaited<ReturnType<typeof linkedOnTwoMacs>>, name: st
   return key;
 }
 
-test('a text linked later from a folder chosen with Locate Folder links by itself after sync, and neither Mac pushes for it', async (t) => {
+test('a text linked later from a folder chosen with Locate Folder links by itself after sync, and neither Mac pushes for it', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   // Mac B's vault holds the note and file the book links and, already, the second note Mac A links later.
   const vault = join(w.b.external, 'vault');
@@ -296,7 +297,7 @@ test('a text linked later from a folder chosen with Locate Folder links by itsel
   assert.equal((await stateOf(w.remote, w.a)).mirror![second].digest, sha('# Second\n\nEdited in the vault.'));
 });
 
-test('a chosen folder links no file of other content, none of two matches, and a folder that is gone is skipped and kept', async (t) => {
+test('a chosen folder links no file of other content, none of two matches, and a folder that is gone is skipped and kept', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   const vault = join(w.b.external, 'vault'), gone = join(w.b.external, 'drive');
   await mkdir(join(vault, 'a'), { recursive: true }); await mkdir(join(vault, 'b')); await mkdir(gone);
@@ -341,7 +342,7 @@ test('a chosen folder links no file of other content, none of two matches, and a
   assert.equal((await chosenFolders(w.b.folder)).at(-1), vault);
 });
 
-test('a book whose linked sources are all available searches no chosen folder', async (t) => {
+test('a book whose linked sources are all available searches no chosen folder', nightly, async (t) => {
   const w = await linkedOnTwoMacs(t);
   await on(w.a, async (book) => {
     await relinkFolder(book, w.a.external);
