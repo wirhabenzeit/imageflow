@@ -117,13 +117,15 @@ extension BookWindowController {
     /// Draws the sheets that are out of date once edits pause: a slider makes many.
     func refreshPreviewsSoon() {
         previewsDue?.cancel()
-        let due = DispatchWorkItem { [weak self] in
-            guard let self, !self.coordinator.isClosing, let ids = self.sidebar.state?.ids, ids.count == self.previewURLs.count, ids.count == self.canvas.document.sheets.count else { return }
-            let dirty = Set(ids.indices.filter { self.sidebar.dirtyIDs.contains(ids[$0]) || !self.canvas.document.sheets[$0].isReadable })
-            if !dirty.isEmpty { self.beginPreviewPass(self.previewURLs, first: min(self.requested, ids.count - 1), refreshing: dirty) }
-        }
+        let due = DispatchWorkItem { [weak self] in self?.drawOutdatedPreviews() }
         previewsDue = due
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: due)
+    }
+    /// Draws the sheets that are out of date or have no preview, from the book as it is now.
+    func drawOutdatedPreviews() {
+        guard !coordinator.isClosing, let ids = sidebar.state?.ids, ids.count == previewURLs.count, ids.count == canvas.document.sheets.count else { return }
+        let dirty = Set(ids.indices.filter { sidebar.dirtyIDs.contains(ids[$0]) || !canvas.document.sheets[$0].isReadable })
+        if !dirty.isEmpty { beginPreviewPass(previewURLs, first: min(requested, ids.count - 1), refreshing: dirty) }
     }
     private func refreshAssetsSoon() {
         assetsDue?.cancel()

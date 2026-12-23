@@ -453,7 +453,7 @@ final class TestControl {
             return reply(["pixel": [bgra[2], bgra[1], bgra[0], bgra[3]]])
         }
         let rect = view.convert(view.bounds, to: book.canvas.document)
-        reply(["raster": raster, "zoom": book.canvas.magnification,
+        reply(["raster": raster, "zoom": book.canvas.magnification, "layoutWidth": Double(view.bounds.width),
                "aligned": Self.matches(rect, book.expectedEditorFrame(for: book.requested))])
     }
 

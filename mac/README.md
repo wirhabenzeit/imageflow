@@ -68,8 +68,9 @@ the service only says what may be loaded (`preparePreview`, `pageResource`, `rel
 the check and export. One page is reused from render to render, navigated to each new address. Its pictures are sRGB,
 whatever the display's colour profile. `checks/previews.mjs` drives it. A sheet is ready before the pictures its
 template draws itself (`<RenderedImage>`, a map from network tiles, say): its preview shows without them at first, and
-is rendered again, waiting for them, once every sheet has one. Only a preview with all its pictures is kept for the
-next launch. `checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
+is rendered again, waiting for them, in a second hidden page beside the first. That page starts once every visible sheet
+has a preview, so it delays none of them, and takes visible sheets first: a map that is looked at does not wait for the
+rest of the book. Only a preview with all its pictures is kept for the next launch. `checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
 which load from the render server with the editor's session.
 
 The app's own browsers run the template too, in the live editor and in the WebKit build's previews:
@@ -362,7 +363,10 @@ load again when the provider becomes available or reports a change (see [Photos 
 - The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
   edits changed, or its sheet is gone, it cannot be saved, and leaving it is refused until it is discarded.
 - The app gets a `bookChanged` event and refreshes the sidebar, previews, Inspector,
-  asset strip and undo state. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
+  asset strip and undo state. The service also loads the book again when no file changed: Lightroom or Photos answers,
+  previews arrive, or the user trusts the template. `fromDisk` marks the changes on the disk, and only those are reported
+  in the status bar. `redraw` names the sheets that are drawn differently (`service/drawn-sources.ts` compares what each
+  photo, text and the template were with what they are), and only their previews are rendered again; without it, all are. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
   the one now in its place opens.
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
   sheets; other sheets cannot open until it loads again.
@@ -1099,7 +1103,7 @@ when a message changes in a way an older build would not understand.
    The render URLs answer only with the book's session cookie, named in the same reply: cookies are scoped by host, not by
    port, so each server has a name of its own.
 2. Previews come from those render URLs, one sheet at a time in a hidden page: visible sheets first, then the
-   selected one, then outwards. Cached previews from an earlier launch show at once.
+   selected one, then outwards. Sheets that still draw pictures are rendered again in a second page. Cached previews from an earlier launch show at once.
 3. Selecting a sheet places the editor over it. Leaving it asks the service to finish and save, captures the live
    sheet as its new preview, and opens the next sheet. Only the latest selection opens.
 4. A sidebar edit waits for the live sheet to finish, runs in the service with the editor's own `spreadOrder`,

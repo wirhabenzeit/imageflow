@@ -1,7 +1,7 @@
 // Opens the app on a disposable starter book and checks the previews the app pictures in hidden pages: every sheet
 // gets one, in sRGB; the layout picker's tiles render; template code in a preview's page is sent no cookie and reaches
-// no server on this machine; an edit shows in the previews and no older picture replaces it; and previews that never
-// finish are given up on when the window closes.
+// no server on this machine; the live editor keeps its coordinates when a panel resizes it; an edit shows
+// in the previews and no older picture replaces it; and previews that never finish are given up on when the window closes.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/previews.mjs (opens a window; the Mac must be unlocked)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -131,6 +131,16 @@ try {
   }
   const record = await request({ cmd: 'hiddenPages' });
   assert.ok(record.editorCookies.length, 'the editor has no cookie to keep from previews');
+
+  // The live editor's view keeps the page's coordinates when a panel's divider changes its size: a click lands where it
+  // points, and the sheet can be pictured when it is left.
+  await until('The editor', () => sidebar('state'), state => state.ready);
+  for (const width of [330, 200, 260]) {
+    await sidebar('divider', { width });
+    await sleep(400);
+    const { aligned, layoutWidth } = await request({ cmd: 'surface' });
+    assert.deepEqual({ aligned, layoutWidth: Math.round(layoutWidth) }, { aligned: true, layoutWidth: 1200 }, 'the sidebar is ' + width + ' wide');
+  }
 
   // Template code in a preview, after the editor's server, the render server and one of its own.
   const origins = JSON.parse((await request({ cmd: 'eval',

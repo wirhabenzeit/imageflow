@@ -52,12 +52,13 @@ void IFUpdateSurface(NSView *view, double scale) {
 
   double requested = scale * size.width / layout.width;
   float raster = std::clamp(ceil(requested * 2) / 2, 1., 3.);
+  // A new frame size scales bounds that were set before.
+  if (!NSEqualSizes(view.bounds.size, layout)) view.bounds = (NSRect){NSZeroPoint, layout};
   if (surface.rasterScale == raster && NSEqualSizes(surface.layoutSize, layout)) return;
   // A dropdown was rendered for the old resolution and layout.
   IFDismissPopup(view);
   surface.layoutSize = layout;
   surface.rasterScale = raster;
-  view.bounds = (NSRect){NSZeroPoint, layout};
   IFWithHost(view, ^(cef_browser_host_t *host) {
     host->notify_screen_info_changed(host);
     host->was_resized(host);

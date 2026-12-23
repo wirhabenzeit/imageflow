@@ -5,6 +5,7 @@
 //  2. Once it arrives, the preview of its sheet shows it, with nothing else changed or clicked.
 //  3. Another launch shows that preview from the cache: the one without the picture was never kept.
 //  4. When the picture cannot be drawn at all, the pass ends, and that preview is not kept either.
+//  5. In a longer book, the picture of a sheet that is looked at is there before the sheets far from it have a preview.
 // The sheets are 202 mm wide, which is not a whole number of CSS pixels and is rounded down: a viewport that grew with the
 // fraction never fitted them, and each took a minute to fail.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/late-pictures.mjs (opens windows; the Mac must be unlocked)
@@ -30,13 +31,14 @@ const picture = await sharp({ create: { width: 2400, height: 2400, channels: 3, 
 // Answers no picture until it is released, or none at all once it is broken.
 let release;
 let held = new Promise((done) => { release = done; });
-let broken = false, asked = 0;
+let broken = false, asked = 0, delay = 0;
 const [key, cert] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
 execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', key, '-out', cert],
   { stdio: 'ignore' });
 const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, async (request, response) => {
   asked++;
   await held;
+  await sleep(delay);
   response.writeHead(broken ? 500 : 200, { 'content-type': 'image/png', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   response.end(broken ? '' : picture);
 });
@@ -169,6 +171,21 @@ try {
   assert.equal(await fifth.shows('late'), true, 'drawn once the source answers');
   await fifth.quit();
   console.log('A picture that failed: its preview was not kept, and the next launch drew it');
+
+  // Many sheets out of view, whose previews are quick.
+  await rm(join(dir, 'cache'), { recursive: true, force: true });
+  const project = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
+  const far = Array.from({ length: 60 }, (_, index) => 'far-' + index);
+  project.spreads.push(...far.map((id) => ({ id, definition: 'plain', params: {}, boxes: {}, elements: {} })));
+  await writeFile(join(book, 'project.json'), JSON.stringify(project));
+  delay = 700; // Too late for the first look at the sheet.
+  const sixth = await launch('sixth');
+  await sixth.until('the late picture in a longer book', () => sixth.shows('late'), Boolean);
+  const without = (await Promise.all(far.map((id) => stat(sixth.file(id)).then(() => false, () => true)))).filter(Boolean).length;
+  assert.ok(without > 0, 'the picture of a visible sheet waited for every sheet out of view');
+  await sixth.until('the pass to end', async () => sixth.passes(), (count) => count > 0);
+  await sixth.quit();
+  console.log(`A longer book: the visible picture was there with ${without} of ${far.length} far sheets still to draw`);
   console.log('late-pictures passed');
 } finally {
   for (const app of launched) app.finish();

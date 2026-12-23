@@ -61,6 +61,7 @@ import type { BookHost, BookShare, ContextOptions } from './context';
 import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
+import { DrawnSources } from './drawn-sources';
 import { followerRefusal, missingFileCame, namesUnreadSource, readFollow } from './follower';
 import type { Follow, FollowRequest, Manifests } from './follower';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
@@ -159,7 +160,9 @@ export type JobEvent =
   | { kind: 'progress'; text: string; done?: number; total?: number; cancel?: boolean }
   | { kind: 'exportDone'; token: string; path?: string; warnings?: Issue[]; errors?: Issue[]; error?: string; cancelled?: boolean }
   | { kind: 'checkDone'; report: CheckReport }
-  | { kind: 'bookChanged'; change: ProjectChange }
+  /** `redraw`: the sheets the loaded book draws differently, all without it. `fromDisk`: files changed outside the app; without it
+   *  only what is drawn of photos did, or the sites the template may reach. */
+  | { kind: 'bookChanged'; change: ProjectChange; redraw?: string[]; fromDisk?: true }
   /** How far the previews of photos without a file have come; no `done` and `total` once none is being fetched. */
   | { kind: 'previewProgress'; done?: number; total?: number };
 
@@ -370,7 +373,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       adoptBook(book);
       return summary();
     },
-    notify: publishOutsideChange,
+    notify: (change) => publishOutsideChange(change, { fromDisk: true }),
   });
 
   // The revisions published since project.json or photos.json last changed from outside. A command that names sheets
@@ -399,19 +402,33 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
   }
 
+  // What the app was last told the sheets are drawn from, once the book is open.
+  let drawn: DrawnSources | undefined;
+  // The manifests changed outside: any sheet may be another one.
+  let otherManifests = false;
+
   /** Publishes a book loaded from disk, which may have been changed outside this service's history. */
   function adoptBook(book: OpenProject) {
     const { manifests } = session.book;
     if (!book.manifests['project.json'].equals(manifests['project.json']) ||
-        !book.manifests['photos.json'].equals(manifests['photos.json'])) sinceOutsideChange.clear();
+        !book.manifests['photos.json'].equals(manifests['photos.json'])) {
+      sinceOutsideChange.clear();
+      otherManifests = true;
+    }
     session.adoptExternal(book);
     activate(book);
   }
 
   // The page hears it as Electron's editor does, the app as an unrequested line.
-  function publishOutsideChange(change: ProjectChange) {
+  function publishOutsideChange(change: ProjectChange, { fromDisk }: { fromDisk?: boolean } = {}) {
+    let redraw: string[] | undefined;
+    if ('value' in change) {
+      const changed = drawn?.changed(session.book, originsFor(session.book));
+      if (!otherManifests) redraw = changed;
+      otherManifests = false;
+    }
     statusListener?.('projectChanged', change);
-    jobListener?.({ kind: 'bookChanged', change });
+    jobListener?.({ kind: 'bookChanged', change, ...(redraw ? { redraw } : {}), ...(fromDisk ? { fromDisk: true } : {}) });
   }
 
   /** Shows `book` under a revision of its own, or under the one the app gave it (`follow`). */
@@ -427,6 +444,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       renders.delete(oldest);
     }
     watcher.published();
+    drawn?.edited(book);
     watchLinkedSources(book);
   }
 
@@ -603,10 +621,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       // Changed photos alone leave the editor's controls as they are while it renders them (quiet).
       const quiet = [...linkedChanges].every((path) => path.startsWith('@photo/'));
       linkedChanges.clear();
-      publishOutsideChange({ building: true, ...(quiet ? { photos: true, quiet: true } : {}) });
+      publishOutsideChange({ building: true, ...(quiet ? { photos: true, quiet: true } : {}) }, { fromDisk: !quiet });
       try {
         adoptBook(await loadBook(bookFolder));
-        publishOutsideChange({ value: summary() });
+        publishOutsideChange({ value: summary() }, { fromDisk: !quiet });
       } catch (error) {
         publishOutsideChange({ error: errorMessage(error) });
       }
@@ -3058,6 +3076,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     await backend.close();
     throw error;
   }
+  drawn = new DrawnSources(session.book, originsFor(session.book));
   // The book is open: the previews its first load wanted are fetched now.
   previewsReady = true;
   wantPreviews(openWanted);

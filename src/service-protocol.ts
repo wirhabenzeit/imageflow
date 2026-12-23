@@ -629,6 +629,11 @@ const bookChanged = named('BookChanged', z.object({
   building: boolean.optional(),
   /** Only texts, photos or files of the book changed. */
   quiet: boolean.optional(),
+  /** Files changed outside the app. Without it the book is the same one, and only what is drawn of its photos, or the sites its
+   * template may reach, changed. */
+  fromDisk: boolean.optional(),
+  /** The sheets drawn differently since the last of these events, by ID; all of them where it is absent. */
+  redraw: z.array(string).optional(),
   error: string.optional(),
   revision: string.optional(),
   /** Of a followed book: the last `followBook` revision, which this is a new drawing of (a linked picture changed, or a

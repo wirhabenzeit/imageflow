@@ -527,6 +527,8 @@ struct PreviewReleased: Codable, Equatable {
 struct BookChanged: Codable, Equatable {
     var building: Bool? = nil
     var quiet: Bool? = nil
+    var fromDisk: Bool? = nil
+    var redraw: [String]? = nil
     var error: String? = nil
     var revision: String? = nil
     var followed: String? = nil

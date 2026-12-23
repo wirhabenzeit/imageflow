@@ -30,6 +30,8 @@ test('a command sent while an outside change loads queues behind the reload and 
   const reloaded = new Promise<any>((done, failed) => {
     backend!.setJobListener((event) => {
       if (event.kind !== 'bookChanged') return;
+      // The disk changed, and any sheet may be another one.
+      if (!('error' in event.change)) assert.deepEqual([event.fromDisk, event.redraw], [true, undefined]);
       // The reload holds the book now: these wait for it.
       if ('building' in event.change) {
         queued = Promise.all([
