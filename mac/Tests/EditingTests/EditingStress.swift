@@ -17,11 +17,15 @@ final class EditingStress: EditingTestCase {
     /// A document service, as far as it counts here: it has the two files it was sent, and the text it read from the folder when a reload was due.
     private actor Service {
         let book: Open
-        private(set) var last: FollowerBook?, text = Data(), received = 0, reloads = 0, wrongOrder = 0
+        private(set) var last: FollowerBook?, text = Data(), received = 0, reloads = 0, older = 0, repeated = 0, again = 0
         init(_ book: Open) { self.book = book }
         func feed(_ listener: FollowerBooks) async throws {
+            var before = 0
             while let next = await listener.next() {
-                if let last, next.number < last.number || next.number == last.number && !next.needsReload { wrongOrder += 1 }
+                // A listener tells each state once. Another one, used in between, may have told this one already.
+                if next.number < last?.number ?? 0 { older += 1 }
+                if next.number <= before { repeated += 1 } else if next.number == last?.number, !next.needsReload { again += 1 }
+                before = next.number
                 if next.needsReload {
                     // As the app does: when a conflict waits, the book is sent and the reload stays due.
                     try await book.queue.saveNow()
@@ -37,7 +41,7 @@ final class EditingStress: EditingTestCase {
     /// The service ends with the book of the session, whoever changed it and however often it was started again.
     func testTheFollowerWhateverHappens() async throws {
         let rounds = try rounds(), golden = try EditGolden("everything")
-        var received = 0, reloads = 0, edits = 0, cancelled = 0
+        var received = 0, reloads = 0, edits = 0, cancelled = 0, again = 0
         let book = try await open(golden) { TestRules(rules: $0) }, steady = Service(book), steadyFeed = Task { [listener = book.queue.follow()] in try await steady.feed(listener) }
         for round in 0..<rounds {
             let service = Service(book), listener = book.queue.follow()
@@ -75,20 +79,21 @@ final class EditingStress: EditingTestCase {
             let now = await book.session.current
             for service in [service, steady] {
                 try await soon("round \(round)") { while await !service.hasReached(now.number) { await Task.yield() } }
-                let (last, text, wrong) = await (service.last, service.text, service.wrongOrder)
+                let (last, text, wrong) = await (service.last, service.text, [service.older, service.repeated])
                 XCTAssertEqual(last?.number, now.number, "round \(round)")
                 XCTAssertEqual(last?.project, now.snapshot.project, "round \(round)")
                 XCTAssertEqual(text, now.snapshot.documents["texts/arrival.md"], "round \(round)")
-                XCTAssertEqual(wrong, 0, "round \(round)")
+                XCTAssertEqual(wrong, [0, 0], "round \(round)")
             }
             feed.cancel()
             _ = await feed.result
             received += await service.received
             reloads += await service.reloads
+            again += await service.again
         }
         await book.session.close()
         try await steadyFeed.value
-        print("STRESS follower: \(rounds) rounds, \(edits) edits, \(cancelled) listeners cancelled on the way, \(received) books received, \(reloads) reloads")
+        print("STRESS follower: \(rounds) rounds, \(edits) edits, \(cancelled) listeners cancelled on the way, \(received) books received, \(reloads) reloads, \(again) books that another listener had told")
     }
 
     /// Edits from several tasks while books are prepared to close, go on, and close: each edit is applied or refused as closed, and none
