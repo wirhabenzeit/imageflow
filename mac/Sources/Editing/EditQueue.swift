@@ -110,6 +110,7 @@ public final class EditQueue: @unchecked Sendable {
         if case .refuse = request.ifStale { return request.basedOn }
         let now = await session.current.snapshot
         if case .applyIf(let expectation) = request.ifStale, try await !expectation.isMet(in: rules.loaded(now)) { throw PlaceChanged() }
+        if case .applyIfEmpty = request.ifStale, try await !rules.loaded(now).spreads.isEmpty { throw NotEmpty() }
         return now.revision
     }
 
@@ -117,6 +118,16 @@ public final class EditQueue: @unchecked Sendable {
     public func newSpread(behind spread: ExactString) async throws -> EditOperation? {
         await editsSubmitted()
         return try await rules.loaded(session.current.snapshot).newSpread(behind: spread).map(EditOperation.init)
+    }
+
+    /// What an empty book can start with; nil if it has spreads.
+    public func firstSpreads() async throws -> FirstSpreads? {
+        await editsSubmitted()
+        let book = try await rules.loaded(session.current.snapshot)
+        guard book.spreads.isEmpty else { return nil }
+        return FirstSpreads(opening: book.openingSpreads.map(EditOperation.init), layouts: book.firstLayouts.compactMap { layout in
+            book.firstSpread(layout.id).map { .init(label: layout.label, operation: EditOperation($0)) }
+        })
     }
 
     private func editsSubmitted() async {
@@ -147,6 +158,17 @@ public final class EditQueue: @unchecked Sendable {
         await editsSubmitted()
         return try await session.save(within: limit)
     }
+}
+
+/// The ways to start a book that has no spread.
+public struct FirstSpreads: Equatable, Sendable {
+    public struct Choice: Equatable, Sendable {
+        public let label: String, operation: EditOperation
+    }
+    /// The spreads the template declares for a new book, as one batch.
+    public let opening: [EditOperation]
+    /// Or one empty spread, with any layout that can be the first.
+    public let layouts: [Choice]
 }
 
 /// The answer to an edit, for everybody who sent it. Nobody can take the edit back here: another sender may wait for the same answer.

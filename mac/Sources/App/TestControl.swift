@@ -92,6 +92,9 @@ final class TestControl {
         guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "sidebar": sidebar(command, book)
+        case "emptyBook":
+            if let choice = command["press"] as? String, !book.emptyBook.press(choice) { return reply(["error": "no choice " + choice]) }
+            reply(["text": book.emptyBook.text, "choices": book.emptyBook.choices])
         case "assets": await assets(command, book)
         case "import": await imports(command, book)
         case "source": await source(command, book)

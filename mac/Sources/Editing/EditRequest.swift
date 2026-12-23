@@ -42,6 +42,8 @@ public struct EditRequest: Equatable, Sendable {
         /// Carry it out if this is so in the book as it is now, and refuse it otherwise (`EditRefusal.changed`). For a command that names a place, and means
         /// what the sender saw there.
         case applyIf(Expectation)
+        /// Carry it out if the book has no spread by then, and refuse it otherwise: for what starts an empty book, which asked twice would start it twice.
+        case applyIfEmpty
     }
     /// What a place in the book has to hold.
     public struct Expectation: Equatable, Sendable {

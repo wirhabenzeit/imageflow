@@ -89,6 +89,26 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// A button that is pressed twice, and one of a window that does not show the first spread yet.
+    func testABookIsStartedOnce() async throws {
+        let book = try await open(EditGolden("starter"))
+        let nothing = try await book.queue.firstSpreads()
+        XCTAssertNil(nothing, "it has spreads")
+        let ids = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object?.array("spreads")?.items.compactMap { $0.object?.string("id") })
+        let before = await book.revision
+        let gone = await book.ask(.operations(ids.map { .removeSpread(ExactString($0)) }), label: "All gone").edit
+        XCTAssertNotNil(gone)
+        let first = try await book.queue.firstSpreads(), choice = try XCTUnwrap(first?.layouts.first)
+        // The book it is based on had spreads: what counts is the one there is now.
+        func start() -> EditAnswer { book.queue.submit(EditRequest(basedOn: before, edit: .operations([choice.operation]), label: "Added " + choice.label, ifStale: .applyIfEmpty)) }
+        let answers = [start(), start()]
+        let edit = try await applied(answers[0]), refusal = await answers[1].value.refusal
+        XCTAssertEqual(edit.history.undo, "Added " + choice.label)
+        XCTAssertEqual(refusal?.code, EditRefusal.changed)
+        XCTAssertEqual(refusal?.message, "This book has spreads by now. The change was not made.")
+        await book.session.abandon()
+    }
+
     /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
     func testASenderThatGivesUp() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }

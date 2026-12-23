@@ -17,6 +17,38 @@ extension LiveBook {
         return operation
     }
 
+    /// The layouts that can start an empty book (`firstEditorLayouts`), in the template's order.
+    public var firstLayouts: [(id: String, label: String)] {
+        let place = context.template.format.position(0, of: 2)
+        return context.template.layouts.entries.filter { Self.fits($0.value, place) }.map { ($0.key, $0.value.label) }
+    }
+    /// The first spread of an empty book, with one of `firstLayouts`; nil for another layout.
+    public func firstSpread(_ id: String) -> Record? {
+        let place = context.template.format.position(0, of: 2)
+        return context.template.layouts[id].flatMap { Self.fits($0, place) ? Self.empty(id, $0, place) : nil }
+    }
+    /// What a new book of this template starts with (`openingSpreadStates`), as one batch. Empty if the template declares none, or one that no command adds.
+    public var openingSpreads: [Record] { context.template.openingSpreads }
+
+    /// Nil for a pair of two blank pages, which `insert_page_pair` refuses.
+    static func opening(_ entry: JObject) -> Record? {
+        func content(_ entry: JObject) -> Record {
+            var content = Record()
+            if let layout = entry.string("layout") { content.set("definition", .text(ExactString(layout))) }
+            if let values = entry["params"] { content.set("params", Value(values)) }
+            return content
+        }
+        guard let pages = entry.object("pages") else {
+            var operation = content(entry)
+            operation.set("op", .text("insert_spread"))
+            return operation
+        }
+        guard PageSide.allCases.contains(where: { pages.object($0.rawValue)?.string("layout") != nil }) else { return nil }
+        var record = Record()
+        for side in PageSide.allCases { if let page = pages.object(side.rawValue) { record.set(ExactString(side.rawValue), .record(content(page))) } }
+        return insertion("insert_page_pair", "pages", .record(record))
+    }
+
     /// `editorLayoutsAt`: where a whole spread has to stand, a page layout can too, beside a blank page.
     private static func fits(_ layout: Layout, _ place: Position) -> Bool {
         switch place {

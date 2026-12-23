@@ -104,6 +104,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var supervisor = ServiceSupervisor() { didSet { chromeChanged() } }
     /// Says that the window reconnects, what a crash cost, or why it stopped trying.
     let banner = ServiceBannerView()
+    let emptyBook = EmptyBookView()
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
     var restartTask: Task<Void, Never>?
@@ -225,6 +226,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.translatesAutoresizingMaskIntoConstraints = false
         editBar.translatesAutoresizingMaskIntoConstraints = false
         canvasColumn.addSubview(canvas)
+        emptyBook.place(over: canvas, in: canvasColumn)
         canvasColumn.addSubview(assetStrip)
         canvasColumn.addSubview(editBar)
         assetStripEdge.translatesAutoresizingMaskIntoConstraints = false
@@ -1577,6 +1579,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         cookieName = book.cookieName
         coordinator.serviceReady()
         sidebar.accept(state)
+        coordinator.hasSheets = !state.ids.isEmpty
+        showEmptyBook()
+        guard coordinator.hasSheets else {
+            previewURLs = []
+            return report("This book has no spreads yet.")
+        }
         // A book opens on its first spread, as Electron's does, the cover being one click above it.
         if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
             coordinator.setRequested(1)
@@ -1609,13 +1617,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return
         }
         guard !coordinator.isClosing, let next = change.sidebar, let previous = sidebar.state, let urls = change.previews,
-              !next.ids.isEmpty, urls.count == next.ids.count else { return }
+              !next.ids.isEmpty || editing != nil, urls.count == next.ids.count else { return }
         let ids = previous.ids
         let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
         // As the page does for a selected sheet that is gone: the sheet now in its place.
-        let selected = place(requested) ?? min(requested, next.ids.count - 1)
+        let selected = place(requested) ?? max(0, min(requested, next.ids.count - 1))
         let moved = ids != next.ids
         let shown = !canvas.document.sheets.isEmpty
+        coordinator.hasSheets = !next.ids.isEmpty
         if moved {
             queuedClick = nil
             captureTask?.cancel()
@@ -1627,6 +1636,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         sidebar.bookChanged(next, dirty: dirty ?? change.redraw.map(Set.init))
         previewURLs = urls
         currentRevision = change.revision ?? currentRevision
+        if next.ids.isEmpty { previewTask?.cancel() }
         if moved && shown {
             let size = canvas.document.sheets.first?.pixelSize ?? CGSize(width: 2400, height: 1600)
             if canvas.document.sheets.count != next.ids.count { canvas.document.selection = -1 }
@@ -1637,6 +1647,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             if isEdit { canvas.document.animateReorder(from: before) }
             sidebar.sync()
             placeBrowser()
+        }
+        // The book has its first spreads: as when it opens, the first preview gives the canvas its sheets and opens one.
+        if !shown, ids.isEmpty, moved {
+            beginPreviewPass(urls, first: requested)
+            refreshLayouts()
+            return refreshInspector()
         }
         if isEdit && shown {
             refreshPreviewsSoon()
@@ -1886,6 +1902,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Asks the document service for the selected sheet's layout state without disturbing the editor or the
     /// command in flight; the reply refreshes the picker in `apply`.
     func refreshLayouts() {
+        if sidebar.state?.ids.isEmpty == true { return inspector.showNoSheet() }
         guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
         if editing != nil { return showLayouts(of: ids[requested]) }
         callService(GetLayoutsRequest(sheet: requested)) { _ in }

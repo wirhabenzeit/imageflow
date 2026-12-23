@@ -12,7 +12,7 @@ import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect } from './service-client.mjs';
-import { checkEdits } from './swift-document-edits.mjs';
+import { checkEdits, checkEmptyBook } from './swift-document-edits.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
@@ -159,6 +159,7 @@ try {
     await app.start(folder);
     await app.page('Edits');
     await checkEdits({ app, book: 'Edits', folder, check, until, work });
+    await checkEmptyBook({ app, copyOf, check, until });
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();

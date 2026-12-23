@@ -333,6 +333,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
 
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
+        list.canStartBook = book.editing != nil && state.isWithoutSpreads
         list.update(items: book.canvas.document.sheets, state: state, selection: book.requested, busy: busy)
     }
 
@@ -344,8 +345,9 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     }
 
     func perform(_ op: String, sheet: Int, target: Int? = nil) {
-        guard book.acceptsEdits, !busy, let state, state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
+        guard book.acceptsEdits, !busy, let state else { return }
         if let editing = book.editing { return book.edit(op, sheet: sheet, target: target ?? sheet, in: editing) }
+        guard state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
         edit = Edit(op: op, sheet: sheet, target: target ?? sheet, spread: state.ids[sheet])
         book.cancelSettling()
         sync()

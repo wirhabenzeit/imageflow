@@ -84,6 +84,8 @@ struct DocumentCoordinator {
     var bookChangeQueued = false
     /// The service is loading the book again after a change outside the app, its template with it (`bookChanged`).
     var bookLoading = false
+    /// Whether the book has a sheet to open. Without one the editor finishes and stays empty.
+    var hasSheets = true
     /// The live editor must finish and the requested sheet open again, although `active` may already name it: the
     /// book changed outside the app and what it shows is not known to be that sheet (`sheetsChanged`).
     private var reopen = false
@@ -149,6 +151,7 @@ struct DocumentCoordinator {
         guard active != requested else { return [] }
         if let active { return [.finishSheet(active)] }
         reopen = false
+        guard hasSheets else { return [] }
         active = requested
         return [.openSheet(requested)]
     }

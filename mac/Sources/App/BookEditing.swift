@@ -79,13 +79,13 @@ final class BookEditing: DocumentHistory {
     }
     /// An edit that adds or takes away sheets. The window then goes to the one it is about.
     @discardableResult
-    func editSheets(_ operation: EditOperation, label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+    func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false
         }
         return await selecting(SheetSelection.afterEdit) {
-            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations([operation]), label: label, ifStale: ifStale))
+            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale))
         }
     }
 

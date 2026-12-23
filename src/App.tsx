@@ -3265,7 +3265,8 @@ export function App() {
               const { box, setTarget } = locate(event, event.dataTransfer.types);
               setDropTarget(setTarget ? setTargetKey(setTarget) : box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
             }} onDragLeave={() => setDropTarget(undefined)} onDrop={drop}>
-            {summary && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
+            {/* An app that makes the edits itself shows its own. */}
+            {summary && !spreads.length && !api?.hostEdits && <EmptyBook template={template} writable={writable && !busy} start={start} />}
             {summary && <div ref={stage} className={'stage canvas-grid-stage' + (columns ? ' canvas-multi-col' : '')}
               data-revision={summary.id} data-rendered-revision={renderedRevision} data-ready={canvasReady ? '' : undefined} data-columns={columns || undefined}
               style={{ '--canvas-fit-width': columns ? 'round(down, 100cqw, 1px)' : undefined,

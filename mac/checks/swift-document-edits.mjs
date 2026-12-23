@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Notes when the page shows which book, and whether it was ever loaded again. */
@@ -791,4 +791,78 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     // The second is where the first was: what counts is the last one.
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));
   });
+}
+
+/** A book of one spread that loses it, as Electron's `EmptyBook` shows it, and starts again. `cover`: with the cover that stays. */
+export async function checkEmptyBook({ app, copyOf, check, until }) {
+  for (const cover of [false, true]) {
+    await check('edits: the only spread is deleted ' + (cover ? 'and the cover stays' : 'and nothing is left') + ', Undo, and a new start', async () => {
+      // The starter's format has a cover; the calendar's has none.
+      const book = cover ? 'Covered' : 'Short', folder = await copyOf(book, ...cover ? [] : [resolve('sample/calendar')]), path = join(folder, 'project.json');
+      const start = JSON.parse(await readFile(path, 'utf8'));
+      await writeFile(path, JSON.stringify({ ...start, spreads: start.spreads.slice(0, 1) }, null, 2) + '\n');
+      await app.open(folder);
+      await app.page(book);
+      const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
+      const state = () => app.request({ cmd: 'editing', book }), choices = async () => (await window.tell({ cmd: 'emptyBook' })).choices;
+      const spreads = async () => JSON.parse(await readFile(path, 'utf8')).spreads;
+      const { ids } = await window.settled(), sheet = ids.findIndex(id => id !== '.cover');
+      assert.equal(ids.includes('.cover'), cover);
+      assert.deepEqual(await choices(), []);
+      const shows = (what, count) => until(what, async () => {
+        const now = await state(), { unsaved } = await app.document(book);
+        return now.ids.filter(id => id !== '.cover').length === count && now.isCurrent && now.dirty.length === 0 && !unsaved && (await choices()).length > 0 === (count === 0) && now;
+      }, 40);
+      const [first] = await spreads();
+      await window.select(sheet);
+
+      await window.sidebar('delete', { sheet });
+      const gone = await shows('the book without spreads', 0);
+      assert.equal(gone.undo, 'Spread deleted');
+      assert.deepEqual([gone.ids, await spreads()], [cover ? ['.cover'] : [], []]);
+      if (!cover) assert.deepEqual([(await window.layouts('state')).allowedChoices, (await window.inspector('state')).visibleFieldKeys], [[], []], 'the Inspector has nothing of the spread that went');
+      const { text } = await window.tell({ cmd: 'emptyBook' });
+      assert.equal(text, 'This book has no spreads yet');
+      if (process.env.IMAGEFLOW_CHECK_PICTURES) await window.tell({ cmd: 'panels', op: 'snapshot', panel: 'window', path: join(process.env.IMAGEFLOW_CHECK_PICTURES, 'empty-' + book + '.png') });
+
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      const back = await shows('the spread again', 1);
+      assert.deepEqual([back.ids, await spreads()], [ids, [first]]);
+      await window.settled();
+
+      await window.sidebar('delete', { sheet });
+      await shows('empty again', 0);
+      const [opening, layout] = await choices();
+      assert.match(opening, /^Add the \d+ Opening Spreads$/);
+      await window.tell({ cmd: 'emptyBook', press: layout });
+      const one = await shows('one spread', 1);
+      assert.equal(one.undo, 'Added ' + layout);
+      assert.equal(one.ids[one.requested], (await spreads())[0].id, 'the new spread is selected');
+      await window.settled();
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      await shows('empty after Undo', 0);
+
+      await window.tell({ cmd: 'emptyBook', press: opening });
+      const count = Number(opening.match(/\d+/)[0]), all = await shows('the opening spreads', count);
+      assert.equal(all.undo, "Added the template's opening spreads");
+      const saved = await spreads();
+      assert.equal(saved.length, count);
+      assert.equal(all.ids[all.requested], saved[0].id);
+      await window.settled();
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      await shows('empty once more', 0);
+
+      // Opened as it is, and the sidebar's New Spread.
+      await app.close(book);
+      await app.gone(book);
+      await app.open(folder);
+      await until('the choices', async () => (await choices().catch(() => [])).length, 60);
+      await window.sidebar('add', { sheet: 0 });
+      const added = await shows('the first layout', 1);
+      assert.equal(added.undo, 'Added ' + layout);
+      await window.settled();
+      await app.close(book);
+      await app.gone(book);
+    });
+  }
 }
