@@ -701,6 +701,9 @@ declare global {
 
 /** An operation of src/project-commands.ts. */
 export type EditOperation = { op: string } & Record<string, unknown>;
+/** The operations of an edit, or how to say them from the book as the edit left it: whatever they take from the book is then not that of
+ * a moment ago, which an edit before this one may have changed. */
+export type EditOperations = EditOperation[] | ((files: { project: import('./project').Project }) => EditOperation[] | undefined);
 
 /** What the editor needs of a host that edits the book itself. */
 export type HostEdits = {

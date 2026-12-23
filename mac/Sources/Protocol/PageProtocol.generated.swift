@@ -127,6 +127,10 @@ struct PageEditing: Codable, Equatable {
     let active: Bool
 }
 
+struct PagePending: Codable, Equatable {
+    let active: Bool
+}
+
 struct PageTyping: Codable, Equatable {
     let active: Bool
 }
@@ -252,6 +256,11 @@ enum PageEventEditBar: PageEvent {
 enum PageEventEditing: PageEvent {
     typealias State = PageEditing
     static let operation = "editing"
+}
+
+enum PageEventPending: PageEvent {
+    typealias State = PagePending
+    static let operation = "pending"
 }
 
 enum PageEventTyping: PageEvent {

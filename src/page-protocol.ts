@@ -117,7 +117,7 @@ export const pageAsks = {
   applyChange: asks({ from: string, to: string, order: int, change: string, undo: string.optional(), redo: string.optional() },
     named('PageTookChange', z.object({ taken: boolean }))),
   /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
-   * fails if one was refused, and the editor is then still open. */
+   * fails if one was refused meanwhile, and the editor is then still open. */
   finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
 } satisfies Asks;
 
@@ -126,6 +126,8 @@ export const pageEvents = {
   editBar: editBarReport,
   /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. */
   editing: named('PageEditing', z.object({ active: boolean })),
+  /** Whether the page has edits that it has not asked the app for yet, or that were not answered. */
+  pending: named('PagePending', z.object({ active: boolean })),
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
   /** The last save of the page's own that the document service took. */

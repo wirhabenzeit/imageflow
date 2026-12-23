@@ -72,7 +72,7 @@ import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
 import { unsupportedEdit } from './host-edits';
-import type { EditOperation } from './desktop';
+import type { EditOperations } from './desktop';
 import { textEditorOwner, textFits } from './inline-text';
 import { boxPhoto, PhotoContent, textSource } from './BoxContent';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
@@ -250,7 +250,8 @@ export function App() {
   const finishRefs = useRef<{ element: EmbeddedFinishRef; inline: EmbeddedFinishRef; popover: EmbeddedFinishRef; crop: EmbeddedFinishRef }>({
     element: { current: null }, inline: { current: null }, popover: { current: null }, crop: { current: null },
   });
-  const queueFailures = useRef<string[]>([]);
+  // `told`: the host refused the edit and has said so.
+  const queueFailures = useRef<{ message: string; told?: boolean }[]>([]);
   const lifecycleDisposed = useRef(false);
   const lifecycleWaiters = useRef<Array<{ check: () => boolean; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>>([]);
   const embeddedActionsRef = useRef<EmbeddedEditor | null>(null);
@@ -776,8 +777,13 @@ export function App() {
     setSummary(next);
   }
 
+  // A host that closes the book, or goes on with it, has to know that there are edits it was not asked for yet.
+  function countTask(by: 1 | -1) {
+    pendingTasks.current += by;
+    if (embeddedMode && pendingTasks.current === (by > 0 ? 1 : 0)) window.__imageflowChannel?.event('pending', { active: by > 0 });
+  }
   function enqueue(task: () => Promise<void>) {
-    pendingTasks.current++;
+    countTask(1);
     queue.current = queue.current.then(async () => {
       await reloadSettled();
       setError('');
@@ -787,12 +793,13 @@ export function App() {
       } catch (error) {
         const message = error instanceof Error ? error.message : 'ImageFlow could not complete the request.';
         // An edit the host has no way to make yet leaves nothing behind that a later finish would have to save.
-        if (embeddedMode && (error as { code?: string } | null)?.code !== unsupportedEdit) queueFailures.current.push(message);
+        const code = (error as { code?: string } | null)?.code;
+        if (embeddedMode && code !== unsupportedEdit) queueFailures.current.push({ message, told: !!api?.hostEdits && code !== undefined });
         setError(message);
       } finally {
         setBusy('');
         setExporting(false);
-        pendingTasks.current--;
+        countTask(-1);
       }
     });
     return queue.current;
@@ -805,21 +812,25 @@ export function App() {
 
   // `notice` may be a function, read after the change ran, for notices that describe what the change found.
   // `operations`: the same change as commands, for a host that edits the book itself (src/host-edits.ts). It refuses an edit
-  // without them. `refused` has the words for a refusal that is no failure, by its code.
+  // without them. Operations that say something of the book, and not only what the user chose, are a function: edits queue, and
+  // the book on screen when this one was asked for may be older than the one it changes. `refused` has the words for a refusal
+  // that is no failure, by its code.
   function edit(change: (files: ProjectFiles) => void | false, notice?: string | (() => string), selected?: string, canvasId?: string,
-    operations?: EditOperation[], refused?: (code: string) => string | undefined) {
+    operations?: EditOperations, refused?: (code: string) => string | undefined) {
     let applied = false;
     return enqueue(async () => {
       await agentSettled();
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current ||
           (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) {
-        if (embeddedMode) queueFailures.current.push(!before ? 'The editor has no open book.'
+        const message = !before ? 'The editor has no open book.'
           : !api ? 'The editor API is not available.'
             : agentLocked.current ? 'The book is being changed by an agent.'
               : reloading.current ? 'The book is reloading; the change was not saved.'
                 : generation !== inputGeneration.current ? 'The book changed while the edit was queued; the change was not saved.'
-                  : 'The book preview was updating; the change was not saved.');
+                  : 'The book preview was updating; the change was not saved.';
+        if (embeddedMode) queueFailures.current.push({ message, told: !!api?.hostEdits });
+        if (api?.hostEdits) setError(message);
         return;
       }
       // The change sees the cover the book shows (withDefaultCover) and a format it switches to gets that format's. What it
@@ -833,7 +844,8 @@ export function App() {
       const label = (typeof notice === 'function' ? notice() : notice) ?? 'Book edit';
       if (api.hostEdits) {
         const { hostEdits } = api;
-        try { await persist(() => hostEdits.request({ operations, label })); }
+        const asked = typeof operations === 'function' ? operations(files) : operations;
+        try { await persist(() => hostEdits.request({ operations: asked, label })); }
         catch (error) {
           const words = refused?.((error as { code?: string }).code ?? '');
           if (words === undefined) throw error;
@@ -873,7 +885,7 @@ export function App() {
   });
   useEffect(() => api?.hostEdits?.onChange((next) => onHostChange(next)), [api]);
 
-  function editCanvas(change: Edit, notice?: string | (() => string), operations?: EditOperation[], refused?: (code: string) => string | undefined) {
+  function editCanvas(change: Edit, notice?: string | (() => string), operations?: EditOperations, refused?: (code: string) => string | undefined) {
     if (summary && readyId.current === summary.id) return edit(change, notice, undefined, summary.id, operations, refused);
     return Promise.resolve(false);
   }
@@ -1181,7 +1193,7 @@ export function App() {
       return kind === 'photo' && summary.photoIndex[id] ? [{ kind: 'photo' as const, id }] : kind === 'markdown' && summary.project.texts[id] ? [{ kind: 'text' as const, id }] : [];
     });
     // A drop on a photo set (an item or its target, `firstBox`) appends to it; leftover photos go to the first set with room.
-    const plan = sourcePlan(definition, state, sources, firstBox);
+    let plan = sourcePlan(definition, state, sources, firstBox);
     if (!plannedCount(plan)) { setNotice(placementNotice(plan, sources.length, target === coverInstance)); return; }
     select(target, false, page);
     const layouts = sheetTemplate(template, target).spreads;
@@ -1189,9 +1201,11 @@ export function App() {
       const sheet = sheetIn(project, target);
       const artwork = editableSpread(sheet, page);
       if (artwork?.definition !== state.definition) return false;
+      // A drop before this one may have filled the box since.
+      if (api?.hostEdits) plan = sourcePlan(definition, artwork, sources, firstBox);
       applySourcePlan(artwork, plan, layouts, sheet!);
       keepSets(sheet, page, artwork);
-    }, placementNotice(plan, sources.length, target === coverInstance), undefined, undefined, [
+    }, () => placementNotice(plan, sources.length, target === coverInstance), undefined, undefined, () => [
       ...plan.boxes.map(({ box, source }) => ({ op: 'assign_source', ...addressOf(target, page), box, kind: source.kind, source: source.id })),
       ...(plan.set ? [{ op: 'add_set_items', ...addressOf(target, page), box: plan.set.id, sources: plan.set.photos }] : []),
     ]);
@@ -1699,8 +1713,12 @@ export function App() {
   }
 
   function assign(spread: string, box: string, source: SourceRef, page?: PageSide) {
-    editCanvas(({ project }) => {
+    const layout = scopeSpread(sheetById(spread), page)?.definition;
+    // An edit of the host names the box: a drop just before this one, which the page has yet to draw, is not in its way.
+    const apply = api?.hostEdits ? (change: Edit, notice: undefined, operations: EditOperations) => edit(change, notice, undefined, undefined, operations) : editCanvas;
+    apply(({ project }) => {
       const state = editableSpread(sheetIn(project, spread), page);
+      if (api?.hostEdits && state?.definition !== layout) throw new Error('The page has another layout now; the change was not saved.');
       if (state) state.boxes[box] = { ...boxBase(state.boxes[box]), ...(source.kind === 'photo' ? { photo: source.id } : { text: source.id }) };
     }, undefined, [{ op: 'assign_source', ...addressOf(spread, page), box, kind: source.kind, source: source.id }]);
   }
@@ -1748,8 +1766,9 @@ export function App() {
       if (definition === undefined ? !target.page : !editorLayoutChoices(layouts, sheet, template.format, position, side).includes(definition)) return false;
       consequence = describeLayoutChange(switchLayout(sheet, target, layouts));
     }, () => (definition ? layouts[definition].label : 'Blank page') + (consequence ? ' · ' + consequence : ''), undefined, undefined,
-    definition ? [{ op: 'switch_layout', ...addressOf(id, editorLayoutTarget(layouts, definition, template.format,
-      { index: spreads.findIndex((item) => item.id === id), count: spreads.length }, side).page), definition }] : undefined);
+    // The place in the book decides which page a layout is for.
+    ({ project }) => definition ? [{ op: 'switch_layout', ...addressOf(id, editorLayoutTarget(layouts, definition, template.format,
+      { index: project.spreads.findIndex((item) => item.id === id), count: project.spreads.length }, side).page), definition }] : undefined);
     clearCanvasEditors();
     setEditing(undefined);
     setElementEditor(undefined);
@@ -1907,7 +1926,7 @@ export function App() {
   // Flow positions of the last finished render, kept while an edit re-renders so "Flow 1 of 2" does not flicker.
   const readyFlow = render?.state === 'ready' ? render.flow : lastReady?.state === 'ready' ? lastReady.flow : undefined;
   // Edits one spread, if it still exists when the edit applies.
-  function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide, operations?: EditOperation[]) {
+  function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide, operations?: EditOperations) {
     return edit(({ project }) => {
       const sheet = sheetIn(project, id);
       const state = editableSpread(sheet, page);
@@ -1946,12 +1965,14 @@ export function App() {
     return (owner.type === 'element' ? layout?.elements[owner.id]?.label : boxDeclaration(layout, scopeSpread(spread, owner.page), owner.id, { beyondMax: true })?.label) ?? owner.id;
   }
 
-  function editInline(change: Edit, notice?: string) {
+  function editInline(change: Edit, notice?: string, operations?: EditOperations) {
     if (!liveInline || (editing?.held && !resumeInline && !keepInline)) return Promise.resolve(false);
     return edit((files) => {
       const active = sheetIn(files.project, liveInline.spread.id);
       if (editableSpread(active, liveInline.target.page)?.definition === scopeSpread(liveInline.spread, liveInline.target.page)?.definition) change(files);
-    }, notice);
+      // Its popover then keeps what was typed.
+      else if (api?.hostEdits) return false;
+    }, notice, undefined, undefined, operations);
   }
   const editOwner = editTarget && /^boxes\.([^.]+)\./.exec(editTarget.edits[0])?.[1];
   const editElement = editTarget?.edits.map((path) => /^elements\.([^.]+)\./.exec(path)?.[1]).find(Boolean);
@@ -1969,11 +1990,12 @@ export function App() {
   function turnCropped(by: Turn) {
     if (!cropping) return;
     const { spread, box, page, layout } = cropping;
-    // The crop turns with the photo.
-    const turned = cropState && structuredClone(cropState);
-    if (turned) turn(turned, by);
     changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page,
-      turned && [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementIn(turned, layout), ...orientationOf(turned) }]);
+      // The crop turns with the photo: both as they are now, not as they were when the last frame was drawn.
+      ({ project }) => {
+        const state = scopeSpread(sheetIn(project, spread), page), turned = state?.boxes[box];
+        return turned && [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementIn(turned, state.definition ?? layout), ...orientationOf(turned) }];
+      });
   }
   // The sheet as printed, which says how sharp the cropped photo prints: the cover has its own size and output.
   const cropPrint = !cropping ? undefined : cropping.spread === coverInstance ? coverGeometry && { width: coverGeometry.geometry.sheet.width, resolution: coverGeometry.geometry.output.resolution }
@@ -2819,7 +2841,11 @@ export function App() {
     || Object.values(finishRefs.current).some((ref) => !!ref.current);
   // The host's own finish, which it asks before it closes: with nothing to save it does not wait for a reload, whose
   // template may never load.
-  const finishEmbeddedEditingForHost = () => finishEmbeddedEditingNow(embeddedUnsaved());
+  const finishEmbeddedEditingForHost = () => {
+    // It asks each time, also long after it refused an edit: only what it has not told the user yet is in its way.
+    queueFailures.current = queueFailures.current.filter(({ told }) => !told);
+    return finishEmbeddedEditingNow(embeddedUnsaved());
+  };
   async function finishEmbeddedEditingNow(awaitReload = true): Promise<CommittedRevision> {
     if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
     if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
@@ -2838,7 +2864,7 @@ export function App() {
         await drainEmbeddedQueue(awaitReload);
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       },
-      takeFailures: () => queueFailures.current.splice(0),
+      takeFailures: () => queueFailures.current.splice(0).map(({ message }) => message),
       committed: () => {
         const book = current.current;
         if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
@@ -3393,7 +3419,7 @@ export function App() {
                 finishRef={finishRefs.current.popover}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
-                edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
+                edit={editInline} waits={!!api?.hostEdits} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
                 actions={!editing.owner && editPhotoBox && !cropBlocked(editing.spread, editPhotoBox)
                   ? [{ id: 'adjust-crop', label: 'Adjust Crop', run: () => startCrop(editing.spread, editPhotoBox, inline.target.page) }]
                   : editElement && editorOf(editing.spread, editElement)
