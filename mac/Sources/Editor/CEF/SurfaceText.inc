@@ -14,6 +14,7 @@
 @property(nonatomic) NSUInteger markedStart;      // Where composition began, until Chromium reports its range.
 @property(nonatomic) NSRange composition;         // Chromium's composition range, NSNotFound until reported.
 @property(nonatomic) std::vector<NSRect> characterBounds;
+@property(nonatomic) NSUInteger boundsReport;     // Counts Chromium's reports of the composition's bounds.
 // The focused field's text near the selection and the caret rect, read from the page (see -probeText).
 @property(nonatomic, copy) NSString *context;
 @property(nonatomic) NSUInteger contextStart;
@@ -286,6 +287,24 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
   probe.waiters.set(token, done);
 }))JS";
 
+// How much smaller than its own CSS pixels the page shows the frame that has the focus.
+static NSString *const kIFFocusedFrameScale = @R"JS((() => {
+  const frame = document.activeElement;
+  if (!frame || frame.tagName !== 'IFRAME' || !frame.offsetWidth || !frame.offsetHeight) return '[1,1]';
+  const box = frame.getBoundingClientRect();
+  return JSON.stringify([box.width / frame.offsetWidth, box.height / frame.offsetHeight]);
+})())JS";
+
+// The renderer process a frame lives in: CEF's frame identifiers are "<process>-<frame token>".
+static NSString *IFFrameProcess(cef_frame_t *frame) {
+  cef_string_userfree_t identifier = frame->get_identifier(frame);
+  if (!identifier) return nil;
+  NSString *text = [NSString stringWithCharacters:(const unichar *)identifier->str length:identifier->length];
+  cef_string_userfree_free(identifier);
+  const NSRange dash = [text rangeOfString:@"-"];
+  return dash.location == NSNotFound ? nil : [text substringToIndex:dash.location];
+}
+
 @interface IFSurface (TextInput) <NSTextInputClient>
 - (void)textSelectionChanged:(NSString *)text range:(NSRange)range;
 - (void)compositionChanged:(NSRange)range bounds:(std::vector<NSRect>)bounds;
@@ -306,6 +325,20 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
   if (!frame) return;
   action(frame);
   frame->base.release(&frame->base);
+}
+
+// Whether the frame with the focus runs in another process than the page around it, as a frame of another site
+// does, or one whose server sends Origin-Agent-Cluster.
+- (BOOL)focusedFrameHasOwnProcess {
+  auto *browser = IFBoxForView(self).browser;
+  if (!browser || gCEFStopping) return NO;
+  auto *main = browser->get_main_frame(browser);
+  if (!main) return NO;
+  NSString *page = IFFrameProcess(main);
+  main->base.release(&main->base);
+  __block NSString *focused = nil;
+  [self withFocusedFrame:^(cef_frame_t *frame) { focused = IFFrameProcess(frame); }];
+  return page && focused && ![page isEqualToString:focused];
 }
 
 #pragma mark Focus
@@ -420,6 +453,7 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
       if (state.unmarkCalled) host->ime_finish_composing_text(host, 0);
       else host->ime_cancel_composition(host);
     });
+    [self probeTextAfterComposition];
   }
 }
 
@@ -455,6 +489,7 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
     cef_range_t range = IFCefRange(replacement);
     IFWithCefString(text, ^(const cef_string_t *string) { host->ime_commit_text(host, string, &range, 0); });
   });
+  [self probeTextAfterComposition];
 }
 
 - (void)sendComposition:(NSString *)text underlines:(std::vector<cef_composition_underline_t>)underlines
@@ -510,7 +545,10 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
     const BOOL had = state.markedText != nil;
     [self clearMarkedText];
     if (state.handlingKeyDown) return;
-    if (had) IFWithHost(self, ^(cef_browser_host_t *host) { host->ime_cancel_composition(host); });
+    if (had) {
+      IFWithHost(self, ^(cef_browser_host_t *host) { host->ime_cancel_composition(host); });
+      [self probeTextAfterComposition];
+    }
     return;
   }
   if (begins) {
@@ -537,6 +575,7 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
     return;
   }
   IFWithHost(self, ^(cef_browser_host_t *host) { host->ime_finish_composing_text(host, 0); });
+  [self probeTextAfterComposition];
 }
 
 - (void)insertText:(id)value {
@@ -661,6 +700,29 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
   IFTextInput *state = self.input;
   if (!state.markedText) return;
   state.composition = range;
+  const NSUInteger report = state.boundsReport += 1;
+  if (![self focusedFrameHasOwnProcess]) return [self setCompositionBounds:std::move(bounds)];
+  // Chromium maps only the origins of the characters into the page when their frame is in another process. Their
+  // sizes are still in the frame's own CSS pixels, and the page shows its frames scaled down. Until the page has
+  // said by how much, the bounds from before stand.
+  __weak IFSurface *weak = self;
+  IFCEFEvaluateJavaScript(self, kIFFocusedFrameScale.UTF8String, ^(NSString *result, NSString *) {
+    IFSurface *surface = weak;
+    if (!surface || !surface.input.markedText || surface.input.boundsReport != report || !result) return;
+    NSArray *scale = [NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding]
+                                                     options:0 error:nil];
+    if (![scale isKindOfClass:NSArray.class] || scale.count != 2) return;
+    std::vector<NSRect> scaled = bounds;
+    for (NSRect &rect : scaled) {
+      rect.size.width *= [scale[0] doubleValue];
+      rect.size.height *= [scale[1] doubleValue];
+    }
+    [surface setCompositionBounds:std::move(scaled)];
+  });
+}
+
+- (void)setCompositionBounds:(std::vector<NSRect>)bounds {
+  IFTextInput *state = self.input;
   state.characterBounds = std::move(bounds);
   if (!state.characterBounds.empty()) self.caret = state.characterBounds.back();
   [self.inputContext invalidateCharacterCoordinates];
@@ -699,12 +761,32 @@ static NSString *const kIFProbeWait = @R"JS(new Promise(resolve => {
         frame->execute_java_script(frame, code, &url, 0);
       });
     }];
-    NSString *wait = [NSString stringWithFormat:kIFProbeWait, (unsigned long)token];
-    IFCEFEvaluateJavaScript(surface, wait.UTF8String, ^(NSString *result, NSString *) {
-      IFSurface *surface = weak;
-      if (surface && result && surface.input.generation == generation) [surface applyProbe:result];
-      finish();
-    });
+    [surface awaitProbe:token generation:generation attempts:25 done:finish];
+  });
+}
+
+// Text that is committed, kept or dropped need not move the caret to another offset (日本 for にほ), and of a frame in
+// another process Chromium then reports nothing. Nor does it say when the text has arrived: the script that reads it goes
+// another way and can overtake it. So read at once and twice more; what is read last stands.
+- (void)probeTextAfterComposition {
+  [self probeText];
+  __weak IFSurface *weak = self;
+  for (int64_t ms : {50, 200})
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [weak probeText]; });
+}
+
+// A frame in another process that is busy (a layout that takes seconds) answers late: ask the page again, for about 10 s,
+// unless something newer is to be read by then.
+- (void)awaitProbe:(NSUInteger)token generation:(NSUInteger)generation attempts:(int)attempts done:(void (^)(void))done {
+  __weak IFSurface *weak = self;
+  NSString *wait = [NSString stringWithFormat:kIFProbeWait, (unsigned long)token];
+  IFCEFEvaluateJavaScript(self, wait.UTF8String, ^(NSString *result, NSString *error) {
+    IFSurface *surface = weak;
+    const BOOL late = !error && (!result || [result isEqualToString:@"null"]);
+    if (surface && late && attempts > 1 && !surface.input.probeAgain && surface.input.generation == generation)
+      return [surface awaitProbe:token generation:generation attempts:attempts - 1 done:done];
+    if (surface && result && surface.input.generation == generation) [surface applyProbe:result];
+    done();
   });
 }
 
