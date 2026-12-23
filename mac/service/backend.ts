@@ -436,7 +436,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       if (!otherManifests) redraw = changed;
       otherManifests = false;
     }
-    statusListener?.('projectChanged', change);
+    statusListener?.('projectChanged', redraw ? { ...change, redraw } : change);
     jobListener?.({ kind: 'bookChanged', change, ...(redraw ? { redraw } : {}), ...(fromDisk ? { fromDisk: true } : {}) });
   }
 

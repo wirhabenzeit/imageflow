@@ -84,8 +84,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer'>
   const seen = new Set<string>();
   let listener: ((next: ProjectSummary) => boolean) | undefined;
 
-  const pictures = ({ photos, photoRevisions, photoSizes, texts, sources }: ProjectSummary) =>
-    JSON.stringify([photos, photoRevisions, photoSizes, texts, sources]);
+  // By ID: a book lists its photos in the order they were read, which is another one each time.
+  const byId = (entries: object = {}) => Object.entries(entries).sort(([a], [b]) => (a < b ? -1 : 1));
+  const drawnPictures = ({ photos, photoRevisions, photoSizes, texts }: ProjectSummary) => JSON.stringify([photos, photoRevisions, photoSizes, texts].map(byId));
+  const pictures = (summary: ProjectSummary) => drawnPictures(summary) + JSON.stringify(byId(summary.sources));
   const isBehind: HostEdits['isBehind'] = ({ id, followed }) => id === shown?.id || (followed?.order ?? -1) < order;
 
   channel.answer('applyChange', ({ from, to, order: next, change, undo, redo }) => {
@@ -169,7 +171,17 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer'>
         patched.delete(next.id);
         return [{ building: true, quiet: true }, change];
       }
-      return isBehind(next) ? [] : [change];
+      if (isBehind(next)) return [];
+      // The book on show, read again without a sheet that is drawn differently, as when Lightroom connects: the page keeps
+      // its drawing, and any editor in it, and only takes what is known of the sources now.
+      const { followed } = next;
+      if (change.redraw?.length === 0 && shown && whole && status && drawn && followed?.revision === revision && followed?.order === order &&
+          drawnPictures(next) === drawnPictures(whole)) {
+        whole = { ...whole, sources: next.sources };
+        shown = { ...shown, sources: next.sources };
+        return [];
+      }
+      return [change];
     },
   };
 }

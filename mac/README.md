@@ -389,6 +389,8 @@ load again when the provider becomes available or reports a change (see [Photos 
   in the status bar. `redraw` names the sheets that are drawn differently (`service/drawn-sources.ts` compares what each
   photo, text and the template were with what they are), and only their previews are rendered again; without it, all are. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
   the one now in its place opens.
+- A load that draws no sheet differently (`redraw` is empty), as when Lightroom connects and has nothing new, changes nothing
+  on the screen with `--swift-document`: the page keeps its drawing and any editor open in it (`src/host-edits.ts`).
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
   sheets; other sheets cannot open until it loads again.
 - A template that fails to load, or is still loading, does not keep the window from closing or the app from quitting:

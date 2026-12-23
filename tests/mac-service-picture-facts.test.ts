@@ -120,6 +120,8 @@ test('a picture is fetched from Lightroom once, and again only after an edit of 
   const second = await launch('Same store, next launch', stores.empty);
   assert.equal(second.fetched, 0, 'what the first launch learned was kept');
   assert.equal(second.handed, 0, 'nothing new was learned');
+  // The book is read again as its photos can be reached now, and no sheet is drawn for that.
+  assert.deepEqual(second.redraw, second.redraw.map(() => 0));
   // An edit in Lightroom while the book was closed is no secret to the recorded facts.
   develop();
   const after = await launch(edited + ' pictures edited', stores.empty);
