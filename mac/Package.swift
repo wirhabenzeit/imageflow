@@ -15,6 +15,7 @@ let package = Package(
         .target(name: "ImageFlowBookCore", path: "Sources/BookCore"),
         .target(name: "ImageFlowBookRules", dependencies: ["ImageFlowBook", "ImageFlowBookCore"], path: "Sources/BookRules"),
         .target(name: "ImageFlowBookDocument", dependencies: ["ImageFlowBook"], path: "Sources/BookDocument"),
+        .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
@@ -24,5 +25,6 @@ let package = Package(
         .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures", "Generator"]),
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),
         .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook"], path: "Tests/BookDocumentTests"),
+        .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests"),
     ]
 )

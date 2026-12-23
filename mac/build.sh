@@ -35,8 +35,9 @@ wait $book; wait $core
 module ImageFlowBookRules mac/Sources/BookRules ImageFlowBook ImageFlowBookCore & rules=$!
 module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook & document=$!
 wait $rules; wait $document
+module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules
 imports=()
-for name in ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 # Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.

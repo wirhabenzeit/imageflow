@@ -31,7 +31,7 @@ public protocol BookRules: Sendable {
 
 /// What the rules need besides the book's files, passed on as given: the template's declarations and the photos' sizes,
 /// say, as JSON.
-public struct RulesContext: Sendable {
+public struct RulesContext: Equatable, Sendable {
     public var facts: Data
     public init(facts: Data = Data()) { self.facts = facts }
 }

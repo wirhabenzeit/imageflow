@@ -100,8 +100,8 @@ public enum ClosingBooks {
                 do {
                     let copy = try await book.copyAside(to: url)
                     if !copy.lacking.isEmpty { await questions.copyLacks(copy.lacking, at: url) }
-                    // An edit that is not in the copy is asked about again.
-                    return copy.isCurrent ? .drop : .again
+                    // An edit that is not in the copy is asked about again. With `stillEditing` there is one that the session does not have yet.
+                    return copy.isCurrent && reason != .stillEditing ? .drop : .again
                 } catch { problem = error }
             }
         }

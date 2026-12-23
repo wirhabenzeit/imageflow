@@ -9,17 +9,18 @@ final class ClosingBooksTests: XCTestCase {
         let name: String
         var failures: Int
         var copyFailures = 0
+        let reason: BookError
         var copies: [CopyAside] = []
         private(set) var log: [String] = []
-        init(_ name: String = "Book", failures: Int = 0, copyFailures: Int = 0, copies: [CopyAside] = []) {
-            (self.name, self.failures, self.copyFailures, self.copies) = (name, failures, copyFailures, copies)
+        init(_ name: String = "Book", failures: Int = 0, copyFailures: Int = 0, copies: [CopyAside] = [], reason: BookError = .diskFull) {
+            (self.name, self.failures, self.copyFailures, self.copies, self.reason) = (name, failures, copyFailures, copies, reason)
         }
         var isOpen: Bool { !log.contains("closed") && !log.contains("abandon") }
         func close(within limit: TimeInterval) -> BookCloseResult {
             guard failures > 0 else { log.append("closed"); return .closed }
             failures -= 1
             log.append("failed")
-            return .notSaved(.diskFull)
+            return .notSaved(reason)
         }
         func abandon(within limit: TimeInterval) { log.append("abandon") }
         func copyAside(to url: URL) throws -> CopyAside {
@@ -31,7 +32,7 @@ final class ClosingBooksTests: XCTestCase {
         func save() -> BookError? {
             guard failures > 0 else { return nil }
             failures -= 1
-            return .diskFull
+            return reason
         }
         func finish() { if isOpen { log.append("closed") } }
     }
@@ -97,6 +98,14 @@ final class ClosingBooksTests: XCTestCase {
         let closed = await close(book, user)
         XCTAssertFalse(closed)
         await assertLog(book, ["failed", "copy a", "failed"])
+    }
+
+    func testACopyDoesNotStandForAnEditThatStillWaitsInTheQueue() async {
+        let book = Book(failures: 1, reason: .stillEditing), user = User(.saveCopy, places: ["a"])
+        let closed = await close(book, user)
+        XCTAssertTrue(closed)
+        XCTAssertEqual(user.asked, ["stillEditing"])
+        await assertLog(book, ["failed", "copy a", "closed"])
     }
 
     func testWhatACopyLacksIsSaid() async {
