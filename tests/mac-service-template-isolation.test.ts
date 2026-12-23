@@ -16,7 +16,7 @@ import { createNodeBackend } from '../mac/service/backend';
 
 test('the document service holds nothing that evaluates a template', async () => {
   const service = resolve('mac/service');
-  const sources = (await readdir(service)).filter((name) => /\.(ts|mjs|js)$/.test(name) && !name.startsWith('backend.generated'));
+  const sources = (await readdir(service)).filter((name) => /\.(ts|mjs|js)$/.test(name) && !name.includes('.generated.'));
   assert.ok(sources.includes('backend.ts') && sources.includes('worker.mjs'));
   for (const name of sources) {
     const source = await readFile(join(service, name), 'utf8');
@@ -26,7 +26,7 @@ test('the document service holds nothing that evaluates a template', async () =>
     // never imported.
     const own: Record<string, string[]> = { 'worker.mjs': ['pathToFileURL(backendBundle).href', "'./editor-server.mjs'"],
       'editor-bridge.js': ["new URL(basePath + '__imageflow/live-editor.mjs', location.origin"],
-      'context.ts': ["'./chromium'"], 'chromium.ts': ["'playwright-core'"] };
+      'context.ts': ["'./chromium'"], 'build.mjs': ["'esbuild'"], 'editor-server.mjs': ["'esbuild'"], 'chromium.ts': ["'playwright-core'"] };
     const imported = [...source.matchAll(/(?<![\w.])(?<!typeof )import\(/g)].map((match) => source.slice(match.index + match[0].length));
     assert.equal(imported.length, own[name]?.length ?? 0, name + ' imports something at run time');
     imported.forEach((rest, index) => assert.ok(rest.startsWith(own[name][index]), name + ' imports ' + rest.slice(0, 60)));

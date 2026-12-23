@@ -55,8 +55,10 @@ struct SheetItem {
 }
 
 /// The next sheet to render a preview for: visible gaps first (nearest the viewport centre), then the
-/// selected sheet so leaving its editor needs no blocking capture, then outwards from the viewport.
-func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGRect], visible: CGRect) -> Int? {
+/// selected sheet so leaving its editor needs no blocking capture, then outwards from the viewport. Of the sheets out of
+/// view, those that have no preview at all (`lacking`) come before those that have an older one: while pictures arrive, a
+/// pass is replaced by the next before it ends, and the last sheets of a long book would never get their turn.
+func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGRect], visible: CGRect, lacking: Set<Int> = []) -> Int? {
     let remaining = frames.indices.filter { !completed.contains($0) }
     let gaps = remaining.filter { $0 != selected && frames[$0].intersects(visible) }
     if let closest = gaps.min(by: { abs(frames[$0].midY - visible.midY) < abs(frames[$1].midY - visible.midY) }) {
@@ -64,5 +66,6 @@ func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGR
     }
     if remaining.contains(selected) { return selected }
     func distance(_ frame: CGRect) -> CGFloat { max(visible.minY - frame.maxY, frame.minY - visible.maxY, 0) }
-    return remaining.min { distance(frames[$0]) < distance(frames[$1]) }
+    let first = remaining.filter(lacking.contains)
+    return (first.isEmpty ? remaining : first).min { distance(frames[$0]) < distance(frames[$1]) }
 }

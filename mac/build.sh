@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
 if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check
 else echo "mac/build.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
+# The document service's bundles, which it would otherwise make itself as the first window opens.
+if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
 # The book store and the document rules are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
