@@ -2,7 +2,7 @@
 // the new state follows; where the app edits the book, Undo and Redo to a state that was checked show its report without a check; one by hand runs all the same.
 // A check is seen by its hidden page, so this is of the CEF build.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs [--only document|service]    (opens windows; a locked screen is enough)
-//        node mac/checks/book-check.mjs --measure --book PATH    CPU of all processes while a copy of that book is edited
+//        node mac/checks/book-check.mjs --measure --book PATH [--previews PATH]    CPU of all processes while a copy of that book is edited
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -16,6 +16,8 @@ const measuring = process.argv.includes('--measure');
 /** `document` or `service`: only that window. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : measuring ? 'document' : undefined;
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
+/** A folder of the service's state that has the previews of the book's photos: used as a copy. */
+const previews = process.argv.includes('--previews') ? resolve(process.argv[process.argv.indexOf('--previews') + 1]) : undefined;
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-book-check-')));
 
 async function until(what, read, seconds = 60) {
@@ -48,6 +50,7 @@ class App {
   log = '';
   async start(name, swift) {
     const folder = await copyOf(name), home = join(work, name);
+    if (previews) await cp(previews, join(home, 'user'), { recursive: true, mode: constants.COPYFILE_FICLONE });
     // No access to Photos: the real library is never asked, nor the user for it.
     await writeFile(join(home, 'photos.json'), JSON.stringify({ status: 'denied', onRequest: 'denied', assets: [] }));
     const env = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_FAKE_PHOTOS: join(home, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(home, 'cache'),
