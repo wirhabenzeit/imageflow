@@ -65,8 +65,10 @@ export function windowOf(tell, until) {
     watched: () => evaluate(watch),
     /** A sheet with another layout to choose, one with a parameter to set, and one whose page has a photo to crop and takes another. */
     async find(what) {
-      const { ids } = await settled();
-      for (let sheet = 0; sheet < ids.length; sheet += 1) {
+      const { ids, selection } = await settled();
+      // From the one that is open: most sheets will do.
+      for (let step = 0; step < ids.length; step += 1) {
+        const sheet = (Math.max(selection, 0) + step) % ids.length;
         if (ids[sheet] === '.cover') continue;
         await window.select(sheet);
         const found = await what(sheet, ids[sheet]);
@@ -102,7 +104,7 @@ export function windowOf(tell, until) {
     async opensCrop([x, y]) {
       if (!await tell({ cmd: 'surface', click: true, x, y }).catch(() => undefined)) return false;
       const opened = await until('', async () => await window.bar() === 'crop', 3).catch(() => false);
-      if (opened) { await window.act('discard'); await until('the crop is closed', async () => await window.bar() === 'none', 5); }
+      if (opened) { await window.act('done'); await until('the crop is closed', async () => await window.bar() === 'none', 5); }
       return opened;
     },
     act: (name, payload) => tell({ cmd: 'page', op: 'actions', actions: [{ name, ...(payload ? { payload } : {}) }] }),
