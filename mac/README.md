@@ -296,6 +296,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
+| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node; not used by the app yet (see [Compiling templates in Swift](#compiling-templates-in-swift-not-used-by-the-app-yet)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
@@ -533,6 +534,40 @@ active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at s
 sync first.
 Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
 are still Electron's and the service's.
+
+## Compiling templates in Swift (not used by the app yet)
+
+`Sources/TemplateCompiler/` (target `ImageFlowTemplateCompiler`) makes of a book's template what `bundleTemplate` in `desktop/project.ts`
+makes of it in the document service, byte for byte: the script and its source map, the styles, the pictures and fonts, the URLs of `assets/`, the
+picture scopes, the warning about outdated packages, and the template hash. The app does not use it yet: `mac/build.sh` compiles and links it.
+
+- **`TemplateCompiler`** is what a session depends on: `compile(template)` answers a `TemplateBundle`, or throws a `TemplateCompileError` (the template's
+  fault: the message and the problems with file, line and column that the Book check shows today) or a `TemplateCompilerFailure` (the compiler gave no
+  answer, which says nothing about the template). Neither knows of esbuild or a process, so an iPad app can fill it with something else;
+  all but `EsbuildTemplateCompiler.swift` compiles for iOS.
+- **`TemplateFiles`** is where the files come from. `TemplateSnapshot` holds them in memory and can read them from a folder.
+- **`TemplateResolver`** decides what an import means: a file of the template, a package saved in `vendor/`, or `imageflow` and React, which the app gives.
+  Everything else is refused, with the service's messages.
+- **`EsbuildTemplateCompiler`** (macOS) runs the native esbuild binary, one process per compile. It asks over its stdout for every import and file and is answered from
+  memory; it is told of a folder that does not exist, gets an empty environment and writes nothing. After 30 s, or when the task is cancelled, it is killed. If it dies, that compile fails and the
+  next one has a new process. No template code runs here.
+
+**The binary** is the one `npm ci` installs (`node_modules/@esbuild/darwin-arm64/bin/esbuild`), which the Electron app ships too. `mac/build.sh` copies it to `Contents/Helpers/esbuild`. Its stdio
+protocol is private to esbuild, so the build stops when its version is not `EsbuildTemplateCompiler.version`, and `tests/mac-template-compiler.test.ts` fails when `package.json` pins another one. That
+test also compares the lists of exports in `HostModules.swift`. A signed app needs the helper signed as nested code before the app: hardened runtime, a timestamp and no entitlements (it needs neither JIT nor
+files). In an app with the App Sandbox it would need `com.apple.security.app-sandbox` and `com.apple.security.inherit`, and nothing else. A packaged app also has to carry esbuild's licence.
+
+**Tests:** `swift test --package-path mac --filter TemplateCompilerTests`. `ServiceBundleTests` has the service's own code compile the samples, the compatibility books and small books with planted errors
+(`service-bundles.mjs`) and compares; it needs node and the repository's `node_modules` and is skipped without them. `IMAGEFLOW_TEMPLATE_BOOK=<copy of a book>` adds a book and prints times.
+
+Differences from the service, all in what a template hardly does:
+
+- An `import()` or `require()` whose path is put together at run time (``import(`./maps/${name}.ts`)``) is an error that says so. The service looks for matching files on the disk.
+- An import that leads out of `template/` is always refused as that. The service says "Could not resolve" when there is no such file.
+- Dotfiles in `assets/` get no URL.
+- `"type": "module"` in a `package.json` does not change how `index.tsx` sees the default export of a CommonJS file, and an object as `browser` field is not read.
+- The source map of a script that itself names a `.map` file leads to that script, not to what it was made from.
+- `vendor/manifest.json` that is no JSON is reported as an invalid manifest, without the parser's message.
 
 ## When the document service stops
 
