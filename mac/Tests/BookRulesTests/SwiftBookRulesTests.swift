@@ -16,7 +16,8 @@ final class SwiftBookRulesTests: XCTestCase {
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: work) }
 
     /// The book of the edit goldens, with its texts, as a folder.
-    private func makeBook(withID: Bool = true) throws -> SwiftBookRules {
+    private func makeBook(withID: Bool = true) throws -> SwiftBookRules { SwiftBookRules(template: try writeBook(withID: withID)) }
+    private func writeBook(withID: Bool = true) throws -> DefaultFormatDeclarations {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/everything/book.json")
         let golden = try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object)
         let project = try XCTUnwrap(JSONParser.parse(golden.string("project") ?? "").object)
@@ -28,7 +29,10 @@ final class SwiftBookRulesTests: XCTestCase {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: file)
         }
-        return try SwiftBookRules(template: Data(JSONText.compact(Value(golden["template"] ?? .null))))
+        return try Self.declarations(try XCTUnwrap(golden.object("template")))
+    }
+    private static func declarations(_ template: JObject) throws -> DefaultFormatDeclarations {
+        try DefaultFormatDeclarations(readFor: "defaultFormat", declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
     }
     private func open(_ rules: any BookRules) async throws -> BookSession {
         try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules)
@@ -215,6 +219,132 @@ final class SwiftBookRulesTests: XCTestCase {
         func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
             try await rules.replay(step, direction, on: book, context: context)
         }
+    }
+
+    // MARK: What the rules are given
+
+    /// What the service's `templates.info(book)` answers, in the format the book chose, is not taken.
+    func testDeclarationsOfAnotherFormatAreRefused() throws {
+        for readFor in ["bookFormat", "landscape", ""] {
+            XCTAssertThrowsError(try DefaultFormatDeclarations(readFor: readFor, declarations: "{}")) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat(readFor)) }
+        }
+    }
+    /// A book that chose another format than the default one, and goes back to none: it is judged by the default format again. The
+    /// template's square format, the default, has a cover, and landscape has none.
+    func testABookThatChoseAnotherFormatGoesBackToTheDefault() async throws {
+        let declarations = try writeBook(), rules = SwiftBookRules(template: declarations), session = try await open(rules)
+        let cover = #"{"op":"switch_layout","cover":true,"definition":"wrapPhoto"}"#, format = #"{"op":"select_format","format":"landscape"}"#
+        _ = try await apply(session, format)
+        // As after an edit of the template: the declarations are read again while the book has the other format.
+        await rules.use(template: declarations)
+        do { _ = try await apply(session, cover); XCTFail("a cover in a format without one") } catch { XCTAssertEqual((error as? CommandError)?.code, "COVER_UNAVAILABLE", "\(error)") }
+        _ = try await session.undo()
+        _ = try await apply(session, cover)
+        try await session.save()
+        await session.close()
+
+        // Opened in the other format, with rules that ask for the declarations.
+        let file = folder.appendingPathComponent("project.json"), project = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        project["format"] = .string("landscape")
+        try Data(JSONText.file(project)).write(to: file)
+        let source = Source(declarations: declarations), again = try await open(SwiftBookRules(template: source))
+        do { _ = try await apply(again, cover); XCTFail("a cover in a format without one") } catch { XCTAssertEqual((error as? CommandError)?.code, "COVER_UNAVAILABLE", "\(error)") }
+        _ = try await apply(again, count)
+        let place = await again.current.snapshot.folder
+        XCTAssertEqual(source.asked, [place], "asked once, for the folder of the book")
+        await again.close()
+    }
+    /// Declarations that cannot be had keep the book closed, and the next attempt asks again.
+    func testASourceOfDeclarationsThatFails() async throws {
+        let source = Source(declarations: try writeBook()), rules = SwiftBookRules(template: source)
+        source.fails = true
+        do { _ = try await open(rules); XCTFail("opened without a template") } catch { XCTAssertTrue(error is Source.Failure, "\(error)") }
+        source.fails = false
+        await (try await open(rules)).close()
+        XCTAssertEqual(source.asked.count, 2)
+    }
+    private final class Source: TemplateDeclarationsSource, @unchecked Sendable {
+        struct Failure: Error {}
+        private let lock = NSLock(), declarations: DefaultFormatDeclarations
+        private var folders: [URL] = [], isFailing = false
+        init(declarations: DefaultFormatDeclarations) { self.declarations = declarations }
+        var asked: [URL] { lock.withLock { folders } }
+        var fails: Bool { get { lock.withLock { isFailing } } set { lock.withLock { isFailing = newValue } } }
+        func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations {
+            try lock.withLock {
+                folders.append(book.folder)
+                if isFailing { throw Failure() }
+                return declarations
+            }
+        }
+    }
+
+    /// `replace_source` needs to know both originals. The box `hero` of the spread `every` has a crop.
+    func testReplacingAPhotoNeedsItsOriginal() async throws {
+        let session = try await open(makeBook()), start = await session.current.snapshot
+        func box(_ snapshot: BookSnapshot) throws -> JObject? {
+            try JSONParser.parse(snapshot.project).object?.array("spreads")?.items.compactMap(\.object).first { $0.string("id") == "every" }?.object("boxes")?.object("hero")
+        }
+        let old = try XCTUnwrap(box(start)?.string("photo")), new = try XCTUnwrap(JSONParser.parse(start.photos).object?.keys.first { $0 != old })
+        let crops = try XCTUnwrap(box(start)?["crops"] ?? box(start)?["focus"], "the box has a crop")
+        let command = Data(#"{"operations":[{"op":"replace_source","source":"\#(old)","with":"\#(new)"}]}"#.utf8)
+        func replace(_ originals: [ExactString: PhotoOriginal?]?) async throws -> BookCommit {
+            try await session.apply(command, basedOn: await session.current.snapshot.revision, context: originals.map(RulesContext.init(originals:)) ?? RulesContext())
+        }
+        let wide = PhotoOriginal(width: 6000, height: 4000, caption: "Its own"), small = PhotoOriginal(width: 3000, height: 2000), tall = PhotoOriginal(width: 4000, height: 6000)
+        for known: [ExactString: PhotoOriginal?]? in [nil, [:], [ExactString(old): wide]] {
+            do { _ = try await replace(known); XCTFail("replaced without knowing the photos") } catch { XCTAssertEqual((error as? CommandError)?.code, "ORIGINALS_UNKNOWN", "\(error)") }
+        }
+        let untouched = await session.current.snapshot
+        XCTAssertEqual(untouched.documents, start.documents)
+
+        let kept = try box(try await replace([ExactString(old): wide, ExactString(new): small]).snapshot)
+        XCTAssertEqual(kept?.string("photo"), new)
+        XCTAssertEqual((kept?["crops"] ?? kept?["focus"]).map(Value.init), Value(crops))
+        _ = try await session.undo()
+        // Of another shape, or known to be out of reach.
+        for other in [tall, nil] {
+            let reset = try box(try await replace([ExactString(old): wide, ExactString(new): other]).snapshot)
+            XCTAssertEqual(reset?.string("photo"), new)
+            XCTAssertNil(reset?["crops"] ?? reset?["focus"])
+            _ = try await session.undo()
+        }
+        do {
+            _ = try await session.apply(command, basedOn: await session.current.snapshot.revision, context: RulesContext(facts: Data(#"{"originals":{"\#(old)":{"width":0,"height":1}}}"#.utf8)))
+            XCTFail("a photo without a width")
+        } catch { XCTAssertEqual((error as? CommandError)?.code, "INVALID_FACTS", "\(error)") }
+        await session.close()
+    }
+
+    /// The first edit writes the store's id for the book, so that the store need not and the rules' state stays good; also over the id of
+    /// another book, and when only photos.json changes otherwise. The state comes back with Undo and Redo.
+    func testTheFirstEditKeepsTheStateAndTheID() async throws {
+        let rename = #"{"op":"set_photo_metadata","photo":"%","values":{"title":"Another title"}}"#
+        for (withID, edit) in [(false, count), (false, rename), (true, rename)] {
+            try? FileManager.default.removeItem(at: folder)
+            let session = try await open(makeBook(withID: withID)), start = await session.current.snapshot
+            let photo = try XCTUnwrap(JSONParser.parse(start.photos).object?.keys.first)
+            let commit = try await apply(session, edit.replacingOccurrences(of: "%", with: photo))
+            let id = await session.bookID
+            XCTAssertEqual(try JSONParser.parse(commit.snapshot.project).object?.string("bookId"), id)
+            XCTAssertNotNil(commit.snapshot.rulesState)
+            XCTAssertEqual(commit.paths, edit == count ? ["project.json"] : withID ? ["photos.json"] : ["photos.json", "project.json"])
+            let second = try await apply(session, move)
+            let back = try await session.undo(), again = try await session.redo()
+            XCTAssertNotNil(back?.snapshot.rulesState)
+            XCTAssertNotNil(again?.snapshot.rulesState)
+            XCTAssertEqual(again?.snapshot.documents, second.snapshot.documents)
+            await session.close()
+        }
+    }
+
+    /// The editor's batches have no limit, unlike an agent's.
+    func testABatchOfAnyLength() async throws {
+        let session = try await open(makeBook())
+        let operations = (0..<LiveBook.agentBatchLimit + 50).map { #"{"op":"set_title","title":"Title \#($0)"}"# }
+        let commit = try await apply(session, operations.joined(separator: ","))
+        XCTAssertEqual(try JSONParser.parse(commit.snapshot.project).object?.string("title"), "Title 149")
+        await session.close()
     }
 
     /// The core's rules with an import, which the core has no command for yet: what ends `photos.json`, as text.
