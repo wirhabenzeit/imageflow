@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowBookCore
+import ImageFlowEditing
 
 /// The sidebar beside the canvas in a split view, and the book edits it makes: move, swap, undo and redo.
 /// One edit runs at a time. It waits for the live editor to finish, then goes to the document service; while it
@@ -96,9 +98,14 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
             NSSound.beep()
             return
         }
-        if book.editing != nil {
-            list.bookSettings.revert()
-            return book.refuseUnsupported()
+        if let editing = book.editing {
+            let settings = list.bookSettings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
+            let shown = settings.basis?.book
+            return editing.begin {
+                // As any setting of the whole book, it is the same one in any book.
+                if await editing.edit([.selectFormat(ExactString(format))], label: "Format changed to " + label, basedOn: shown, ifStale: .apply) { return }
+                settings.revert()
+            }
         }
         edit = Edit(op: "format", sheet: book.requested, target: book.requested, spread: state.ids[book.requested],
                     format: format)

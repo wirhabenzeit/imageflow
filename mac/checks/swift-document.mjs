@@ -1,7 +1,7 @@
 // Runs the app with `--swift-document` on copies of the starter book: edits from the window's
 // controls and the page (swift-document-edits.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents]
+// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents] [--step WORDS]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -16,6 +16,8 @@ import { checkEdits } from './swift-document-edits.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
+/** Only the steps with these words in their names, and the first of all, while one is being written. */
+const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1] : undefined;
 /** `edits` or `documents`: only that half. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
@@ -29,6 +31,7 @@ const reportsBefore = new Set(await reports());
 let passed = 0, apps = 0;
 const failures = [];
 async function check(name, body) {
+  if (step && !name.includes(step) && !name.startsWith('edits: the window shows')) return;
   try { await body(); passed += 1; console.log('ok   ' + name); }
   catch (error) { failures.push(name); console.log('FAIL ' + name + '\n     ' + String(error.stack ?? error).split('\n').slice(0, 6).join('\n     ')); }
 }

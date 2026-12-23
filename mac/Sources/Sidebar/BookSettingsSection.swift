@@ -274,10 +274,10 @@ final class BookSettingsSection: NSView {
         onChangeFormat?(id)
     }
 
-    /// The format choices shown now (for UI checks): the labels, and the ID of the one selected; empty when hidden.
-    var formatSummary: (labels: [String], selected: String?)? {
+    /// The format choices shown now (for UI checks): the IDs and labels, and the ID of the one selected; empty when hidden.
+    var formatSummary: (ids: [String], labels: [String], selected: String?)? {
         guard !formatStack.isHidden else { return nil }
-        return (formatPopUp.itemArray.map(\.title), formatPopUp.selectedItem?.representedObject as? String)
+        return (formatPopUp.itemArray.map { $0.representedObject as? String ?? "" }, formatPopUp.itemArray.map(\.title), formatPopUp.selectedItem?.representedObject as? String)
     }
 
     private func applyEditors(_ next: [DocumentEditorEntry], enabled: Bool) {

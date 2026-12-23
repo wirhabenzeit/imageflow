@@ -103,6 +103,8 @@ public struct EditOperation: Equatable, Sendable {
     public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
+    /// Chooses one of the template's print formats for the book.
+    public static func selectFormat(_ format: ExactString) -> EditOperation { EditOperation("select_format", [("format", .text(format))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
     public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
         let scope: ExactString, owner: ExactString?

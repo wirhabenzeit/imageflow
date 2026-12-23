@@ -329,6 +329,26 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await edit('undo of a swap', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
+  await check('edits: another format of the book, with the cover it has or not, and Undo', async () => {
+    const { movable, ids } = await window.settled(), start = await project();
+    await window.select(movable.findIndex(Boolean));
+    const on = ids[movable.findIndex(Boolean)];
+    const setting = async () => (await window.sidebar('state')).settingsFormat;
+    const choices = await until('the settings', async () => { await window.sidebar('settings', { collapsed: false }); return (await window.inspector('state')).spreadId && { now: await setting() }; }, 10);
+    if (!choices.now) return console.log('     (this book has one format)');
+    const { selected } = choices.now, at = choices.now.ids.findLastIndex(id => id !== selected), other = { id: choices.now.ids[at], label: choices.now.labels[at] };
+    const after = await edit('format', () => window.sidebar('settings', { format: other.id }));
+    assert.equal(after.saved.format, other.id);
+    assert.equal(after.undo, 'Format changed to ' + other.label);
+    assert.deepEqual(after.saved.spreads, start.spreads);
+    assert.deepEqual(after.ids.filter(id => id !== '.cover'), ids.filter(id => id !== '.cover'));
+    await until('the settings show it', async () => (await setting()).selected === other.id, 10);
+    assert.equal(after.ids[after.requested], on, 'the same spread is selected');
+    await edit('undo of a format', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+    assert.deepEqual((await window.settled()).ids, ids);
+    await until('the settings show the old one', async () => (await setting()).selected === selected, 10);
+  });
   await check('edits: a crop, and Undo with the page in focus', async () => {
     const one = await window.findPhoto(), before = await project();
     await window.crop(one.place);

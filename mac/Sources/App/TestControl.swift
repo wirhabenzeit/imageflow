@@ -747,7 +747,7 @@ final class TestControl {
                "ready": ready && (!book.presentation.usesDocumentSurface || hasFrame),
                "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
                "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
-               "settingsFormat": format.map { ["labels": $0.labels, "selected": $0.selected.map { $0 as Any } ?? NSNull()] as [String: Any] } ?? NSNull(),
+               "settingsFormat": format.map { ["ids": $0.ids, "labels": $0.labels, "selected": $0.selected.map { $0 as Any } ?? NSNull()] as [String: Any] } ?? NSNull(),
                "undo": state.canUndo, "redo": state.canRedo, "selection": book.requested,
                "canvasSelection": document.selection,
                "revision": book.currentRevision ?? "", "canvasWidth": book.canvas.frame.width,
