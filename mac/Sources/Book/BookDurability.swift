@@ -74,7 +74,7 @@ public enum BookCloseResult: Equatable, Sendable {
     case closed
     /// The book is closed, but by `abandon`, which dropped edits.
     case abandoned
-    /// The edits could not be saved, or not in time (`stillSaving`). The book is still open, with its edits, and goes on trying.
+    /// The edits could not be saved, or not in time (`stillSaving`, `stillEditing`). The book is still open, with its edits, and goes on trying.
     /// The app asks the user: try again, save a copy, decide a conflict, or `abandon`.
     case notSaved(BookError)
 }

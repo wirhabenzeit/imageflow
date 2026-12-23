@@ -1,0 +1,110 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+
+/// Names one request, so that sending it again does nothing twice. Whoever makes the request chooses it: a page or a panel that
+/// had no answer in time repeats the request with the same one. For another edit it needs another id: a page that counts from 1 would use its
+/// ids again after it was loaded anew.
+public struct OperationID: Hashable, Sendable {
+    public let text: String
+    public init(_ text: String) { self.text = text }
+    /// One that nobody has used.
+    public init() { text = UUID().uuidString.lowercased() }
+}
+
+/// What a page is showing: a render of the document service, in `/render/<id>`.
+///
+/// **Not a `BookRevision`.** That one names a state of the book and changes with each committed edit; edits and follows name it. The
+/// service first draws a revision under the revision's own id, but draws it again under another one when a linked picture or a
+/// preview arrives, which is no edit. So a render id says nothing about which book an edit was chosen against.
+public struct RenderID: Hashable, Sendable {
+    public let text: String
+    /// nil for a text that the render routes do not take: they want 36 lower-case hexadecimal digits and hyphens.
+    public init?(_ text: String) {
+        guard text.utf8.count == 36, text.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) || $0 == 0x2D }) else { return nil }
+        self.text = text
+    }
+}
+
+/// An edit somebody asks for: a panel, a menu, the page.
+public struct EditRequest: Equatable, Sendable {
+    public enum Edit: Equatable, Sendable {
+        /// One batch, which is carried out whole or not at all and is one step of Undo.
+        case operations([EditOperation])
+        case undo, redo
+    }
+    /// What to do with an edit that was chosen against an older book than the one it meets. `EditQueue.commit` and the session decide by it.
+    /// A later rule, such as "apply it if this box still holds that photo", is another case here with its expectations, and is checked there.
+    public enum StaleRule: Sendable {
+        /// Carry it out if it is valid in the book as it is now. For the small commands of the native panels, which name what they change.
+        case apply
+        /// Refuse it (`EditRefusal.stale`).
+        case refuse
+    }
+
+    public let operationID: OperationID
+    /// The book the sender saw.
+    public let basedOn: BookRevision
+    public let edit: Edit
+    /// What Undo calls it; nil for the words of the rules. Of no use for Undo and Redo themselves.
+    public let label: String?
+    public let ifStale: StaleRule
+    /// What the rules have to know besides the book: `RulesContext(originals:)` for `replace_source`.
+    public let context: RulesContext
+
+    public init(operationID: OperationID = OperationID(), basedOn: BookRevision, edit: Edit, label: String? = nil, ifStale: StaleRule = .apply,
+                context: RulesContext = RulesContext()) {
+        (self.operationID, self.basedOn, self.edit) = (operationID, basedOn, edit)
+        (self.label, self.ifStale, self.context) = (label, ifStale, context)
+    }
+}
+
+/// One operation of `apply_book_changes`, or `drag_content`. The rules check its form.
+public struct EditOperation: Equatable, Sendable {
+    public let fields: Record
+    /// As the page sends it.
+    public init(_ fields: Record) { self.fields = fields }
+    private init(_ name: String, _ fields: [(ExactString, Value)]) {
+        var record = Record()
+        record.set("op", .text(ExactString(name)))
+        for (key, value) in fields { record.set(key, value) }
+        self.fields = record
+    }
+
+    /// Puts a spread behind another one; nil puts it first.
+    public static func moveSpread(_ spread: ExactString, after: ExactString?) -> EditOperation {
+        EditOperation("move_spread", [("spread", .text(spread)), ("after", after.map(Value.text) ?? .null)])
+    }
+    /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
+    public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
+        let scope: ExactString, owner: ExactString?
+        switch address.owner {
+        case .layout: (scope, owner) = (address.sheet == nil ? "document" : address.sheet == coverID ? "cover" : "spread", nil)
+        case .box(let id): (scope, owner) = ("box", id)
+        case .element(let id): (scope, owner) = ("element", id)
+        }
+        // For its own parameters the cover is the scope.
+        let place = scope == "cover" ? [] : self.place(address.sheet, address.page)
+        return EditOperation("set_parameter", [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? [])
+                             + [("key", .text(address.key)), ("value", value)])
+    }
+    /// Gives a spread, one of its pages or the cover (`coverID`) another layout.
+    public static func switchLayout(_ sheet: ExactString, page: PageSide? = nil, to definition: ExactString) -> EditOperation {
+        EditOperation("switch_layout", place(sheet, page) + [("definition", .text(definition))])
+    }
+    private static func place(_ sheet: ExactString?, _ page: PageSide?) -> [(ExactString, Value)] {
+        guard let sheet else { return [] }
+        if sheet == coverID { return [("cover", .bool(true))] }
+        return [("spread", .text(sheet))] + (page.map { [("page", .text(ExactString($0.rawValue)))] } ?? [])
+    }
+}
+
+extension EditRequest {
+    /// The form `SwiftBookRules.apply` takes.
+    static func commands(_ operations: [EditOperation], label: String?) -> Data {
+        var request = Record()
+        request.set("operations", .list(operations.map { .record($0.fields) }))
+        if let label { request.set("label", .text(ExactString(label))) }
+        return Data(JSONText.compact(.record(request)))
+    }
+}

@@ -58,7 +58,7 @@ group needs beyond them goes into a file of its own.
 | Command | Ported | Changes | Editor | Still needed |
 | --- | --- | --- | --- | --- |
 | `set_photo_metadata` | yes | photos | own | |
-| `replace_source` | yes | spreads, cover, photos | – | `SwiftBookRules` passes no `originals` yet, so crops are reset there |
+| `replace_source` | yes | spreads, cover, photos | – | The app has to pass `originals` (`RulesContext`); `SwiftBookRules` refuses it without them |
 | `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |
 | `set_text_dialect` (new) | no | texts | own | Nothing shared: `withDialect` of `LiveBook.swift`, `save(texts:)` |
 

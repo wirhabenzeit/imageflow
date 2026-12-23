@@ -1,0 +1,169 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowBookRules
+
+/// The one way to edit an open book: whoever wants a change, page or panel, asks here.
+///
+/// Edits are carried out one at a time, in the order in which `submit` was called, each to its end before the next begins. An
+/// edit is committed in memory when it is answered; the session saves it by itself.
+///
+/// Changes that do not come from here, such as another program's, reach the app by `BookSession.events`, and the follower with all others by
+/// `follow`. An edit then simply meets a newer book.
+///
+/// **Closing** is the session's (`BookSession.close`, `prepareToClose`, `closeAll`), which first waits for the edits submitted before. One submitted later
+/// waits for what becomes of the book: it is carried out if the book stays open, and else refused as `EditRefusal.closed`.
+public final class EditQueue: @unchecked Sendable {
+    private let session: BookSession
+    private let rules: SwiftBookRules
+
+    private let lock = NSLock()
+    /// All below only with `lock`.
+    private var last: Task<EditOutcome, Never>?
+    private var answers: [OperationID: (request: EditRequest, task: Task<EditOutcome, Never>)] = [:]
+    /// Those that have their answer, in order.
+    private var answered: [OperationID] = []
+    /// Requests whose answers, with the bytes in them, were given up.
+    private var forgotten: Set<OperationID> = []
+    private let maximumAnswers: Int
+
+    /// `rules` are those the session was opened with. `maximumAnswers`: how many are kept for repeated requests. The session's history keeps
+    /// the files of about as many states anyway.
+    public init(_ session: BookSession, rules: SwiftBookRules, maximumAnswers: Int = 100) {
+        (self.session, self.rules, self.maximumAnswers) = (session, rules, maximumAnswers)
+        session.waitBeforeClosing { [weak self] in await self?.editsSubmitted() }
+    }
+
+    // MARK: Editing
+
+    /// Puts an edit in the queue; its place is taken when this returns. The edit is carried out whether or not anyone waits for the answer.
+    /// The same request sent again gets the answer of the first, and changes nothing. Another one with an id that was used is refused.
+    @discardableResult
+    public func submit(_ request: EditRequest) -> EditAnswer {
+        lock.withLock {
+            let id = request.operationID
+            if let known = answers[id] {
+                guard known.request == request else {
+                    return EditAnswer(EditRefusal(EditRefusal.reused, EditRefusal.general, detail: "The operation id \(id.text) belongs to an earlier, different edit."))
+                }
+                return EditAnswer(known.task)
+            }
+            if forgotten.contains(id) { return EditAnswer(EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.")) }
+            let task = Task { [last] in
+                _ = await last?.value
+                let outcome = await self.carryOut(request)
+                self.finish(id)
+                return outcome
+            }
+            (answers[id], last) = ((request, task), task)
+            return EditAnswer(task)
+        }
+    }
+
+    public func request(_ request: EditRequest) async -> EditOutcome { await submit(request).value }
+
+    private func finish(_ id: OperationID) {
+        lock.withLock {
+            answered.append(id)
+            guard answered.count > maximumAnswers else { return }
+            let oldest = answered.removeFirst()
+            answers[oldest] = nil
+            forgotten.insert(oldest)
+        }
+    }
+
+    private func carryOut(_ request: EditRequest) async -> EditOutcome {
+        do {
+            guard let commit = try await commit(request) else {
+                let now = await session.current
+                return .unchanged(now.snapshot.revision, now.history)
+            }
+            if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history) }
+            let needsReload = await FollowerBook.needsReload(commit.paths, from: commit.before, to: commit.snapshot, rules)
+            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload)))
+        } catch { return .refused(EditRefusal(error)) }
+    }
+
+    /// nil when there is nothing to undo or repeat. An edit chosen against an older book is judged here: with `.refuse` the session gets the
+    /// revision the sender saw, and compares it when it is the edit's turn there.
+    private func commit(_ request: EditRequest) async throws -> BookCommit? {
+        while true {
+            do {
+                switch (request.edit, request.ifStale) {
+                case (.undo, .refuse): return try await session.undo(basedOn: request.basedOn, context: request.context)
+                case (.undo, .apply): return try await session.undo(context: request.context)
+                case (.redo, .refuse): return try await session.redo(basedOn: request.basedOn, context: request.context)
+                case (.redo, .apply): return try await session.redo(context: request.context)
+                case (.operations(let operations), let rule):
+                    var revision = request.basedOn
+                    if case .apply = rule { revision = await session.current.snapshot.revision }
+                    return try await session.apply(EditRequest.commands(operations, label: request.label), basedOn: revision, context: request.context)
+                }
+            } catch BookError.staleRevision where request.ifStale == .apply {
+                // Something besides this queue changed the book just now. Once more, with the new one.
+                continue
+            } catch BookError.closed {
+                // Nothing was changed. If the book stays open after all, as when the user does not quit, the edit counts.
+                guard await session.takesEdits() else { throw BookError.closed }
+            }
+        }
+    }
+
+    private func editsSubmitted() async {
+        let before = lock.withLock { last }
+        _ = await before?.value
+    }
+
+    // MARK: The book as it is
+
+    /// All the follower has to be sent, in order: edits, Undo, what another program changed, a decided conflict. Answers to edits reach their callers in
+    /// any order, so it is not fed from those.
+    ///
+    /// Each call is a listener of its own; they come and go as the service does. It begins with the book as it is, with a reload. One that is behind gets the
+    /// latest book only, which needs a reload if one it missed did.
+    public func follow() -> FollowerBooks { FollowerBooks(session.updates, rules) }
+
+    /// The book as it is now, always with a reload.
+    public func current() async -> FollowerBook {
+        let now = await session.current
+        return FollowerBook(now.snapshot, now.history, number: now.number, needsReload: true)
+    }
+
+    /// Saves, with every edit that was in the queue before, and returns when the disk has them: before an export or a book check, which read
+    /// the folder. An edit that follows may be saved with them or not; `BookSaved.revision` is what the disk has. Throws as
+    /// `BookSession.save` does; `limit` is the time for the save, after the edits. While the book is prepared to close, edits submitted since wait, and this with them.
+    @discardableResult
+    public func saveNow(within limit: TimeInterval? = nil) async throws -> BookSaved {
+        await editsSubmitted()
+        return try await session.save(within: limit)
+    }
+}
+
+/// The answer to an edit, for everybody who sent it. Nobody can take the edit back here: another sender may wait for the same answer.
+public struct EditAnswer: Sendable {
+    private let task: Task<EditOutcome, Never>
+    fileprivate init(_ task: Task<EditOutcome, Never>) { self.task = task }
+    fileprivate init(_ refusal: EditRefusal) { task = Task { .refused(refusal) } }
+
+    public var value: EditOutcome { get async { await task.value } }
+}
+
+/// One listener of `EditQueue.follow`, for `for await`, or call by call.
+public final class FollowerBooks: AsyncSequence, AsyncIteratorProtocol, Sendable {
+    public typealias Element = FollowerBook
+    private let updates: BookUpdates
+    private let rules: SwiftBookRules
+    init(_ updates: BookUpdates, _ rules: SwiftBookRules) { (self.updates, self.rules) = (updates, rules) }
+
+    /// Waits for a book the listener has not had. nil when the book is closed, and when the waiting task is cancelled; then another task can go on
+    /// with the same listener and misses nothing.
+    public func next() async -> FollowerBook? {
+        guard let update = await updates.next() else { return nil }
+        var needsReload = update.steps == nil
+        for step in update.steps ?? [] where !needsReload {
+            needsReload = await FollowerBook.needsReload(step.paths, from: step.before, to: step.after, rules)
+        }
+        return FollowerBook(update.snapshot, update.history, number: update.number, needsReload: needsReload)
+    }
+    public func makeAsyncIterator() -> FollowerBooks { self }
+}

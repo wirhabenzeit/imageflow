@@ -18,7 +18,8 @@ final class Listeners<Value: Sendable>: @unchecked Sendable {
     func stream() -> AsyncStream<Value> {
         let (stream, listener) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(Self.most))
         let id = UUID()
-        listener.onTermination = { [weak self] _ in self?.leave(id) }
+        // Later, not here: a task that is being cancelled holds a lock of its own meanwhile, for which `tell` may wait with ours.
+        listener.onTermination = { [weak self] _ in DispatchQueue.global().async { self?.leave(id) } }
         let isOver = lock.withLock { () -> Bool in
             for value in greeting + unheard { listener.yield(value) }
             (isFirst, unheard) = (false, [])
@@ -53,4 +54,12 @@ final class Listeners<Value: Sendable>: @unchecked Sendable {
         }
         for listener in all { listener.finish() }
     }
+}
+
+/// The queues in front of a session (`BookSession.waitBeforeClosing`).
+final class EditQueues: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits: [@Sendable () async -> Void] = []
+    var all: [@Sendable () async -> Void] { lock.withLock { waits } }
+    func add(_ wait: @escaping @Sendable () async -> Void) { lock.withLock { waits.append(wait) } }
 }
