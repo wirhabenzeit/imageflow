@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowBookDocument
 import ImageFlowEditing
 
 /// Checks drive the app with `--swift-document` through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does without: JSON lines on stdin, each
@@ -11,6 +12,7 @@ import ImageFlowEditing
 ///   {"cmd":"edit","book":…,"append":…}           an edit of the book: adds to its title
 ///   {"cmd":"window","book":…,"command":{…}}      a command of `TestControl` for the window of the book
 ///   {"cmd":"editing","book":…}                   what the window shows, and when the page last took a change
+///   {"cmd":"save","book":…}                      ⌘S, answered with what the document tells AppKit: "saved", "cancelled" or the error
 ///   {"cmd":"close","book":…}                     the close button
 ///   {"cmd":"press","title":…}                    a button of a sheet
 ///   {"cmd":"copyPlace","path":…}                 what the panel of Save a Copy… answers
@@ -78,6 +80,12 @@ final class DocumentTestControl {
             if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line")) {
                 throw EditorError(refusal.message)
             }
+        case "save":
+            let document = try document(command)
+            let problem: Error? = await withCheckedContinuation { continuation in
+                document.save(to: document.fileURL!, ofType: document.fileType!, for: .saveOperation) { continuation.resume(returning: $0) }
+            }
+            return ["answer": problem.map { SavingBook.isNews($0) ? $0.localizedDescription : "cancelled" } ?? "saved"]
         case "close": try document(command).book?.window.performClose(nil)
         case "press":
             let sheets = NSApp.windows.flatMap(\.sheets)
@@ -154,7 +162,7 @@ final class DocumentTestControl {
             return ["number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
-                    "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy]
+                    "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy]
         case "picture":
             let window = try document(command).book!.window
             guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming),

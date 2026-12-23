@@ -8,7 +8,7 @@ import ImageFlowEditing
 extension BookWindowController {
     func connectEditing() {
         guard let editing else { return }
-        editing.settlePage = { [weak self] in await self?.settlePage() == nil }
+        editing.settlePage = { [weak self] in await self?.settlePage() }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
             NSSound.beep()
@@ -40,10 +40,15 @@ extension BookWindowController {
         let refused = editing.refusals.count
         // While the window has no service its fields take no edit: what is typed there stays, and its banner offers the text.
         if acceptsEdits {
-            // Leaving a field enters it. The page's own view is no text of the window.
+            if let problem = await inspector.enterPending() { return problem }
+            // Leaving a field of another panel enters it. The page's own view is no text of the window.
             if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
-            // A colour is entered once the user pauses.
-            for _ in 0..<50 where inspector.uncommittedLoss(in: window.firstResponder) != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        } else if let loss = inspector.uncommittedLoss(in: window.firstResponder), !lostRequests.contains(loss) {
+            // The user is told once. From then on the window keeps the value as it does one that the end of the service cut off.
+            lostRequests.append(loss)
+            report(loss.notice)
+            NSSound.beep()
+            return loss.notice
         }
         await editing.whenDone()
         guard editing.refusals.count == refused else { return editing.refusals.words }
@@ -139,16 +144,18 @@ extension BookWindowController {
     func showLayouts(of sheet: String) {
         guard let panels = editing?.panels else { return }
         Task { [weak self] in
-            guard let state = try? await panels.layouts(of: sheet), let self, let index = self.place(of: sheet) else { return }
-            self.inspector.applyLayouts(state, for: index)
+            guard let answer = try? await panels.layouts(of: sheet), let self, let index = self.place(of: sheet) else { return }
+            self.inspector.applyLayouts(answer.state, for: index, revision: answer.revision)
         }
     }
-    func showInspector(of sheet: String, photo: PhotoPlace? = nil) {
+    /// With the photo that is selected there, if there is one.
+    func showInspector(of sheet: String) {
         guard let panels = editing?.panels else { return }
+        let photo = inspector.selectedPlace(on: sheet)
         Task { [weak self] in
-            guard let state = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet) else { return }
-            self.inspector.applyInspector(state, for: index)
-            self.sidebar.applyBookSettings(state)
+            guard let answer = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet) else { return }
+            self.inspector.applyInspector(answer.state, for: index, revision: answer.revision.id)
+            self.sidebar.applyBookSettings(answer.state, revision: answer.revision.id)
         }
     }
     func showAssets() {
@@ -189,23 +196,28 @@ extension BookWindowController {
         let previous = target > 0 ? others[target - 1] : nil
         guard id != coverID.text, !(target == 0 && state.ids.first == coverID.text) else { return refuseUnsupported() }
         sheetToSelect = id
+        let shown = editing.panels.shown
         editing.begin { [self] in
-            if await editing.edit([.moveSpread(ExactString(id), after: previous.flatMap { $0 == coverID.text ? nil : ExactString($0) })], label: "Spread moved") { return }
+            // It names both spreads by their ids.
+            if await editing.edit([.moveSpread(ExactString(id), after: previous.flatMap { $0 == coverID.text ? nil : ExactString($0) })], label: "Spread moved",
+                                  basedOn: shown, ifStale: .apply) { return }
             sheetToSelect = nil
             sidebar.sync()
         }
     }
 
     /// `shown`: the choices of the sheet, where they are on show. A page layout on a sheet of two pages is for one of them.
-    func switchLayout(of sheet: String, page: String?, to definition: String, shown: LayoutsState?, in editing: BookEditing) {
+    /// `ifStale`: whether the choice means the same whatever the sheet has by then.
+    func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule, in editing: BookEditing) {
         editing.begin { [self] in
-            var state = shown
-            if state == nil { state = try? await editing.panels.layouts(of: sheet) }
-            guard let state, let choice = state.choices.first(where: { $0.id == definition }) else { return refuseUnsupported() }
+            var answer = shown
+            if answer == nil { answer = try? await editing.panels.layouts(of: sheet) }
+            guard let answer, case let state = answer.state, let choice = state.choices.first(where: { $0.id == definition }) else { return refuseUnsupported() }
             let side = page ?? state.page
             let isFacing = side != nil || state.choices.first { $0.id == state.current }?.span == "spread"
-            await editing.edit([.switchLayout(ExactString(sheet), page: choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") : nil, to: ExactString(definition))],
-                               label: choice.label)
+            if await editing.edit([.switchLayout(ExactString(sheet), page: choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") : nil, to: ExactString(definition))],
+                               label: choice.label, basedOn: answer.revision, ifStale: ifStale) { return }
+            inspector.showBook()
         }
     }
 

@@ -219,6 +219,8 @@ const selectedPhotoState = named('SelectedPhotoState', z.object({
   spreadId: string,
   page: page.nullable(),
   box: string,
+  /** The layout the box is of: with the photo, what a change of the box was meant for. */
+  layout: string.optional(),
   label: string,
   readOnly: boolean,
   photo: z.object({ id: string, name: string }).nullable(),
@@ -231,6 +233,8 @@ const selectedPhotoState = named('SelectedPhotoState', z.object({
 const inspectorState = named('InspectorState', z.object({
   spreadId: string,
   page: page.nullable(),
+  /** The layout whose settings these are. */
+  layout: string.optional(),
   title: string,
   readOnly: boolean,
   familyChoices: z.array(familyChoiceGroup),
@@ -375,8 +379,9 @@ const bookEdit = named('BookEdit', z.object({
   /** For the status bar: what an import or a repair finished with, or why the template could not be read. */
   message: string.optional(),
 }));
-const sheetLayouts = named('SheetLayouts', z.object({ sheet: int, layouts: layoutsState, revision: string.optional() }));
-const sheetInspector = named('SheetInspector', z.object({ sheet: int, inspector: inspectorState, revision: string.optional() }));
+/** `followed`: of a book the app edits itself, the app's own revision that the state is of; `revision` names the drawing. */
+const sheetLayouts = named('SheetLayouts', z.object({ sheet: int, layouts: layoutsState, revision: string.optional(), followed: string.optional() }));
+const sheetInspector = named('SheetInspector', z.object({ sheet: int, inspector: inspectorState, revision: string.optional(), followed: string.optional() }));
 const bookAssets = named('BookAssets', z.object({ assets: assetState.optional(), revision: string.optional() }));
 const lightroomStatus = named('LightroomStatus', z.object({
   /** Absent while the plugin is not connected. */

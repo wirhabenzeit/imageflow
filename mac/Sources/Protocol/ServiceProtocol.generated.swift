@@ -233,6 +233,7 @@ struct SelectedPhotoState: Codable, Equatable {
     let spreadId: String
     let page: String?
     let box: String
+    var layout: String? = nil
     let label: String
     let readOnly: Bool
     let photo: Photo?
@@ -246,6 +247,7 @@ struct SelectedPhotoState: Codable, Equatable {
 struct InspectorState: Codable, Equatable {
     let spreadId: String
     let page: String?
+    var layout: String? = nil
     let title: String
     let readOnly: Bool
     let familyChoices: [FamilyChoiceGroup]
@@ -412,12 +414,14 @@ struct SheetLayouts: Codable, Equatable {
     let sheet: Int
     let layouts: LayoutsState
     var revision: String? = nil
+    var followed: String? = nil
 }
 
 struct SheetInspector: Codable, Equatable {
     let sheet: Int
     let inspector: InspectorState
     var revision: String? = nil
+    var followed: String? = nil
 }
 
 struct BookAssets: Codable, Equatable {

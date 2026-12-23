@@ -63,6 +63,18 @@ enum ParameterValue: Codable, Equatable, Hashable {
     }
 }
 
+/// What a control was showing when the user began to change it: which book, and what its value belonged to there. The change is meant for that.
+struct ControlBasis: Equatable {
+    /// The app's own revision of the book; nil where the document service edits it.
+    let revision: String?
+    let spread: String
+    let page: String?
+    let layout: String?
+    /// The photo box whose setting it is, and the photo in it.
+    var box: String? = nil
+    var photo: String? = nil
+}
+
 // The Inspector's state of a spread (#536) is the protocol's (Protocol/ServiceProtocol.generated.swift); these add
 // what the controls ask of it.
 
@@ -82,6 +94,9 @@ extension InspectorState {
     static let empty = InspectorState(spreadId: "", page: nil, title: "", readOnly: false,
                                       familyChoices: [], sections: [], values: [:])
 
+    /// What the controls of this state show, in the book with this revision.
+    func basis(_ revision: String?) -> ControlBasis { ControlBasis(revision: revision, spread: spreadId, page: page, layout: layout) }
+
     /// The values a `when` clause of the given scope evaluates against: a book setting's are kept apart, so a
     /// spread setting and a book setting with the same key never collide.
     func conditionValues(scope: String) -> [String: ParameterValue] {
@@ -90,6 +105,9 @@ extension InspectorState {
 }
 
 extension SelectedPhotoState {
+    func basis(_ revision: String?) -> ControlBasis {
+        ControlBasis(revision: revision, spread: spreadId, page: page, layout: layout, box: box, photo: photo?.id)
+    }
     /// As `InspectorState.conditionValues`, with the box's resolved parameters for the box's own fields.
     func conditionValues(scope: String) -> [String: ParameterValue] {
         scope == "document" ? (documentValues ?? values) : values

@@ -1,6 +1,7 @@
 // The part of swift-document.mjs that edits a book as a user does: the controls of the window and its page, each edit compared with what is on disk.
 // It picks sheets, parameters and photos by itself, so that it runs with any book.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -49,11 +50,13 @@ const requests = how => `(() => {
   const channel = window.__imageflowChannel, request = window.__request ??= channel.request, how = ${JSON.stringify(how)};
   channel.request = (type, ...rest) => {
     if (type !== 'requestEdit') return request(type, ...rest);
-    if (how.refuse) { channel.request = request; return Promise.resolve({ outcome: 'refused', code: 'CHECK', message: 'Refused by the check.' }); }
+    if (how.refuse) { if (how.refuse !== 'all') channel.request = request; return Promise.resolve({ outcome: 'refused', code: 'CHECK', message: 'Refused by the check.' }); }
     return new Promise(done => setTimeout(done, how.delay ?? 0)).then(() => request(type, ...rest));
   };
   return 'true';
 })()`;
+/** Behind a locked screen WebKit draws a page for a while only, and then opens no photo and no text on it. What was asked meanwhile stays in the way of the next steps. */
+const isUnseen = () => process.argv.includes('--webkit') && /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('ioreg', ['-n', 'Root', '-d1'], { encoding: 'utf8' }));
 /** The popover of a story, which edits a number. */
 const popover = {
   open: `JSON.stringify(document.querySelector('.edit-popover input[type=number]')?.value ?? null)`,
@@ -339,6 +342,61 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await window.evaluate(popover.pressOutside);
     await until('closed', async () => await open() === null, 10);
     assert.equal((await agreed('popover again')).saved.params.textSize, second);
+  });
+  await check('edits: Save does not say that the book is saved while the page keeps what was typed', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const { ids } = await window.settled(), sheet = ids.indexOf('notebook');
+    if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
+    await window.select(sheet);
+    const story = (await window.inspector('state')).contents.find(one => one.kind === 'markdown'), before = (await project()).params?.textSize;
+    await window.inspector('selectContent', { id: story.id });
+    const typed = Number(await until('the popover', () => window.evaluate(popover.open), 10)) - 1;
+    // The page may ask more than once for one save.
+    await window.evaluate(requests({ refuse: 'all' }));
+    await window.evaluate(popover.type(typed));
+    const save = async () => (await app.request({ cmd: 'save', book })).answer;
+    assert.equal(await save(), 'cancelled');
+    assert.equal((await project()).params?.textSize, before);
+    assert.deepEqual((await app.document(book)).sheets, [], 'no second message');
+    await window.evaluate(requests({}));
+    assert.equal(await save(), 'saved');
+    assert.equal((await project()).params?.textSize, typed);
+    await agreed('saved after all');
+  });
+  await check('edits: a setting of a photo in its box is for that photo alone', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const strip = await tell({ cmd: 'assets', op: 'state' }), photos = Object.keys(strip.photoPlaces);
+    const selected = async () => (await window.inspector('state')).selectedPhoto;
+    // By its row in the Inspector: no point of the page has to be found and clicked.
+    const open = async row => {
+      await window.inspector('selectContent', { id: row });
+      return until('the photo in the Inspector', async () => { const now = await selected(); return now.loaded && now.active && now; }, 5).catch(() => undefined);
+    };
+    const one = await window.find(async (sheet, id) => {
+      for (const { id: row } of (await window.inspector('state')).contents.filter(item => item.kind === 'photo' && item.value)) {
+        const photo = await open(row), key = photo && photo.boxFieldKeys.find(key => typeof photo.values[key] === 'boolean');
+        if (key) return { ...photo, id, row, key };
+        if (photo) await window.act('done');
+      }
+    });
+    const box = async () => { const sheet = sheetOf(await project(), one.id); return (one.page ? sheet.pages[one.page] : sheet).boxes[one.box]; };
+    const set = (value, ...meanwhile) => window.inspector('setSelected', { key: one.key, value, meanwhile });
+    const { title } = await project(), { refused } = await state();
+    await set(!one.values[one.key], { op: 'set_title', title: title + ' meanwhile' });
+    await until('set beside another edit', async () => (await box()).params?.[one.key] === !one.values[one.key], 10);
+    await agreed('a setting of a photo');
+    assert.equal((await project()).title, title + ' meanwhile');
+    assert.equal((await state()).refused.count, refused.count);
+
+    const again = await until('the photo again', async () => await open(one.row), 20), other = photos.find(photo => photo !== again.photoId);
+    assert.equal(again.values[one.key], !one.values[one.key]);
+    await set(one.values[one.key], { op: 'assign_source', kind: 'photo', spread: one.id, ...(one.page ? { page: one.page } : {}), box: one.box, source: other });
+    await until('refused', async () => (await state()).refused.count === refused.count + 1, 10);
+    assert.match((await state()).refused.words, /another photo/);
+    await agreed('another photo');
+    assert.deepEqual([(await box()).photo, (await box()).params[one.key]], [other, !one.values[one.key]]);
+    await until('the Inspector shows the book', async () => { const now = await selected(); return !now.active || now.photoId === other && now.values[one.key] === !one.values[one.key]; }, 10);
+    if ((await selected()).active) await window.act('done');
   });
   await check('edits: a photo dropped from the strip', async () => {
     const one = await window.findDrop();

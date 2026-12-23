@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 
@@ -136,6 +137,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private static let parametersCollapsedKey = "inspector.parametersCollapsed"
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
     private(set) var stateSheet: Int?
+    /// Of which book the picker's state is, where the app edits it.
+    private var layoutsRevision: BookRevision?
     /// The sheet the parameter inspector's state describes — the sheet a family choice or a parameter changes.
     private(set) var inspectorSheet: Int?
     /// The parameter state last applied, kept so the inline text rows the layout preview geometry reports can be
@@ -199,8 +202,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         // A family axis switches the layout through the very path a picker tile does.
         parameterInspector.onChooseLayout = { [weak self] definition in self?.performFamilyChoice(definition) }
-        parameterInspector.onChangeParameter = { [weak self] key, value, scope in
-            self?.perform(parameter: key, value: value, scope: scope)
+        parameterInspector.onChangeParameter = { [weak self] key, value, scope, basis in
+            self?.perform(parameter: key, value: value, scope: scope, basis: basis)
         }
         // The selected-photo section: its photo picker sees the strip's photos; Replace, caption and field commits
         // run through the same edit paths as the rest of the inspector.
@@ -215,7 +218,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         selectedPhotoView.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
         selectedPhotoView.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
-        selectedPhotoView.onChangeParameter = { [weak self] path, value in self?.changeSelectedParameter(path, value) }
+        selectedPhotoView.onChangeParameter = { [weak self] path, value, basis in self?.changeSelectedParameter(path, value, basis) }
     }
 
     /// The View menu items the caller hands over: the ⌃⌘I toggle and the Inspector submenu of modes. The
@@ -305,8 +308,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// Applies a state reply for `sheet`: cached previews paint at once, and a spread the cache cannot answer
     /// asks the book for a fresh batch — unless that very batch is already rendering.
-    func applyLayouts(_ state: LayoutsState, for sheet: Int) {
+    func applyLayouts(_ state: LayoutsState, for sheet: Int, revision: BookRevision? = nil) {
         stateSheet = sheet
+        layoutsRevision = revision
         let cached = LayoutPreviewCache.shared.cached(for: state.previewKey)
         layoutPicker.apply(state, images: cached)
         refreshContents()
@@ -328,16 +332,19 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Applies a parameter state reply for `sheet`: values and visibility refresh in place, and the controls
     /// rebuild only when the schema changed. The same reply carries the spread's contents, which fill the
     /// On-this-spread section.
-    func applyInspector(_ state: InspectorState, for sheet: Int) {
+    func applyInspector(_ state: InspectorState, for sheet: Int, revision: String? = nil) {
+        // Controls that go enter what they hold back first, as a change of what they showed.
+        if book.editing != nil, !parameterInspector.keepsControls(for: state) { parameterInspector.commitPending() }
         inspectorSheet = sheet
         inspectorState = state
-        parameterInspector.apply(state)
+        parameterInspector.apply(state, revision: revision)
         refreshContents()
         if let selected = state.selectedPhoto, let selection = photoSelection,
            selected.spreadId == selection.spread, selected.box == selection.box,
            (selected.page ?? nil) == (selection.page ?? nil) {
+            if book.editing != nil, !selectedPhotoView.keepsControls(for: selected) { selectedPhotoView.commitPending() }
             selectedPhotoState = selected
-            selectedPhotoView.apply(selected)
+            selectedPhotoView.apply(selected, revision: revision)
             updateSectionVisibility()
         }
     }
@@ -354,6 +361,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             next = nil
         }
         guard next != photoSelection else { return }
+        if book.editing != nil { selectedPhotoView.commitPending() }
         photoSelection = next
         selectedPhotoState = nil
         selectedPhotoView.apply(nil)
@@ -361,6 +369,18 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard let next else { return }
         pane.scroll(to: 0)
         book.refreshSelectedPhoto(spread: next.spread, page: next.page, box: next.box, attached: next.attached)
+    }
+
+    /// The photo that is selected, if it is on this sheet.
+    func selectedPlace(on sheet: String) -> PhotoPlace? {
+        photoSelection.flatMap { $0.spread == sheet ? PhotoPlace(page: $0.page, box: $0.box, attached: $0.attached) : nil }
+    }
+
+    /// Shows what the book has, after a choice that it did not take.
+    func showBook() {
+        parameterInspector.apply(parameterInspector.state, revision: parameterInspector.basis?.revision)
+        book.refreshLayouts()
+        book.refreshInspector()
     }
 
     /// Rebuilds the photo picker when the asset strip's photos change.
@@ -501,23 +521,23 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// state, so it works before the picker's state has arrived.
     private func performFamilyChoice(_ definition: String) {
         let state = parameterInspector.state
-        queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page)
+        queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: parameterInspector.basis)
     }
 
     /// A parameter committed in the parameter inspector: one setting of the sheet (or, with scope "document",
     /// of the book) changes as one undoable step, queued like any other edit.
-    func perform(parameter key: String, value: ParameterValue, scope: String) {
+    func perform(parameter key: String, value: ParameterValue, scope: String, basis: ControlBasis?) {
         let state = parameterInspector.state
         queue(.parameter(key: key, value: value, scope: scope), sheet: inspectorSheet,
-              spread: state.spreadId, page: state.page)
+              spread: state.spreadId, page: state.page, basis: basis)
     }
 
     /// A box or attached field committed in the selected-photo section: its shared edit path changes as one
     /// undoable step through the service, like the page's own field update.
-    private func changeSelectedParameter(_ path: String, _ value: ParameterValue) {
+    private func changeSelectedParameter(_ path: String, _ value: ParameterValue, _ basis: ControlBasis?) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
         queue(.selectedParameter(path: path, value: value, selection: selection), sheet: book.requested,
-              spread: selection.spread, page: selection.page)
+              spread: selection.spread, page: selection.page, basis: basis)
     }
 
     /// Replace Photo… in the selected-photo section: the same book change as Electron's photo picker.
@@ -527,7 +547,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
               spread: selection.spread, page: selection.page)
     }
 
-    private func queue(_ change: Change, sheet: Int?, spread: String, page: String?) {
+    /// Why a value is not in the book when the window takes none.
+    static let notTaken = "This change was not made: the book is being opened again. Try again in a moment."
+
+    /// `basis`: what the control showed, for a change that is meant for that alone.
+    private func queue(_ change: Change, sheet: Int?, spread: String, page: String?, basis: ControlBasis? = nil) {
         // No edit while the window has no service to take it (it is starting over, or gave up): a change queued then
         // would wait for ever, with the Inspector busy under it.
         guard book.acceptsEdits, !busy, let sheet, !spread.isEmpty else {
@@ -537,45 +561,78 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             case .selectedParameter, .replacePhoto: selectedPhotoView.apply(selectedPhotoState)
             default: break
             }
-            if !book.acceptsEdits { NSSound.beep() }
+            if let editing = book.editing { editing.refuse(Self.notTaken) } else if !book.acceptsEdits { NSSound.beep() }
             return
         }
-        if let editing = book.editing { return send(change, spread: spread, page: page, to: editing) }
+        if let editing = book.editing { return send(change, spread: spread, page: page, basis: basis, to: editing) }
         edit = Edit(change: change, sheet: sheet, spread: spread, page: page)
         book.cancelSettling()
         book.advance()
     }
 
     /// The edit as the app's own command, where there is one yet.
-    private func send(_ change: Change, spread: String, page: String?, to editing: BookEditing) {
-        let side = page.flatMap(PageSide.init), sheet = ExactString(spread)
-        func set(_ address: ParameterAddress, _ value: ParameterValue, _ label: String) {
-            editing.begin { [self] in
-                if await editing.edit([.setParameter(address, to: value.value)], label: label + " updated") { return }
-                parameterInspector.apply(parameterInspector.state)
-                book.sidebar.list.bookSettings.revert()
-                selectedPhotoView.apply(selectedPhotoState)
-            }
-        }
+    private func send(_ change: Change, spread: String, page: String?, basis: ControlBasis?, to editing: BookEditing) {
         switch change {
         case .layout(let definition):
-            let shown = layoutPicker.state
-            book.switchLayout(of: spread, page: page, to: definition, shown: shown.spreadId == spread ? shown : nil, in: editing)
+            // A tile means that layout, whatever the sheet has. A family's control means "this one, but with", so it needs the layout it showed.
+            let shown = layoutsRevision.map { PanelAnswer(state: layoutPicker.state, revision: $0) }
+            book.switchLayout(of: spread, page: page, to: definition, shown: shown?.state.spreadId == spread ? shown : nil,
+                              ifStale: basis.map { Self.rule(for: $0) } ?? .apply, in: editing)
         case .parameter(let key, let value, let scope):
-            let isDocument = scope == "document"
-            set(ParameterAddress(sheet: isDocument ? nil : sheet, page: isDocument ? nil : side, key: ExactString(key)), value, fieldLabel(scope: scope, key: key))
+            // From where the control was: the form may show another sheet by now.
+            let address = Self.address(scope: scope, key: key, spread: basis?.spread ?? spread, page: basis == nil ? page : basis?.page)
+            let label = fieldLabel(scope: scope, key: key) + " updated", id = scope + ":" + key
+            editing.begin { [self] in
+                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: scope)) { return }
+                if scope == "document" { book.sidebar.list.bookSettings.revert(id) } else { parameterInspector.revert(id) }
+                book.refreshInspector()
+            }
         case .selectedParameter(let path, let value, let selection):
             let own = "boxes." + selection.box + "."
-            guard path.hasPrefix(own) else { break }
+            guard path.hasPrefix(own) else { return refuseSelected() }
             let key = String(path.dropFirst(own.count))
-            return set(ParameterAddress(sheet: sheet, page: side, owner: .box(ExactString(selection.box)), key: ExactString(key)), value,
-                       selectedPhotoState?.boxSections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? key)
-        case .replacePhoto: break
+            let address = ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), owner: .box(ExactString(selection.box)), key: ExactString(key))
+            let label = (selectedPhotoState?.boxSections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? key) + " updated"
+            editing.begin { [self] in
+                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
+                selectedPhotoView.revert(path)
+                book.refreshInspector()
+            }
+        case .replacePhoto: refuseSelected()
         }
-        if case .layout = change { return }
-        if case .parameter = change { return }
-        selectedPhotoView.apply(selectedPhotoState)
+    }
+    private func refuseSelected() {
+        selectedPhotoView.apply(selectedPhotoState, revision: selectedPhotoView.basis?.revision)
         book.refuseUnsupported()
+    }
+
+    static func address(scope: String, key: String, spread: String, page: String?) -> ParameterAddress {
+        scope == "document" ? ParameterAddress(sheet: nil, key: ExactString(key)) : ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), key: ExactString(key))
+    }
+    /// A setting of the whole book is the same one in any book.
+    static func rule(for basis: ControlBasis?, scope: String) -> EditRequest.StaleRule { scope == "document" ? .apply : rule(for: basis) }
+    /// A setting of a layout or a box is of what the control showed: that layout, and that photo in the box.
+    private static func rule(for basis: ControlBasis?) -> EditRequest.StaleRule {
+        guard let basis, let layout = basis.layout else { return .refuse }
+        return .applyIf(.init(sheet: ExactString(basis.spread), page: basis.page.flatMap(PageSide.init), layout: ExactString(layout),
+                              box: basis.box.map { .init(ExactString($0), photo: basis.photo.map { ExactString($0) }) }))
+    }
+
+    /// Enters at once what the fields of the Inspector, the book's settings and the selected photo hold back: a colour waits for a pause, a text for its end.
+    /// Returns when the book has it. Otherwise says why not, which the user has been told.
+    func enterPending() async -> String? {
+        guard let editing = book.editing else { return nil }
+        let refused = editing.refusals.count
+        // Again if the user went on meanwhile.
+        while uncommittedLoss(in: book.window.firstResponder) != nil {
+            parameterInspector.commitPending()
+            book.sidebar.list.bookSettings.commitPending()
+            selectedPhotoView.commitPending()
+            if uncommittedLoss(in: book.window.firstResponder) != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
+            await editing.whenDone()
+            guard editing.refusals.count == refused else { return editing.refusals.words }
+        }
+        return nil
     }
 
     /// The parameter the Inspector shows for the key, as the service last reported it.
@@ -699,4 +756,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         if !dirty.isEmpty { book.beginPreviewPass(urls, first: selected, refreshing: dirty) }
     }
+}
+
+extension ControlBasis {
+    var book: BookRevision? { revision.map(BookRevision.init(id:)) }
 }

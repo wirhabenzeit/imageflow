@@ -84,22 +84,19 @@ public final class EditQueue: @unchecked Sendable {
         } catch { return .refused(EditRefusal(error)) }
     }
 
-    /// nil when there is nothing to undo or repeat. An edit chosen against an older book is judged here: with `.refuse` the session gets the
-    /// revision the sender saw, and compares it when it is the edit's turn there.
+    /// nil when there is nothing to undo or repeat. An edit chosen against an older book is judged here (`EditRequest.StaleRule`). The session gets the revision
+    /// for which that was done, and compares it when it is the edit's turn there.
     private func commit(_ request: EditRequest) async throws -> BookCommit? {
         while true {
             do {
-                switch (request.edit, request.ifStale) {
-                case (.undo, .refuse): return try await session.undo(basedOn: request.basedOn, context: request.context)
-                case (.undo, .apply): return try await session.undo(context: request.context)
-                case (.redo, .refuse): return try await session.redo(basedOn: request.basedOn, context: request.context)
-                case (.redo, .apply): return try await session.redo(context: request.context)
-                case (.operations(let operations), let rule):
-                    var revision = request.basedOn
-                    if case .apply = rule { revision = await session.current.snapshot.revision }
+                let revision = try await self.revision(for: request)
+                switch request.edit {
+                case .undo: return try await session.undo(basedOn: revision, context: request.context)
+                case .redo: return try await session.redo(basedOn: revision, context: request.context)
+                case .operations(let operations):
                     return try await session.apply(EditRequest.commands(operations, label: request.label), basedOn: revision, context: request.context)
                 }
-            } catch BookError.staleRevision where request.ifStale == .apply {
+            } catch BookError.staleRevision where request.ifStale != .refuse {
                 // Something besides this queue changed the book just now. Once more, with the new one.
                 continue
             } catch BookError.closed {
@@ -107,6 +104,13 @@ public final class EditQueue: @unchecked Sendable {
                 guard await session.takesEdits() else { throw BookError.closed }
             }
         }
+    }
+    /// The book the edit may be carried out on.
+    private func revision(for request: EditRequest) async throws -> BookRevision {
+        if case .refuse = request.ifStale { return request.basedOn }
+        let now = await session.current.snapshot
+        if case .applyIf(let expectation) = request.ifStale, try await !expectation.isMet(in: rules.loaded(now)) { throw PlaceChanged() }
+        return now.revision
     }
 
     private func editsSubmitted() async {

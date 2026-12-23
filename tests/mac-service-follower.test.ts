@@ -446,6 +446,14 @@ test('every part of a reply is of the revision the reply names', async (t) => {
   }
 });
 
+test('what the panels show says of which book and layout it is', async (t) => {
+  const { ask, stored, follow } = await windowed(t);
+  const { sent } = await follow(stored);
+  const { followed, inspector } = await ask('getInspector', { sheet: 0 });
+  assert.deepEqual([followed, inspector.layout], [sent, stored.project.spreads[0].definition]);
+  assert.equal((await ask('getLayouts', { sheet: 0 })).followed, sent);
+});
+
 test('a revision that is no longer kept still cannot name another state', async (t) => {
   const { stored, backend, follow } = await followed(t);
   const titled = (title: string) => ({ ...stored, project: { ...stored.project, title } });

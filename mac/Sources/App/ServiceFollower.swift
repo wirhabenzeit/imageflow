@@ -8,6 +8,7 @@ import ImageFlowEditing
 @MainActor
 final class ServiceFollower: BookPanels {
     var onBook: ((ShownBook) -> Void)?
+    private(set) var shown: BookRevision?
     /// Why the service does not show the book as it is, for the user.
     var onProblem: ((String) -> Void)?
     /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
@@ -153,6 +154,7 @@ final class ServiceFollower: BookPanels {
         guard self.service === service else { throw CancellationError() }
         order.took(send, drawing: answer.revision)
         order.drew(state.revision, send.number)
+        shown = book.revision
         sheets = state.sidebar.ids
         lookAtTemplate(answer.templateHash)
         return ShownBook(number: send.number, drawing: state.revision, previews: state.previews, sheets: state.sidebar)
@@ -199,16 +201,17 @@ final class ServiceFollower: BookPanels {
         guard let service, let index = sheets.firstIndex(of: sheet) else { return nil }
         return try await service.ask(request(index))
     }
-    func layouts(of sheet: String) async throws -> LayoutsState? {
-        guard let reply = try await ask(sheet, { GetLayoutsRequest(sheet: $0) }), isCurrent(reply.revision), reply.layouts.spreadId == sheet else { return nil }
-        return reply.layouts
+    func layouts(of sheet: String) async throws -> PanelAnswer<LayoutsState>? {
+        guard let reply = try await ask(sheet, { GetLayoutsRequest(sheet: $0) }), isCurrent(reply.revision), reply.layouts.spreadId == sheet,
+              let book = reply.followed else { return nil }
+        return PanelAnswer(state: reply.layouts, revision: BookRevision(id: book))
     }
-    func inspector(of sheet: String, photo: PhotoPlace?) async throws -> InspectorState? {
+    func inspector(of sheet: String, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorState>? {
         let reply = try await ask(sheet) { index in
             photo.map { GetInspectorRequest(sheet: index, page: $0.page, spread: sheet, box: $0.box, attached: $0.attached) } ?? GetInspectorRequest(sheet: index)
         }
-        guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet else { return nil }
-        return reply.inspector
+        guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet, let book = reply.followed else { return nil }
+        return PanelAnswer(state: reply.inspector, revision: BookRevision(id: book))
     }
     func assets() async throws -> AssetState? {
         guard let service else { return nil }
