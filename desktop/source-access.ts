@@ -175,6 +175,15 @@ async function changeGrants(folder: string, change: (grants: Grants) => Grants) 
   book.writes = task.catch(() => {});
   await task;
 }
+/** Replaces everything the book's own folder (book-folders.ts) says was allowed with `registry`, a grants record as
+ * another process keeps it for this very book. One that cannot be read allows nothing, like a damaged one on disk. */
+export async function replaceSourceAccess(folder: string, registry: string | undefined) {
+  if (!(await ownBookFolders(folder))?.sourceAccess) throw new Error('Only a book with approvals of its own can take them from elsewhere.');
+  let grants: Grants = {};
+  try { if (registry !== undefined) grants = grantsSchema.parse(JSON.parse(registry)); }
+  catch (error) { console.warn('Could not read the source approvals handed over', error); }
+  await changeGrants(folder, () => grants);
+}
 /** Called when the user made this book here, or chose to trust it. */
 export async function trustBook(folder: string) {
   if ((await accessFor(folder)).book.grants[trustKey]) return;

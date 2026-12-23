@@ -2,7 +2,7 @@
 // without the app. A request resolves to its result, or to `{ error }`.
 
 // Written out like any other client would: a service that no longer speaks it fails these checks.
-const protocolVersion = 7;
+const protocolVersion = 8;
 
 export function connect(worker, { onEvent, diagnostics = () => '' } = {}) {
   const pending = new Map();
@@ -43,9 +43,9 @@ export function connect(worker, { onEvent, diagnostics = () => '' } = {}) {
   }
 
   /** Greets the service and opens the book, resolving to `openBook`'s result, or to `{ error }`. */
-  async function open(timeoutMs = 120000) {
+  async function open(timeoutMs = 120000, params = {}) {
     const greeting = request('hello', { protocolVersion }, timeoutMs);
-    const opening = request('openBook', {}, timeoutMs);
+    const opening = request('openBook', params, timeoutMs);
     const hello = await greeting;
     if (hello.error) return hello;
     const opened = await opening;

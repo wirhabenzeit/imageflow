@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 7
+    static let version = 8
 }
 
 struct BookHistory: Codable, Equatable {
@@ -385,6 +385,12 @@ struct ReloadedBook: Codable, Equatable {
     var info: BookInfo? = nil
 }
 
+struct FollowedBook: Codable, Equatable {
+    let revision: String
+    let previews: [String]
+    let reloaded: Bool
+}
+
 struct BookEdit: Codable, Equatable {
     let sheet: Int
     let previews: [String]
@@ -513,6 +519,7 @@ struct BookChanged: Codable, Equatable {
     var quiet: Bool? = nil
     var error: String? = nil
     var revision: String? = nil
+    var followed: String? = nil
     var previews: [String]? = nil
     var sidebar: SidebarState? = nil
     var history: BookHistory? = nil
@@ -571,6 +578,22 @@ struct OpenBookRequest: ServiceRequest {
     typealias Reply = OpenedBook
     static let operation = "openBook"
     static let concernsBook = false
+    struct Follow: Codable, Equatable {
+        let folder: String
+        var approvals: String? = nil
+    }
+    var follow: Follow? = nil
+}
+
+struct FollowBookRequest: ServiceRequest {
+    typealias Reply = FollowedBook
+    static let operation = "followBook"
+    static let concernsBook = true
+    let revision: String
+    let project: String
+    let photos: String
+    var approvals: String? = nil
+    var reload: Bool? = nil
 }
 
 struct OpenSheetRequest: ServiceRequest {
@@ -598,6 +621,7 @@ struct GetSidebarRequest: ServiceRequest {
     static let operation = "getSidebar"
     static let concernsBook = true
     let sheet: Int
+    var assets: Bool? = nil
 }
 
 struct MoveSpreadRequest: ServiceRequest {

@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 7;
+export const protocolVersion = 8;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -340,6 +340,16 @@ const reloadedBook = named('ReloadedBook', z.object({
   templateHash: string.optional(), revision: string.optional(), history: history.optional(),
   assets: assetState.optional(), info: bookInfo.optional(),
 }));
+/** The followed book as the service shows it now. */
+const followedBook = named('FollowedBook', z.object({
+  /** What the render URLs name it by: the revision that was sent, or an ID of the service's own where that revision was
+   * shown already and is drawn differently now (a `reload` of it). */
+  revision: string,
+  /** Render URLs of every sheet, as `OpenedBook.previews`. */
+  previews: z.array(string),
+  /** The book's files were read again, rather than only its two manifests taken over. */
+  reloaded: boolean,
+}));
 /** How the book stands after a command that can change it. */
 const bookEdit = named('BookEdit', z.object({
   /** The sheet the selection goes to. */
@@ -447,13 +457,29 @@ export const serviceOperations = {
     /** The app reads the Photos library for the service, and this is its access now (`photosStatus` reports changes); the
      * service then asks the app for the library's answers (`photosFacts` and the like) instead of using PhotoKit itself. */
     photos: photosAccess.optional() }, hello),
-  openBook: withoutBook({}, openedBook),
+  /** `follow`: a book the app edits itself, which the service then only reads (mac/README.md, "Following a book the app
+   * edits"). It is opened where it is, without the writer lock; every operation that would change it is refused, and
+   * `history` in any answer says nothing. `folder` is its absolute path and `approvals` the text of what the user allowed
+   * it on this Mac (`approvals.json`); without it no linked original is read. Without `follow` the service opens the book
+   * its environment names, or a copy of the starter. */
+  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional() }).optional() }, openedBook),
+  /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
+   * written yet. `revision` names this state in every render URL from now on: a lower-case UUID (the routes take 36
+   * hexadecimal digits and hyphens), and a new one for every state; any other is refused. A follow that is refused
+   * leaves the state before it.
+   *
+   * The service reads the book's other files again by itself where the manifests name a source it has not read: one
+   * that is new, points elsewhere, or came back by Undo. `reload` asks for it where they cannot tell: a file under
+   * template/ or the content of a text, picture or file changed. It may repeat the last revision with the same texts.
+   * `approvals`, when they changed, also reads again. */
+  followBook: onBook({ revision: string, project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
   /** Mounts the sheet in the embedded editor. */
   openSheet: onBook(sheetOnly, openedSheet),
   /** Saves and unmounts the live sheet. */
   finishSheet: onBook(sheetOnly, finishedSheet),
   reloadBook: onBook({}, reloadedBook),
-  getSidebar: onBook(sheetOnly, bookEdit),
+  /** `assets: false` leaves the book's assets out of the answer, whose size grows with its photos. */
+  getSidebar: onBook({ sheet, assets: boolean.optional() }, bookEdit),
   moveSpread: onBook({ ...spreadEdit, target: int }, bookEdit),
   swapSpreadPages: onBook(spreadEdit, bookEdit),
   undo: onBook(spreadEdit, bookEdit),
@@ -576,6 +602,10 @@ const bookChanged = named('BookChanged', z.object({
   quiet: boolean.optional(),
   error: string.optional(),
   revision: string.optional(),
+  /** Of a followed book: the last `followBook` revision, which this is a new drawing of (a linked picture changed, or a
+   * preview came). Absent before the first. Follows overtake this event: one that names an older revision than the app's
+   * is out of date, and what changed is in the answers for the newer one. */
+  followed: string.optional(),
   previews: z.array(string).optional(),
   sidebar: sidebarState.optional(),
   history: history.optional(),

@@ -99,12 +99,17 @@ export function readProjectDocument(root: string, name: 'project.json'): Promise
 export function readProjectDocument(root: string, name: 'photos.json'): Promise<{ document: PhotoIndex; source: Buffer }>;
 export async function readProjectDocument(root: string, name: ManifestName): Promise<{ document: Project | PhotoIndex; source: Buffer }> {
   const source = await readProjectManifest(root, name);
+  return { document: name === 'project.json' ? parseProjectDocument(name, source) : parseProjectDocument(name, source), source };
+}
+/** What a manifest's bytes say, as opening a book reads them: refused where this version cannot. */
+export function parseProjectDocument(name: 'project.json', source: Buffer): Project;
+export function parseProjectDocument(name: 'photos.json', source: Buffer): PhotoIndex;
+export function parseProjectDocument(name: ManifestName, source: Buffer): Project | PhotoIndex {
   const value = parseJson(source, name);
   // Refused before validation so the message is only the request to update, not a schema path.
   const unsupported = name === 'project.json' ? unsupportedBookMessage(value) : undefined;
   if (unsupported) throw new Error(unsupported);
-  const document = name === 'project.json' ? parseDocument(projectSchema, value, name) : parseDocument(photoIndexSchema, value, name);
-  return { document, source };
+  return name === 'project.json' ? parseDocument(projectSchema, value, name) : parseDocument(photoIndexSchema, value, name);
 }
 
 const hostModules = new Map([
@@ -263,9 +268,14 @@ const fileName = (path: string) => basename(path).replace(/^fl-[0-9a-f-]{12}-/, 
  * `previews: 'none'` is an authoring check's load: photos without a file are drawn from the previews there are, and one
  * that has none yet is `pending`, so the check waits neither for the previews being fetched nor for ones of its own.
  * Its `signal` ends the load, which then throws. `surface: 'cover'` is Export Cover PDF's load: it materializes only the
- * photos the cover can show (`coverPhotos`).
+ * photos the cover can show (`coverPhotos`). `previews: 'background'` leaves the previews a read-only load lacks to the
+ * book's `backgroundPreviews`, as a writable one does.
+ *
+ * `manifests` is the load of a book whose writer is another process (mac/service/follower.ts): project.json and
+ * photos.json are the bytes that process handed over, or `'as-stored'` for the ones in the folder. A save or a sync pull
+ * found cut off there is that process's to finish, so it is neither finished nor a reason to refuse the book.
  */
-export type LoadOptions = MaterializeOptions & { previews?: 'none'; surface?: 'cover' };
+export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover'; manifests?: Record<ManifestName, Buffer> | 'as-stored' };
 
 /**
  * Loads a book. `pinSources` is an export's load: every photo is read from a private copy in `fallback`'s
@@ -274,12 +284,18 @@ export type LoadOptions = MaterializeOptions & { previews?: 'none'; surface?: 'c
  */
 export async function loadProject(path: string, fallback: string, readOnly = false, pinSources = false, options: LoadOptions = {}): Promise<OpenProject> {
   const folder = await realpath(path);
-  await recoverProjectSave(folder, { readOnly });
-  // A sync pull interrupted after it began changing the book is finished from what it staged (ADR 0010).
-  await resumeSyncPull(folder, { readOnly });
-  const [{ document: project, source: projectFile }, { document: photoIndex, source: photoFile }] = await Promise.all([
-    readProjectDocument(folder, 'project.json'), readProjectDocument(folder, 'photos.json'),
-  ]);
+  const { manifests: given } = options;
+  if (given && !readOnly) throw new Error('A book another process writes is only read.');
+  if (!given) {
+    await recoverProjectSave(folder, { readOnly });
+    // A sync pull interrupted after it began changing the book is finished from what it staged (ADR 0010).
+    await resumeSyncPull(folder, { readOnly });
+  }
+  const handed = typeof given === 'object' ? given : undefined;
+  const [{ document: project, source: projectFile }, { document: photoIndex, source: photoFile }] = handed ? [
+    { document: parseProjectDocument('project.json', handed['project.json']), source: handed['project.json'] },
+    { document: parseProjectDocument('photos.json', handed['photos.json']), source: handed['photos.json'] },
+  ] : await Promise.all([readProjectDocument(folder, 'project.json'), readProjectDocument(folder, 'photos.json')]);
   // Hashed before bundling: if the template changes in between, the watcher loads the book again.
   const hash = await templateHash(join(folder, 'template')).catch(() => undefined);
   const assets = await bundleTemplate(folder);
