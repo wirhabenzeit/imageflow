@@ -63,23 +63,29 @@ final class UpdateReport: @unchecked Sendable {
     func join(_ id: UUID) { lock.withLock { listeners[id] = Listener(isBehind: !ended) } }
     func leave(_ id: UUID) { lock.withLock { listeners[id] = nil } }
 
+    /// Nobody is answered while `lock` is held: a task that is being cancelled holds a lock of its own while `giveUp` waits for this one, and an answer
+    /// to that task waits for the task's.
+    private typealias Answer = (to: CheckedContinuation<BookUpdate?, Never>, update: BookUpdate?)
+    private func answering(_ body: () -> [Answer]) {
+        for answer in lock.withLock(body) { answer.to.resume(returning: answer.update) }
+    }
+
     func wait(_ id: UUID, _ call: UUID, _ answer: CheckedContinuation<BookUpdate?, Never>) {
-        lock.withLock {
-            listeners[id]?.waiting?.answer.resume(returning: nil)
-            listeners[id]?.waiting = nil
+        answering {
+            var answers = end(id)
             // Whoever is cancelled later comes to `giveUp` after this.
-            guard !Task.isCancelled, let listener = listeners[id] else { return answer.resume(returning: nil) }
-            if listener.isBehind { return answer.resume(returning: take(id)) }
-            if ended { return answer.resume(returning: nil) }
-            listeners[id]?.waiting = (call, answer)
+            if Task.isCancelled || listeners[id] == nil { answers.append((answer, nil)) } else if listeners[id]?.isBehind == true { answers.append((answer, take(id))) } else if ended {
+                answers.append((answer, nil))
+            } else { listeners[id]?.waiting = (call, answer) }
+            return answers
         }
     }
-    func giveUp(_ id: UUID, _ call: UUID) {
-        lock.withLock {
-            guard let waiting = listeners[id]?.waiting, waiting.call == call else { return }
-            listeners[id]?.waiting = nil
-            waiting.answer.resume(returning: nil)
-        }
+    func giveUp(_ id: UUID, _ call: UUID) { answering { listeners[id]?.waiting?.call == call ? end(id) : [] } }
+    /// Sends the listener that waits away with nil.
+    private func end(_ id: UUID) -> [Answer] {
+        guard let waiting = listeners[id]?.waiting else { return [] }
+        listeners[id]?.waiting = nil
+        return [(waiting.answer, nil)]
     }
     private func take(_ id: UUID) -> BookUpdate {
         let steps = listeners[id]?.steps
@@ -90,8 +96,9 @@ final class UpdateReport: @unchecked Sendable {
 
     /// `step` is nil when only the history changed.
     func tell(_ snapshot: BookSnapshot, _ history: BookHistoryState, _ step: BookUpdate.Step?) {
-        lock.withLock {
+        answering {
             latest = (latest.number + 1, snapshot, history)
+            var answers: [Answer] = []
             for id in Array(listeners.keys) {
                 if let step {
                     listeners[id]?.steps?.append(step)
@@ -100,20 +107,18 @@ final class UpdateReport: @unchecked Sendable {
                 listeners[id]?.isBehind = true
                 guard let waiting = listeners[id]?.waiting else { continue }
                 listeners[id]?.waiting = nil
-                waiting.answer.resume(returning: take(id))
+                answers.append((waiting.answer, take(id)))
             }
+            return answers
         }
     }
     /// The same state at another place, which is no change of the book.
     func moved(_ snapshot: BookSnapshot) { lock.withLock { latest.snapshot = snapshot } }
 
     func end() {
-        lock.withLock {
+        answering {
             ended = true
-            for id in Array(listeners.keys) {
-                listeners[id]?.waiting?.answer.resume(returning: nil)
-                listeners[id]?.waiting = nil
-            }
+            return Array(listeners.keys).flatMap { end($0) }
         }
     }
 }
