@@ -87,6 +87,16 @@ The app's own browsers run the template too, in the live editor and in the WebKi
   app sent it to, and a frame only a render view of the book or an empty document (in a WebKit preview page also a `blob:`
   document of its own origin). No popups, new windows or downloads.
 
+In CEF the frames of the live editor that run the template (the live sheet, the inline text, the element editor) have a
+renderer process of their own, so a layout that computes for seconds does not hold up the editor page. The editor page and
+the render server differ only in their port, which is one site, and Chromium would keep them in one process; the render
+server's answers carry `Origin-Agent-Cluster: ?1`, which parts the processes and leaves cookies and `SameSite` as they were.
+The frames still share that one process, so a slow live sheet does hold up the inline text and an element editor. WebKit
+keeps all of them in the page's process. `checks/template-process.mjs` holds this. Known limit: a `<select>` in an inline element
+editor that is shown scaled opens its list too far below its field and unscaled; choosing from it works. What Chromium tells input methods of such a frame differs,
+which `Sources/Editor/CEF/SurfaceText.inc` makes up for (the size of composed characters, and the text after a
+composition); `checks/template-text.mjs` types, inserts and composes in one.
+
 `checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
 network gate, neither engine limits WebRTC yet, and in CEF only the content security policy limits the hosts a page
 reaches.
@@ -185,7 +195,7 @@ the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop edit
 
 Text goes into the frames of the template too (a heading edited on the page). `checks/template-text.mjs` types, inserts and
 composes in one and reads back what an input method would. It holds whether such a frame shares the editor page's
-renderer process, as now, or has its own: Chromium then leaves the sizes of composed characters unscaled and does not report
+renderer process or has its own, as now: Chromium then leaves the sizes of composed characters unscaled and does not report
 a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
 
 `checks/popups.mjs` runs through the assets check. In test mode the menu is built normally but
