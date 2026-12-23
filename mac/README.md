@@ -605,7 +605,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
-- **Not there yet:** the edits that have no command yet (below), a choice between the two versions of a conflict (closing the book offers what there is),
+- **Not there yet:** imports and source repairs (below), a choice between the two versions of a conflict (closing the book offers what there is),
   Open Recent, and Ctrl-C as a quit.
 
 `build.sh` compiles the five book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
@@ -629,9 +629,10 @@ not after a parameter that names no source, nor after a crop. The Book check dra
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
-- **Edited so far:** moving spreads, the Inspector's and the document's parameters, the parameters of a photo in its box, layouts; on the page crops, turning, dropping, swapping and
-  removing photos, and the texts that are parameters. **Everything else is refused** with a message and changes nothing: adding, duplicating and deleting
-  spreads, swapping pages, the format, captions, Markdown texts, photo sets' own fields, imports and source repairs.
+- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. The contents of a Markdown text
+  (a file under `texts/`) are changed in another program, as there is no command for them; which text a box holds is an edit like any other.
+- **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
+  one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
 
 ### Edits from the page
@@ -649,17 +650,18 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Sender | On a newer book |
 | --- | --- |
 | Undo, Redo | `.apply`: they mean whatever came last. |
-| Moving a spread, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
-| Settings of the whole book | `.apply`: the setting is the same one in any book. |
-| Settings of a page or spread, the choice within a layout family | `.applyIf` the page still has that layout. |
-| Settings of a photo in its box | `.applyIf` the page still has that layout and the box that photo. |
+| Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
+| Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
+| Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
+| Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
 that came first would load the page again, and close what is open there. `order` counts the books in both, and what is not newer is left out.
 
-`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents]` runs all this on copies; `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
