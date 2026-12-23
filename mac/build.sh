@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
-if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check; fi
+if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check
+else echo "mac/build.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 plist() {

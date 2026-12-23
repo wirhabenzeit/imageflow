@@ -441,6 +441,47 @@ final class PageChannelTests: XCTestCase {
         XCTAssertEqual(actions(page).suffix(3), ["zoomStep 1.500", "zoomStep 0.500", "?"])
     }
 
+    func testWhatFinishesTheEditorWaitsForItsLastAction() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        var finished = 0
+        channel.afterActions { finished += 1 }
+        XCTAssertEqual(finished, 1, "nothing to wait for")
+        for _ in 0..<40 { bar.perform("zoomStep", pinch(1.006)) }
+        channel.send(PageAsksPing(text: "not an action")) { _ in }
+        channel.afterActions { finished += 1 }
+        XCTAssertEqual(actions(page), ["zoomStep 1.006", "zoomStep \(String(format: "%.3f", pow(1.006, 39)))", "?"])
+        page.say("\"type\":\"reply\",\"id\":\(page.id(0))", "{\"ok\":true}")
+        XCTAssertEqual(finished, 1, "the merged zoom is still on its way")
+        page.say("\"type\":\"reply\",\"id\":\(page.id(1))", "{\"ok\":true}")
+        XCTAssertEqual(finished, 2)
+        // A page that goes answers nothing more, and holds nothing up.
+        bar.perform("turn", nil)
+        channel.afterActions { finished += 1 }
+        XCTAssertEqual(finished, 2)
+        channel.pageEnded()
+        XCTAssertEqual(finished, 3)
+    }
+
+    func testEverySliderDragIsAStepOfItsOwn() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        for (value, final) in [(1.1, false), (1.2, false), (1.3, true), (1.4, false), (1.5, false), (1.6, true)] {
+            bar.perform("zoom", ["value": .number(value), "final": .bool(final)])
+        }
+        XCTAssertEqual(bar.waiting, [.to(1.3, final: true), .to(1.6, final: true)])
+        XCTAssertEqual(page.sent.count, 1)
+    }
+
+    func testAnActionThePageDoesNotTakeIsLogged() {
+        let (channel, page) = connected()
+        var lines: [String] = []
+        let bar = EditBarActions(page: channel, log: { lines.append($0) })
+        bar.perform("turn", nil)
+        page.say("\"type\":\"reply\",\"id\":\(page.id(0))", "{\"ok\":false}")
+        XCTAssertEqual(lines, ["the page did not take turn"])
+    }
+
     func testZoomsAboutTwoPointsAreOneAboutAPointBetween() throws {
         let first = EditBarActions.Zoom.by(1.2, x: 10, y: 0), second = EditBarActions.Zoom.by(1.5, x: 40, y: 8)
         guard case .by(let factor, let x, let y)? = first.followed(by: second) else { return XCTFail("not one zoom") }

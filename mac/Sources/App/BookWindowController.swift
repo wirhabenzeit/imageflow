@@ -521,11 +521,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
         let before = assets
-        page.send(PageAsksPlaceSources(keys: keys)) { [weak self] result in
-            if case .success(let reply) = result, reply.ok {
+        page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { [weak self] result in
+            switch result {
+            case .success(let reply) where reply.ok:
                 self?.refreshAssetsAfterDrop(kind: kind, id: ids[0], since: before)
-            } else {
-                NSSound.beep()
+            case .success: NSSound.beep()
+            case .failure: self?.lookForLostDrop(kind: kind, id: ids[0], since: before)
             }
         }
     }
@@ -1210,6 +1211,22 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         _ operation: DocumentCoordinator.Operation, sheet: Int, _ request: R,
         reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
         guard let command = coordinator.beginCommand(operation, sheet: sheet) else { return }
+        // These two finish or replace the page's editor, and reach it through the service: what the user did in it comes
+        // first. No other command does (`session.ts`: an edit is refused while an editor is open).
+        guard operation == .finish || operation == .open, let page else {
+            return send(operation, command, request, reply: reply)
+        }
+        page.afterActions { [weak self] in
+            // Not for a service that ended meanwhile: the command went with it.
+            guard let self, self.pending == command.id else { return }
+            self.send(operation, command, request, reply: reply)
+        }
+    }
+
+    private func send<R: ServiceRequest>(
+        _ operation: DocumentCoordinator.Operation, _ command: DocumentCoordinator.Command, _ request: R,
+        reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
+        let sheet = command.sheet
         started = ProcessInfo.processInfo.systemUptime
         inFlight = lossIfLost(operation, sheet: sheet, request)
         ask(request) { [weak self] result in
@@ -1650,6 +1667,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     fileprivate func refreshAssetsAfterDrop(kind: AssetKind, id: String, since before: AssetState?) {
         awaitedPlacement = AwaitedPlacement(kind: kind, id: id, before: Self.placement(kind: kind, id: id, in: before),
                                             until: ProcessInfo.processInfo.systemUptime + 30)
+    }
+
+    /// The page did not say whether it took a drop: it went, or hung. It may have, and may have saved it or be about to.
+    fileprivate func lookForLostDrop(kind: AssetKind, id: String, since before: AssetState?) {
+        refreshAssetsAfterDrop(kind: kind, id: id, since: before)
+        // Now too: the next page may have connected before this was known.
+        readAssetsAgain()
     }
 
     private struct AwaitedPlacement {
@@ -2095,9 +2119,14 @@ private final class AssetDragBridge {
             _ = try? await page.request(PageAsksDragCancel())
             continuation?.resume(returning: false)
         case .drop(let kind, let id, let point, let before, let continuation):
-            let reply = try? await page.request(PageAsksDragDrop(kind: kind.rawValue, id: id, x: point.x, y: point.y))
-            let dropped = reply?.dropped ?? false
-            if dropped { book.refreshAssetsAfterDrop(kind: kind, id: id, since: before) }
+            let drop = PageAsksDragDrop(kind: kind.rawValue, id: id, x: point.x, y: point.y)
+            var dropped = false
+            do {
+                dropped = try await page.request(drop, mustGo: true).dropped
+                if dropped { book.refreshAssetsAfterDrop(kind: kind, id: id, since: before) }
+            } catch {
+                book.lookForLostDrop(kind: kind, id: id, since: before)
+            }
             continuation.resume(returning: dropped)
         }
     }

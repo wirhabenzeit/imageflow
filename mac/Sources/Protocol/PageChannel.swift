@@ -88,6 +88,7 @@ final class PageChannel {
     private struct Waiting {
         let kind: String
         let body: String
+        let mustGo: Bool
         var sent = false
         var timer: DispatchWorkItem?
         let settle: @MainActor (Result<Data, PageFailure>) -> Void
@@ -112,6 +113,8 @@ final class PageChannel {
     private var introductions = 0
     private var introduceAgain = false
     private var lastID = 0
+    /// What waits until everything a person did in the page is done (`afterActions`).
+    private var afterwards: [@MainActor () -> Void] = []
     private var waiting: [Int: Waiting] = [:]
     private var answers: [String: @MainActor (Data) async throws -> String] = [:]
     private var observers: [String: @MainActor (Data) throws -> Void] = [:]
@@ -254,7 +257,8 @@ final class PageChannel {
                 self?.settle(id)?.settle(.failure(PageFailure(code: .timeout, message: "The editor page did not answer \(kind).")))
             }
         }
-        waiting[id] = Waiting(kind: kind, body: body, timer: timer) { result in
+        waiting[id] = Waiting(kind: kind, body: body, mustGo: mustGo, timer: timer) { [weak self] result in
+            defer { self?.actionsMayBeDone() }
             switch result {
             case .failure(let failure): completion(.failure(failure))
             case .success(let data):
@@ -266,9 +270,25 @@ final class PageChannel {
         if connection != nil { transmitRequest(id) }
     }
 
-    func request<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience) async throws -> R.Reply {
+    /// Runs `then` once every `mustGo` request has been answered or has failed, those held back by `beforeRequest`
+    /// included; at once when there is none. For what reaches the page another way (the document service's commands), which
+    /// has no order with this channel. A page that hangs holds it up for as long as a request may take, no longer.
+    func afterActions(_ then: @escaping @MainActor () -> Void) {
+        beforeRequest?()
+        afterwards.append(then)
+        actionsMayBeDone()
+    }
+
+    private func actionsMayBeDone() {
+        guard !afterwards.isEmpty, !waiting.values.contains(where: \.mustGo) else { return }
+        let ready = afterwards
+        afterwards = []
+        for then in ready { then() }
+    }
+
+    func request<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false) async throws -> R.Reply {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<R.Reply, Error>) in
-            send(request, timeout: timeout) { continuation.resume(with: $0.mapError { $0 as Error }) }
+            send(request, timeout: timeout, mustGo: mustGo) { continuation.resume(with: $0.mapError { $0 as Error }) }
         }
     }
 

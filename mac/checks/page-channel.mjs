@@ -64,8 +64,12 @@ const settled = (more = () => true) => until('The app settling', () => sidebar('
   state => state.ready && state.rendered && state.aligned && more(state), 120000);
 const live = spread => until('The live sheet', () => evaluate(
   `document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.spread ?? ''`), value => value === spread);
-const heroClick = `void window.__imageflowSelect({ type: 'photo', id: 'hero' })`;
 const closeEditor = `String(window.__imageflowEditBar.action('done').ok)`;
+/** Clicks the photo of the open sheet and returns the state with its crop editor open. */
+async function heroClick() {
+  await evaluate(`void window.__imageflowSelect({ type: 'photo', id: 'hero' })`);
+  return await bar('crop');
+}
 const bar = kind => until('The edit bar showing ' + kind, () => page('state'), state => state.bar === kind);
 
 /** Everything the page can send arrives, whatever its size, and what is too long does not leave. */
@@ -94,8 +98,7 @@ async function checkRequests() {
 }
 
 async function checkEditBar(ids) {
-  await evaluate(heroClick);
-  const open = await bar('crop');
+  const open = await heroClick();
   assert.equal(open.editing, true, 'the service is not told that the user edits');
   assert.equal(await evaluate(closeEditor), 'true');
   assert.equal((await bar('none')).editing, false);
@@ -103,8 +106,7 @@ async function checkEditBar(ids) {
   await sidebar('select', { sheet: other });
   await settled(state => state.selection === other);
   await live('headlands');
-  await evaluate(heroClick);
-  await bar('crop');
+  await heroClick();
   await evaluate(closeEditor);
   await bar('none');
 }
@@ -115,8 +117,7 @@ const heroZoom = async id => Math.max(1, ...Object.values(JSON.parse(await evalu
 /** What the user does while the page is stuck is done when it goes on: every step of a zoom, and the Done behind them. */
 async function checkSlowPage() {
   const before = await heroZoom('headlands');
-  await evaluate(heroClick);
-  await bar('crop');
+  await heroClick();
   await evaluate(`(setTimeout(() => { const end = Date.now() + 1500; while (Date.now() < end) { /* stuck */ } }, 0), true)`);
   await page('actions', { actions: [{ name: 'zoomStep', payload: { factor: 1.006, x: 400, y: 300 }, count: 100 }, { name: 'done' }] });
   await until('Done closing the crop editor', () => page('state'), state => state.bar === 'none', 10000);
@@ -127,10 +128,56 @@ async function checkSlowPage() {
   await sleep(1500);
 }
 
+/** Another sheet chosen right after zooming: the document service finishes the editor, and the zooms come first. */
+async function checkZoomThenSheet(ids) {
+  const show = async spread => {
+    const sheet = ids.indexOf(spread);
+    await sidebar('select', { sheet });
+    await settled(state => state.selection === sheet);
+    await live(spread);
+  };
+  for (const [factor, stuck] of [[1.006, 1500], [1 / 1.006, 0]]) {
+    // WebKit does not lay out a window nobody sees (covered, or the Mac locked). The page then goes on with the places of
+    // the sheet before, and a click on a sheet it comes back to lands on that one.
+    if (factor < 1 && await evaluate('String(document.hidden)') === 'true') {
+      console.log('The window is hidden: left out the zoom on a page that is not stuck');
+      return;
+    }
+    await show('headlands');
+    const before = await heroZoom('headlands');
+    await heroClick();
+    if (stuck) await evaluate(`(setTimeout(() => { const end = Date.now() + ${stuck}; while (Date.now() < end) { /* stuck */ } }, 0), true)`);
+    await page('actions', { actions: [{ name: 'zoomStep', payload: { factor, x: 400, y: 300 }, count: 40 }] });
+    await show('title');
+    const wanted = before * factor ** 40, zoom = await heroZoom('headlands');
+    assert.ok(Math.abs(zoom - wanted) < 0.01, `zoomed to ${zoom} instead of ${wanted} before the sheet changed`);
+  }
+}
+
+/** A photo that is not on the sheet shown, and that sheet. */
+async function photoElsewhere() {
+  const { sheet, photoPlaces } = await request({ cmd: 'assets', op: 'peek' });
+  return { sheet, id: Object.keys(photoPlaces).find(photo => !photoPlaces[photo].includes(sheet)) };
+}
+
+/** A page that takes a drop and says nothing, neither that it did nor that it saved: the strip still shows the place. */
+async function checkDropWithoutAnswer() {
+  const { sheet, id } = await photoElsewhere();
+  await evaluate(`(() => { const channel = window.__imageflowChannel, event = channel.event, bridge = window.__imageflowDrag, drop = bridge.drop;
+    channel.event = (kind, state) => { if (kind !== 'saved') event(kind, state); };
+    bridge.drop = (...all) => { drop(...all); return new Promise(() => {}); };
+    window.__restore = () => { channel.event = event; bridge.drop = drop; }; return true; })()`);
+  const { dropped } = await request({ cmd: 'assets', op: 'drop', kind: 'photo', id, x: 0.5, y: 0.5 });
+  assert.equal(dropped, false, 'the drop was answered');
+  await until('The strip showing the drop nobody answered', async () => (await request({ cmd: 'assets', op: 'peek' })).photoPlaces[id],
+    places => places.includes(sheet), 5000);
+  await evaluate('(window.__restore(), true)');
+  await settled();
+}
+
 /** A page that goes between saving a drop and saying so: the strip shows the new place all the same. */
 async function checkDropBeforeReload() {
-  const { sheet, photoPlaces } = await request({ cmd: 'assets', op: 'peek' });
-  const id = Object.keys(photoPlaces).find(photo => !photoPlaces[photo].includes(sheet));
+  const { sheet, id } = await photoElsewhere();
   const { page: old } = await page('state');
   await evaluate(`(() => { const channel = window.__imageflowChannel, event = channel.event;
     channel.event = (kind, state) => { if (kind === 'saved') location.reload(); else event(kind, state); }; return true; })()`);
@@ -256,20 +303,16 @@ async function measure(ids) {
     for (let i = 0; i < count; i++) times.push((await page('ping', options)).ms);
     console.log(JSON.stringify({ roundTrip: name, ms: stats(times), load: load() }));
   }
-  // The reload before this left the page on its first sheet and the sidebar on another: selecting that one is no change.
-  for (const spread of ['title', 'headlands']) {
-    const sheet = ids.indexOf(spread);
-    await sidebar('select', { sheet });
-    await settled(state => state.selection === sheet);
-    await live(spread);
-  }
+  const sheet = ids.indexOf('headlands');
+  await sidebar('select', { sheet });
+  await settled(state => state.selection === sheet);
+  await live('headlands');
   await evaluate(`(() => { const bar = window.__imageflowEditBar, publish = bar.publish;
     bar.publish = (...all) => { window.__published ??= performance.timeOrigin + performance.now(); return publish(...all); }; return true; })()`);
   const delays = [];
   for (let i = 0; i < 20; i++) {
     await evaluate('(window.__published = undefined, true)');
-    await evaluate(heroClick);
-    const { barAt } = await bar('crop');
+    const { barAt } = await heroClick();
     delays.push(barAt - Number(await evaluate('String(window.__published)')));
     await evaluate(closeEditor);
     await bar('none');
@@ -292,18 +335,18 @@ try {
   await checkRequests();
   await checkEditBar(ids);
   await checkSlowPage();
+  await checkDropWithoutAnswer();
   await checkDropBeforeReload();
-  if (process.argv.includes('--measure')) await measure(ids);
   await checkTemplateFrame();
   await checkReload();
   await page('hold', { waitMs: 30000 });
   await request({ cmd: 'close' });
   assert.equal(await Promise.race([exited, sleep(30000, 'running')]), 0, 'the app did not quit with a request in flight');
-  if (!webkit) {
-    await end();
-    await open();
-    await checkCrash();
-  }
+  await end();
+  // On an app of its own: in WebKit, a page that was reloaded in a window nobody sees takes no clicks.
+  await checkZoomThenSheet(await open());
+  if (process.argv.includes('--measure')) await measure(ids);
+  if (!webkit) await checkCrash();
   console.log('Page channel check passed');
 } finally {
   await end();

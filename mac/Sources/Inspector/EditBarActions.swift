@@ -1,11 +1,12 @@
 import Foundation
 
-/// The edit bar's actions on their way to the page. None is lost, however slow the page is: a finished, discarded or turned
-/// photo is something the user did.
+/// The edit bar's actions on their way to the page. All of them reach it, however slow it is: a finished, discarded or
+/// turned photo is something the user did. One the page does not take (its editor is closing) is logged.
 ///
 /// Zooming is the only action that comes faster than a slow page takes it (every step of a pinch or a drag of the slider
 /// is one). So one zoom is on its way at a time, and those behind it are drawn together into what they come to. Any other
-/// request sends them first, so nothing overtakes them (`PageChannel.beforeRequest`).
+/// request sends them first, so nothing overtakes them (`PageChannel.beforeRequest`), and a command that finishes the
+/// editor through the document service waits until they are done (`PageChannel.afterActions`).
 @MainActor
 final class EditBarActions {
     enum Zoom: Equatable {
@@ -42,6 +43,8 @@ final class EditBarActions {
         /// The one zoom that does what this and then `next` do, if there is one.
         func followed(by next: Zoom) -> Zoom? {
             switch (self, next) {
+            // A slider let go is one step to undo; the next drag of it is another.
+            case (.to(_, final: true), .to): return nil
             case (.to, .to): return next
             case (.by(let first, let x1, let y1), .by(let second, let x2, let y2)):
                 // In and out again is not one zoom: the page stops each at its limit.
@@ -92,7 +95,14 @@ final class EditBarActions {
 
     private func send(_ action: PageAsksEditBarAction, then done: @escaping @MainActor (PageErrorCode?) -> Void) {
         page?.send(action, mustGo: true) { [log] result in
-            guard case .failure(let failure) = result else { return done(nil) }
+            let failure: PageFailure
+            switch result {
+            case .success(let reply):
+                // Not tried again: an editor that says no has been finished, and only closes.
+                if !reply.ok { log("the page did not take \(action.name)") }
+                return done(nil)
+            case .failure(let reason): failure = reason
+            }
             // After a timeout the page still has it, and does it when it comes to it.
             if failure.code != .pageGone, failure.code != .closed { log("\(action.name) was not answered: \(failure.message)") }
             done(failure.code)

@@ -43,7 +43,8 @@ of two hosts for their pages (`service/pages.ts`), chosen when the app says `hel
 - **A Chromium outside the app**, driven by Playwright (`service/chromium.ts`), for hosts that have no pages: the
   headless checks, the unit tests and the WebKit build. The WebKit build is a development variant and bundles no browser,
   so it needs this one (`npx playwright-core install chromium`, or name a Chromium in
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`). Without it a book does not open, and the message says so.
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`; the browser itself, as one started through a wrapper script is left running when the
+  service is killed while a page is open). Without it a book does not open, and the message says so.
 
 In the CEF build the hidden page (`service/app-frames.ts`, `Sources/Editor/CEF/HiddenPage.inc`) is a
 windowless browser in a request context of its own, held in memory, whose renderer can be ended alone. The app asks the
@@ -205,7 +206,11 @@ neither.
   `unknown-kind`, `bad-payload`, `failed`, `unavailable`. Every request ends with a reply or one of these, on either
   side; without another time given, `timeout` comes after 10 seconds.
 - **The edit bar** sends one zoom at a time and joins those that wait into one, so a pinch over a slow page costs one
-  message; any other request sends them first. No action is dropped (`EditBarActions`).
+  message; any other request sends them first (`EditBarActions`). Every action reaches the page, unless the page goes
+  first; one it does not take, because its editor has been finished and is only closing, is logged and not tried again.
+- **Next to the document service.** The service finishes the editor and opens sheets through the page's long poll, which
+  has no order with this channel. So the app sends `finishSheet` and `openSheet` only after what the user did in the page
+  has been answered (`afterActions`, for the requests sent with `mustGo`), for at most the 10 seconds a request may take.
 
 **When the page changes.** Every document has a random name, which every message carries. When the main frame loads a
 document, a document says it is there, or a message cannot be delivered, the app asks the main frame's document who it

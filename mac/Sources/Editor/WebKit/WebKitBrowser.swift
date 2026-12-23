@@ -212,7 +212,8 @@ final class WebKitPageTransport: NSObject, PageTransport, WKScriptMessageHandler
         let origin = message.frameInfo.securityOrigin
         let isPage = message.frameInfo.isMainFrame && origin.protocol == page.scheme && origin.host == page.host
             && origin.port == (page.port ?? 0)
-        // A template frame can send as fast as it likes: what it sends is not even converted.
+        // A template frame can send as fast as it likes: what it sends goes no further (WebKit has made
+        // `body` by now, but it is not read).
         guard isPage else { channel?.received(Data(), length: 0, from: 0); return }
         guard let text = message.body as? NSString, let bytes = text.data(using: String.Encoding.utf8.rawValue) else { return }
         channel?.received(bytes, length: text.length, from: 1)
