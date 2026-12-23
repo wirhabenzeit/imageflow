@@ -664,7 +664,7 @@ an export, which stops its load or closes its hidden page.
 - **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
 - A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
-`checks/book-check.mjs` runs this in both windows; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
+`checks/book-check.mjs` runs this in both windows, and cancels checks at every moment of their start (`--only cancel`, without the app); with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 

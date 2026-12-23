@@ -26,7 +26,8 @@ export function connect(worker, { onEvent, diagnostics = () => '' } = {}) {
   });
   worker.stdin.on('error', () => {});
 
-  function request(operation, params = {}, timeoutMs = 60000) {
+  /** `signal` cancels the request, which the service still answers. */
+  function request(operation, params = {}, timeoutMs = 60000, signal) {
     const id = ++lastID;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => settle(undefined), timeoutMs);
@@ -39,6 +40,7 @@ export function connect(worker, { onEvent, diagnostics = () => '' } = {}) {
       pending.set(id, settle);
       worker.stdin.write(JSON.stringify({ kind: 'request', id, op: operation,
         ...(book && operation !== 'hello' && operation !== 'openBook' ? { book } : {}), params }) + '\n');
+      signal?.addEventListener('abort', () => { if (pending.has(id)) worker.stdin.write(JSON.stringify({ kind: 'cancel', id }) + '\n'); }, { once: true });
     });
   }
 
