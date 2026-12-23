@@ -38,6 +38,8 @@ public enum BookEvent: Equatable, Sendable {
 public struct BookState: Sendable {
     public let snapshot: BookSnapshot
     public let history: BookHistoryState
+    /// Which of the session's states this is (`BookUpdate.number`).
+    public let number: Int
     public var hasUnsavedEdits: Bool { durability.hasUnsavedEdits }
     public let durability: BookDurability
     public let outsideChange: OutsideChange?
@@ -54,6 +56,10 @@ public struct BookCommit: Sendable {
     /// The documents it changed; empty when the book was that way already, and then the revision is the old one.
     public let paths: [String]
     public let reply: Data?
+    /// What Undo and Redo offered right after it.
+    public let history: BookHistoryState
+    /// Which of the session's states it left (`BookUpdate.number`).
+    public let number: Int
 }
 
 /// One open book: the committed state, its revision, Undo, saving, and changes from outside.
@@ -76,6 +82,10 @@ public actor BookSession {
     /// `current.durability`, and then each change of it, in order. Each call is a listener of its own. Ends when the book closes.
     public nonisolated var durability: AsyncStream<BookDurability> { durabilityReport.stream() }
     private nonisolated let durabilityReport: Listeners<BookDurability>
+    /// Every change of the book and of its history, whoever made it, for whoever shows the book elsewhere. Each call is a listener of its own,
+    /// which begins with the present state and later gets the latest one only. Ends when the book closes.
+    public nonisolated var updates: BookUpdates { BookUpdates(updateReport) }
+    private nonisolated let updateReport: UpdateReport
 
     private let rules: any BookRules
     private let access: BookAccess
@@ -113,6 +123,9 @@ public actor BookSession {
     private var disk: BookDisk
     private let opened: [String: Data]
     private var history = BookHistory()
+    /// What `updateReport` has not been told yet: the book before, and what has changed since.
+    private var untold: (before: BookSnapshot, paths: Set<String>)?
+    private var toldHistory = BookHistory().state
     private var templateDigest: (stamps: [String: FileStamp], digest: String)?
     /// The change that waits for a decision, and the folder as it was found with it.
     private var outside: (change: OutsideChange, found: BookDisk)?
@@ -129,7 +142,19 @@ public actor BookSession {
     private var failures = 0
     private var reported: Substring?
     /// How many callers are closing the book, which then takes no more edits. One that has prepared to is among them.
-    private var closing = 0
+    private var closing = 0 {
+        didSet {
+            // From here on an edit that waits for the book to go on is not waited for in turn.
+            if closing > 0 { for call in draining.values { call.end(.success(())) } }
+            if closing == 0 { letIn() }
+        }
+    }
+    /// Those who have edits for the book in a queue of their own.
+    private nonisolated let queues = EditQueues()
+    /// Whoever closes the book waits here for these edits.
+    private var draining: [UUID: RulesCall<Void>] = [:]
+    /// Those who wait until the book takes edits again, or is closed.
+    private var atTheDoor: [CheckedContinuation<Void, Never>] = []
     private(set) var isPrepared = false
     private var closed = false
     /// `abandon` closed the book while something was unsaved.
@@ -153,6 +178,8 @@ public actor BookSession {
     func setProbe(_ probe: @escaping @Sendable (SaveStep) throws -> Void) { self.probe = probe }
     /// How many wait for their turn.
     var waiting: (edits: Int, files: Int) { (edits.count, files.count) }
+    /// How many wait for the book to take edits again, and for an update.
+    var waitingElsewhere: (door: Int, updates: Int) { (atTheDoor.count, updateReport.waiting) }
     func holds(_ identity: FolderIdentity) -> Bool { !closed && self.identity == identity }
     var waitsForOthers: Bool { coordination.waits.isAnyone }
     func setCoordinationPatience(_ patience: TimeInterval) { coordination.patience = patience }
@@ -249,6 +276,7 @@ public actor BookSession {
         (self.opened, self.saving, durable) = (snapshot.documents, saving, snapshot.revision)
         shown = BookDurability(current: snapshot.revision, durable: snapshot.revision, writing: nil, pending: [], hasUnsavedEdits: false, problem: nil)
         (durabilityReport, folderModified) = (Listeners([shown]), opened.disk.modified)
+        updateReport = UpdateReport(snapshot, history.state)
     }
 
     deinit {
@@ -258,6 +286,7 @@ public actor BookSession {
         }
         report.end()
         durabilityReport.end()
+        updateReport.end()
     }
 
     /// The document that stands for this book in the app. Without it the system asks the document to save while the store
@@ -283,7 +312,7 @@ public actor BookSession {
     // MARK: - Reading
 
     public var current: BookState {
-        BookState(snapshot: snapshot, history: history.state, durability: shown, outsideChange: outside?.change,
+        BookState(snapshot: snapshot, history: history.state, number: updateReport.number, durability: shown, outsideChange: outside?.change,
                   folderModified: folderModified)
     }
 
@@ -319,12 +348,14 @@ public actor BookSession {
         }
     }
 
-    /// nil when there is nothing to undo.
-    public func undo(context: RulesContext = RulesContext()) async throws -> BookCommit? { try await take(.undo, context) }
-    public func redo(context: RulesContext = RulesContext()) async throws -> BookCommit? { try await take(.redo, context) }
+    /// nil when there is nothing to undo. `revision` is the book the caller saw: if it has moved on by the time it is the step's turn, the step is
+    /// refused, since it might be another one than the caller meant. nil takes back whatever came last.
+    public func undo(basedOn revision: BookRevision? = nil, context: RulesContext = RulesContext()) async throws -> BookCommit? { try await take(.undo, revision, context) }
+    public func redo(basedOn revision: BookRevision? = nil, context: RulesContext = RulesContext()) async throws -> BookCommit? { try await take(.redo, revision, context) }
 
-    private func take(_ direction: BookStep.Direction, _ context: RulesContext) async throws -> BookCommit? {
+    private func take(_ direction: BookStep.Direction, _ revision: BookRevision?, _ context: RulesContext) async throws -> BookCommit? {
         try await editing {
+            guard revision == nil || revision == snapshot.revision else { throw BookError.staleRevision }
             guard let step = history.next(direction) else { return nil }
             let left = step.edits(direction == .undo ? .redo : .undo)
             // The step may be from before the book had its id, which stays.
@@ -414,7 +445,12 @@ public actor BookSession {
         // The edit may have ended a conflict.
         if !redo.isEmpty, let outside { reconcile(outside.found, outside.change.problem) }
         changed(edited: !redo.isEmpty)
-        return BookCommit(before: before, snapshot: snapshot, paths: redo.keys.sorted(), reply: change.reply)
+        return committed(before, redo.keys.sorted(), change.reply)
+    }
+
+    /// After `changed`, which counts the state.
+    private func committed(_ before: BookSnapshot, _ paths: [String], _ reply: Data? = nil) -> BookCommit {
+        BookCommit(before: before, snapshot: snapshot, paths: paths, reply: reply, history: history.state, number: updateReport.number)
     }
 
     /// The `bookId` is not the rules' to change, nor Undo's, nor another program's while the book is open: the state on
@@ -466,7 +502,10 @@ public actor BookSession {
         }
     }
 
+    /// Whoever calls this calls `changed` before anybody else gets a turn of the actor.
     private func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ rulesState: (any Sendable)? = nil) {
+        let paths = Self.differing(documents, snapshot.documents).union(Self.differing(resources, snapshot.resources))
+        untold = (untold?.before ?? snapshot, paths.union(untold?.paths ?? []))
         snapshot = BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: documents, resources: resources, rulesState: rulesState)
     }
 
@@ -482,6 +521,10 @@ public actor BookSession {
     /// book, of what is known of the disk, and of the saves.
     private func changed(edited: Bool = false) {
         guard !closed else { return }
+        if untold != nil || history.state != toldHistory {
+            updateReport.tell(snapshot, history.state, untold.map { BookUpdate.Step(before: $0.before, after: snapshot, paths: $0.paths.sorted()) })
+            (untold, toldHistory) = (nil, history.state)
+        }
         let (unsaved, hasUnsavedEdits) = (self.unsaved, self.hasUnsavedEdits)
         if !hasUnsavedEdits && outside == nil && !lost { durable = snapshot.revision }
         if !hasUnsavedEdits { (saveProblem, failures, reported) = (nil, 0, nil) }
@@ -748,8 +791,8 @@ public actor BookSession {
 
     // MARK: - Closing
 
-    /// Saves what is unsaved and gives the book free. From now on edits are refused, and one the rules are still computing is
-    /// given up. If the edits are not safe after `limit` seconds, or cannot be saved, the book stays open and says why, and
+    /// Saves what is unsaved and gives the book free. Edits that wait in an `EditQueue` are carried out first (`waitBeforeClosing`). Then edits
+    /// are refused, and one the rules are still computing is given up. If the edits are not safe after `limit` seconds, or cannot be saved, the book stays open and says why, and
     /// takes edits again: nothing is dropped without `abandon`. That holds also without edits, if the book in memory may be the only good
     /// one (`BookDurability.hasUnsavedEdits`).
     ///
@@ -793,6 +836,8 @@ public actor BookSession {
     /// Edits are refused from here on, unless this returns why the book has to stay open.
     private func refuseEditsAndSave(_ alarm: Task<Void, Error>) async -> BookError? {
         guard !closed else { return nil }
+        do { try await drain(alarm) } catch { return closed ? nil : .stillEditing }
+        guard !closed else { return nil }
         closing += 1
         for call in calls.values where call.forEdit { call.end(BookError.closed) }
         do { try await bounded(alarm) { try await self.saveLast() } } catch {
@@ -804,6 +849,36 @@ public actor BookSession {
             return error as? BookError ?? .stillSaving
         }
         return nil
+    }
+
+    /// `wait` returns when the edits asked for before it was called have been carried out or refused. Whoever keeps edits in a queue in front of the
+    /// session says so here, so that closing the book, or all books, does not refuse edits the user has already made. Those that arrive later meet
+    /// a closing book: `takesEdits` says what becomes of it.
+    public nonisolated func waitBeforeClosing(for wait: @escaping @Sendable () async -> Void) { queues.add(wait) }
+
+    /// Returns when the book takes edits: at once, unless it is being closed or prepared for it. False when it is closed.
+    public func takesEdits() async -> Bool {
+        while closing > 0, !closed { await withCheckedContinuation { atTheDoor.append($0) } }
+        return !closed
+    }
+    private func letIn() {
+        for one in atTheDoor { one.resume() }
+        atTheDoor = []
+    }
+
+    /// Waits for the edits in the queues. Not if somebody else is closing the book already: those edits wait for the outcome themselves.
+    private func drain(_ alarm: Task<Void, Error>) async throws {
+        let waits = queues.all
+        guard closing == 0, !waits.isEmpty else { return }
+        let (id, call) = (UUID(), RulesCall<Void>())
+        draining[id] = call
+        defer { draining[id] = nil }
+        Task {
+            for wait in waits { await wait() }
+            call.end(.success(()))
+        }
+        Task { if case .success = await alarm.result { call.end(.failure(BookError.stillEditing)) } }
+        try await call.answer()
     }
 
     private func conclude(_ alarm: Task<Void, Error>) async -> BookCloseResult {
@@ -857,6 +932,8 @@ public actor BookSession {
         (closed, keeper) = (true, nil)
         unschedule()
         for call in calls.values { call.end(BookError.closed) }
+        for call in draining.values { call.end(.success(())) }
+        letIn()
         coordination.waits.end()
         ending = Task { await end() }
     }
@@ -873,6 +950,7 @@ public actor BookSession {
         LiveSessions.shared.remove(self)
         report.end()
         durabilityReport.end()
+        updateReport.end()
     }
 
     // MARK: - Moves and copies
@@ -997,8 +1075,10 @@ public actor BookSession {
             if side == .outside, let problem = change.problem { throw problem }
             for path in change.paths { disk.documents[path] = theirs[path] }
             outside = nil
-            defer { changed(edited: true) }
-            guard side == .outside else { return BookCommit(before: before, snapshot: snapshot, paths: [], reply: nil) }
+            guard side == .outside else {
+                changed(edited: true)
+                return committed(before, [])
+            }
             var documents = snapshot.documents
             let undo = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             for path in change.paths { documents[path] = path == BookPath.project ? theirs[path].map(keepingID) : theirs[path] }
@@ -1007,7 +1087,8 @@ public actor BookSession {
             step.before = RulesState(before)
             history.record(step)
             publish(documents, snapshot.resources)
-            return BookCommit(before: before, snapshot: snapshot, paths: change.paths, reply: nil)
+            changed(edited: true)
+            return committed(before, change.paths)
         }
     }
 
@@ -1015,6 +1096,7 @@ public actor BookSession {
     private func settled(at folder: URL, _ resources: [String: FileStamp]) {
         snapshot = BookSnapshot(revision: snapshot.revision, folder: folder, bookID: snapshot.bookID, documents: snapshot.documents, resources: resources,
                                 rulesState: snapshot.rulesState)
+        updateReport.moved(snapshot)
         say(.moved(folder))
         watch()
     }

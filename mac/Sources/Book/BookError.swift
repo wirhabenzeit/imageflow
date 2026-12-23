@@ -46,6 +46,8 @@ public enum BookError: Error, Equatable {
     case saveFailed(String)
     /// The save has not ended in the time the caller gave it. It goes on, and may still succeed.
     case stillSaving
+    /// Edits made before the book was to be closed are still being carried out.
+    case stillEditing
     /// Another program held the book's files for too long.
     case busy
     case closed
@@ -80,6 +82,7 @@ extension BookError: LocalizedError {
         case .diskFull: return "There is not enough space on the disk to save the book. Your changes are still here."
         case .saveFailed(let reason): return "The book could not be saved. Your changes are still here. " + reason
         case .stillSaving: return "The book is still being saved. Its disk may be slow or not answering."
+        case .stillEditing: return "ImageFlow is still working on your last changes."
         case .busy: return "Another program is using this book. Try again in a moment."
         case .closed: return "The book is closed."
         }
@@ -105,7 +108,7 @@ extension BookError {
         case .mayReturn: return "If you moved the book, go on with the new place. If this is a copy, open it as a book of its own."
         case .diskFull: return "Make room on the disk. ImageFlow tries again by itself. You can also save a copy on another disk."
         case .saveFailed, .saveInterrupted: return "ImageFlow tries again by itself. If it goes on, save a copy on another disk."
-        case .stillSaving: return "Wait a little and try again. If you close without saving, your last changes may be lost."
+        case .stillEditing, .stillSaving: return "Wait a little and try again. If you close without saving, your last changes may be lost."
         case .busy: return "Close the book in the other program, or wait until it is done."
         case .rulesSilent: return "Try again. If it goes on, save the book and open it again."
         case .changedOutside: return "Look at the book as it is now, and try again."
