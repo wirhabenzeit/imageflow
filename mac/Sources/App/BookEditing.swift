@@ -40,6 +40,7 @@ final class BookEditing: DocumentHistory {
         panels = follower
         self.isCopy = isCopy
         close = parts.declarations.close
+        follower.pageHas = { [weak self] in await self?.pageHas($0) }
         following = Task { [weak self, books = queue.follow()] in
             for await book in books { await self?.follow(book) }
             self?.settle(all: true)
@@ -64,15 +65,37 @@ final class BookEditing: DocumentHistory {
         return heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations(operations), label: label)))
     }
     private func step(_ edit: EditRequest.Edit) {
-        Task {
+        begin { [self] in
             guard await settlePage?() ?? true else { return }
             heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: edit)))
         }
     }
+    /// Runs what a control asked for. It counts from now on, not from when the book hears of it (`whenDone`).
+    func begin(_ work: @escaping @MainActor () async -> Void) {
+        running += 1
+        Task {
+            await work()
+            running -= 1
+            guard running == 0 else { return }
+            let ready = idle
+            idle = []
+            for one in ready { one.resume() }
+        }
+    }
+    private var running = 0
+    private var idle: [CheckedContinuation<Void, Never>] = []
+    /// Returns when every edit of the app's own controls has been answered. Not for use in one of them.
+    func whenDone() async {
+        if running > 0 { await withCheckedContinuation { idle.append($0) } }
+    }
+    /// The last edit that was refused, and how many were.
+    private(set) var refusals: (count: Int, words: String) = (0, "")
+
     @discardableResult
     private func heard(_ outcome: EditOutcome) -> Bool {
         guard case .refused(let refusal) = outcome else { return true }
-        onRefusal?(Self.words(refusal))
+        refusals = (refusals.count + 1, Self.words(refusal))
+        onRefusal?(refusals.words)
         return false
     }
     private static func words(_ refusal: EditRefusal) -> String {

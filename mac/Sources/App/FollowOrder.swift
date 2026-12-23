@@ -28,6 +28,8 @@ struct FollowOrder: Equatable {
     private var approvalsDue = false
     /// The service would refuse this one again.
     private var refused: Int?
+    /// Why, for the user. Gone once the service has taken a book.
+    private(set) var problem: String?
     /// The books the service's drawings are of, by the name of the drawing.
     private var drawings: [String: Int] = [:]
 
@@ -63,13 +65,20 @@ struct FollowOrder: Equatable {
         shown = max(shown, sent.number)
         if sent.reload { reloadDue = false }
         if sent.approvals { approvalsDue = false }
-        refused = nil
+        (refused, problem) = (nil, nil)
         drew(drawing, sent.number)
     }
     /// The service keeps what it had. The approvals go with the next book: they may be what it lacks.
-    mutating func refused(_ sent: Send) {
-        refused = sent.number
+    mutating func refused(_ sent: Send, _ problem: String) {
+        (refused, self.problem) = (sent.number, problem)
         approvalsDue = true
+    }
+
+    /// Whether the service shows this book or a later one; nil while that is still to be seen. False: it refused the newest one, and is sent nothing more
+    /// until something changes.
+    func shows(_ number: Int) -> Bool? {
+        if shown >= number { return true }
+        return newest >= number && next() == .wait ? false : nil
     }
 
     /// The service has drawn a book again, under another name.

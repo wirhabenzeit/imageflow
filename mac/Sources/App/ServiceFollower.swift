@@ -12,6 +12,9 @@ final class ServiceFollower: BookPanels {
     var onProblem: ((String) -> Void)?
     /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
     var onMoved: (() -> Void)?
+    /// Returns when the page has been told of this book. The service tells the page of what it follows too, as a whole book: one that came before the
+    /// change itself would load the page again, and take the open crop and the edits that wait in the page with it.
+    var pageHas: ((_ number: Int) async -> Void)?
 
     private let session: BookSession
     private let queue: EditQueue
@@ -27,6 +30,8 @@ final class ServiceFollower: BookPanels {
     private var following: [Task<Void, Never>] = []
     private var isSending = false, isDue = false
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    /// Why the service does not show the newest book.
+    var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
 
     init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations) {
         (self.session, self.queue, self.rules, self.declarations) = (session, queue, rules, declarations)
@@ -121,6 +126,8 @@ final class ServiceFollower: BookPanels {
                 isDue = true
             case .send(let send):
                 isDue = true
+                await pageHas?(book.number)
+                guard self.service === service else { return }
                 do {
                     let shown = try await self.send(send, book, to: service)
                     guard self.service === service else { return }
@@ -128,8 +135,8 @@ final class ServiceFollower: BookPanels {
                     settle()
                 } catch {
                     guard self.service === service else { return }
-                    order.refused(send)
-                    settle(all: true)
+                    order.refused(send, Self.words(error))
+                    settle()
                     // One that ended says so itself.
                     if (error as? ServiceFailure)?.isServiceStop != true { onProblem?(Self.words(error)) }
                 }
@@ -163,14 +170,15 @@ final class ServiceFollower: BookPanels {
     /// Whether an answer of the service about this drawing is not older than what the window shows.
     func isCurrent(_ drawing: String?) -> Bool { drawing.map(order.isCurrent) ?? true }
 
-    /// Returns when the service shows this book or a later one, or cannot.
-    func shows(_ number: Int) async {
-        guard service != nil, order.shown < number, order.next() != .wait || isSending || order.newest < number else { return }
-        await withCheckedContinuation { waiting.append((number, $0)) }
+    /// Whether the service shows this book or a later one, once that is known. If not, `problem` says why.
+    func shows(_ number: Int) async -> Bool {
+        guard service != nil else { return false }
+        if order.shows(number) == nil { await withCheckedContinuation { waiting.append((number, $0)) } }
+        return service != nil && order.shows(number) == true
     }
     private func settle(all: Bool = false) {
-        let ready = waiting.filter { all || $0.number <= order.shown }
-        waiting.removeAll { all || $0.number <= order.shown }
+        let ready = waiting.filter { all || order.shows($0.number) != nil }
+        waiting.removeAll { all || order.shows($0.number) != nil }
         for one in ready { one.answer.resume() }
     }
 

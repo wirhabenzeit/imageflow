@@ -63,7 +63,7 @@ final class FollowOrderTests: XCTestCase {
         order.took(try send(order), drawing: "a")
         order.heard(2, needsReload: true)
         order.saved(2)
-        order.refused(try send(order))
+        order.refused(try send(order), "Refused.")
         XCTAssertEqual(order.next(), .wait)
         order.heard(3, needsReload: false)
         order.saved(3)
@@ -76,7 +76,7 @@ final class FollowOrderTests: XCTestCase {
 
     func testChangedApprovalsAreSentWithTheSameBookAlsoAfterARefusal() throws {
         var order = FollowOrder(opened: 1)
-        order.refused(try send(order))
+        order.refused(try send(order), "Refused.")
         XCTAssertEqual(order.next(), .wait)
         order.approvalsChanged()
         XCTAssertEqual(try send(order), .init(number: 1, reload: false, approvals: true))
@@ -92,5 +92,26 @@ final class FollowOrderTests: XCTestCase {
         order.took(try send(order), drawing: "b")
         XCTAssertFalse(order.isCurrent("a") || order.isCurrent("a, again"))
         XCTAssertTrue(order.isCurrent("b") && order.isCurrent("not heard of"))
+    }
+
+    func testWhoWaitsForABookIsToldWhenItWasRefusedAndWhy() throws {
+        var order = FollowOrder(opened: 1)
+        XCTAssertNil(order.shows(1), "it is still to be sent")
+        order.took(try send(order), drawing: "a")
+        XCTAssertEqual(order.shows(1), true)
+        XCTAssertNil(order.shows(2), "not heard of yet")
+        order.heard(2, needsReload: false)
+        XCTAssertNil(order.shows(2))
+        order.refused(try send(order), "The template has an error.")
+        // An export would print book 1.
+        XCTAssertEqual(order.shows(2), false)
+        XCTAssertEqual(order.shows(1), true)
+        XCTAssertEqual(order.problem, "The template has an error.")
+        // The next one brings what 2 had.
+        order.heard(3, needsReload: false)
+        XCTAssertNil(order.shows(2))
+        order.took(try send(order), drawing: "b")
+        XCTAssertEqual(order.shows(2), true)
+        XCTAssertNil(order.problem)
     }
 }
