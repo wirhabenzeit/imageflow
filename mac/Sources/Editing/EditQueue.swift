@@ -113,6 +113,12 @@ public final class EditQueue: @unchecked Sendable {
         return now.revision
     }
 
+    /// What New Spread adds behind this one, in the book after the edits submitted so far. nil if nothing fits there, or the spread is gone.
+    public func newSpread(behind spread: ExactString) async throws -> EditOperation? {
+        await editsSubmitted()
+        return try await rules.loaded(session.current.snapshot).newSpread(behind: spread).map(EditOperation.init)
+    }
+
     private func editsSubmitted() async {
         let before = lock.withLock { last }
         _ = await before?.value

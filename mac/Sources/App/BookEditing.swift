@@ -74,8 +74,42 @@ final class BookEditing: DocumentHistory {
         let seen = latest?.revision
         begin { [self] in
             guard await settlePage?() == nil else { return }
-            heard(await queue.request(EditRequest(basedOn: seen ?? BookRevision(id: ""), edit: edit, ifStale: .apply)))
+            await selecting(SheetSelection.afterStep) { await queue.request(EditRequest(basedOn: seen ?? BookRevision(id: ""), edit: edit, ifStale: .apply)) }
         }
+    }
+    /// An edit that adds or takes away sheets. The window then goes to the one it is about.
+    @discardableResult
+    func editSheets(_ operation: EditOperation, label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+        if let problem = await settlePage?() {
+            refusals = (refusals.count + 1, problem)
+            return false
+        }
+        return await selecting(SheetSelection.afterEdit) {
+            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations([operation]), label: label, ifStale: ifStale))
+        }
+    }
+
+    typealias Choice = (_ old: [String], _ new: [String]) -> String?
+    /// The edits that may have changed which sheets there are, until the window shows the books they made; `number` once that is known.
+    private var choices: [(id: UUID, choose: Choice, number: Int?)] = []
+    private var shownNumber = 0
+    @discardableResult
+    private func selecting(_ choose: @escaping Choice, _ request: () async -> EditOutcome) async -> Bool {
+        let id = UUID()
+        choices.append((id, choose, nil))
+        let outcome = await request()
+        if let at = choices.firstIndex(where: { $0.id == id }) {
+            // The window may have shown it before the answer came.
+            if case .applied(let applied) = outcome, applied.follower.number > shownNumber { choices[at].number = applied.follower.number } else { choices.remove(at: at) }
+        }
+        return heard(outcome)
+    }
+    /// The sheet the window goes to with the book it is about to show; nil to stay. Changes from outside choose none.
+    func sheetToSelect(from old: [String], to new: [String], number: Int) -> String? {
+        shownNumber = number
+        let chosen = choices.last.flatMap { $0.choose(old, new) }
+        choices.removeAll { $0.number.map { $0 <= number } ?? (chosen != nil) }
+        return chosen
     }
     /// An edit that the window could not take.
     func refuse(_ message: String) {

@@ -1,9 +1,9 @@
 import { captionEdit } from './CaptionField';
-import type { ProjectSummary } from './desktop';
+import type { EditOperation, ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { editableSpread } from './page-editor';
 import type { Parameters } from './parameters';
-import { sheetIn } from './project';
+import { coverInstance, sheetIn } from './project';
 import type { PageSide, Project, ProjectFiles } from './project';
 
 // Typing a photo's caption where ctx.Caption prints it (UI-019). The caption is the photo's, so it is read from and
@@ -23,6 +23,10 @@ export function printedCaption(files: CaptionFiles, photo: string) {
 /** Where a caption is typed: a photo box of a spread, or of one page of a sheet shown as pages, in the layout it showed. */
 export type CaptionPlace = { spread: string; page?: PageSide; box: string; layout: string };
 
+/** Where the box of a caption is, for a command about it. */
+export const captionAddress = ({ spread, page, box }: Omit<CaptionPlace, 'layout'>) =>
+  ({ ...(spread === coverInstance ? { cover: true } : { spread, ...(page ? { page } : {}) }), owner: box });
+
 /** The photo a box shows, while the spread still shows the layout it was opened in. */
 export function captionPhoto(project: Project, at: CaptionPlace) {
   const state = editableSpread(sheetIn(project, at.spread), at.page);
@@ -33,15 +37,16 @@ export function captionPhoto(project: Project, at: CaptionPlace) {
  * Saves a typed caption when the shared save queue runs, as one Undo step, only while nothing it was typed over has
  * changed: the box still shows the same photo in the same layout, and the photo's caption is still the one typing
  * started from. Otherwise it saves nothing and returns false, so newer saved text is never overwritten.
+ * `operations` gets the same change as commands.
  */
 export function saveInlineCaption(files: ProjectFiles, summary: CaptionFiles, at: CaptionPlace, parameters: Parameters | undefined,
-  photo: string, before: string, value: string) {
+  photo: string, before: string, value: string, operations?: EditOperation[]) {
   if (captionPhoto(files.project, at) !== photo || !Object.hasOwn(files.photoIndex, photo)) return false;
   if (printedCaption({ photoIndex: files.photoIndex, photoProvided: summary.photoProvided }, photo) !== before) return false;
-  captionEdit(summary, photo, value, parameters && { parameters, find: ({ project }) => {
+  captionEdit(summary, photo, value, parameters && { parameters, address: captionAddress(at), find: ({ project }) => {
     const state = editableSpread(sheetIn(project, at.spread), at.page);
     return state?.definition === at.layout ? state.boxes[at.box] : undefined;
-  } })(files);
+  } }, operations)(files);
   return true;
 }
 

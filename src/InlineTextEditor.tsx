@@ -5,7 +5,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget, SourceUsage } from './editing';
-import type { EditOperation } from './desktop';
+import type { EditOperation, EditOperations } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';
@@ -38,7 +38,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
   projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
   zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
-  edit: (change: Edit, notice?: string, operations?: EditOperation[]) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
+  edit: (change: Edit, notice?: string, operations?: EditOperations) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   shown: (showing: boolean) => void;
   notice: (message: string) => void;
   caption?: { summary: ProjectSummary; usage: SourceUsage };
@@ -134,10 +134,11 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     const value = draft.current;
     // A caption saves as Edit Caption… does, switching on Show caption for a photo's first caption (UI-014).
     const captioned = opened.caption?.photo && caption && { ...opened.caption, photo: opened.caption.photo, summary: caption.summary };
+    const captionOperations: EditOperation[] = [];
     const applied = await edit((files) => (captioned
-      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value)
+      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value, captionOperations)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
-    opened.param.label + ' updated', opened.field && [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]);
+    opened.param.label + ' updated', opened.field ? [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }] : () => captionOperations);
     if (applied) {
       forgetInlineDraft(opened.backup);
       setSaved(true);
