@@ -918,6 +918,11 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
   }
 
   async function handleRender(req, res) {
+    // Gives the frames that run template code a renderer process of their own in Chromium, so that a layout which computes
+    // for seconds does not hold up the editor page. The two origins differ in their port only, which is one site: without
+    // this Chromium keeps them in one process. (Electron's `imageflow://editor` and `imageflow://render` are two sites.)
+    // On every answer, refusals too: what the origin's first document in a page says holds for all that follow.
+    res.setHeader('Origin-Agent-Cluster', '?1');
     validateHost(req, renderPort);
     checkRenderSiteFetch(req);
     const url = new URL(req.url, renderOrigin);
