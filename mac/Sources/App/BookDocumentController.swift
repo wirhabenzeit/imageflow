@@ -1,0 +1,149 @@
+import AppKit
+import ImageFlowBook
+import ImageFlowBookDocument
+
+/// Opens books as documents. It has to be made before the app has finished launching: the first one made is the shared one, and a book that the app is
+/// launched with (`open -a`) is asked for right after.
+@objc(BookDocumentController)
+final class BookDocumentController: NSDocumentController {
+    typealias Completion = (NSDocument?, Bool, Error?) -> Void
+
+    private var setup: DocumentSetup?
+    private let opens = RunningOpens<BookDocument>()
+    /// Requests from before the app was ready, or while it was quitting.
+    private var waiting: [(URL, Bool, Completion)] = []
+    private(set) var isQuitting = false
+
+    var books: [BookDocument] { documents.compactMap { $0 as? BookDocument } }
+
+    /// The app is ready: opens what was asked for.
+    func start(_ setup: DocumentSetup) {
+        self.setup = setup
+        openWaiting()
+    }
+    private func openWaiting() {
+        let requests = waiting
+        waiting = []
+        for (url, display, completion) in requests { openDocument(withContentsOf: url, display: display, completionHandler: completion) }
+    }
+
+    /// A folder is opened once: a request that comes while it is being opened joins that one. Not `super`, which reads the folder coordinated, while the
+    /// session waits to write it coordinated, and fails after half a minute.
+    override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping Completion) {
+        guard let setup, !isQuitting else { return waiting.append((url, display, completionHandler)) }
+        let folder = BookPlace.canonical(url)
+        if let open = document(for: folder) {
+            if display { self.show(open) }
+            return completionHandler(open, true, nil)
+        }
+        let isFirst = opens.join(folder) { result, joined in
+            switch result {
+            case .success(let document):
+                if display { self.show(document) }
+                completionHandler(document, joined, nil)
+            case .failure(let error): completionHandler(nil, false, error)
+            }
+        }
+        guard isFirst else { return }
+        Task {
+            let result: Result<BookDocument, Error>
+            do { result = .success(try await open(folder, setup)) } catch { result = .failure(error) }
+            onRunLoop { self.opens.finish(folder, result) }
+        }
+    }
+
+    private func show(_ document: NSDocument) {
+        if document.windowControllers.isEmpty { document.makeWindowControllers() }
+        document.showWindows()
+    }
+
+    private func open(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
+        let session = try await session(folder, setup)
+        // The same folder by another way (a second mount of its disk, say).
+        if let open = books.first(where: { $0.session === session }) { return open }
+        let document = await BookDocument.make(session, setup)
+        addDocument(document)
+        return document
+    }
+
+    private func session(_ folder: URL, _ setup: DocumentSetup) async throws -> BookSession {
+        // One whose document is gone, but that still has edits to save.
+        if let open = await BookSession.session(at: folder) { return open }
+        return try await BookSession.open(folder, locations: BookLocations(books: setup.state), rules: try setup.rules(folder))
+    }
+
+    override func removeDocument(_ document: NSDocument) {
+        super.removeDocument(document)
+        if NSApp.mainMenu === (document as? BookDocument)?.menuBar || documents.isEmpty {
+            NSApp.mainMenu = books.compactMap(\.menuBar).last ?? DocumentMenu.withoutBook()
+        }
+    }
+
+    /// AppKit notes every document it is given. Trials work on copies in temporary folders, which are no use in Open Recent or the Dock's menu.
+    override func noteNewRecentDocumentURL(_ url: URL) {}
+
+    /// Nobody answers in a check.
+    override func presentError(_ error: Error) -> Bool {
+        guard BookJobs.automated else { return super.presentError(error) }
+        fputs(error.localizedDescription + "\n", stderr)
+        return false
+    }
+
+    // MARK: - What AppKit would open by itself
+
+    override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool, completionHandler: @escaping Completion) {
+        AppKitRefusals.note()
+        completionHandler(nil, false, CocoaError(.userCancelled))
+    }
+    override class func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder, completionHandler: @escaping (NSWindow?, Error?) -> Void) {
+        AppKitRefusals.note()
+        completionHandler(nil, CocoaError(.userCancelled))
+    }
+    override func newDocument(_ sender: Any?) { AppKitRefusals.note() }
+    override func openUntitledDocumentAndDisplay(_ display: Bool) throws -> NSDocument { throw AppKitRefusals.note() }
+    override func makeUntitledDocument(ofType type: String) throws -> NSDocument { throw AppKitRefusals.note() }
+    override func makeDocument(withContentsOf url: URL, ofType type: String) throws -> NSDocument { throw AppKitRefusals.note() }
+    override func makeDocument(for url: URL?, withContentsOf contents: URL, ofType type: String) throws -> NSDocument { throw AppKitRefusals.note() }
+    override func duplicateDocument(withContentsOf url: URL, copying: Bool, displayName: String?) throws -> NSDocument { throw AppKitRefusals.note() }
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(newDocument(_:)) ? false : super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: - Quitting
+
+    /// AppKit's own reviews of unsaved documents, before it asks the app's delegate. That one closes the books (`quit`).
+    override func reviewUnsavedDocuments(withAlertTitle title: String?, cancellable: Bool, delegate: Any?, didReviewAllSelector selector: Selector?,
+                                         contextInfo: UnsafeMutableRawPointer?) {
+        goOn(delegate, selector, contextInfo)
+    }
+    override func closeAllDocuments(withDelegate delegate: Any?, didCloseAllSelector selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        goOn(delegate, selector, contextInfo)
+    }
+    private func goOn(_ delegate: Any?, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
+        guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
+        typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(true), contextInfo)
+    }
+
+    /// Closes every book, and asks about each that cannot be saved. False when the user cancels. Until then no book is opened; afterwards those are that
+    /// were asked for meanwhile. The windows of books that were closed all the same go by themselves (`BookDocument.sessionEnded`).
+    func quit() async -> Bool {
+        isQuitting = true
+        let limit = setup?.patience ?? 10
+        let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
+        let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: {
+            await BookSession.closeAll(within: limit).map { ClosingBooks.Unsaved($0.session, $0.reason) }
+        }, asking: { session in
+            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: URL(fileURLWithPath: "Book"))
+        })
+        if !quits {
+            isQuitting = false
+            openWaiting()
+        }
+        return quits
+    }
+}
+
+extension BookDocument {
+    var menuBar: NSMenu? { (book?.window as? BookDocumentWindow)?.menuBar }
+}

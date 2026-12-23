@@ -20,9 +20,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Where the canvas reads its previews from. Removed with the app's temporary folder.
     let directory: URL
 
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 840),
-                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                          backing: .buffered, defer: false)
+    let window: NSWindow
+    /// An `NSDocument` owns the window and decides about closing it (`--swift-document`).
+    let isDocumentWindow: Bool
     let canvas = CanvasScrollView(frame: .zero)
     /// The canvas and the asset strip below it, as the sidebar split's right pane: the left thumbnail
     /// sidebar spans the window's full height while the strip belongs to the canvas alone.
@@ -172,11 +172,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The picker's tiles render this many pixels wide; the cards draw them aspect-fitted.
     static let layoutTilePixelWidth = 360
 
-    init(engine: EditorEngine, options: LaunchOptions) {
+    /// `documentWindow`: the class of the window when a document owns it.
+    init(engine: EditorEngine, options: LaunchOptions, documentWindow: NSWindow.Type? = nil) {
+        window = (documentWindow ?? NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 840),
+                                                        styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                                        backing: .buffered, defer: false)
+        isDocumentWindow = documentWindow != nil
         self.engine = engine
         launch = options
         directory = options.work
-        service = DocumentService(node: options.node, script: options.service, directory: options.work,
+        service = DocumentService(node: options.node, script: options.service, directory: options.work, copyOf: options.copyOf,
                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         previewCache = PreviewCache(engine: engine.name)
         super.init()
@@ -1900,7 +1905,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The close button runs the same orderly drain as Quit: the window stays on screen until saving
     /// completes, and the finished shutdown terminates the app (which closes the window with it).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard sender === window else { return true }
+        guard sender === window, !isDocumentWindow else { return true }
         _ = shouldTerminate()
         return false
     }
@@ -1980,8 +1985,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         alert.alertStyle = .warning
         alert.messageText = "The book could not be opened."
         alert.informativeText = message
-        alert.addButton(withTitle: "Quit")
-        alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
+        alert.addButton(withTitle: isDocumentWindow ? "OK" : "Quit")
+        alert.beginSheetModal(for: window) { [isDocumentWindow] _ in if !isDocumentWindow { NSApp.terminate(nil) } }
     }
 
     /// The service ended by itself (or its output did): a new one, or the reason there is none, in
@@ -1999,6 +2004,22 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         removeEventMonitors()
         removeSessionCookie()
         service.stop()
+    }
+
+    /// The document of the window is closed, and the app goes on with others: ends what belongs to this window. The page has only a
+    /// disposable copy, so nothing is saved first.
+    func closeWithDocument() {
+        _ = coordinator.beginClosing(sidebarBusy: false)
+        settling?.cancel()
+        closePageChannel()
+        close()
+        if let browser { engine.closeEditorView(browser) }
+        browser = nil
+        let (service, directory) = (service, directory)
+        Task {
+            await service.waitForExit()
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     /// The book's servers are stopping or gone: its session cookie must not stay in the browser's store.

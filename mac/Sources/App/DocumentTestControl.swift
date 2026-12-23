@@ -1,0 +1,168 @@
+import AppKit
+import ImageFlowBook
+
+/// Checks drive the app with `--swift-document` through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does without: JSON lines on stdin, each
+/// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
+///
+///   {"cmd":"state"}                              every document, and what AppKit was refused
+///   {"cmd":"open","paths":[…]}                   asks for all of them at once, and answers when all are answered
+///   {"cmd":"edit","book":…,"path":…,"append":…}  an edit of the session: adds to a text
+///   {"cmd":"close","book":…}                     the close button
+///   {"cmd":"press","title":…}                    a button of a sheet
+///   {"cmd":"copyPlace","path":…}                 what the panel of Save a Copy… answers
+///   {"cmd":"action","book":…,"action":"undo:"}   sends a menu command to the window, if its menu item would be enabled
+///   {"cmd":"validate","book":…,"actions":[…]}    whether the menu commands are enabled, and their titles
+///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
+///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
+///   {"cmd":"window","book":…,"path":…}           saves a picture of the window
+///   {"cmd":"quit"}                               Quit in the app menu
+@MainActor
+final class DocumentTestControl {
+    private let controller: BookDocumentController
+
+    init?(_ controller: BookDocumentController) {
+        guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
+        self.controller = controller
+        let (lines, source) = AsyncStream<String>.makeStream()
+        Thread.detachNewThread {
+            while let line = readLine() { source.yield(line) }
+            source.finish()
+        }
+        Task { [weak self] in
+            for await line in lines {
+                guard let self, let command = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                var reply: [String: Any]
+                do { reply = try await self.run(command) } catch { reply = ["error": error.localizedDescription] }
+                reply["id"] = command["id"]
+                let data = try! JSONSerialization.data(withJSONObject: reply)
+                fputs("TEST " + String(decoding: data, as: UTF8.self) + "\n", stderr)
+            }
+        }
+    }
+
+    private func document(_ command: [String: Any]) throws -> BookDocument {
+        let name = command["book"] as? String
+        guard let document = controller.books.first(where: { $0.name == name }) else { throw EditorError("No document \(name ?? "")") }
+        return document
+    }
+
+    private func run(_ command: [String: Any]) async throws -> [String: Any] {
+        func text(_ name: String) -> String { command[name] as? String ?? "" }
+        switch command["cmd"] as? String {
+        case "state": return await state()
+        case "open":
+            let paths = command["paths"] as? [String] ?? []
+            var answers: [[String: Any]] = Array(repeating: [:], count: paths.count), left = paths.count
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                for (index, path) in paths.enumerated() {
+                    controller.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { document, wasOpen, error in
+                        answers[index] = ["opened": document != nil, "wasOpen": wasOpen, "error": error?.localizedDescription ?? NSNull()]
+                        left -= 1
+                        if left == 0 { continuation.resume() }
+                    }
+                }
+            }
+            return ["answers": answers]
+        case "edit":
+            let session = try document(command).session!
+            let edit = try JSONEncoder().encode(TrialRules.Command(path: text("path"), append: text("append")))
+            _ = try await session.apply(edit, basedOn: await session.current.snapshot.revision)
+        case "close": try document(command).book?.window.performClose(nil)
+        case "press":
+            let sheets = NSApp.windows.flatMap(\.sheets)
+            guard let button = sheets.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == text("title") }) else { throw EditorError("No button " + text("title")) }
+            button.performClick(nil)
+        case "copyPlace": UnsavedSheet.place = URL(fileURLWithPath: text("path"))
+        case "action":
+            let window = try document(command).book!.window, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
+            guard offer(item, window) else { return ["enabled": false] }
+            return ["enabled": true, "done": window.tryToPerform(item.action!, with: item)]
+        case "validate":
+            let window = try document(command).book!.window
+            var offers: [String: Any] = [:]
+            for action in command["actions"] as? [String] ?? [] {
+                let item = NSMenuItem(title: "", action: Selector((action)), keyEquivalent: "")
+                offers[action] = ["enabled": offer(item, window), "title": item.title]
+            }
+            return ["offers": offers]
+        case "move":
+            let document = try document(command)
+            let problem: Error? = await withCheckedContinuation { continuation in
+                document.move(to: URL(fileURLWithPath: text("path"))) { continuation.resume(returning: $0) }
+            }
+            if let problem { throw problem }
+        case "coordinate":
+            let url = try document(command).fileURL!, kind = text("for")
+            // Off the main thread: the document is asked first, and may need it.
+            return try await Task.detached {
+                var problem: NSError?, texts: [String: String] = [:]
+                let coordinator = NSFileCoordinator()
+                if kind == "read" {
+                    coordinator.coordinate(readingItemAt: url, options: [], error: &problem) { place in
+                        let folder = place.appendingPathComponent("texts")
+                        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                            texts[name] = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+                        }
+                    }
+                } else {
+                    coordinator.coordinate(writingItemAt: url, options: kind == "delete" ? .forDeleting : [], error: &problem) { place in
+                        if kind == "delete" { try? FileManager.default.removeItem(at: place) } else {
+                            try? Data("Written by another program.\n".utf8).write(to: place.appendingPathComponent("texts/notebook.md"))
+                        }
+                    }
+                }
+                if let problem { throw problem }
+                return ["texts": texts]
+            }.value
+        case "window":
+            let window = try document(command).book!.window
+            guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming),
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }
+            try png.write(to: URL(fileURLWithPath: text("path")))
+        case "quit": DocumentAppDelegate.requestQuit()
+        default: throw EditorError("Unknown command")
+        }
+        return [:]
+    }
+
+    /// As a menu asks: the first in the window's responder chain that has the command.
+    private func offer(_ item: NSMenuItem, _ window: NSWindow) -> Bool {
+        var next: NSResponder? = window.firstResponder ?? window
+        while let one = next, !one.responds(to: item.action!) { next = one.nextResponder }
+        let target: AnyObject? = next ?? window.windowController?.document as AnyObject?
+        guard let target, target.responds(to: item.action!) else { return false }
+        if let target = target as? NSMenuItemValidation { return target.validateMenuItem(item) }
+        return (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
+    }
+
+    private func state() async -> [String: Any] {
+        var documents: [[String: Any]] = []
+        for document in controller.books {
+            let window = document.book?.window, current = await document.session.current
+            documents.append([
+                "book": document.name, "path": document.fileURL?.path ?? "", "session": current.snapshot.folder.path, "title": window?.title ?? "",
+                "unsaved": current.hasUnsavedEdits, "problem": current.durability.problem.map { "\($0)" } ?? NSNull(),
+                "dot": window?.isDocumentEdited ?? false, "edited": document.isDocumentEdited || document.hasUnautosavedChanges,
+                "modified": document.fileModificationDate.map { $0.timeIntervalSince1970 * 1000 } ?? 0,
+                "restorable": window?.isRestorable ?? false, "visible": window?.isVisible ?? false, "page": document.book?.browser != nil,
+                "sheets": (window?.sheets ?? []).map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] },
+            ])
+        }
+        return ["documents": documents, "refusals": AppKitRefusals.all, "sessions": BookSession.live.count, "quitting": controller.isQuitting,
+                "recents": controller.recentDocumentURLs.count, "windows": NSApp.windows.filter(\.isVisible).count, "active": NSApp.isActive,
+                "menus": NSApp.mainMenu?.items.compactMap(\.submenu?.title) ?? []]
+    }
+
+    private static func buttons(_ view: NSView?) -> [NSButton] {
+        guard let view else { return [] }
+        return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons($0) }
+    }
+    private static func texts(_ view: NSView?) -> [String] {
+        guard let view else { return [] }
+        return ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts($0) }
+    }
+}
+
+private extension BookDocument {
+    var name: String { fileURL?.deletingPathExtension().lastPathComponent ?? "" }
+}

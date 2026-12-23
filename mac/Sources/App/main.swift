@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookDocument
 
 /// What the app needs to start. `mac/run.mjs` passes them; a packaged app will find them in its bundle.
 ///   ImageFlow --work DIR --node PATH --service PATH
@@ -8,6 +9,10 @@ struct LaunchOptions {
     let node: URL
     /// mac/service/worker.mjs
     let service: URL
+    /// The book the service copies and shows; nil: what the environment says (`IMAGEFLOW_BOOK`), or the starter.
+    var copyOf: URL?
+
+    init(work: URL, node: URL, service: URL, copyOf: URL) { (self.work, self.node, self.service, self.copyOf) = (work, node, service, copyOf) }
 
     init?(_ arguments: [String]) {
         var values: [String: String] = [:]
@@ -23,6 +28,27 @@ struct LaunchOptions {
     }
 }
 
+/// The app menu and Edit. A book's window adds its own.
+@MainActor
+func makeMainMenu() -> NSMenu {
+    let menu = NSMenu()
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "Quit ImageFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
+                 keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+    return menu
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine: EditorEngine
@@ -36,27 +62,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let menu = NSMenu()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit ImageFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
-                     keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+        let menu = makeMainMenu()
         NSApp.mainMenu = menu
         let book = BookWindowController(engine: engine, options: options)
         self.book = book
         book.show(menu: menu)
         testControl = TestControl(book)
     }
+
+    /// The app declares a document type (build.sh), for `--swift-document`. Without that flag it has no documents, and AppKit is not to make one.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
@@ -74,8 +89,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // SIGPIPE by default, so ignore it and let the write throw instead.
 signal(SIGPIPE, SIG_IGN)
 
-guard let options = LaunchOptions(CommandLine.arguments) else {
-    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH (see mac/run.mjs)\n", stderr)
+let documentLaunch: DocumentLaunch?
+do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
+    fputs(error.localizedDescription + "\n", stderr)
+    exit(2)
+}
+// The flag has no value; the options are read in pairs.
+guard let options = LaunchOptions(CommandLine.arguments.filter { $0 != DocumentLaunch.flag }) else {
+    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH [--swift-document --state DIR [--book PATH]…] (see mac/run.mjs)\n", stderr)
     exit(2)
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }
@@ -98,6 +119,9 @@ if let startFailure {
     }
     exit(1)
 }
-let delegate = MainActor.assumeIsolated { AppDelegate(engine: engine, options: options) }
+let delegate: NSApplicationDelegate = MainActor.assumeIsolated {
+    if let documentLaunch { return DocumentAppDelegate(engine: engine, options: options, launch: documentLaunch) }
+    return AppDelegate(engine: engine, options: options)
+}
 application.delegate = delegate
 application.run()
