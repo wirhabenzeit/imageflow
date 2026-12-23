@@ -7,11 +7,12 @@
 //   for) answers `openBook` with why and exits 1. The process ends when stdin closes or on SIGINT, SIGTERM or SIGHUP:
 //   it finishes a live editor, closes the book and releases its writer lock (IMAGEFLOW_EDIT; see backend.ts).
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, open, readFile, rm } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { backendBundle, isBuilt, pageHostBundle } from './build.mjs';
 
 function usage(message) {
   if (message) console.error(message);
@@ -35,14 +36,11 @@ console.log = console.error;
 console.info = console.error;
 console.debug = console.error;
 
-// Concurrent worker launches all bundle the same backend into one shared backend.generated.mjs. Serialize
-// the build with a machine-local lock keyed to this checkout, then import this process's own copy under a
-// unique name (in the same folder, so the bundle's import.meta-relative paths still resolve): another
-// launch's rebuild can then never rewrite the module this worker is loading, since Node caches ESM by URL.
+// The bundles are made by mac/build.sh. Those of an older checkout are made again here, which takes a second, so
+// a change of the service needs no build of the app. Concurrent launches take turns with a machine-local lock
+// keyed to this checkout; build.mjs replaces each file whole, so one that is being imported stays as it was.
 const serviceDirectory = fileURLToPath(new URL('./', import.meta.url));
 const buildScript = join(serviceDirectory, 'build.mjs');
-const generatedBundle = join(serviceDirectory, 'backend.generated.mjs');
-const backendBundle = join(serviceDirectory, 'backend.generated.' + process.pid + '-' + randomUUID() + '.mjs');
 const buildLockPath = join(tmpdir(), 'imageflow-backend-build-' +
   createHash('sha256').update(serviceDirectory).digest('hex').slice(0, 16) + '.lock');
 
@@ -51,7 +49,9 @@ function processIsAlive(pid) {
   catch (error) { return error?.code !== 'ESRCH'; }
 }
 
-async function buildBackendBundle() {
+async function buildBundles() {
+  // The launch that held the lock before may have made them.
+  if (await isBuilt()) return;
   const built = spawnSync(process.execPath, [buildScript], { stdio: ['ignore', 'ignore', 'inherit'] });
   if (built.error) {
     throw new Error(built.error instanceof Error ? built.error.message : String(built.error));
@@ -59,7 +59,6 @@ async function buildBackendBundle() {
   if (built.status !== 0) {
     throw new Error('Building the document service backend failed with exit code ' + (built.status ?? 1) + '.');
   }
-  await copyFile(generatedBundle, backendBundle);
 }
 
 async function withBuildLock(task) {
@@ -102,14 +101,12 @@ async function withBuildLock(task) {
 }
 
 try {
-  await withBuildLock(buildBackendBundle);
+  if (!await isBuilt()) await withBuildLock(buildBundles);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
 const { createNodeBackend, createSession, readLines } = await import(pathToFileURL(backendBundle).href);
-// The module and everything it pulled in is now in memory; this process's private copy can go.
-await rm(backendBundle, { force: true }).catch(() => {});
 const { startEditor } = await import('./editor-server.mjs');
 
 const session = createSession((line) => protocolWrite(line), {
@@ -120,7 +117,7 @@ const session = createSession((line) => protocolWrite(line), {
       ? resolve(process.env.IMAGEFLOW_SERVICE_USER_DATA) : undefined;
     return await createNodeBackend({ app, trust, photos, ...(follow ? { follow } : {}), ...(userData ? { userData } : {}) });
   },
-  startEditor,
+  startEditor: async (backend) => await startEditor(backend, { channelSource: await readFile(pageHostBundle, 'utf8') }),
   // A start that fails says why to the app, which shows it: the reason goes out first, while the cleanup, which can
   // wait for a stalled close, still runs.
   openFailed() {
@@ -134,8 +131,6 @@ const session = createSession((line) => protocolWrite(line), {
 // One close for every way out; a second caller (a signal during a close) waits for the same one.
 async function cleanup() {
   await session.close();
-  // A failed import can leave the private bundle copy behind; a successful one already removed it.
-  await rm(backendBundle, { force: true }).catch(() => {});
 }
 
 // Closing the editor server and the book session should take milliseconds; bound it anyway so a stalled

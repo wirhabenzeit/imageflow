@@ -171,6 +171,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The service loaded the book again before the window had it.
     private var changeBeforeOpen: BookChanged?
     var previewURLs: [String] = []
+    /// The service loaded the book again while the pass that shows the first sheet was drawing it. That sheet is shown all the
+    /// same, and `previewURLs` are newer than the pass has.
+    var changedBeforeShown = false
     /// The book revision in the latest render URLs, and the one when the live edit session opened.
     var currentRevision: String?
     private var sessionRevision: String?
@@ -1619,8 +1622,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             refreshInspector()
             return advance()
         }
-        // Without a first preview yet, this pass is the first.
-        if shown { drawOutdatedPreviews() } else { beginPreviewPass(urls, first: requested) }
+        // Without a first preview yet, the pass that draws it is not begun again: a Lightroom or Photos library that answers
+        // loads the book again a moment after it opened, mostly as it was.
+        if shown { drawOutdatedPreviews() } else if previewTask != nil, !moved { changedBeforeShown = true }
+        else { beginPreviewPass(urls, first: requested) }
         if change.fromDisk == true { report("Loaded the book as it changed on disk.") }
         refreshLayouts()
         refreshInspector()
