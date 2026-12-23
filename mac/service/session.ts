@@ -35,8 +35,9 @@ export type SessionEditor = {
   origins: { render: string };
   ready(sheet: number): Promise<unknown>;
   select(sheet: number): Promise<unknown>;
-  /** Also mounts the first sheet. Answers with what the page then shows. */
-  openSpread(spread: string): Promise<{ sheet?: number | null; revision?: string | null } | undefined>;
+  /** Also mounts the first sheet. The page first shows `revision`, unless it already shows a later one. Answers with what
+   *  the page then shows. */
+  openSpread(spread: string, revision?: string): Promise<{ sheet?: number | null; revision?: string | null } | undefined>;
   reload(revision?: string): Promise<unknown>;
   finish(): Promise<{ sheet?: number | null; summary?: { id?: string } } | undefined>;
   close(): unknown;
@@ -247,34 +248,32 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   /** Has the mounted page show the book on show, if that changed since it last did. */
   async function refreshPage() {
-    while (refreshPending) {
-      // The book changes only here in turn, but follows do not wait: one that comes while the page reloads asks for
-      // another refresh, and one that comes before it has asked for the book makes it refuse this revision.
-      const revision = (following && backend!.activeId) || lastRevision;
-      refreshPending = false;
-      try {
-        await onPage(editor!.reload(revision));
-        return;
-      } catch (error) {
-        refreshPending = true;
-        if (!following || backend!.activeId === undefined || revision === backend!.activeId) throw error;
-      }
+    if (!refreshPending) return;
+    refreshPending = false;
+    try {
+      await onPage(editor!.reload(lastRevision));
+    } catch (error) {
+      refreshPending = true;
+      throw error;
     }
   }
 
-  /** Opens a sheet of a followed book by its spread, whose place an edit can change at any moment. */
+  /** Opens a sheet of a followed book by its spread, whose place an edit can change at any moment. The page follows by
+   *  itself, by the app's changes and by the whole books it is told of. */
   async function openFollowed(spread: string | undefined): Promise<ServiceResult<'openSheet'>> {
     if (spread === undefined) throw new Error('A sheet of a book the app edits itself is opened by its spread.');
-    const requireSpread = () => { if (!sheets.includes(spread)) throw new Error('This sheet is no longer in the book.'); };
-    requireSpread();
-    if (mounted) {
-      await refreshPage();
-      requireSpread();
-    } else {
-      // The page's first sheet, drawn from the book on show.
-      refreshPending = false;
+    let shown: Awaited<ReturnType<SessionEditor['openSpread']>>;
+    for (;;) {
+      if (!sheets.includes(spread)) throw new Error('This sheet is no longer in the book.');
+      // Follows do not wait: one that comes while the page asks for the book makes it refuse this revision.
+      const revision = backend!.activeId;
+      try {
+        shown = await onPage(editor!.openSpread(spread, revision));
+        break;
+      } catch (error) {
+        if (revision === undefined || revision === backend!.activeId) throw error;
+      }
     }
-    const shown = await onPage(editor!.openSpread(spread));
     mounted = true;
     const at = sheets.indexOf(spread);
     active = at < 0 ? undefined : at;
@@ -393,7 +392,6 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       const handed = ask<{ revision: string; reloaded: boolean; sheets: string[]; templateHash?: string }>('follow', params).then((followed) => {
         if (!outdated(followed.revision)) {
           showSheets(followed.sheets);
-          if (followed.revision !== lastRevision) refreshPending = true;
           lastRevision = followed.revision;
         }
         return followed;

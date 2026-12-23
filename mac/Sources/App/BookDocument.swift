@@ -8,7 +8,8 @@ struct DocumentSetup {
     let engine: EditorEngine
     let options: LaunchOptions
     let locations: (URL) -> BookLocations
-    let rules: (URL) throws -> any BookRules
+    /// The books are disposable copies.
+    let areCopies: Bool
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
 }
@@ -47,6 +48,7 @@ final class BookDocument: NSDocument {
     /// Set before the document is given to AppKit, and never changed.
     nonisolated(unsafe) private(set) var session: BookSession!
     private var setup: DocumentSetup!
+    private var editing: BookEditing!
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
@@ -56,29 +58,27 @@ final class BookDocument: NSDocument {
     private var following: [Task<Void, Never>] = []
 
     /// The document of an open session. `current` is the session's.
-    static func make(_ session: BookSession, _ setup: DocumentSetup) async -> BookDocument {
-        let document = BookDocument()
-        (document.session, document.setup) = (session, setup)
+    static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup) async -> BookDocument {
+        let document = BookDocument(), editing = BookEditing(session, parts, isCopy: setup.areCopies)
+        (document.session, document.setup, document.editing, document.history) = (session, setup, editing, editing)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
         await session.setPresenter(BookPresenter(document))
         let current = await session.current
         document.fileType = type
         document.fileURL = current.snapshot.folder
         document.hasUndoManager = false
-        let history = SessionHistory(session) { [weak document] error in document?.present(error) }
-        document.history = history
-        document.show(current, history)
-        document.follow(history)
+        document.show(current)
+        document.follow()
         return document
     }
 
-    private func follow(_ history: SessionHistory) {
+    private func follow() {
         let session = session!
         following = [
             Task { [weak self] in
                 for await _ in session.durability {
                     let current = await session.current
-                    self?.show(current, history)
+                    self?.show(current)
                 }
                 self?.sessionEnded()
             },
@@ -93,13 +93,18 @@ final class BookDocument: NSDocument {
         ]
     }
 
-    private func show(_ current: BookState, _ history: SessionHistory) {
-        history.update(current.history)
+    private func show(_ current: BookState) {
+        editing.update(current.history)
         (hasUnsavedEdits, problem) = (current.hasUnsavedEdits, current.durability.problem)
         // Else AppKit takes the session's saves for changes by another program.
         if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
         for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
+        book?.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
+        book?.refreshChrome()
     }
+
+    /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
+    func settle() async -> Bool { await book?.settle() == nil }
 
     /// AppKit notices most moves itself (`presentedItemDidMove`).
     private func follow(to url: URL) {
@@ -151,6 +156,8 @@ final class BookDocument: NSDocument {
         performAsynchronousFileAccess { done in
             Task { @MainActor in
                 do {
+                    // What was typed last is to be saved too. The window has said what is wrong with it if it is not.
+                    guard await self.settle() else { return onRunLoop { done(); completionHandler(nil) } }
                     let saved = try await session.save(within: limit)
                     if let date = saved.folderModified { self.fileModificationDate = date }
                     onRunLoop { done(); completionHandler(nil) }
@@ -217,8 +224,8 @@ final class BookDocument: NSDocument {
         if let title = offer.title { (item as? NSMenuItem)?.title = title }
         return offer.isEnabled
     }
-    @objc func undo(_ sender: Any?) { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
-    @objc func redo(_ sender: Any?) { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
+    func undo() { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
+    func redo() { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
 
     override func duplicate(_ sender: Any?) { AppKitRefusals.note() }
     override func duplicate() throws -> NSDocument { throw AppKitRefusals.note() }
@@ -249,14 +256,14 @@ final class BookDocument: NSDocument {
 
     // MARK: - The window
 
-    /// Until the window is joined to the session (the next step), its page and panels show a disposable copy of the book, which the document service
-    /// makes: the session alone writes the book.
+    /// The document service of the window reads the folder and shows the book as the session has it; the session alone writes it (`ServiceFollower`).
     override func makeWindowControllers() {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
-        let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service, copyOf: fileURL!)
-        let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self)
+        let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service)
+        let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
         self.book = book
+        book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
         book.window.isRestorable = false
         let menu = makeMainMenu()
@@ -286,7 +293,11 @@ final class BookDocument: NSDocument {
         }
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
         let (session, limit) = (session!, setup.patience)
-        let task = Task { await ClosingBooks.close(session, within: limit, asking: self.questions) }
+        let task = Task {
+            // Before the session refuses edits: the page may have one to make.
+            guard await self.settle() else { return false }
+            return await ClosingBooks.close(session, within: limit, asking: self.questions)
+        }
         closing = task
         Task {
             let may = await task.value
@@ -310,7 +321,7 @@ final class BookDocument: NSDocument {
         for task in following { task.cancel() }
         if let window = book?.window { for sheet in window.sheets { window.endSheet(sheet) } }
         super.close()
-        book?.closeWithDocument()
+        if let book { book.closeWithDocument() } else { editing.end() }
         book = nil
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
         // opened or the app quits.

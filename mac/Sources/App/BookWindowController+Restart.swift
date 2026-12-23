@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowBookCore
+import ImageFlowEditing
 
 /// When the document service ends by itself, the window starts another, opens the same book in it and carries on in the
 /// same window, losing as little as possible and saying what it did lose (README: "When the document service stops").
@@ -28,7 +30,11 @@ extension BookWindowController {
         waitingNoted = false
         removeSessionCookie()
         jobs.serviceStopped()
-        let decision = supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
+        editing?.follower.stop()
+        // One that ends while it is being replaced, or after that, is a crash again.
+        let isReplaced = isFollowingMove && supervisor.isReconnecting && service.isRunning
+        if !isReplaced { isFollowingMove = false }
+        let decision = isReplaced ? .restart : supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
         let restarting = decision == .restart
         // The window already gave up (the reopen was refused, say): the service going away is no news, and the reason
         // on the banner stays.
@@ -37,7 +43,7 @@ extension BookWindowController {
             return
         }
         let effects = coordinator.serviceStopped(
-            message: restarting ? "The document service stopped. Reconnecting…" : message,
+            message: restarting ? reconnecting : message,
             sidebarBusy: sidebar.busy, layoutBusy: inspector.busy, restarting: restarting)
         if !effects.isEmpty {
             previewTask?.cancel()
@@ -52,7 +58,7 @@ extension BookWindowController {
         case .ignore:
             break
         case .restart:
-            banner.show(.reconnecting("The document service stopped. Reconnecting…"))
+            if !isReplaced { banner.show(.reconnecting(reconnecting)) }
             startRestart()
         case .stop(let reason):
             giveUp(reason)
@@ -92,9 +98,11 @@ extension BookWindowController {
 
     // MARK: - Starting over
 
+    private var reconnecting: String { isFollowingMove ? "Opening the book at its new place…" : "The document service stopped. Reconnecting…" }
+
     func startRestart() {
         restartTask?.cancel()
-        report("The document service stopped. Reconnecting…")
+        report(reconnecting)
         restartTask = Task { @MainActor [weak self] in await self?.restart() }
     }
 
@@ -117,7 +125,7 @@ extension BookWindowController {
     /// A new service, with new hidden pages of its own (the old ones were closed with it) and the same arguments, so it
     /// opens the same book. A start that fails is a failed reopen.
     func launchService() {
-        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf,
+        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf, follows: editing != nil,
                                    pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         service = next
         attach(next)
@@ -206,7 +214,7 @@ extension BookWindowController {
 
     /// Whether a field of the reopened book can offer a text that was kept for it: backups belong to the book's place,
     /// which a temporary copy (no `--edit`) does not keep from one service to the next.
-    private var offersDrafts: Bool { jobs.info?.editsInPlace == true }
+    private var offersDrafts: Bool { editing.map { !$0.isCopy } ?? (jobs.info?.editsInPlace == true) }
 
     // MARK: - The editor page
 
@@ -288,7 +296,7 @@ extension BookWindowController {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // The service takes IMAGEFLOW_EDIT only with its launch marker (mac/run.mjs --edit).
         let edit = environment["IMAGEFLOW_EDIT_LAUNCH"] == "1" ? environment["IMAGEFLOW_EDIT"] : nil
-        let inPlace = jobs.info?.editsInPlace ?? (edit?.isEmpty == false)
+        let inPlace = editing.map { !$0.isCopy } ?? jobs.info?.editsInPlace ?? (edit?.isEmpty == false)
         let folder = InlineDraftStore.folder(environment: environment, work: launch.work, support: support,
                                              bundleIdentifier: Bundle.main.bundleIdentifier, inPlace: inPlace)
         return InlineDraftStore.file(in: folder, bookKey: bookDraftKey ?? edit ?? launch.work.path)
@@ -370,14 +378,16 @@ extension BookWindowController {
         // The sheets, as after a change from outside: the book may hold a save the dead service had begun.
         bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
                                 history: book.history, assets: book.assets, info: book.info))
-        banner.show(.reconnecting("Reconnected. Checking what the last moments changed…"))
+        if !isFollowingMove { banner.show(.reconnecting("Reconnected. Checking what the last moments changed…")) }
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in await self?.settleAfterRestart(generation) }
     }
 
     private func settleAfterRestart(_ generation: Int) async {
-        var notes = ["The document service stopped and was restarted. This book is open again; its Undo history is gone."]
-        if jobs.info?.editsInPlace != true {
+        // Where the app has the book, a service that ends takes nothing of it along.
+        var notes = isFollowingMove ? [] : [editing == nil ? "The document service stopped and was restarted. This book is open again; its Undo history is gone."
+            : "The document service stopped and was restarted. No change of the book was lost."]
+        if editing == nil, jobs.info?.editsInPlace != true {
             notes.append("This is a temporary copy, so it started again from the starter book.")
         }
         notes += restartNotes
@@ -392,8 +402,9 @@ extension BookWindowController {
         self.rescued = nil
         restartNotes = []
         supervisor.opened()
-        banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n")))
-        report("The document service was restarted.")
+        if !notes.isEmpty { banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n"))) }
+        report(isFollowingMove ? "Click a photo or text to edit" : "The document service was restarted.")
+        isFollowingMove = false
         perform(coordinator.resumeAfterReconnect(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
         refreshLayouts()
         refreshInspector()
@@ -509,6 +520,14 @@ extension BookWindowController {
 
     private func setParameter(sheet: Int, page: String?, scope: String, key: String, value: ParameterValue,
                               revision: String?) async throws {
+        if let editing {
+            let isDocument = scope == "document"
+            guard let ids = sidebar.state?.ids, ids.indices.contains(sheet),
+                  await editing.edit([.setParameter(ParameterAddress(sheet: isDocument ? nil : ExactString(ids[sheet]), page: isDocument ? nil : page.flatMap(PageSide.init),
+                                                                     key: ExactString(key)), to: value.value)])
+            else { throw ServiceFailure(message: status.stringValue) }
+            return
+        }
         let reply = try await request(SetParameterRequest(sheet: sheet, page: page, revision: revision, key: key,
                                                           value: value, scope: scope))
         let next = reply.sidebar

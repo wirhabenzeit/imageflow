@@ -1,4 +1,6 @@
 import AppKit
+import ImageFlowBookCore
+import ImageFlowEditing
 
 /// A section of the inspector pane that sizes itself at the pane's width. Every section is laid out at its
 /// natural height inside the pane's one scrolling document, so the whole inspector scrolls like Electron's.
@@ -538,9 +540,42 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             if !book.acceptsEdits { NSSound.beep() }
             return
         }
+        if let editing = book.editing { return send(change, spread: spread, page: page, to: editing) }
         edit = Edit(change: change, sheet: sheet, spread: spread, page: page)
         book.cancelSettling()
         book.advance()
+    }
+
+    /// The edit as the app's own command, where there is one yet.
+    private func send(_ change: Change, spread: String, page: String?, to editing: BookEditing) {
+        let side = page.flatMap(PageSide.init), sheet = ExactString(spread)
+        func set(_ address: ParameterAddress, _ value: ParameterValue, _ label: String) {
+            editing.begin { [self] in
+                if await editing.edit([.setParameter(address, to: value.value)], label: label + " updated") { return }
+                parameterInspector.apply(parameterInspector.state)
+                book.sidebar.list.bookSettings.revert()
+                selectedPhotoView.apply(selectedPhotoState)
+            }
+        }
+        switch change {
+        case .layout(let definition):
+            let shown = layoutPicker.state
+            book.switchLayout(of: spread, page: page, to: definition, shown: shown.spreadId == spread ? shown : nil, in: editing)
+        case .parameter(let key, let value, let scope):
+            let isDocument = scope == "document"
+            set(ParameterAddress(sheet: isDocument ? nil : sheet, page: isDocument ? nil : side, key: ExactString(key)), value, fieldLabel(scope: scope, key: key))
+        case .selectedParameter(let path, let value, let selection):
+            let own = "boxes." + selection.box + "."
+            guard path.hasPrefix(own) else { break }
+            let key = String(path.dropFirst(own.count))
+            return set(ParameterAddress(sheet: sheet, page: side, owner: .box(ExactString(selection.box)), key: ExactString(key)), value,
+                       selectedPhotoState?.boxSections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? key)
+        case .replacePhoto: break
+        }
+        if case .layout = change { return }
+        if case .parameter = change { return }
+        selectedPhotoView.apply(selectedPhotoState)
+        book.refuseUnsupported()
     }
 
     /// The parameter the Inspector shows for the key, as the service last reported it.

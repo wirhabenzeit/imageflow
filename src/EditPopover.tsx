@@ -9,7 +9,7 @@ import { CloseButton, DiscardPrompt } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { TemplateInfo } from './desktop';
+import type { EditOperations, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
@@ -49,9 +49,11 @@ export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
 // names the box. `compact` draws it as a bar in the same place.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page, finishRef }: {
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page, finishRef, waits = false }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
-  blocked?: string; edit: (change: Edit, notice?: string) => void | boolean | Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
+  blocked?: string; edit: (change: Edit, notice?: string, operations?: EditOperations) => void | boolean | Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
+  // The host may refuse an edit: what was typed stays, with the popover, until it is accepted.
+  waits?: boolean;
   // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
   docked?: boolean; compact?: boolean; title?: string; children?: ReactNode;
   // Other things to do with what is edited, after the controls, and a Markdown box's text source, before them.
@@ -94,12 +96,14 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     for (const { path } of valid) { typed.current.delete(path); sent.current[path] = changes[path]; }
     // Each value is written where its field's address says: the one `set_parameter` takes.
     const saving = edit(({ project: files }) => { for (const { path, field } of valid) writeField(files, field.target, changes[path]); },
-      valid.map(({ field }) => field.param.label).join(', ') + ' updated');
+      valid.map(({ field }) => field.param.label).join(', ') + ' updated',
+      valid.map(({ path, field }) => ({ op: 'set_parameter', ...field.target, value: changes[path] })));
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
     // Only the value this save carried is taken back: a later apply may have replaced it.
     const unsent = () => {
       for (const { path } of valid) {
         if (path in sent.current && sameValue(sent.current[path], changes[path])) delete sent.current[path];
+        if (waits) typed.current.add(path);
       }
     };
     const tracked = Promise.resolve(saving).then((applied) => {
@@ -147,8 +151,16 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
   const commit = () => apply(drafts);
+  // Applies what was typed and goes on: at once, or, where the edit may be refused, when it was not.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  function applyThen(next: () => void) {
+    const saving = commit();
+    if (!waits) { next(); return; }
+    void Promise.all([saving, ...applying.current]).then((applied) => { if (mounted.current && applied.every(Boolean)) next(); });
+  }
   // Done and Close apply what was typed. While editing is paused nothing can be applied, so they ask as Escape does.
-  const finish = () => { if (blocked) leave(); else { void commit(); close(); } };
+  const finish = () => { if (blocked) leave(); else applyThen(close); };
   // Embedded lifecycle: apply drafts and close only when the queued save committed; keep the popover open on failure.
   const finishEmbedded = async () => {
     if (blocked) throw new Error(blocked);
@@ -167,8 +179,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     if (!applied) throw new Error('The edit could not be saved.');
     close();
   };
-  const latest = useRef(commit);
-  latest.current = commit;
+  const latest = useRef(applyThen);
+  latest.current = applyThen;
   const finishLatest = useRef(finishEmbedded);
   finishLatest.current = finishEmbedded;
   useEffect(() => {
@@ -184,8 +196,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   useEffect(() => {
     function outside(event: PointerEvent) {
       if (paused.current || adjustsInspector(event.target) || panel.current?.contains(event.target as Node)) return;
-      latest.current();
-      close();
+      latest.current(close);
     }
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
@@ -217,12 +228,11 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       // Plain Return on a button, a menu or a link presses it, as anywhere else.
       if (!event.metaKey && !event.ctrlKey && (event.target as HTMLElement).closest('button, select, summary, a[href]')) return;
       event.preventDefault();
-      commit();
-      close();
+      applyThen(close);
     } else if (event.key === 'Tab' && visible.length === 1) {
       event.preventDefault();
-      commit();
-      step(event.shiftKey ? -1 : 1);
+      const direction = event.shiftKey ? -1 : 1;
+      applyThen(() => step(direction));
     }
   }
 

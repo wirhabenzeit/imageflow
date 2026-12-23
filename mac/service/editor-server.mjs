@@ -15,7 +15,7 @@
 //     url,                  // editor origin + secret path, e.g. http://127.0.0.1:PORT/s/<secret>/
 //     close(),              // stop both HTTP servers and reject pending waiters
 //     ready(sheet?),        // resolves once `?sheet=sheet` (zero based) is mounted in the browser
-//     openSpread(spreadId), // opens a spread by its stable ID and resolves when the live sheet is ready
+//     openSpread(spreadId, revision), // opens a spread by its stable ID and resolves when the live sheet is ready
 //     select(sheet),        // legacy worker API: resolves the sheet index to its ID and opens it
 //     finishEditing(),      // flushes active editors, drains the save queue and returns the committed revision
 //     finish(),             // legacy worker API: finishEditing() with `saved: true`
@@ -216,7 +216,7 @@ export async function startEditor(backend) {
     const cursor = editorPageServed === 0 ? 0 : eventSeq;
     if (editorPageServed > 0) currentReady = null;
     editorPageServed++;
-    const config = JSON.stringify({ secret, basePath, cursor, embedded: true, without: backend.hostWithout?.() ?? [] });
+    const config = JSON.stringify({ secret, basePath, cursor, embedded: true, without: backend.hostWithout?.() ?? [], ...(backend.follows ? { follows: true } : {}) });
     // The bridge consumes the host config and removes it from the page (the session secret must not sit on
     // a global); the script after it restores a secret-free marker, so `window.__imageflowHost.embedded`
     // stays observable for the React app and mac/checks/editor-lifecycle.mjs.
@@ -465,8 +465,9 @@ export async function startEditor(backend) {
     return promise;
   }
 
-  function openSpread(spreadId) {
-    return requestOpen(spreadId);
+  // `revision`: the book the page is to show at least.
+  function openSpread(spreadId, revision) {
+    return requestOpen(spreadId, { revision });
   }
 
   async function select(sheet) {

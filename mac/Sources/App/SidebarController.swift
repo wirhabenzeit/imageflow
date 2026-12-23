@@ -96,6 +96,10 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
             NSSound.beep()
             return
         }
+        if book.editing != nil {
+            list.bookSettings.revert()
+            return book.refuseUnsupported()
+        }
         edit = Edit(op: "format", sheet: book.requested, target: book.requested, spread: state.ids[book.requested],
                     format: format)
         book.cancelSettling()
@@ -313,11 +317,12 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         sync()
     }
 
-    /// The book changed outside the app: every sheet's preview is out of date.
-    func bookChanged(_ next: SidebarState) {
-        dirtyIDs = Set(next.ids)
+    /// The book changed outside the app: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
+    func bookChanged(_ next: SidebarState, dirty: Set<String>? = nil) {
+        dirtyIDs = dirty.map { dirtyIDs.union($0).intersection(next.ids) } ?? Set(next.ids)
         accept(next)
     }
+    func markDirty(_ ids: Set<String>) { dirtyIDs.formUnion(ids) }
 
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
@@ -333,6 +338,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
 
     func perform(_ op: String, sheet: Int, target: Int? = nil) {
         guard book.acceptsEdits, !busy, let state, state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
+        if let editing = book.editing { return book.edit(op, sheet: sheet, target: target ?? sheet, in: editing) }
         edit = Edit(op: op, sheet: sheet, target: target ?? sheet, spread: state.ids[sheet])
         book.cancelSettling()
         sync()

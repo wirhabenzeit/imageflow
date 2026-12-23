@@ -178,6 +178,8 @@ export type Command = PhotoViewCommand | SpreadCommand | 'book-check' | OpenActi
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;
+  /** Of a book the native app edits itself: which state of it this is a drawing of (src/host-edits.ts). */
+  followed?: { revision: string; order: number };
   pageLabels?: Record<string, string>;
   coverBoxIds?: string[];
   // The boxes of each layout, from the editor's last render: what is stored for another box is set aside, not placed.
@@ -377,6 +379,8 @@ export type DesktopApi = {
   canvasArtwork(project: string, ids: string[], maxWidth?: number): Promise<CanvasArtworkResult>;
   /** Starts or replaces the headless book-wide status & check pass for `project`. */
   requestBookStatus(project: string): Promise<void>;
+  /** Only in the native app, for a book it edits itself: edits go here and not to `saveProject`. */
+  hostEdits?: HostEdits;
   onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;
@@ -694,3 +698,23 @@ declare global {
     imageflowNextPictures?: () => Promise<{ pending: number; errors: Issue[] } | null>;
   }
 }
+
+/** An operation of src/project-commands.ts. */
+export type EditOperation = { op: string } & Record<string, unknown>;
+/** The operations of an edit, or how to say them from the book as the edit left it: whatever they take from the book is then not that of
+ * a moment ago, which an edit before this one may have changed. */
+export type EditOperations = EditOperation[] | ((files: { project: import('./project').Project }) => EditOperation[] | undefined);
+
+/** What the editor needs of a host that edits the book itself. */
+export type HostEdits = {
+  /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
+  request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
+  history(direction: 'undo' | 'redo'): Promise<void>;
+  /** The listener shows the book, or says that it cannot now: the whole book then comes from the document service. */
+  onChange(listener: (next: ProjectSummary) => boolean): () => void;
+  /** The editor shows this book from now on. */
+  adopted(summary: ProjectSummary): void;
+  /** Whether the page shows this state of the document service, or a later one of the app. */
+  isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
+  hasShown(id: string): boolean;
+};

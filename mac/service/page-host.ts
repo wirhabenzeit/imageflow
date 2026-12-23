@@ -6,6 +6,7 @@
 // `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in mac/README.md.
 import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
+import { createHostEdits } from '../../src/host-edits';
 
 type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
 type Drag = { move(kind: string, id: string, x: number, y: number): Result<'dragMove'>;
@@ -20,6 +21,9 @@ type Host = {
   __imageflowOpenEditor?: (request: unknown) => Promise<Result<'openEditor'>>;
   __imageflowSourceCommand?: (command: unknown) => boolean;
   __imageflowDrag?: Drag;
+  __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }> };
+  // For editor-bridge.js, where the app edits the book itself.
+  __imageflowHostEdits?: (service: Parameters<typeof createHostEdits>[1]) => ReturnType<typeof createHostEdits>;
 };
 const host = window as unknown as Host;
 
@@ -47,6 +51,27 @@ channel.answer('placeSources', ({ keys }) => ({ ok: host.__imageflowSourceComman
 channel.answer('dragMove', ({ kind, id, x, y }) => host.__imageflowDrag?.move(kind, id, x, y) ?? { hit: false });
 channel.answer('dragDrop', ({ kind, id, x, y }) => host.__imageflowDrag?.drop(kind, id, x, y) ?? { dropped: false });
 channel.answer('dragCancel', () => host.__imageflowDrag?.cancel() ?? { cancelled: false });
+
+host.__imageflowHostEdits = (service) => createHostEdits(channel, service);
+channel.answer('finishEditing', async () => {
+  const finished = await host.__imageflowEmbedded?.finishEditing();
+  return finished ? { revision: finished.revision, ...(finished.spreadId ? { spread: finished.spreadId } : {}) } : {};
+});
+
+// A frame other than the sheet's is one of the template's editors, whose fields are not seen from here.
+const takesText = (element: Element | null) => !!element && (element.matches('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], iframe:not(.canvas-live-frame)')
+  || (element instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'range', 'color', 'submit', 'reset', 'file', 'image'].includes(element.type)));
+let typing = false;
+function lookForTyping() {
+  const now = takesText(document.activeElement);
+  if (now === typing) return;
+  typing = now;
+  channel.event('typing', { active: typing });
+}
+document.addEventListener('focusin', lookForTyping);
+// The next element has the focus only after this event; an element that is taken out sends none.
+document.addEventListener('focusout', () => setTimeout(lookForTyping));
+new MutationObserver(() => { if (typing) lookForTyping(); }).observe(document, { childList: true, subtree: true });
 
 // The key of src/inline-draft.ts, which keeps its backups of typed text there.
 const draftKey = 'imageflow.inline-text-drafts';

@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
-import type { SourceUsage } from './editing';
+import type { EditTarget, SourceUsage } from './editing';
+import type { EditOperation } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';
@@ -15,13 +16,20 @@ import type { CaptionPlace } from './inline-caption';
 import { backUpInlineDraft, forgetInlineDraft, inlineDraftField, recoverableInlineDraft } from './inline-draft';
 import { captionKey, captionParameter, saveInlineText, textEditorOwner, textProblem } from './inline-text';
 import type { Edit } from './Inspector';
-import { scopeSpread } from './project';
+import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
 import type { EmbeddedFinishRef } from './embedded-editor';
 
 // The native shell's edit bar (installed on `window` by mac/service/live-editor.mjs; absent in the standalone app).
 type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
+
+// The field as the operation `set_parameter` of src/project-commands.ts names it.
+function fieldAddress(spread: string, { scope, page, owner }: EditTarget) {
+  if (scope === 'document') return { scope };
+  const cover = spread === coverInstance;
+  return { scope: scope === 'spread' && cover ? 'cover' : scope, ...(cover ? scope === 'spread' ? {} : { cover: true } : { spread, ...(page ? { page } : {}) }), ...(owner ? { owner } : {}) };
+}
 
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
 // own entries, and where each is placed, for the hint that the caption changes there too (UI-019).
@@ -30,7 +38,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
   projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
   zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
-  edit: (change: Edit, notice?: string) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
+  edit: (change: Edit, notice?: string, operations?: EditOperation[]) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   shown: (showing: boolean) => void;
   notice: (message: string) => void;
   caption?: { summary: ProjectSummary; usage: SourceUsage };
@@ -129,7 +137,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     const applied = await edit((files) => (captioned
       ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
-    opened.param.label + ' updated');
+    opened.param.label + ' updated', opened.field && [{ op: 'set_parameter', ...fieldAddress(spread.id, opened.field), key: opened.field.key, value }]);
     if (applied) {
       forgetInlineDraft(opened.backup);
       setSaved(true);

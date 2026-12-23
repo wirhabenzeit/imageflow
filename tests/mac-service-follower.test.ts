@@ -282,25 +282,21 @@ test('the sidebar leaves the assets out only when asked to', async (t) => {
 });
 
 test('a sheet of a followed book is opened by its spread, wherever edits have moved it', async (t) => {
-  // The page: it shows the book as it is when it is asked to, and holds an answer where a test says so.
+  // The page: it refuses a revision the service has left, and holds an answer where a test says so.
   const seen: string[] = [];
   let hold: { asked: () => void; answer: () => Promise<void> } | undefined;
   const held = async () => { const now = hold; hold = undefined; now?.asked(); await now?.answer(); };
   const { ask, stored, follow, templates } = await windowed(t, (backend) => {
     const now = async () => (await backend.call('currentProject', []) as any).value;
     return {
-      openSpread: async (spread) => {
-        seen.push('open ' + spread);
-        const { id, sheets } = await now();
+      openSpread: async (spread, revision) => {
         await held();
+        const { id, sheets } = await now();
+        if (id !== revision) throw new Error('The open book is at revision ' + id + ', not ' + revision + '.');
+        seen.push('open ' + spread);
         return { sheet: sheets.indexOf(spread), revision: id };
       },
-      reload: async (revision) => {
-        await held();
-        const { id } = await now();
-        if (id !== revision) throw new Error('The open book is at revision ' + id + ', not ' + revision + '.');
-        seen.push('reload');
-      },
+      reload: async () => { throw new Error('A page that follows is not reloaded.'); },
       select: async () => { throw new Error('An index is not looked at.'); }, ready: async () => { throw new Error('An index is not looked at.'); },
     };
   });
@@ -319,9 +315,9 @@ test('a sheet of a followed book is opened by its spread, wherever edits have mo
   first.answer.open();
   assert.equal((await one).spread, 'first');
   assert.deepEqual(await two, { sheet: 0, spread: 'last', revision: now.sent });
-  assert.deepEqual(seen, ['open first', 'reload', 'open last']);
+  assert.deepEqual(seen, ['open first', 'open last']);
 
-  // An edit while the page reloads: the page is asked again for the newer book, and shows the sheet that was meant.
+  // An edit while the page opens the sheet: the page is asked again for the newer book, and shows the sheet that was meant.
   await follow({ ...turned, project: { ...turned.project, title: 'Newer' } });
   seen.length = 0;
   const second = holding();
@@ -330,7 +326,7 @@ test('a sheet of a followed book is opened by its spread, wherever edits have mo
   const { sent } = await follow(stored);
   second.answer.open();
   assert.deepEqual(await three, { sheet: 1, spread: 'last', revision: sent });
-  assert.deepEqual(seen, ['reload', 'open last']);
+  assert.deepEqual(seen, ['open last']);
 
   // One that an edit removes meanwhile is not opened.
   await follow(turned);
@@ -341,7 +337,7 @@ test('a sheet of a followed book is opened by its spread, wherever edits have mo
   await follow({ ...stored, project: { ...stored.project, spreads: stored.project.spreads.slice(0, 1) } });
   third.answer.open();
   await assert.rejects(four, /no longer in the book/);
-  assert.deepEqual(seen, ['reload']);
+  assert.deepEqual(seen, []);
 
   // A sheet asked for right behind the edit that brings it is in the book by then, however long that edit loads.
   const more = structuredClone(stored);
@@ -355,29 +351,6 @@ test('a sheet of a followed book is opened by its spread, wherever edits have mo
   loaded.open();
   await adding;
   assert.equal((await added).sheet, 2);
-});
-
-test('an edit that comes while the page draws an older state is shown by the next sheet that opens', async (t) => {
-  let reloads = 0;
-  let during: (() => Promise<unknown>) | undefined;
-  const run = async () => { const now = during; during = undefined; await now?.(); };
-  // A page that took the revision before the edit came, and answers after it.
-  const { ask, stored, follow } = await windowed(t, () => ({ reload: async () => { reloads++; await run(); }, openSpread: async () => { await run(); return undefined; } }));
-  const titled = (title: string) => ({ ...stored, project: { ...stored.project, title } });
-  const open = () => ask('openSheet', { sheet: 0, spread: 'first' });
-  during = () => follow(titled('While it mounts'));
-  await open();
-  assert.equal(reloads, 0);
-  await open();
-  assert.equal(reloads, 1);
-  await open();
-  assert.equal(reloads, 1, 'nothing changed since');
-  await follow(titled('Before it reloads'));
-  during = () => follow(titled('While it reloads'));
-  await open();
-  assert.equal(reloads, 2);
-  await open();
-  assert.equal(reloads, 3);
 });
 
 test('a follow that fails leaves the approvals before it, and one whose approvals cannot be read is refused', async (t) => {

@@ -63,14 +63,30 @@ final class TestControl {
         }
     }
 
+    /// For a check of the app with books as documents, which names the window (DocumentTestControl).
+    init() {}
+    private var answered: [String: Any]?
+    private var isAsked = false
+    func answer(_ command: [String: Any], _ book: BookWindowController) async -> [String: Any] {
+        isAsked = true
+        await run(command, book)
+        return answered ?? [:]
+    }
+
     private func reply(_ value: [String: Any]) {
+        if isAsked { answered = value; return }
         guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
         fputs("TEST " + String(decoding: data, as: UTF8.self) + "\n", stderr)
     }
 
     private func handle(_ line: String) async {
-        guard let book, let command = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
+        guard let book, let command = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        else { return reply(["error": "bad command"]) }
+        await run(command, book)
+    }
+
+    private func run(_ command: [String: Any], _ book: BookWindowController) async {
+        guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "sidebar": sidebar(command, book)
         case "assets": await assets(command, book)

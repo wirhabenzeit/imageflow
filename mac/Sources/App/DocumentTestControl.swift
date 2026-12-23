@@ -1,12 +1,16 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowEditing
 
 /// Checks drive the app with `--swift-document` through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does without: JSON lines on stdin, each
 /// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
 ///
 ///   {"cmd":"state"}                              every document, and what AppKit was refused
 ///   {"cmd":"open","paths":[…]}                   asks for all of them at once, and answers when all are answered
-///   {"cmd":"edit","book":…,"path":…,"append":…}  an edit of the session: adds to a text
+///   {"cmd":"edit","book":…,"append":…}           an edit of the book: adds to its title
+///   {"cmd":"window","book":…,"command":{…}}      a command of `TestControl` for the window of the book
+///   {"cmd":"editing","book":…}                   what the window shows, and when the page last took a change
 ///   {"cmd":"close","book":…}                     the close button
 ///   {"cmd":"press","title":…}                    a button of a sheet
 ///   {"cmd":"copyPlace","path":…}                 what the panel of Save a Copy… answers
@@ -14,7 +18,7 @@ import ImageFlowBook
 ///   {"cmd":"validate","book":…,"actions":[…]}    whether the menu commands are enabled, and their titles
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
-///   {"cmd":"window","book":…,"path":…}           saves a picture of the window
+///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"print","path":…}                     the Finder's Print
 ///   {"cmd":"quit"}                               Quit in the app menu
@@ -66,9 +70,14 @@ final class DocumentTestControl {
             }
             return ["answers": answers]
         case "edit":
-            let session = try document(command).session!
-            let edit = try JSONEncoder().encode(TrialRules.Command(path: text("path"), append: text("append")))
-            _ = try await session.apply(edit, basedOn: await session.current.snapshot.revision)
+            guard let editing = try document(command).book?.editing else { throw EditorError("No window") }
+            let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
+            let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
+            let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))
+            // Not through the window: a check makes edits the user could not at that moment.
+            if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line")) {
+                throw EditorError(refusal.message)
+            }
         case "close": try document(command).book?.window.performClose(nil)
         case "press":
             let sheets = NSApp.windows.flatMap(\.sheets)
@@ -121,6 +130,7 @@ final class DocumentTestControl {
                 if kind == "read" {
                     coordinator.coordinate(readingItemAt: url, options: [], error: &problem) { place in
                         let folder = place.appendingPathComponent("texts")
+                        texts["project.json"] = try? String(contentsOf: place.appendingPathComponent("project.json"), encoding: .utf8)
                         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
                             texts[name] = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
                         }
@@ -136,6 +146,16 @@ final class DocumentTestControl {
                 return ["texts": texts]
             }.value
         case "window":
+            guard let book = try document(command).book, let inner = command["command"] as? [String: Any] else { throw EditorError("No window") }
+            return await TestControl().answer(inner, book)
+        case "editing":
+            guard let book = try document(command).book, let editing = book.editing else { throw EditorError("No window") }
+            let current = await editing.session.current
+            return ["number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
+                    "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
+                    "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
+                    "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy]
+        case "picture":
             let window = try document(command).book!.window
             guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }

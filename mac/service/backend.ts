@@ -808,6 +808,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       handle: session.handle,
       history: session.history,
       network: [...originsFor(book)],
+      ...(followed !== undefined && followedOrder !== undefined ? { followed: { revision: followed, order: followedOrder } } : {}),
     };
   }
 
@@ -2546,6 +2547,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     get activeId() { return activeId; },
     get renderOrigin() { return renderOrigin; },
     hostWithout,
+    /** The app edits the book itself: the page asks the app for its edits. */
+    follows: !!follow,
     previewPage,
 
     setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string; cookieName?: string }) {
@@ -2591,7 +2594,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           return { value: { ...summary(), sheets: await sheetIds(session.book) } };
         case 'renderData': {
           const [id] = args as [string];
-          if (id !== activeId) return null;
+          // Of a followed book the page keeps the data of the book it loaded, and changes that itself (src/host-edits.ts).
+          if (id !== activeId && !follow) return null;
           // activate() always keeps the active revision in `renders` (it is never the one pruned), so a
           // missing snapshot means the request is stale rather than a reason to fall back to a session
           // book whose picture scope was never prepared.

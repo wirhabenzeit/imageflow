@@ -41,7 +41,7 @@ test('the kinds kept for the edit path are not implemented, and a request of one
   for (const kind of reservedKinds.app) assert.ok(!(kind in appAsks));
   for (const kind of reservedKinds.page) assert.ok(!(kind in pageAsks));
   const { app, sent } = connect();
-  app({ type: 'request', id: 1, kind: reservedKinds.page[0] }, {});
+  app({ type: 'request', id: 1, kind: 'readBook' }, {});
   await settled();
   assert.deepEqual([sent[0].type, sent[0].id, sent[0].payload.code], ['error', 1, 'unknown-kind']);
 });

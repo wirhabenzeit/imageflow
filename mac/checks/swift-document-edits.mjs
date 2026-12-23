@@ -1,0 +1,456 @@
+// The part of swift-document.mjs that edits a book as a user does: the controls of the window and its page, each edit compared with what is on disk.
+// It picks sheets, parameters and photos by itself, so that it runs with any book.
+import assert from 'node:assert/strict';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+/** Notes when the page shows which book, and whether it was ever loaded again. */
+const watch = `(() => {
+  if (!window.__shown) {
+    window.__shown = [];
+    const look = () => {
+      const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
+      const id = frame && frame.dataset.revision + ' ' + frame.dataset.spread;
+      if (id && window.__shown.at(-1)?.id !== id) window.__shown.push({ id, at: Date.now() });
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-current', 'data-ready', 'data-revision'] });
+    look();
+  }
+  return JSON.stringify(window.__shown);
+})()`;
+/** A place where the page takes a photo, by asking its own drag bridge. */
+const dropPlace = id => `(async () => {
+  const drag = window.__imageflowDrag, frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
+  if (!drag || !frame) return 'null';
+  const rect = frame.getBoundingClientRect();
+  let found = null;
+  for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
+    drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
+    // Turns of the page's loop, not timers: WebKit gives a window behind a locked screen one of those a second, and no frame.
+    for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
+    const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
+    if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
+  }
+  drag.cancel();
+  return JSON.stringify(found);
+})()`;
+
+/** Without what the service writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
+const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
+  : value;
+
+/** The boxes of a sheet and of its two pages, by where they are. */
+const boxesOf = sheet => Object.fromEntries([['', sheet.boxes], ...Object.entries(sheet.pages ?? {}).map(([page, one]) => [page + ':', one?.boxes])]
+  .flatMap(([page, boxes]) => Object.entries(boxes ?? {}).map(([id, box]) => [page + id, box])));
+/** Holds back what the page asks of the app: `refuse` answers the next edit itself, `delay` sends each one that much later. */
+const requests = how => `(() => {
+  const channel = window.__imageflowChannel, request = window.__request ??= channel.request, how = ${JSON.stringify(how)};
+  channel.request = (type, ...rest) => {
+    if (type !== 'requestEdit') return request(type, ...rest);
+    if (how.refuse) { channel.request = request; return Promise.resolve({ outcome: 'refused', code: 'CHECK', message: 'Refused by the check.' }); }
+    return new Promise(done => setTimeout(done, how.delay ?? 0)).then(() => request(type, ...rest));
+  };
+  return 'true';
+})()`;
+/** The popover of a story, which edits a number. */
+const popover = {
+  open: `JSON.stringify(document.querySelector('.edit-popover input[type=number]')?.value ?? null)`,
+  type: value => `(() => {
+    const field = document.querySelector('.edit-popover input[type=number]');
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(String(value))});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'true';
+  })()`,
+  pressOutside: `(document.querySelector('.canvas-live-frame').parentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'true')`,
+};
+
+/** Drives one window. `tell(command)` sends a command of `TestControl` to it. */
+export function windowOf(tell, until) {
+  const evaluate = async script => JSON.parse((await tell({ cmd: 'eval', script })).result);
+  const sidebar = (op, args) => tell({ cmd: 'sidebar', op, ...args });
+  const inspector = (op, args) => tell({ cmd: 'inspector', op, ...args });
+  const layouts = (op, args) => tell({ cmd: 'layouts', op, ...args });
+  const settled = () => until('the sheet is in the editor', async () => { const state = await sidebar('state'); return state.ready && state; }, 60);
+  const window = {
+    tell, evaluate, sidebar, inspector, layouts, settled,
+    async select(sheet) {
+      await sidebar('select', { sheet });
+      const state = await settled();
+      await until('the panels are of the sheet', async () => state.ids[sheet] === '.cover' || (await layouts('state')).spreadId === state.ids[sheet] && (await inspector('state')).spreadId === state.ids[sheet], 30);
+      return state;
+    },
+    /** Milliseconds from asking for an edit until the page shows the sheet with it. */
+    async timed(act) {
+      const before = await evaluate(watch), asked = Date.now();
+      await act();
+      const shown = await until('the page shows the edit', async () => (await evaluate(watch).catch(() => [])).slice(before.length ? before.findLastIndex(one => one) + 1 : 0)[0], 30);
+      return shown.at - asked;
+    },
+    watched: () => evaluate(watch),
+    /** A sheet with another layout to choose, one with a parameter to set, and one whose page has a photo to crop and takes another. */
+    async find(what) {
+      const { ids, selection } = await settled();
+      // From the one that is open: most sheets will do.
+      for (let step = 0; step < ids.length; step += 1) {
+        const sheet = (Math.max(selection, 0) + step) % ids.length;
+        if (ids[sheet] === '.cover') continue;
+        await window.select(sheet);
+        const found = await what(sheet, ids[sheet]);
+        if (found) return found;
+      }
+      throw new Error('This book has no sheet for the check');
+    },
+    findParameter: () => window.find(async (sheet, id) => {
+      const { visibleFieldKeys, values } = await inspector('state');
+      const key = visibleFieldKeys.find(key => ['string', 'boolean'].includes(typeof values[key]));
+      if (!key) return undefined;
+      return { sheet, id, key, value: typeof values[key] === 'boolean' ? !values[key] : values[key] + ' x' };
+    }),
+    findLayout: () => window.find(async (sheet, id) => {
+      const { allowedChoices, choices, spans, current } = await layouts('state');
+      const definition = allowedChoices.find(one => one !== current && one !== '__blank__' && spans[choices.indexOf(one)] === spans[choices.indexOf(current)]);
+      return definition && { sheet, id, definition, current };
+    }),
+    /** A photo on a page, and where; `any` is the id of a photo to look with. */
+    findPhoto: async () => {
+      const [any] = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces);
+      return window.find(async (sheet, id) => {
+        if (!Object.values((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).some(places => places.includes(sheet))) return undefined;
+        const place = await evaluate(dropPlace(any));
+        // The sheet may be scrolled: not every point of it can be clicked.
+        for (const part of place ? [0, -0.3, 0.3] : []) {
+          const point = [place[0], place[1] + part * place[2]];
+          if (await window.opensCrop(point)) return { sheet, id, place: point };
+        }
+      });
+    },
+    bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
+    /** A click as the view gets it; WebKit's gives checks no way in, so there it is one that the page is told of. */
+    async click(x, y) {
+      try { await tell({ cmd: 'surface', click: true, x, y }); return true; }
+      catch (error) { if (error.message !== 'no document surface') throw error; }
+      await evaluate(`(() => {
+        const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, detail: 1, pointerId: 1, isPrimary: true };
+        const target = document.elementFromPoint(at.clientX, at.clientY);
+        for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) target.dispatchEvent(new Kind(type, at));
+        return 'true';
+      })()`);
+      return false;
+    },
+    async opensCrop([x, y]) {
+      if (!await window.click(x, y).then(() => true, () => false)) return false;
+      const opened = await until('', async () => await window.bar() === 'crop', 3).catch(() => false);
+      if (opened) { await window.act('done'); await until('the crop is closed', async () => await window.bar() === 'none', 5); }
+      return opened;
+    },
+    /** In one turn of the app, so that the page has them before it has made an edit of the first. */
+    acts: (...actions) => tell({ cmd: 'page', op: 'actions', actions }),
+    act: (name, payload) => tell({ cmd: 'page', op: 'actions', actions: [{ name, ...(payload ? { payload } : {}) }] }),
+    async crop([x, y]) {
+      await window.click(x, y);
+      await until('the crop is open', async () => await window.bar() === 'crop', 10);
+      await window.act('zoomStep', { factor: 1.3 });
+      await sleep(150);
+    },
+    finishCrop: () => window.act('done'),
+    async findDrop() {
+      const strip = await tell({ cmd: 'assets', op: 'state' });
+      return window.find(async (sheet, id) => {
+        const photo = Object.keys(strip.photoPlaces).find(one => !strip.photoPlaces[one].includes(sheet));
+        const place = photo && await evaluate(dropPlace(photo));
+        return place && { sheet, id, photo, place };
+      });
+    },
+    /** A text of the Inspector with something typed in it that was not entered yet. */
+    typeInInspector: () => window.find(async (sheet, id) => {
+      const { visibleFieldKeys, values } = await inspector('state');
+      for (const key of visibleFieldKeys.filter(key => typeof values[key] === 'string')) {
+        // As keys do, it goes to the end of what is there.
+        if (await inspector('type', { key, text: ' typed' }).then(() => true, () => false)) return { sheet, id, key, value: values[key] + ' typed' };
+      }
+    }),
+    drop: ({ photo, place }) => tell({ cmd: 'assets', op: 'drop', kind: 'photo', id: photo, x: place[0], y: place[1] }),
+  };
+  return window;
+}
+
+export async function checkEdits({ app, book, folder, check, until, work }) {
+  const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
+  const { tell } = window;
+  const state = () => app.request({ cmd: 'editing', book });
+  const project = async () => plain(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')));
+  const sheetOf = (project, id) => project.spreads.find(one => one.id === id);
+  const page = async () => plain(await window.evaluate(`window.imageflow.currentProject().then(one => JSON.stringify(one.value.project))`));
+  const menu = action => app.request({ cmd: 'action', book, action });
+  /** The book on disk, once everything shows and has saved the last edit. */
+  const agreed = async what => {
+    const last = await until(what + ': everything shows the edit', async () => {
+      const now = await state(), document = await app.document(book);
+      return now.isCurrent && now.dirty.length === 0 && !document.unsaved && now;
+    }, 60);
+    const saved = await project();
+    const shown = await window.watched();
+    assert.ok(shown.length);
+    assert.deepEqual(await page(), saved, 'the service has the book that is on disk');
+    return { ...last, saved };
+  };
+  const timings = {};
+  /** One edit: done, shown by the page, saved. */
+  const edit = async (what, act) => {
+    const before = await state();
+    timings[what] = await window.timed(act);
+    await until(what + ': applied', async () => (await state()).number > before.number);
+    return agreed(what);
+  };
+
+  let loaded;
+  await check('edits: the window shows the book that the app has', async () => {
+    await window.settled();
+    const now = await agreed('opened');
+    loaded = await window.evaluate('JSON.stringify(window.__loaded = Date.now())');
+    assert.equal(now.saved.title, (await page()).title);
+    assert.deepEqual([now.undo, now.redo], [null, null]);
+  });
+  await check('edits: a parameter from the Inspector, Undo and Redo', async () => {
+    const one = await window.findParameter(), before = await project();
+    const after = await edit('parameter', () => window.inspector('set', { key: one.key, value: one.value }));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.value)));
+    assert.deepEqual(after.saved.spreads.filter(sheet => sheet.id !== one.id), before.spreads.filter(sheet => sheet.id !== one.id));
+    assert.ok(after.undo, 'named');
+    await edit('undo', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+    await edit('redo', () => menu('redoBook:'));
+    assert.deepEqual(await project(), after.saved);
+  });
+  await check('edits: a parameter of the whole document', async () => {
+    const { documentValues } = await window.inspector('state');
+    const key = Object.keys(documentValues ?? {}).find(key => typeof documentValues[key] === 'boolean');
+    if (!key) return console.log('     (this book has none to switch)');
+    const after = await edit('document parameter', () => window.inspector('set', { key, value: !documentValues[key], scope: 'document' }));
+    assert.equal(after.saved.params[key], !documentValues[key]);
+  });
+  await check('edits: a text typed on the page, and Undo of the typing alone', async () => {
+    // The heading of the starter's title page.
+    const { ids } = await window.settled(), sheet = ids.indexOf('title');
+    if (sheet < 0) return console.log('     (only the starter has a heading at a known place)');
+    await window.select(sheet);
+    if (!await window.click(0.73, 0.83)) return console.log('     (WebKit takes no keys from a check)');
+    await until('the text is open', async () => await window.bar() === 'text', 10);
+    await until('typing', async () => (await state()).typing, 5);
+    const { number } = await state(), before = await project();
+    const type = text => tell({ cmd: 'surface', text });
+    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    const heading = await typed();
+    await type('typed ');
+    await until('typed', async () => (await typed())?.includes('typed'), 5);
+    await menu('undoBook:');
+    await until('the typing is gone', async () => await typed() === heading, 5);
+    assert.equal((await state()).number, number, 'no edit of the book was taken back');
+    await type('kept ');
+    await until('typed again', async () => (await typed())?.includes('kept'), 5);
+    const after = await edit('text', () => window.act('done'));
+    assert.ok(JSON.stringify(sheetOf(after.saved, 'title')).includes('kept '));
+    assert.notDeepEqual(after.saved, before);
+  });
+  await check('edits: another layout', async () => {
+    const one = await window.findLayout(), before = await project();
+    const after = await edit('layout', () => window.layouts('switch', { definition: one.definition }));
+    assert.notDeepEqual(sheetOf(after.saved, one.id), sheetOf(before, one.id));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(one.definition));
+    await until('the picker follows', async () => (await window.layouts('state')).current === one.definition, 10);
+  });
+  await check('edits: a spread moves in the sidebar, and stays selected', async () => {
+    const { ids, movable } = await window.settled(), before = await project();
+    const sheet = movable.findIndex((can, index) => can && movable[index + 1]);
+    await window.select(sheet);
+    const number = (await state()).number;
+    await window.sidebar('move', { target: sheet + 1 });
+    await until('moved', async () => (await state()).number > number);
+    const after = await agreed('move');
+    const order = before.spreads.map(one => one.id), at = order.indexOf(ids[sheet]);
+    [order[at], order[at + 1]] = [order[at + 1], order[at]];
+    assert.deepEqual(after.saved.spreads.map(one => one.id), order);
+    assert.equal(after.ids[after.requested], ids[sheet]);
+  });
+  await check('edits: a crop, and Undo with the page in focus', async () => {
+    const one = await window.findPhoto(), before = await project();
+    await window.crop(one.place);
+    const after = await edit('crop', () => window.finishCrop());
+    assert.notDeepEqual(sheetOf(after.saved, one.id), sheetOf(before, one.id));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes('"crops"'));
+    await window.sidebar('select', { sheet: one.sheet });
+    await edit('undo of a crop', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: a crop that is open when the user saves is saved too', async () => {
+    const one = await window.findPhoto(), before = await project();
+    await window.crop(one.place);
+    assert.equal((await menu('saveDocument:')).done, true);
+    await until('the crop is on disk', async () => JSON.stringify(sheetOf(await project(), one.id)) !== JSON.stringify(sheetOf(before, one.id)));
+    await agreed('save');
+  });
+  await check('edits: a turn right after a crop keeps the crop, and two turns are two', async () => {
+    const one = await window.findPhoto(), before = boxesOf(sheetOf(await project(), one.id));
+    await window.click(...one.place);
+    await until('the crop is open', async () => await window.bar() === 'crop', 10);
+    const { number } = await state();
+    const turn = { name: 'turn', payload: { by: 90 } };
+    await window.acts({ name: 'zoomStep', payload: { factor: 1.3 } }, turn);
+    await until('cropped and turned', async () => (await state()).number >= number + 2);
+    const box = async () => {
+      const boxes = boxesOf(sheetOf((await agreed('turned')).saved, one.id));
+      const changed = Object.keys(boxes).filter(id => JSON.stringify(boxes[id]) !== JSON.stringify(before[id]));
+      assert.equal(changed.length, 1);
+      return { ...boxes[changed[0]], was: before[changed[0]] };
+    };
+    const first = await box(), turned = (first.was.rotation ?? 0) + 90;
+    assert.equal(first.rotation ?? 0, turned % 360);
+    const zooms = crops => Object.values(crops ?? {}).map(one => one.zoom);
+    assert.ok(Math.max(1, ...zooms(first.crops)) > Math.max(1, ...zooms(first.was.crops)), 'the crop is still there: ' + JSON.stringify(first));
+    await window.acts(turn, turn);
+    await until('turned twice', async () => (await state()).number >= number + 4);
+    const second = await box();
+    assert.equal(second.rotation ?? 0, (turned + 180) % 360);
+    assert.deepEqual(zooms(second.crops), zooms(first.crops));
+    await window.finishCrop();
+  });
+  await check('edits: a number typed in the popover of a story is saved by a press outside, and kept when it is refused', async () => {
+    const { ids } = await window.settled(), sheet = ids.indexOf('notebook');
+    if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
+    await window.select(sheet);
+    const story = (await window.inspector('state')).contents.find(one => one.kind === 'markdown');
+    const open = () => window.evaluate(popover.open);
+    const start = async () => { await window.inspector('selectContent', { id: story.id }); return until('the popover', async () => await open(), 10); };
+    const before = Number(await start()), [first, second] = [before + 1, before + 2];
+    await window.evaluate(popover.type(first));
+    await window.evaluate(popover.pressOutside);
+    await until('closed', async () => await open() === null, 10);
+    assert.equal((await agreed('popover')).saved.params.textSize, first);
+    await start();
+    await window.evaluate(requests({ refuse: true }));
+    await window.evaluate(popover.type(second));
+    await window.evaluate(popover.pressOutside);
+    await sleep(500);
+    assert.equal(await open(), String(second), 'the typing is still there');
+    assert.equal((await project()).params.textSize, first);
+    await window.evaluate(popover.pressOutside);
+    await until('closed', async () => await open() === null, 10);
+    assert.equal((await agreed('popover again')).saved.params.textSize, second);
+  });
+  await check('edits: a photo dropped from the strip', async () => {
+    const one = await window.findDrop();
+    const after = await edit('drop', async () => assert.equal((await window.drop(one)).dropped, true));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.photo)));
+    await until('the strip follows', async () => (await tell({ cmd: 'assets', op: 'state' })).photoPlaces[one.photo].includes(one.sheet), 15);
+  });
+  await check('edits: a text still being typed in the Inspector is saved too', async () => {
+    const one = await window.typeInInspector();
+    assert.equal((await menu('saveDocument:')).done, true);
+    await until('on disk', async () => JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)), 5);
+    await agreed('typed');
+  });
+  await check('edits: what has no command yet is refused, and changes nothing', async () => {
+    const before = await project(), { number, ids } = await state();
+    for (const op of ['duplicate', 'delete']) {
+      await window.sidebar(op, { sheet: ids.length - 2 });
+      assert.match((await state()).status, /cannot be made in this version/);
+    }
+    await sleep(300);
+    assert.equal((await state()).number, number);
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: the check and the export are of the book with the last edit', async () => {
+    const one = await window.findParameter();
+    await window.inspector('set', { key: one.key, value: one.value });
+    const path = join(work, 'export.pdf');
+    await tell({ cmd: 'export', op: 'run', path });
+    // A book of 40 spreads takes a minute.
+    const done = await until('exported', async () => { const now = await tell({ cmd: 'export', op: 'state' }); return !now.exporting && now.outcome && now; }, 180);
+    assert.match(done.outcome, /^saved:/);
+    assert.ok((await stat(path)).size > 10000);
+    assert.ok(JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)));
+    await tell({ cmd: 'check', op: 'run' });
+    await agreed('check');
+  });
+  await check('edits: another program changes the book while it is open', async () => {
+    const other = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')), { ids } = await state();
+    other.title = 'From outside';
+    await writeFile(join(folder, 'project.json'), JSON.stringify(other, null, 2) + '\n');
+    await until('taken in', async () => (await page()).title === 'From outside', 20);
+    await agreed('outside');
+    const one = await window.findParameter();
+    const after = await edit('parameter afterwards', () => window.inspector('set', { key: one.key, value: one.value }));
+    assert.equal(after.saved.title, 'From outside');
+    assert.deepEqual(after.ids, ids);
+  });
+  await check('edits: the page was never loaded again', async () => {
+    assert.equal(await window.evaluate('JSON.stringify(window.__loaded ?? null)'), loaded);
+    console.log('     ' + Object.entries(timings).map(([what, ms]) => `${what} ${ms} ms`).join(', '));
+  });
+  await check('edits: the document service ends while the book is edited, and nothing is lost', async () => {
+    const one = await window.findParameter(), before = await state();
+    const service = await tell({ cmd: 'service', op: 'state' });
+    process.kill(service.pid, 'SIGKILL');
+    await until('noticed', async () => (await tell({ cmd: 'service', op: 'state' })).pid !== service.pid, 20);
+    await until('open again', async () => (await tell({ cmd: 'service', op: 'state' })).phase === 'running', 40);
+    await window.settled();
+    assert.equal((await state()).undo, before.undo, 'Undo is still there');
+    await window.select(one.sheet);
+    const after = await edit('parameter with another service', () => window.inspector('set', { key: one.key, value: one.value }));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.value)));
+  });
+  await check('edits: the book is renamed, and its photos are read at the new place', async () => {
+    const elsewhere = join(folder, '..', 'Edits elsewhere.imageflow'), service = await tell({ cmd: 'service', op: 'state' });
+    await app.request({ cmd: 'move', book, path: elsewhere });
+    [folder, book] = [elsewhere, 'Edits elsewhere'];
+    await until('another service', async () => (await tell({ cmd: 'service', op: 'state' })).pid !== service.pid, 20);
+    await until('open again', async () => (await tell({ cmd: 'service', op: 'state' })).phase === 'running', 40);
+    await window.settled();
+    await agreed('moved');
+    const shown = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`);
+    assert.equal(shown[0], 'Edits elsewhere.imageflow');
+    assert.ok(!shown[1].includes('missing'), JSON.stringify(shown));
+    const one = await window.findParameter();
+    await edit('parameter after the move', () => window.inspector('set', { key: one.key, value: one.value }));
+  });
+  await check('edits: closed right after an edit and opened again, the book is the same', async () => {
+    const one = await window.findPhoto();
+    await window.crop(one.place);
+    const before = await project();
+    await app.close(book);
+    await app.gone(book);
+    const saved = await project();
+    assert.notDeepEqual(sheetOf(saved, one.id), sheetOf(before, one.id), 'the open crop is in the book');
+    await app.open(folder);
+    await app.page(book);
+    await window.settled();
+    assert.deepEqual((await agreed('opened again')).saved, saved);
+  });
+  const reopen = async () => {
+    await app.close(book);
+    await app.gone(book);
+    const saved = await project();
+    await app.open(folder);
+    await app.page(book);
+    await window.settled();
+    return saved;
+  };
+  await check('edits: closed while a text of the Inspector is typed, the text is in the book', async () => {
+    const one = await window.typeInInspector();
+    assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(one.value)));
+  });
+  await check('edits: closed while the page still has two drops to tell, both are in the book', async () => {
+    const one = await window.findDrop(), { photoPlaces } = await tell({ cmd: 'assets', op: 'state' });
+    const other = Object.keys(photoPlaces).find(photo => photo !== one.photo && !photoPlaces[photo].includes(one.sheet));
+    const { number } = await state();
+    // As while the template is read, or the app is busy.
+    await window.evaluate(requests({ delay: 700 }));
+    for (const photo of [one.photo, other]) assert.equal((await window.drop({ ...one, photo })).dropped, true);
+    assert.equal((await state()).number, number, 'the app knows of neither');
+    // The second is where the first was: what counts is the last one.
+    assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));
+  });
+}

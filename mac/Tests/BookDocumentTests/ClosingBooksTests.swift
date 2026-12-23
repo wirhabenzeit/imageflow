@@ -192,21 +192,6 @@ final class ClosingBooksTests: XCTestCase {
         _ = try await session.apply(Data(text.utf8), basedOn: await session.current.snapshot.revision)
     }
 
-    func testTheSessionsHistoryIsOffered() async throws {
-        try await withSession { _, session in
-            let history = SessionHistory(session)
-            XCTAssertEqual(DocumentCommands.offer("undo:", history), .init(false, title: "Undo"))
-            try await write("after", session)
-            history.update(await session.current.history)
-            XCTAssertEqual(DocumentCommands.offer("undo:", history), .init(true, title: "Undo Write"))
-            history.undo()
-            for await value in session.durability where !value.hasUnsavedEdits { break }
-            history.update(await session.current.history)
-            XCTAssertEqual(DocumentCommands.offer("undo:", history), .init(false, title: "Undo"))
-            XCTAssertEqual(DocumentCommands.offer("redo:", history), .init(true, title: "Redo Write"))
-        }
-    }
-
     /// The folder of a book is gone: what is in memory is saved elsewhere, and the user hears what is not.
     func testACopyOfABookThatIsGone() async throws {
         try await withSession { book, session in

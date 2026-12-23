@@ -1,0 +1,262 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookRules
+import ImageFlowEditing
+
+/// Keeps the document service showing the book the app edits, and answers from it what the window has no Swift for yet. The only place that knows
+/// that the service follows: `FollowOrder` decides what it is sent, this sends it.
+@MainActor
+final class ServiceFollower: BookPanels {
+    var onBook: ((ShownBook) -> Void)?
+    /// Why the service does not show the book as it is, for the user.
+    var onProblem: ((String) -> Void)?
+    /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
+    var onMoved: (() -> Void)?
+    /// Returns when the page has been told of this book. The service tells the page of what it follows too, as a whole book: one that came before the
+    /// change itself would load the page again, and take the open crop and the edits that wait in the page with it.
+    var pageHas: ((_ number: Int) async -> Void)?
+
+    private let session: BookSession
+    private let queue: EditQueue
+    private let rules: SwiftBookRules
+    private let declarations: ServiceDeclarations
+
+    private var service: DocumentService?
+    private var order = FollowOrder(opened: 0)
+    private var latest: FollowerBook?
+    private var sheets: [String] = []
+    private var approvals: Data?
+    private var templateHash: String?
+    private var following: [Task<Void, Never>] = []
+    private var isSending = false, isDue = false
+    private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    /// Why the service does not show the newest book.
+    var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
+
+    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations) {
+        (self.session, self.queue, self.rules, self.declarations) = (session, queue, rules, declarations)
+    }
+
+    // MARK: Opening
+
+    /// Has a new service open the folder of the book, and then show the book as it is. The answer is the service's, but for what the app says itself.
+    func open(_ service: DocumentService) async throws -> OpenedBook {
+        stop()
+        self.service = service
+        let books = queue.follow()
+        guard let first = await books.next() else { throw BookError.closed }
+        // The service reads the folder. What cannot be saved, it is sent below.
+        _ = try? await queue.saveNow(within: 5)
+        let folder = await session.current.snapshot.folder
+        approvals = await session.approvals
+        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) })))
+        guard self.service === service else { throw CancellationError() }
+        declarations.serve(from: service) { [weak self] in self?.templateHash = $0 }
+        (order, latest) = (FollowOrder(opened: first.number), first)
+        guard case .send(let send) = order.next() else { throw CancellationError() }
+        let shown = try await self.send(send, first, to: service)
+        listen(to: books)
+        return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
+                          revision: shown.drawing, history: opened.history, assets: opened.assets, info: opened.info)
+    }
+
+    /// The service has ended, or the window is closed.
+    func stop() {
+        for task in following { task.cancel() }
+        following = []
+        service = nil
+        isSending = false
+        declarations.stop()
+        settle(all: true)
+    }
+
+    private func listen(to books: FollowerBooks) {
+        let session = session
+        following = [
+            Task { [weak self] in
+                while !Task.isCancelled, let book = await books.next() {
+                    guard let self, !Task.isCancelled else { return }
+                    self.latest = book
+                    self.order.heard(book.number, needsReload: book.needsReload)
+                    await self.sendWhatIsDue()
+                }
+            },
+            Task { [weak self] in
+                for await _ in session.durability {
+                    let now = await session.current
+                    guard let self, !Task.isCancelled else { return }
+                    if await session.approvals != self.approvals { self.order.approvalsChanged() }
+                    if !now.hasUnsavedEdits, now.durability.problem == nil { self.order.saved(now.number) }
+                    await self.sendWhatIsDue()
+                }
+            },
+            Task { [weak self] in
+                for await event in session.events {
+                    guard !Task.isCancelled else { return }
+                    switch event {
+                    case .moved, .found: self?.onMoved?()
+                    default: break
+                    }
+                }
+            },
+        ]
+    }
+
+    // MARK: Following
+
+    private func sendWhatIsDue() async {
+        isDue = true
+        guard !isSending else { return }
+        isSending = true
+        let service = service
+        defer { if self.service === service { isSending = false } }
+        while isDue, let service, let book = latest {
+            isDue = false
+            switch order.next() {
+            case .wait: settle()
+            case .save:
+                do {
+                    try await queue.saveNow(within: 10)
+                    guard self.service === service else { return }
+                    order.saved(book.number)
+                } catch {
+                    guard self.service === service else { return }
+                    order.couldNotSave()
+                }
+                isDue = true
+            case .send(let send):
+                isDue = true
+                await pageHas?(book.number)
+                guard self.service === service else { return }
+                do {
+                    let shown = try await self.send(send, book, to: service)
+                    guard self.service === service else { return }
+                    onBook?(shown)
+                    settle()
+                } catch {
+                    guard self.service === service else { return }
+                    order.refused(send, Self.words(error))
+                    settle()
+                    // One that ended says so itself.
+                    if (error as? ServiceFailure)?.isServiceStop != true { onProblem?(Self.words(error)) }
+                }
+            }
+        }
+    }
+
+    private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> ShownBook {
+        if send.approvals { approvals = await session.approvals }
+        let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
+        let answer = try await service.ask(FollowBookRequest(revision: book.revision.id, order: book.number, project: text(book.project), photos: text(book.photos),
+                                                             approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil))
+        let state = try await service.ask(GetSidebarRequest(sheet: 0, assets: false))
+        guard self.service === service else { throw CancellationError() }
+        order.took(send, drawing: answer.revision)
+        order.drew(state.revision, send.number)
+        sheets = state.sidebar.ids
+        lookAtTemplate(answer.templateHash)
+        return ShownBook(number: send.number, drawing: state.revision, previews: state.previews, sheets: state.sidebar)
+    }
+
+    /// The service tells of a change by itself: a picture it has now, a template it read again. False when that is of an older book.
+    func isNews(_ change: BookChanged) -> Bool {
+        guard let drawing = change.revision else { return true }
+        if let followed = change.followed, let number = order.number(of: followed) { order.drew(drawing, number) }
+        guard order.isCurrent(drawing) else { return false }
+        if let ids = change.sidebar?.ids { sheets = ids }
+        lookAtTemplate(change.templateHash)
+        return true
+    }
+    /// Whether an answer of the service about this drawing is not older than what the window shows.
+    func isCurrent(_ drawing: String?) -> Bool { drawing.map(order.isCurrent) ?? true }
+
+    /// Whether the service shows this book or a later one, once that is known. If not, `problem` says why.
+    func shows(_ number: Int) async -> Bool {
+        guard service != nil else { return false }
+        if order.shows(number) == nil { await withCheckedContinuation { waiting.append((number, $0)) } }
+        return service != nil && order.shows(number) == true
+    }
+    private func settle(all: Bool = false) {
+        let ready = waiting.filter { all || order.shows($0.number) != nil }
+        waiting.removeAll { all || order.shows($0.number) != nil }
+        for one in ready { one.answer.resume() }
+    }
+
+    private func lookAtTemplate(_ hash: String?) {
+        guard let hash, let known = templateHash, hash != known else { return }
+        templateHash = hash
+        // An edit that comes before the answer is judged by the template before, as one a moment earlier was.
+        Task {
+            do { await rules.use(template: try await declarations.read()) } catch { onProblem?(Self.words(error)) }
+        }
+    }
+
+    private static func words(_ error: Error) -> String { (error as? ServiceFailure)?.message ?? error.localizedDescription }
+
+    // MARK: What the panels show
+
+    private func ask<R: ServiceRequest>(_ sheet: String, _ request: (Int) -> R) async throws -> R.Reply? {
+        guard let service, let index = sheets.firstIndex(of: sheet) else { return nil }
+        return try await service.ask(request(index))
+    }
+    func layouts(of sheet: String) async throws -> LayoutsState? {
+        guard let reply = try await ask(sheet, { GetLayoutsRequest(sheet: $0) }), isCurrent(reply.revision), reply.layouts.spreadId == sheet else { return nil }
+        return reply.layouts
+    }
+    func inspector(of sheet: String, photo: PhotoPlace?) async throws -> InspectorState? {
+        let reply = try await ask(sheet) { index in
+            photo.map { GetInspectorRequest(sheet: index, page: $0.page, spread: sheet, box: $0.box, attached: $0.attached) } ?? GetInspectorRequest(sheet: index)
+        }
+        guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet else { return nil }
+        return reply.inspector
+    }
+    func assets() async throws -> AssetState? {
+        guard let service else { return nil }
+        let reply = try await service.ask(GetAssetsRequest())
+        return isCurrent(reply.revision) ? reply.assets : nil
+    }
+}
+
+/// The template's declarations for the rules, which are made before there is a service: whoever asks waits for one.
+@MainActor
+final class ServiceDeclarations: TemplateDeclarationsSource {
+    private var service: DocumentService?
+    private var read: ((String?) -> Void)?
+    private var waiting: [CheckedContinuation<DocumentService?, Never>] = []
+    private var isClosed = false
+
+    nonisolated init() {}
+
+    func serve(from service: DocumentService, read: @escaping (String?) -> Void) {
+        (self.service, self.read, isClosed) = (service, read, false)
+        for one in waiting { one.resume(returning: service) }
+        waiting = []
+    }
+    func stop() { service = nil }
+    /// Nobody will open the book any more.
+    func close() {
+        (service, isClosed) = (nil, true)
+        for one in waiting { one.resume(returning: nil) }
+        waiting = []
+    }
+
+    func read() async throws -> DefaultFormatDeclarations {
+        while !isClosed {
+            guard let service = service != nil ? service : await withCheckedContinuation({ waiting.append($0) }) else { break }
+            do {
+                let answer = try await service.ask(GetDefaultDeclarationsRequest())
+                read?(answer.templateHash)
+                return try DefaultFormatDeclarations(readFor: answer.readFor, defaultFormatID: answer.defaultFormatId, declarations: answer.declarations)
+            } catch let failure as ServiceFailure {
+                // The next service is asked.
+                if failure.isServiceStop {
+                    if self.service === service { self.service = nil }
+                    continue
+                }
+                throw TemplateDeclarationsError.unreadable(reason: failure.message, detail: failure.message)
+            }
+        }
+        throw BookError.closed
+    }
+    nonisolated func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { try await read() }
+}
