@@ -115,7 +115,9 @@ async function states(service) {
   assert.equal(message, undefined);
   const sheets = [];
   for (let sheet = 0; sheet < sidebar.sidebar.ids.length; sheet++) {
-    sheets.push([await service.ask('getLayouts', { sheet }), await service.ask('getInspector', { sheet })]);
+    // `followed` is the app's own revision, which a book that is loaded in full has none of.
+    const shown = async (command) => { const { followed: _followed, ...rest } = await service.ask(command, { sheet }); return rest; };
+    sheets.push([await shown('getLayouts'), await shown('getInspector')]);
   }
   const { info: { editsInPlace: _inPlace, ...info } } = await service.ask('getBookInfo');
   const all = plain({ answer, sheets, info, assets: (await service.ask('getAssets')).assets, render: await service.rendered(sidebar.previews[0]) });
