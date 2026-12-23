@@ -69,6 +69,11 @@ final class BookEditing: DocumentHistory {
         }
         return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
     }
+    /// New contents for a text in the book's folder, chosen against the book with `basedOn`. A newer one refuses it: it would lose what the text became there.
+    @discardableResult
+    func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
+        heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)))))
+    }
     /// Whatever came last is meant, also what the page enters just before.
     private func step(_ edit: EditRequest.Edit) {
         let seen = latest?.revision

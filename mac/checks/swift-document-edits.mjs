@@ -551,6 +551,24 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await edit('undo of taking it out', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
+  await check('edits: new contents of a text are drawn and saved, Undo brings the old ones back, and an outdated edit is refused', async () => {
+    const { ids } = await window.settled(), sheet = ids.indexOf('notebook'), start = await project();
+    if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
+    await window.select(sheet);
+    const id = Object.values(boxesOf(sheetOf(start, 'notebook'))).find(one => one.text).text, place = start.texts[id], file = join(folder, place.path ?? place);
+    const read = () => readFile(file, 'utf8'), before = await read();
+    const drawn = words => until('the page has ' + words, async () => JSON.stringify(await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify(value.texts))`)).includes(words), 30);
+    const saved = async () => { assert.equal((await app.request({ cmd: 'save', book })).answer, 'saved'); return read(); };
+    await edit('text written', () => tell({ cmd: 'writeText', id, text: before + '\nWritten in Swift.\n' }));
+    assert.equal((await state()).undo, 'Text edited');
+    assert.equal(await saved(), before + '\nWritten in Swift.\n');
+    await drawn('Written in Swift.');
+    assert.equal((await tell({ cmd: 'writeText', id, text: 'Late', stale: true })).written, false);
+    assert.equal(await saved(), before + '\nWritten in Swift.\n');
+    await edit('undo of the text written', () => menu('undoBook:'));
+    assert.equal(await saved(), before);
+    assert.deepEqual(await project(), start);
+  });
   await check('edits: the menu of a photo on the page turns it, resets its crop and removes it, and that of a sheet is for its spread', async () => {
     const { sheet, id, place: [x, y] } = await window.findPhoto();
     await window.finishCrop();

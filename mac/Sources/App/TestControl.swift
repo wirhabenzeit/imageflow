@@ -146,6 +146,11 @@ final class TestControl {
             chrome(command, book)
         case "page": await page(command, book)
         case "pageMenu": pageMenu(command, book)
+        case "writeText":
+            // Nothing in the window writes a text yet. `stale`: against a book before the last edit.
+            guard let editing = book.editing, let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
+            let revision = await editing.session.current.snapshot.revision
+            reply(["written": await editing.write(text, to: id, basedOn: command["stale"] as? Bool == true ? BookRevision(id: "") : revision)])
         case "hiddenPages":
             await hiddenPages(command, book)
         case "eval":

@@ -634,8 +634,9 @@ not after a parameter that names no source, nor after a crop. The Book check dra
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
-- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. The contents of a Markdown text
-  (a file under `texts/`) are changed in another program, as there is no command for them; which text a box holds is an edit like any other.
+- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. Which text a box holds is an edit like any other.
+  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
+  rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
@@ -672,6 +673,7 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
+| The contents of a text | `.refuse`: the whole text is replaced, and with it what the newer book has there. |
 | Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project

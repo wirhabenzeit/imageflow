@@ -95,6 +95,8 @@ public final class EditQueue: @unchecked Sendable {
                 case .redo: return try await session.redo(basedOn: revision, context: request.context)
                 case .operations(let operations):
                     return try await session.apply(EditRequest.commands(operations, label: request.label), basedOn: revision, context: request.context)
+                case .text(let id, let contents):
+                    return try await session.apply(EditRequest.text(id, contents: contents, label: request.label), basedOn: revision, context: request.context)
                 }
             } catch BookError.staleRevision where request.ifStale != .refuse {
                 // Something besides this queue changed the book just now. Once more, with the new one.
