@@ -101,7 +101,7 @@ public actor SwiftBookRules: BookRules {
         if declared == nil { _ = try BookSchema.load(project: Array(book.project), photos: Array(book.photos)) } else { _ = try self.book(book) }
     }
 
-    /// `commands` is `{ "operations": [...], "label": "..." }`, with the operations of `apply_book_changes`; the label is
+    /// `commands` is `{ "text": { "id", "contents" }, "label": "..." }` for the contents of a text, or `{ "operations": [...], "label": "..." }`, with the operations of `apply_book_changes`; the label is
     /// optional. The reply is `{ "messages", "unchanged", "affectedSpreads", "affectedCover", "reflow", "renumbered",
     /// "created", "references", "change" }`: `created` lists the new spreads and `references` those that got a name in the
     /// batch, and `change` is a `LiveChange` with the new data of the changed spreads. What is empty is left out, but for
@@ -113,6 +113,7 @@ public actor SwiftBookRules: BookRules {
     public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await prepare(for: snapshot)
         let request = try JSONParser.parse(commands).object, operations = request?["operations"] ?? .null
+        if let text = request?.object("text") { return try write(text, label: request?.string("label"), in: snapshot) }
         var before = try book(snapshot)
         // The id the store has for the book. One that `project.json` lacks, or has of another book, is written with the first edit.
         if let id = snapshot.bookID, before.id?.text.lowercased() != id { before.id = nil }
@@ -124,6 +125,17 @@ public actor SwiftBookRules: BookRules {
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
         let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
         return BookChange(edits: edits, label: label, reply: reply(edit), rulesState: state)
+    }
+
+    /// New contents for a text in the book's folder. The manifests stay as they are.
+    private func write(_ text: JObject, label: String?, in snapshot: BookSnapshot) throws -> BookChange {
+        guard let id = text.string("id").map(ExactString.init), let contents = text.string("contents") else { throw CommandError("INVALID_OPERATION", "A text needs an id and contents.") }
+        let book = try book(snapshot)
+        guard let path = book.textFiles[id]?.text else {
+            throw book.lists(id) ? CommandError("LINKED_TEXT", "This text is linked from outside the book. Edit it in the app that it belongs to.")
+                : CommandError("SOURCE_NOT_FOUND", "This text is no longer in the book.")
+        }
+        return BookChange(edits: [path: .write(Data(contents.utf8))], label: label ?? "Text edited")
     }
 
     /// What `replace_source` has to know. Without it the core would reset every crop.

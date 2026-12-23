@@ -439,12 +439,27 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     jobListener?.({ kind: 'bookChanged', change, ...(redraw ? { redraw } : {}), ...(fromDisk ? { fromDisk: true } : {}) });
   }
 
+  // The page of a followed book has a change from the app before this service does (BookEditing.swift), and may open a
+  // frame of a sheet that came with it at once. Its document waits for that book, which is on its way, instead of being
+  // not there: a frame that did not load is not asked for again.
+  const awaited = new Set<() => void>();
+  async function handedOver(id: string) {
+    if (!follow || renders.has(id)) return;
+    await new Promise<void>((resolve) => {
+      const end = () => { awaited.delete(look); clearTimeout(timer); resolve(); };
+      const look = () => { if (renders.has(id)) end(); };
+      const timer = setTimeout(end, 10_000);
+      awaited.add(look);
+    });
+  }
+
   /** Shows `book` under a revision of its own, or under the one the app gave it (`follow`). */
   function activate(book: OpenProject, id: string = randomUUID()) {
     session.book = book;
     activeId = id;
     sinceOutsideChange.add(id);
     renders.set(id, { id, book, mode: 'edit', pictureSession: makePictureSession(book) });
+    for (const look of awaited) look();
     // Keep the active revision and a handful of recent ones (warm frames may still ask for an older id).
     while (renders.size > 24) {
       const oldest = renders.keys().next().value;
@@ -1023,7 +1038,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     // A state need not hold the queue (`saved`), so another book may be on show before it is made: it is of this one.
     const asked = session.book, askedOf = activeId;
     const idsBefore = await sheetIds(asked);
-    if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
+    // A followed book can have no sheets; its state is asked for all the same.
+    if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= (op === 'state' ? Math.max(1, idsBefore.length) : idsBefore.length)) throw new Error('Invalid spread.');
     const sheetIndex = sheet as number;
     if (op === 'state') {
       return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved, asked), false, [], askedOf);
@@ -2471,9 +2487,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return path ? { ...answered, path } : answered;
   }
 
-  function frameHtmlResponse(pathname: string, editorOriginValue: string) {
+  async function frameHtmlResponse(pathname: string, editorOriginValue: string) {
     const match = /^\/render\/([a-f0-9-]{36})\/?$/.exec(pathname);
     if (!match) return undefined;
+    await handedOver(match[1]);
     const snapshot = renders.get(match[1]);
     if (!snapshot) return notFound();
     ensurePreviewPictureScope(snapshot.pictureSession);
@@ -2791,7 +2808,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     },
 
     async frameHtml(url: URL, origins: { editorOrigin: string }) {
-      const found = frameHtmlResponse(url.pathname, origins.editorOrigin);
+      const found = await frameHtmlResponse(url.pathname, origins.editorOrigin);
       if (!found) return undefined;
       if (!('policy' in found)) return found;
       const html = await readFile(join(dist, 'index.html'), 'utf8');
@@ -2834,7 +2851,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         return await webResponse(await respondPreviewPicture(snapshot.pictureSession, request, kind as 'picture' | 'place', hash));
       }
 
-      const html = frameHtmlResponse(pathname, editorOrigin);
+      const html = await frameHtmlResponse(pathname, editorOrigin);
       if (html && !('policy' in html)) return html;
       if (html && 'policy' in html) {
         const index = await readFile(join(dist, 'index.html'), 'utf8');

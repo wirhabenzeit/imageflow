@@ -92,6 +92,9 @@ final class TestControl {
         guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "sidebar": sidebar(command, book)
+        case "emptyBook":
+            if let choice = command["press"] as? String, !book.emptyBook.press(choice) { return reply(["error": "no choice " + choice]) }
+            reply(["text": book.emptyBook.text, "choices": book.emptyBook.choices])
         case "assets": await assets(command, book)
         case "import": await imports(command, book)
         case "source": await source(command, book)
@@ -142,6 +145,12 @@ final class TestControl {
         case "chrome":
             chrome(command, book)
         case "page": await page(command, book)
+        case "pageMenu": pageMenu(command, book)
+        case "writeText":
+            // Nothing in the window writes a text yet. `stale`: against a book before the last edit.
+            guard let editing = book.editing, let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
+            let revision = await editing.session.current.snapshot.revision
+            reply(["written": await editing.write(text, to: id, basedOn: command["stale"] as? Bool == true ? BookRevision(id: "") : revision)])
         case "hiddenPages":
             await hiddenPages(command, book)
         case "eval":
@@ -150,6 +159,20 @@ final class TestControl {
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    /// `{"cmd":"pageMenu"}`: the menu the page asked for, which waits unseen; `choose` answers it with the entry of that title, `dismiss` with none.
+    /// `show` opens it on the screen, where it stays until one of these.
+    private func pageMenu(_ command: [String: Any], _ book: BookWindowController) {
+        guard let menu = book.pageMenu.menu else { return reply(["open": false]) }
+        let titles = Self.menuTitles(menu.items)
+        if let title = command["choose"] as? String {
+            guard let item = Self.menuItem(titled: title, in: menu.items), item.isEnabled else { return reply(["error": "no enabled menu item " + title]) }
+            _ = item.target?.perform(item.action, with: item)
+            book.pageMenu.close()
+        } else if command["dismiss"] as? Bool == true { book.pageMenu.close()
+        } else if command["show"] as? Bool == true { book.pageMenu.track() }
+        reply(["open": true, "menu": titles, "place": book.pageMenu.place.map { [Double($0.x), Double($0.y)] } ?? []])
     }
 
     /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.

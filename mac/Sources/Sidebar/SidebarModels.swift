@@ -18,6 +18,9 @@ extension SidebarBookInfo {
 }
 
 extension SidebarState {
+    /// The book has no sheet but, perhaps, its cover.
+    var isWithoutSpreads: Bool { ids.allSatisfy { $0 == ".cover" } }
+
     /// The label of one sheet, as far as this state knows it.
     func label(at index: Int) -> SidebarSheetLabel? {
         guard let labels, labels.indices.contains(index) else { return nil }

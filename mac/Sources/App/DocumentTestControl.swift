@@ -76,8 +76,8 @@ final class DocumentTestControl {
             let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
             let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
             let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))
-            // Not through the window: a check makes edits the user could not at that moment.
-            if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line")) {
+            // Not through the window: a check makes edits the user could not at that moment. One of the window may still be on its way (`.apply`).
+            if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line", ifStale: .apply)) {
                 throw EditorError(refusal.message)
             }
         case "save":

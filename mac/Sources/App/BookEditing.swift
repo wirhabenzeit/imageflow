@@ -69,6 +69,11 @@ final class BookEditing: DocumentHistory {
         }
         return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
     }
+    /// New contents for a text in the book's folder, chosen against the book with `basedOn`. A newer one refuses it: it would lose what the text became there.
+    @discardableResult
+    func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
+        heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)))))
+    }
     /// Whatever came last is meant, also what the page enters just before.
     private func step(_ edit: EditRequest.Edit) {
         let seen = latest?.revision
@@ -79,13 +84,13 @@ final class BookEditing: DocumentHistory {
     }
     /// An edit that adds or takes away sheets. The window then goes to the one it is about.
     @discardableResult
-    func editSheets(_ operation: EditOperation, label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+    func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false
         }
         return await selecting(SheetSelection.afterEdit) {
-            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations([operation]), label: label, ifStale: ifStale))
+            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale))
         }
     }
 
