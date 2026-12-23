@@ -146,7 +146,7 @@ final class BookDocument: NSDocument {
     /// ⌘S. Not `super`, which looks for reasons to ask or to save elsewhere first.
     override func save(_ sender: Any?) {
         guard let url = fileURL else { return }
-        save(to: url, ofType: Self.type, for: .saveOperation) { [weak self] error in if let error { self?.present(error) } }
+        save(to: url, ofType: Self.type, for: .saveOperation) { [weak self] error in if let error, SavingBook.isNews(error) { self?.present(error) } }
     }
 
     /// With `super` AppKit writes a new folder in the place of the book, and the session loses it.
@@ -155,13 +155,12 @@ final class BookDocument: NSDocument {
         let session = session!, limit = setup.patience
         performAsynchronousFileAccess { done in
             Task { @MainActor in
-                do {
-                    // What was typed last is to be saved too. The window has said what is wrong with it if it is not.
-                    guard await self.settle() else { return onRunLoop { done(); completionHandler(nil) } }
+                // What was typed last is to be saved too.
+                let problem = await SavingBook.save(settle: { await self.settle() }) {
                     let saved = try await session.save(within: limit)
                     if let date = saved.folderModified { self.fileModificationDate = date }
-                    onRunLoop { done(); completionHandler(nil) }
-                } catch { onRunLoop { done(); completionHandler(error) } }
+                }
+                onRunLoop { done(); completionHandler(problem) }
             }
         }
     }

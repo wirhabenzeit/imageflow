@@ -11,12 +11,14 @@ import AppKit
 final class ParameterInspectorView: NSView {
     /// Called with the chosen option's layout definition when a family axis picker changes.
     var onChooseLayout: ((String) -> Void)?
-    /// Called with (key, value, scope) when the user commits a parameter change.
-    var onChangeParameter: ((String, ParameterValue, String) -> Void)?
+    /// Called with (key, value, scope, what the control showed) when the user commits a parameter change.
+    var onChangeParameter: ((String, ParameterValue, String, ControlBasis?) -> Void)?
     /// Called when the disclosure header folds or unfolds the parameters, for the host to remember.
     var onCollapsedChange: ((Bool) -> Void)?
 
     private(set) var state = InspectorState.empty
+    /// What the form shows now. A control the user is changing keeps the one it had (`FieldControl.basis`).
+    private(set) var basis: ControlBasis?
 
     /// Whether the disclosure header has folded the controls away; the pane then gives the section its
     /// header only (`inspectorHeight`). Like the Layout section's fold, so every section folds alike.
@@ -76,6 +78,15 @@ final class ParameterInspectorView: NSView {
     func beginTyping(key: String, text: String) -> Bool {
         sectionBoxes.lazy.compactMap { $0.control(forKey: key) }.first?.beginTyping(text) ?? false
     }
+    /// Commits what the fields hold back.
+    func commitPending() { for box in sectionBoxes { box.commitPending() } }
+    /// Shows what the book has in the field with this id, whatever was entered there.
+    func revert(_ id: String) {
+        for box in sectionBoxes { box.discard(id) }
+        refresh()
+    }
+    /// Whether the controls stay when this state is shown, and what is being entered in them.
+    func keepsControls(for next: InspectorState) -> Bool { Schema(next) == schema }
     private var schema: Schema?
     /// The last natural height measured for a width, so laying out the pane never re-enters Auto Layout or mutates
     /// this view's frame until its state or width changes.
@@ -93,10 +104,12 @@ final class ParameterInspectorView: NSView {
 
     // MARK: Public API
 
-    func apply(_ next: InspectorState) {
+    /// `revision`: the book `next` is of, where the app edits it.
+    func apply(_ next: InspectorState, revision: String? = nil) {
         let nextSchema = Schema(next)
         let previous = state
         state = next
+        basis = next.basis(revision)
         let schemaChanged = nextSchema != schema
         if schemaChanged {
             rebuild(for: next, resetScroll: previous.spreadId != next.spreadId)
@@ -272,7 +285,7 @@ final class ParameterInspectorView: NSView {
             for control in box.controls {
                 control.onCommit = { [weak self, weak control] value in
                     guard let self, let control else { return }
-                    self.onChangeParameter?(control.field.key, value, control.field.scope)
+                    self.onChangeParameter?(control.field.key, value, control.field.scope, control.basis)
                 }
             }
             sectionsStack.addFilling(box.stack)
@@ -302,7 +315,7 @@ final class ParameterInspectorView: NSView {
             for (control, field) in zip(box.controls, section.fields) {
                 let shown = sectionShown && matchesCondition(field.when, values: state.conditionValues(scope: field.scope))
                 control.stack.isHidden = !shown
-                control.update(field, enabled: enabled)
+                control.show(field, enabled: enabled, basis: basis)
                 anyShown = anyShown || shown
             }
             box.stack.isHidden = !anyShown
@@ -332,6 +345,21 @@ private func spreadOnlySections(_ sections: [ParameterSection]) -> [ParameterSec
 /// Everything about a state that decides which controls exist; values, `when` clauses, `readOnly` and the
 /// title are deliberately absent so they refresh in place.
 private struct Schema: Equatable {
+    var spreadId: String
+    var families: [[String]]
+    var sections: [SectionSchema]
+
+    init(_ state: InspectorState) {
+        spreadId = state.spreadId
+        families = state.familyChoices.map { group in
+            [group.family, group.label] + group.options.flatMap { [$0.value, $0.label, $0.definition] }
+        }
+        sections = spreadOnlySections(state.sections).map(SectionSchema.init)
+    }
+}
+
+/// What decides which controls a section has (`SectionBox`).
+struct SectionSchema: Equatable {
     struct Field: Equatable {
         var id: String
         var label: String
@@ -345,28 +373,17 @@ private struct Schema: Equatable {
         var multiline: Bool
     }
 
-    struct Section: Equatable {
-        var title: String?
-        var description: String?
-        var fields: [Field]
-    }
+    var title: String?
+    var description: String?
+    var fields: [Field]
 
-    var spreadId: String
-    var families: [[String]]
-    var sections: [Section]
-
-    init(_ state: InspectorState) {
-        spreadId = state.spreadId
-        families = state.familyChoices.map { group in
-            [group.family, group.label] + group.options.flatMap { [$0.value, $0.label, $0.definition] }
-        }
-        sections = spreadOnlySections(state.sections).map { section in
-            Section(title: section.title, description: section.description, fields: section.fields.map { field in
-                Field(id: field.id, label: field.label, description: field.description, kind: field.kind,
-                      min: field.min, max: field.max, step: field.step, unit: field.unit,
-                      options: (field.options ?? []).flatMap { [$0.value, $0.label] },
-                      multiline: field.multiline ?? false)
-            })
+    init(_ section: ParameterSection) {
+        (title, description) = (section.title, section.description)
+        fields = section.fields.map { field in
+            Field(id: field.id, label: field.label, description: field.description, kind: field.kind,
+                  min: field.min, max: field.max, step: field.step, unit: field.unit,
+                  options: (field.options ?? []).flatMap { [$0.value, $0.label] },
+                  multiline: field.multiline ?? false)
         }
     }
 }
@@ -561,6 +578,8 @@ final class SectionBox {
     }
 
     func control(forKey key: String) -> FieldControl? { controls.first { $0.field.key == key } }
+    func commitPending() { for control in controls { control.commitPending() } }
+    func discard(_ id: String) { for control in controls where control.field.id == id { control.discard() } }
 }
 
 // MARK: - Field controls
@@ -582,6 +601,8 @@ private func makeFieldControl(_ field: ParameterField) -> FieldControl {
 @MainActor
 class FieldControl: NSObject {
     private(set) var field: ParameterField
+    /// What the control showed when the change that is under way began, or shows now.
+    private(set) var basis: ControlBasis?
     let stack = NSStackView()
     var onCommit: ((ParameterValue) -> Void)?
 
@@ -613,6 +634,19 @@ class FieldControl: NSObject {
         row.spacing = 6
         return row
     }
+
+    /// Refreshes the control, and with it what the user's next change is of.
+    final func show(_ next: ParameterField, enabled: Bool, basis: ControlBasis?) {
+        if !isChanging { self.basis = basis }
+        update(next, enabled: enabled)
+    }
+
+    /// The user has begun to change the value and it is not committed: it stays on show, whatever the book gets meanwhile.
+    var isChanging: Bool { false }
+    /// Commits at once what `uncommittedValue` holds back.
+    func commitPending() {}
+    /// Forgets what was entered and not committed.
+    func discard() {}
 
     /// Refreshes the control from the latest field and enabled state.
     func update(_ next: ParameterField, enabled: Bool) {
@@ -714,6 +748,7 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
     private let textField = NSTextField()
     private var committed: Double = 0
     private var dragging = false
+    private var shownText = ""
 
     override init(field: ParameterField) {
         if let min = field.min, let max = field.max, max > min {
@@ -729,6 +764,7 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
         textField.delegate = self
         textField.target = self
         textField.action = #selector(textCommitted(_:))
+        textField.cell?.sendsActionOnEndEditing = true
         textField.translatesAutoresizingMaskIntoConstraints = false
         textField.widthAnchor.constraint(equalToConstant: 62).isActive = true
 
@@ -753,10 +789,31 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
         super.update(next, enabled: enabled)
         let value = next.value.number ?? next.defaultValue?.number ?? next.min ?? 0
         committed = value
-        if !dragging { slider?.doubleValue = value }
-        if textField.currentEditor() == nil && !dragging { textField.stringValue = NumberText.format(value) }
+        if !isChanging {
+            slider?.doubleValue = value
+            write(value)
+        }
         slider?.isEnabled = enabled
         textField.isEnabled = enabled
+    }
+
+    private func write(_ value: Double) {
+        shownText = NumberText.format(value)
+        if textField.stringValue != shownText { textField.stringValue = shownText }
+    }
+
+    override var isChanging: Bool { dragging || textField.currentEditor().map { $0.string != shownText } ?? false }
+
+    override func commitPending() {
+        if dragging, let slider {
+            dragging = false
+            commitIfChanged(normalized(slider.doubleValue))
+        } else if isChanging { textCommitted(textField) }
+    }
+
+    override func discard() {
+        dragging = false
+        textField.abortEditing()
     }
 
     /// Clamps to the declared range and snaps to the step (relative to the minimum), trimming float noise.
@@ -779,7 +836,7 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
 
     @objc private func sliderChanged(_ sender: NSSlider) {
         let value = normalized(sender.doubleValue)
-        textField.stringValue = NumberText.format(value)
+        write(value)
         switch NSApp.currentEvent?.type {
         case .leftMouseDown, .leftMouseDragged:
             dragging = true
@@ -791,6 +848,10 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
     }
 
     override func uncommittedValue(in responder: NSResponder?) -> ParameterValue? {
+        if dragging, let slider {
+            let value = normalized(slider.doubleValue)
+            return abs(value - committed) > 1e-9 ? .number(value) : nil
+        }
         guard let editor = responder as? NSTextView, editor.delegate === textField, let parsed = NumberText.parse(editor.string) else {
             return nil
         }
@@ -800,11 +861,11 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
 
     @objc private func textCommitted(_ sender: NSTextField) {
         guard let parsed = NumberText.parse(sender.stringValue) else {
-            sender.stringValue = NumberText.format(committed)
+            write(committed)
             return
         }
         let value = normalized(parsed)
-        sender.stringValue = NumberText.format(value)
+        write(value)
         slider?.doubleValue = value
         commitIfChanged(value)
     }
@@ -816,6 +877,7 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
 private final class StringControl: FieldControl, NSTextFieldDelegate {
     private let textField = NSTextField()
     private var committed = ""
+    private var shownText = ""
 
     override init(field: ParameterField) {
         super.init(field: field)
@@ -840,12 +902,20 @@ private final class StringControl: FieldControl, NSTextFieldDelegate {
         super.update(next, enabled: enabled)
         let value = next.value.text ?? ""
         committed = value
-        if textField.currentEditor() == nil, textField.stringValue != value { textField.stringValue = value }
+        if !isChanging {
+            shownText = value
+            if textField.stringValue != value { textField.stringValue = value }
+        }
         textField.isEnabled = enabled
     }
 
+    override var isChanging: Bool { textField.currentEditor().map { $0.string != shownText } ?? false }
+    override func commitPending() { if isChanging { committedText(textField) } }
+    override func discard() { textField.abortEditing() }
+
     @objc private func committedText(_ sender: NSTextField) {
         let value = sender.stringValue
+        shownText = value
         guard value != committed else { return }
         committed = value
         commit(.string(value))
@@ -911,16 +981,35 @@ private final class ColorControl: FieldControl {
         return hex == committed.lowercased() ? nil : .string(hex)
     }
 
+    override var isChanging: Bool { pending != nil }
+
+    override func commitPending() {
+        guard pending != nil else { return }
+        discard()
+        let hex = HexColor.format(well.color)
+        guard hex != committed.lowercased() else { return }
+        committed = hex
+        commit(.string(hex))
+    }
+
+    override func discard() {
+        pending?.cancel()
+        pending = nil
+    }
+
+    override func beginTyping(_ text: String) -> Bool {
+        guard let color = HexColor.parse(text) else { return false }
+        well.color = color
+        changed(well)
+        return true
+    }
+
     @objc private func changed(_ sender: NSColorWell) {
         pending?.cancel()
         pending = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.pending = nil
-            let hex = HexColor.format(self.well.color)
-            guard hex != self.committed.lowercased() else { return }
-            self.committed = hex
-            self.commit(.string(hex))
+            guard !Task.isCancelled else { return }
+            self?.commitPending()
         }
     }
 }

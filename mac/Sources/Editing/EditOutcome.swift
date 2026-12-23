@@ -47,6 +47,9 @@ public struct FollowerBook: Equatable, Sendable {
     }
 }
 
+/// An expectation of a request is not met.
+struct PlaceChanged: Error {}
+
 /// Why an edit was not carried out.
 public struct EditRefusal: Equatable, Sendable {
     /// For the program: the code of a `CommandError`, or one of those below.
@@ -60,6 +63,8 @@ public struct EditRefusal: Equatable, Sendable {
 
     /// The edit was chosen against an older book (`EditRequest.StaleRule.refuse`).
     public static let stale = "STALE_REVISION"
+    /// The place the edit was meant for holds something else now (`EditRequest.StaleRule.applyIf`).
+    public static let changed = "PLACE_CHANGED"
     /// The book is closed, or is being closed.
     public static let closed = "BOOK_CLOSED"
     /// The id of the request is that of another one, which was asked before.
@@ -78,6 +83,7 @@ public struct EditRefusal: Equatable, Sendable {
     init(_ error: Error) {
         let general = Self.general
         switch error {
+        case is PlaceChanged: self.init(Self.changed, "What you changed holds another photo or has another layout now. The change was not made.")
         // The words for a malformed operation are for whoever wrote it.
         case let error as CommandError where error.code == "INVALID_OPERATION": self.init(error.code, general, detail: error.message)
         case let error as CommandError: self.init(error.code, error.message)

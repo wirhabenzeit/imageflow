@@ -10,8 +10,8 @@ import AppKit
 /// launches and starts folded, as Electron's `useSectionOpen('project.settings', false)` does.
 @MainActor
 final class BookSettingsSection: NSView {
-    /// Called with (key, value) when the user commits one book setting.
-    var onChangeParameter: ((String, ParameterValue) -> Void)?
+    /// Called with (key, value, what the control showed) when the user commits one book setting.
+    var onChangeParameter: ((String, ParameterValue, ControlBasis?) -> Void)?
     /// Called with the format's ID when the user chooses another print format.
     var onChangeFormat: ((String) -> Void)?
     /// Called when a document editor's row is clicked.
@@ -42,7 +42,11 @@ final class BookSettingsSection: NSView {
     func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
         sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
     }
+    func commitPending() { for box in sectionBoxes { box.commitPending() } }
+    /// Types into the setting with that key without committing it (for UI checks).
+    func beginTyping(key: String, text: String) -> Bool { sectionBoxes.lazy.compactMap { $0.control(forKey: key) }.first?.beginTyping(text) ?? false }
     private(set) var state: InspectorState?
+    private(set) var basis: ControlBasis?
     private var schema: Schema?
     private(set) var isOpen = PanelPreferences.flag(BookSettingsSection.foldPreference)
 
@@ -59,9 +63,10 @@ final class BookSettingsSection: NSView {
 
     /// Applies an inspector state: document sections rebuild when their schema changed, values and `when`
     /// visibility refresh in place otherwise, so the fold state and any text being typed survive.
-    func apply(_ next: InspectorState) {
+    func apply(_ next: InspectorState, revision: String? = nil) {
         let nextSchema = Schema(next)
         state = next
+        basis = next.basis(revision)
         applyFormats(next.formats, enabled: !next.readOnly)
         applyEditors(next.documentEditors ?? [], enabled: !next.readOnly)
         if nextSchema != schema {
@@ -75,7 +80,12 @@ final class BookSettingsSection: NSView {
     /// Pushes the values the book still has back into the controls — a commit that was refused must not keep
     /// showing the value nothing took.
     func revert() {
-        if let state { apply(state) }
+        if let state { apply(state, revision: basis?.revision) }
+    }
+    /// As `revert`, also where something else is being entered.
+    func revert(_ id: String) {
+        for box in sectionBoxes { box.discard(id) }
+        revert()
     }
 
     func setOpen(_ open: Bool) {
@@ -194,7 +204,7 @@ final class BookSettingsSection: NSView {
             for control in box.controls {
                 control.onCommit = { [weak self, weak control] value in
                     guard let self, let control else { return }
-                    self.onChangeParameter?(control.field.key, value)
+                    self.onChangeParameter?(control.field.key, value, control.basis)
                 }
             }
             sectionsStack.addArrangedSubview(box.stack)
@@ -219,7 +229,7 @@ final class BookSettingsSection: NSView {
             for (control, field) in zip(box.controls, section.fields) {
                 let shown = sectionShown && matchesCondition(field.when, values: values)
                 control.stack.isHidden = !shown
-                control.update(field, enabled: enabled)
+                control.show(field, enabled: enabled, basis: basis)
                 anyShown = anyShown || shown
             }
             box.stack.isHidden = !anyShown

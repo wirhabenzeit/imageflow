@@ -57,7 +57,7 @@ public final class Sheet: Sendable {
     /// Shown as two pages, each with a layout of its own.
     public var isSplit: Bool { record["split"]?.isTrue == true }
     /// The state that boxes, elements and parameters live in: a page's, or the sheet's own; nil for a page without one.
-    func state(_ page: PageSide?) -> Record? {
+    public func state(_ page: PageSide?) -> Record? {
         guard let page else { return record }
         return record["pages"]?.record?[ExactString(page.rawValue)]?.record
     }

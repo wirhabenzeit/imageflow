@@ -1541,7 +1541,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       caption = { text, printed };
     }
     return {
-      spreadId: found.id, page: page ?? null, box, label: declared.label ?? box,
+      spreadId: found.id, page: page ?? null, box, ...(state?.definition ? { layout: state.definition } : {}), label: declared.label ?? box,
       readOnly: editingRefused(), photo, caption,
       values: scalarValues(boxValues), documentValues: scalarValues(documentValues),
       boxSections, attachedSections,
@@ -1588,7 +1588,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     ];
     const selectedPhoto = selection ? selectedPhotoState(found, info, page, state, definition, layouts, selection, documentValues) : undefined;
     return {
-      spreadId, page: page ?? null,
+      spreadId, page: page ?? null, ...(state?.definition ? { layout: state.definition } : {}),
       title: isCover ? 'Cover settings' : page ? 'Page settings' : 'Spread settings',
       readOnly: editingRefused(),
       familyChoices, sections,

@@ -21,8 +21,8 @@ final class BookEditing: DocumentHistory {
     var onChange: ((_ number: Int, _ sheets: Set<String>?) -> Void)?
     /// An edit was refused, in words for the user.
     var onRefusal: ((String) -> Void)?
-    /// Ends what is open in the page, so that what was typed is in the book before the next step. False when the page keeps it.
-    var settlePage: (() async -> Bool)?
+    /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
+    var settlePage: (() async -> String?)?
 
     private weak var page: PageChannel?
     private var latest: FollowerBook?
@@ -58,17 +58,28 @@ final class BookEditing: DocumentHistory {
 
     // MARK: Edits
 
-    /// An edit by one of the app's controls. What it was chosen against does not matter: it names what it changes.
+    /// An edit by one of the app's controls. `basedOn` is the book the control showed when the user began, never the one there is when the edit is sent; nil, where that
+    /// is not known, is no book. What is open in the page is entered first, which makes a newer book.
     @discardableResult
-    func edit(_ operations: [EditOperation], label: String? = nil) async -> Bool {
-        guard await settlePage?() ?? true else { return false }
-        return heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations(operations), label: label)))
-    }
-    private func step(_ edit: EditRequest.Edit) {
-        begin { [self] in
-            guard await settlePage?() ?? true else { return }
-            heard(await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: edit)))
+    func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .refuse) async -> Bool {
+        if let problem = await settlePage?() {
+            refusals = (refusals.count + 1, problem)
+            return false
         }
+        return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
+    }
+    /// Whatever came last is meant, also what the page enters just before.
+    private func step(_ edit: EditRequest.Edit) {
+        let seen = latest?.revision
+        begin { [self] in
+            guard await settlePage?() == nil else { return }
+            heard(await queue.request(EditRequest(basedOn: seen ?? BookRevision(id: ""), edit: edit, ifStale: .apply)))
+        }
+    }
+    /// An edit that the window could not take.
+    func refuse(_ message: String) {
+        refusals = (refusals.count + 1, message)
+        onRefusal?(message)
     }
     /// Runs what a control asked for. It counts from now on, not from when the book hears of it (`whenDone`).
     func begin(_ work: @escaping @MainActor () async -> Void) {
@@ -88,14 +99,13 @@ final class BookEditing: DocumentHistory {
     func whenDone() async {
         if running > 0 { await withCheckedContinuation { idle.append($0) } }
     }
-    /// The last edit that was refused, and how many were.
+    /// The last edit of the app's controls that is not in the book, and how many there were.
     private(set) var refusals: (count: Int, words: String) = (0, "")
 
     @discardableResult
     private func heard(_ outcome: EditOutcome) -> Bool {
         guard case .refused(let refusal) = outcome else { return true }
-        refusals = (refusals.count + 1, Self.words(refusal))
-        onRefusal?(refusals.words)
+        refuse(Self.words(refusal))
         return false
     }
     private static func words(_ refusal: EditRefusal) -> String {

@@ -431,7 +431,7 @@ extension BookWindowController {
         let revision = currentRevision
         let held = await parameterValue(sheet: sheet, page: page, scope: scope, key: key)
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return [] }
-        switch lost.reconcile(with: held.map { .value($0) } ?? .missing) {
+        switch lost.reconcile(with: held.map { .value($0.value) } ?? .missing) {
         case .applied:
             return []
         case .tell(let message):
@@ -442,7 +442,7 @@ extension BookWindowController {
                 return unsaved("Your change to “\(name)” was not saved, because the book changed in the meantime.")
             }
             do {
-                try await setParameter(sheet: sheet, page: page, scope: scope, key: key, value: new, revision: revision)
+                try await setParameter(sheet: sheet, page: page, scope: scope, key: key, value: new, revision: revision, basis: held?.basis)
                 return ["Your change to “\(name)” had not been saved. It is saved now."]
             } catch {
                 return unsaved("Your change to “\(name)” was not saved: " + Self.reason(error))
@@ -470,11 +470,11 @@ extension BookWindowController {
     private func settle(_ rescued: RescuedText, _ generation: Int) async -> [String] {
         let sheet = sidebar.state?.ids.firstIndex(of: rescued.field.spread)
         let revision = currentRevision
-        var saved: String?
+        var saved: String?, basis: ControlBasis?
         if let sheet, let parameter = rescued.field.parameter,
-           case .string(let text)? = await parameterValue(sheet: sheet, page: rescued.field.page, scope: parameter.scope,
-                                                          key: parameter.key) {
-            saved = text
+           let held = await parameterValue(sheet: sheet, page: rescued.field.page, scope: parameter.scope, key: parameter.key),
+           case .string(let text) = held.value {
+            (saved, basis) = (text, held.basis)
         }
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return [] }
         let text = rescued.draft.text
@@ -495,7 +495,7 @@ extension BookWindowController {
             }
             do {
                 try await setParameter(sheet: sheet, page: rescued.field.page, scope: parameter.scope, key: parameter.key,
-                                       value: .string(text), revision: revision)
+                                       value: .string(text), revision: revision, basis: basis)
                 forget(rescued)
                 return ["Your text in “\(rescued.label)” was saved."]
             } catch {
@@ -513,18 +513,17 @@ extension BookWindowController {
 
     // MARK: - Asking the reopened book
 
-    private func parameterValue(sheet: Int, page: String?, scope: String, key: String) async -> ParameterValue? {
+    private func parameterValue(sheet: Int, page: String?, scope: String, key: String) async -> (value: ParameterValue, basis: ControlBasis)? {
         guard let reply = try? await request(GetInspectorRequest(sheet: sheet, page: page)) else { return nil }
-        return reply.inspector.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }?.value
+        return reply.inspector.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }.map { ($0.value, reply.inspector.basis(reply.followed)) }
     }
 
     private func setParameter(sheet: Int, page: String?, scope: String, key: String, value: ParameterValue,
-                              revision: String?) async throws {
+                              revision: String?, basis: ControlBasis?) async throws {
         if let editing {
-            let isDocument = scope == "document"
             guard let ids = sidebar.state?.ids, ids.indices.contains(sheet),
-                  await editing.edit([.setParameter(ParameterAddress(sheet: isDocument ? nil : ExactString(ids[sheet]), page: isDocument ? nil : page.flatMap(PageSide.init),
-                                                                     key: ExactString(key)), to: value.value)])
+                  await editing.edit([.setParameter(InspectorController.address(scope: scope, key: key, spread: ids[sheet], page: page), to: value.value)],
+                                     basedOn: basis?.book, ifStale: InspectorController.rule(for: basis, scope: scope))
             else { throw ServiceFailure(message: status.stringValue) }
             return
         }

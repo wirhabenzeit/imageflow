@@ -64,7 +64,7 @@ final class EditingStress: EditingTestCase {
                 case 2: .operations([try Self.text("Text \(round) \(n)")])
                 default: .operations([try Self.title("Mine \(round) \(n)")])
                 }
-                answers.append(book.queue.submit(EditRequest(basedOn: start, edit: edit)))
+                answers.append(book.queue.submit(EditRequest(basedOn: start, edit: edit, ifStale: .apply)))
                 if Bool.random() {
                     // The service stops, and another one is fed by the same listener or a new one.
                     feed.cancel()
@@ -107,11 +107,11 @@ final class EditingStress: EditingTestCase {
             var before: [[EditAnswer]] = [], during: [Task<[EditAnswer], Error>] = []
             for book in books {
                 let start = await book.revision
-                before.append(try (0..<Int.random(in: 1...20)).map { book.queue.submit(EditRequest(basedOn: start, edit: .operations([try Self.title("Before \($0)")]))) })
+                before.append(try (0..<Int.random(in: 1...20)).map { book.queue.submit(EditRequest(basedOn: start, edit: .operations([try Self.title("Before \($0)")]), ifStale: .apply)) })
                 during.append(Task {
                     var answers: [EditAnswer] = []
                     for n in 0..<10 {
-                        answers.append(book.queue.submit(EditRequest(basedOn: start, edit: .operations([try Self.title("During \(n)")]))))
+                        answers.append(book.queue.submit(EditRequest(basedOn: start, edit: .operations([try Self.title("During \(n)")]), ifStale: .apply)))
                         if Bool.random() { await Task.yield() }
                     }
                     return answers
