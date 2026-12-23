@@ -56,6 +56,7 @@ export function createPageMenus(channel: Pick<PageChannel, 'request'>): Required
       const id = await show(items, point);
       return id === null ? null : results[Number(id)] ?? null;
     },
-    async spreadCommand(command, spread) { await channel.request('spreadCommand', { command, spread }); },
+    // The window says itself what it could not do; one that is gone has nothing to do it with.
+    async spreadCommand(command, spread) { await channel.request('spreadCommand', { command, spread }).catch(() => undefined); },
   };
 }
