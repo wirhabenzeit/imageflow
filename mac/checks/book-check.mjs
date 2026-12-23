@@ -109,6 +109,14 @@ class App {
 async function check(app) {
   await app.settled();
   await until('the first report', async () => { const now = await app.state(); return now.ready && !now.checking; });
+  // A look at whether a check is due must not make the window look again.
+  const usage = cpu(app);
+  await sleep(1500);
+  const before = usage.total().app;
+  await sleep(2000);
+  const used = usage.total().app - before;
+  usage.stop();
+  assert.ok(used < 1, 'the app rests while nothing happens: ' + used.toFixed(1) + ' s of CPU in 2 s');
   const opened = (await app.checks()).length, first = await app.report(opened);
   const move = (sheet, target) => app.sidebar('move', { sheet, target });
 
@@ -187,6 +195,9 @@ async function measure(app) {
     const key = visibleFieldKeys.find(one => typeof values[one] === 'string' || typeof values[one] === 'boolean');
     if (key) field = { key, value: values[key] };
   }
+  const codes = {};
+  for (const { code } of (await app.state()).findings) codes[code] = (codes[code] ?? 0) + 1;
+  console.log('findings: ' + JSON.stringify(codes));
   const usage = cpu(app);
   // Nothing of the opening or the choice of the sheet is counted.
   const quiet = async () => { await sleep(5500); await until('quiet', async () => !(await app.state()).checking, 120); await sleep(500); };

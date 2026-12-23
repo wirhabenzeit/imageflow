@@ -40,9 +40,10 @@ struct CheckOrder<State: Hashable, Report> {
 
     // MARK: A check
 
+    func isDue(at now: Double) -> Bool { dueAt.map { now >= $0 } == true && running == nil }
     /// Begins the check that is due, if one is.
     mutating func beginDue(at now: Double) -> Run? {
-        guard let dueAt, now >= dueAt, running == nil else { return nil }
+        guard isDue(at: now) else { return nil }
         self.dueAt = nil
         return begin(byHand: false)
     }

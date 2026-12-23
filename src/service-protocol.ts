@@ -280,6 +280,8 @@ const checkReport = named('CheckReport', z.object({
   issues: z.array(named('CheckFinding', z.object({
     code: string.optional(), stage: string.optional(), severity: string, message: string, suggestion: string.optional(),
     location: findingPlace.optional(), occurrences: z.array(findingPlace).optional(),
+    /** A picture from sites the user has not allowed. */
+    needsPermission: boolean.optional(),
   }))).optional(),
 }));
 

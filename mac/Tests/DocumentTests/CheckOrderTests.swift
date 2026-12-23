@@ -20,6 +20,8 @@ final class CheckOrderTests: XCTestCase {
         order.changed(at: 0, quiet: 4)
         order.changed(at: 2.5, quiet: 4)
         XCTAssertNil(order.beginDue(at: 6.4))
+        XCTAssertFalse(order.isDue(at: 6.4))
+        XCTAssertTrue(order.isDue(at: 6.5))
         XCTAssertNotNil(order.beginDue(at: 6.5))
         XCTAssertNil(order.beginDue(at: 20), "nothing changed since")
     }

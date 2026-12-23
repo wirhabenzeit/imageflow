@@ -179,6 +179,17 @@ final class ServiceChannelTests: XCTestCase {
         XCTAssertEqual(events, [.exportProgress(ServiceProgress(text: "Rendering…", done: 1, total: 4))])
     }
 
+    func testAReportLastsUnlessSomethingMayLoadTheNextTime() throws {
+        func isLasting(_ state: String, _ issues: String) throws -> Bool {
+            try JSONDecoder().decode(CheckReport.self, from: Data(#"{"state":"\#(state)","revision":null,"issues":[\#(issues)]}"#.utf8)).isLasting
+        }
+        let empty = #"{"code":"photo-box-empty","severity":"warning","message":"Empty","occurrences":[{"spread":"a","where":"Pages 2–3","page":"left"}]}"#
+        XCTAssertTrue(try isLasting("ready", empty))
+        XCTAssertFalse(try isLasting("error", ""))
+        XCTAssertFalse(try isLasting("ready", empty + #",{"code":"rendered-image-failed","severity":"error","message":"No map"}"#))
+        XCTAssertTrue(try isLasting("ready", #"{"code":"rendered-image-failed","severity":"error","message":"No map","needsPermission":true}"#))
+    }
+
     func testTheServiceCanAskTheApp() async {
         let channel = makeChannel()
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }

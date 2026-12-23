@@ -2399,7 +2399,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         }
       };
       const { diagnostics, ...report } = await checkProject(book, cache, {}, render, signal, undefined, checkRenditions);
-      return { ...report, issues: diagnostics };
+      return { ...report, issues: diagnostics.map((issue) => issue.details?.networkPending ? { ...issue, needsPermission: true } : issue) };
     } catch (error) {
       if (signal.aborted) throw new Error('The Book check was stopped.');
       return { state: 'error', revision: null, issues: [{

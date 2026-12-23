@@ -300,6 +300,7 @@ struct CheckFinding: Codable, Equatable {
     var suggestion: String? = nil
     var location: FindingPlace? = nil
     var occurrences: [FindingPlace]? = nil
+    var needsPermission: Bool? = nil
 }
 
 struct CheckReport: Codable, Equatable {

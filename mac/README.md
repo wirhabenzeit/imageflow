@@ -645,7 +645,7 @@ an export, which stops its load or closes its hidden page.
 - **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`ServiceFollower.checkedState`): the contents of the
   book's documents, the stamps of its other files, and how often the service has read again what is outside the book (pictures and previews, linked files, the sites the template
   may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
-- **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network), or if the book changed while a check by hand ran.
+- **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
 - A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
 `checks/book-check.mjs` runs this in both windows; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited.

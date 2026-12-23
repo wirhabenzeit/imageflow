@@ -21,11 +21,6 @@ extension CheckFinding {
     var places: [FindingPlace] { occurrences ?? location.map { [$0] } ?? [] }
 }
 
-extension CheckReport {
-    /// Another check of the same book would say the same. What could not be loaded or drawn may be there the next time: a map from the network, say.
-    var isLasting: Bool { state == "ready" && !(issues ?? []).contains { $0.code?.hasSuffix("-failed") == true } }
-}
-
 // MARK: - The jobs
 
 /// The window's two background jobs, both run by the document service beside the editor: the print export
@@ -247,8 +242,10 @@ final class BookJobs {
     /// A changed book is checked once it has been quiet for a moment and no work runs: looked at when that moment is
     /// over, and with every change of what the window is doing (`refreshChrome`).
     func checkIfQuiet() {
-        guard book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed, !StatusBarView.workInProgress(book),
-              let run = checks.beginDue(at: ProcessInfo.processInfo.systemUptime) else { return }
+        // Asked first: whatever sets `checks` has the bars read again, which comes back here.
+        let now = ProcessInfo.processInfo.systemUptime
+        guard checks.isDue(at: now), book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
+              !StatusBarView.workInProgress(book), let run = checks.beginDue(at: now) else { return }
         Task { await check(run) }
     }
 
