@@ -7,7 +7,50 @@ cd "$(dirname "$0")/.."
 if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check
 else echo "mac/build.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
+# The book store and the document rules are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
+# seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
+modules=.build/mac-modules
+module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
+compiler="$(swiftc --version 2>/dev/null)"
+module() {
+  # $1 name, $2 folder of its sources, $3… the modules it imports
+  local name=$1 sources=$2 out="$modules/$1" digest file below
+  shift 2
+  local files=() uses=()
+  while IFS= read -r file; do files+=("$file"); done < <(find "$sources" -name '*.swift' | LC_ALL=C sort)
+  for below in "$@"; do uses+=(-I "$modules/$below"); done
+  digest="$({ echo "$compiler" "${module_flags[@]}"; shasum -a 256 "${files[@]}"; for below in "$@"; do cat "$modules/$below/digest"; done; } | shasum -a 256)"
+  [[ "$(cat "$out/digest" 2>/dev/null)" == "$digest" && -f "$out/lib$name.a" && -f "$out/$name.swiftmodule" ]] && return
+  # The builds for the two editors may run at once.
+  mkdir -p "$modules"
+  local new="$(mktemp -d "$modules/$name.new.XXXXXX")"
+  swiftc "${module_flags[@]}" -module-name "$name" ${uses[@]+"${uses[@]}"} -emit-module -emit-module-path "$new/$name.swiftmodule" \
+    -emit-library -static -o "$new/lib$name.a" "${files[@]}" || { rm -rf "$new"; exit 1; }
+  echo "$digest" > "$new/digest"
+  # Only a whole one gets its name.
+  rm -rf "$out"
+  mv "$new" "$out"
+}
+module ImageFlowBook mac/Sources/Book & book=$!
+module ImageFlowBookCore mac/Sources/BookCore & core=$!
+wait $book; wait $core
+module ImageFlowBookRules mac/Sources/BookRules ImageFlowBook ImageFlowBookCore & rules=$!
+module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook & document=$!
+wait $rules; wait $document
+module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules
+imports=()
+for name in ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
+# Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
+# imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.
+document_types='<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>ImageFlow Book</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array><string>ch.wirhabenzeit.imageflow.book</string></array><key>LSTypeIsPackage</key><true/>
+<key>NSDocumentClass</key><string>BookDocument</string></dict></array>
+<key>UTImportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>ch.wirhabenzeit.imageflow.book</string><key>UTTypeDescription</key><string>ImageFlow Book</string>
+<key>UTTypeConformsTo</key><array><string>com.apple.package</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>imageflow</string></array></dict></dict></array>'
 plist() {
   # $1 Contents folder, $2 executable, $3 bundle id suffix, $4 extra keys
   cat > "$1/Info.plist" <<PLIST
@@ -30,8 +73,8 @@ PLIST
 if [[ "${1:-}" == "--webkit" ]]; then
   contents=.build/mac-webkit/ImageFlow.app/Contents
   mkdir -p "$contents/MacOS"
-  plist "$contents" ImageFlow '' '<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>'
-  swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx14.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift \
+  plist "$contents" ImageFlow '' "$document_types<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
+  swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx14.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift "${imports[@]}" \
     -o "$contents/MacOS/ImageFlow"
   exit
 fi
@@ -74,7 +117,7 @@ if [[ ! -f "$out/.bundled-$version" ]]; then
   ditto "$sdk/Release/$name.framework" "$frameworks/$name.framework"
   touch "$out/.bundled-$version"
 fi
-plist "$contents" ImageFlow '' ''
+plist "$contents" ImageFlow '' "$document_types"
 flags=(-O2 -mmacosx-version-min=13.0 -std=c++20 -fobjc-arc -I"$sdk")
 clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$name" -framework Foundation -o "$out/helper"
 install_name_tool -change "@executable_path/../Frameworks/$name.framework/$name" "@executable_path/../../../$name.framework/$name" "$out/helper"
@@ -88,5 +131,5 @@ for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
 done
 clang++ "${flags[@]}" -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
 swiftc -O -D IMAGEFLOW_CEF -target arm64-apple-macosx13.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
-  "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" \
+  "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \
   -F "$frameworks" -framework "$name" -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++ -o "$contents/MacOS/ImageFlow"

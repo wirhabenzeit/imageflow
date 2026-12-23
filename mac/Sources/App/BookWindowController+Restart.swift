@@ -117,7 +117,7 @@ extension BookWindowController {
     /// A new service, with new hidden pages of its own (the old ones were closed with it) and the same arguments, so it
     /// opens the same book. A start that fails is a failed reopen.
     func launchService() {
-        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work,
+        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf,
                                    pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         service = next
         attach(next)

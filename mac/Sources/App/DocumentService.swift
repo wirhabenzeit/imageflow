@@ -30,8 +30,15 @@ final class DocumentService {
     /// The service's process ID, for the window checks that end it.
     var processID: Int32 { process.processIdentifier }
 
-    init(node: URL, script: URL, directory: URL, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
+    /// `copyOf`: the book to show a disposable copy of, whatever the environment says. The service then never opens one in place.
+    init(node: URL, script: URL, directory: URL, copyOf: URL? = nil, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
         self.pages = pages
+        if let copyOf {
+            var environment = ProcessInfo.processInfo.environment
+            for name in ["IMAGEFLOW_EDIT", "IMAGEFLOW_EDIT_LAUNCH"] { environment[name] = nil }
+            environment["IMAGEFLOW_BOOK"] = copyOf.path
+            process.environment = environment
+        }
         process.executableURL = node
         process.arguments = [script.path, directory.appendingPathComponent("edits").path]
         let writer = input.fileHandleForWriting

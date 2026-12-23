@@ -10,7 +10,8 @@ where it is (see [Editing a book in place](#editing-a-book-in-place)). The nativ
 sidebar, layout picker and parameter inspector. The strip imports photos, Markdown texts and other files — copied into
 the book or linked to their originals, from its Import… panel, a Finder drop (Option links where the book copies) or
 Apple Photos and Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). It follows
-changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). Opening and creating
+changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). `node mac/run.mjs --swift-document` runs the
+app as it is to become, with books as documents (see [Books as documents](#books-as-documents)). Without that flag opening and creating
 books in the app, sync and packaging remain open.
 
 ```sh
@@ -275,12 +276,13 @@ previews until they are drawn, a preview pass while an edit is under way, CEF's 
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app. |
-| `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
-| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app yet (see [The document core](#the-document-core)). |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `swift-document.mjs` runs it with `--swift-document`. |
+| `Sources/Book` | `ImageFlowBook`: the book store in Swift, used by the app only with `--swift-document` (see [The book store](#the-book-store)). |
+| `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
+| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, linked into the app but not used by it yet (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
-| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, not used by the app yet (see [The edit queue](#the-edit-queue)). |
-| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store and document core (`swift test --package-path mac`). |
+| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, linked into the app but not used by it yet (see [The edit queue](#the-edit-queue)). |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
 
@@ -568,10 +570,50 @@ times in a minute, and while reconnecting, and holds that the book is usable aga
 names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
 app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
 
+## Books as documents
+
+`node mac/run.mjs --swift-document` runs the app with an `NSDocument` for each book (`Sources/App/BookDocument*.swift`) in front of a
+`BookSession` of [the book store](#the-book-store). It is a stage of the move away from the document service (ADR 0018), off by default. So far it opens,
+saves, moves and closes books and quits. The window does not edit them yet: **the page shows a temporary copy** that the document
+service makes, and what is changed there is not kept. Edits of the document come only from the test control.
+
+```sh
+node mac/run.mjs --swift-document [--webkit] [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
+node mac/run.mjs --swift-document --edit PATH [--state DIR]             # PATH itself
+```
+
+The app opens each `--book PATH` where it is; copying is the caller's matter. What it keeps outside a book (approvals, the history of saves, the record of a save that is
+under way; not unsaved edits, which are only in memory until they are saved) is in one folder per book:
+
+- in `books` of `--user-data DIR`, which `run.mjs` sets to `~/Library/Application Support/ImageFlow`. What 1.0 keeps of the book there is taken over at the first opening, and a book that 1.0, the
+  document service or another run has open is refused. The other way round 1.0 and the service do not see that this app has a book open. `--state DIR` names another folder than `books`, for tests;
+- in `state` of `--copies DIR`, for the books in that folder: disposable copies, for which nothing of 1.0 is looked at.
+
+AppKit never opens, saves, copies or reverts a book, and does not decide about quitting. What it calls goes to the session (the table under
+[Under an `NSDocument`](#under-an-nsdocument)); what it tries otherwise is refused and noted (`AppKitRefusals`), and the check wants no notes.
+
+- **Opening.** `BookDocumentController` opens a folder once: a second request for it, by any path, joins the first. Requests from before the app is ready, while
+  it quits or while the book is closing wait. Books that AppKit wants to bring back after a restart are refused.
+- **Closing.** A book that cannot be saved asks in a sheet: Try Again, Save a Copy…, Don’t Save, Cancel. After a copy, an edit that is not in it is asked about again.
+- **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
+  answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
+  `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
+- **Off** in the menus: Duplicate, Revert, Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
+- **The type.** `build.sh` declares `ch.wirhabenzeit.imageflow.book` as imported and with rank Alternate; the Electron app exports it and is the Owner. As an owner a
+  build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
+- **Undo** in the menu is the book's, except while text is typed in a native field: then it is only about that text.
+- **Not there yet:** editing in the window and its Undo while the page has the focus, messages about conflicts, a missing book or a failed save (there is only the dot),
+  Open Recent, and Ctrl-C as a quit.
+
+`build.sh` compiles the five book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
+
+`checks/swift-document.mjs [--webkit] [--book PATH]` runs all this on copies; `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+
 ## The book store
 
 `Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
-notices changes from outside (#612). **The app does not use it yet**; the document service still owns the book. What a
+notices changes from outside (#612). **The app uses it only with `--swift-document`** (see [Books as documents](#books-as-documents)); otherwise the
+document service still owns the book. What a
 command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
 whole files as bytes. Rules that keep the book in memory return their state with a change (`BookChange.rulesState`) and get it back
 with every snapshot that has the same documents, also after Undo. `BookSession` is the entry point.
@@ -781,22 +823,21 @@ copy stays in the folder.
 
 ### Under an `NSDocument`
 
-The document class comes with the app wiring. Its data is the session, and it never lets AppKit write the package:
-AppKit's own `writeSafely` replaces the whole folder. What AppKit calls was observed with a throwaway document class without a
-window (macOS 27.3); `BookDocumentTests` holds the store's side, with a plain file presenter as the document.
+`BookDocument` in `Sources/App` is this class. Its data is the session, and it never lets AppKit write the package:
+AppKit's own `writeSafely` replaces the whole folder.
 
 | `NSDocument` | does |
 |---|---|
 | opening | open the `BookSession` first (it is asynchronous), then make the document with it and call `setPresenter(BookPresenter(document))`. `read(from:ofType:)` does nothing then |
 | `autosavesInPlace` | true; `preservesVersions` false (below) |
-| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate` from what it returns (`BookSaved.folderModified`); not `super`. The session also saves by itself, so at each value of the stream `durability` and each `reloaded` take `current.folderModified` (not tried with a real document yet). For Save As: `session.copy(to:)` |
+| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: `session.save()`, then `fileModificationDate` from what it returns (`BookSaved.folderModified`); not `super`. The session also saves by itself, so at each value of the stream `durability` and each `reloaded` take `current.folderModified`. Save As is off |
 | `writeSafely(to:ofType:for:)` | is not reached. It could call the store too, but would block the main thread while it does |
 | `move(to:)`, and Rename and Move To in the title bar | `super`, then `session.moved(to:)` when it is done |
 | `presentedItemDidMove(to:)` | `super`, then `session.moved(to:)` |
 | `presentedItemDidChange`, `presentedSubitemDidChange(at:)` | `session.checkOutside()`, not `super`, which may revert or warn by itself |
-| `duplicate()` | not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
-| `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | `session.revert(to: .saved)`, or `.opened` |
-| `undoManager`, `updateChangeCount` | the session's history is the Undo; the document only mirrors `hasUnsavedEdits` from the stream `durability` |
+| `duplicate()` | off for now. Not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
+| `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | off for now: `session.revert(to: .saved)`, or `.opened` |
+| `undoManager`, `updateChangeCount` | neither is used: the session's history is the Undo. To AppKit the document is never edited, or it would save and ask by itself; the dot is set on the window from the stream `durability` |
 | `applicationShouldTerminate` with `.terminateLater` | `BookSession.closeAll(within:)`, which also has the sessions without a document |
 | `canClose(withDelegate:…)` | `session.close(within:)`. On `.notSaved(reason)` the window stays and the app asks; "Don't Save" is `session.abandon()` |
 | `close()` | only after that |
@@ -829,7 +870,7 @@ saves (200 by default). Everything a run makes is in one folder `imageflow-book-
 ## The document core
 
 `Sources/BookCore` (`ImageFlowBookCore`) holds the rules of a book in Swift, as [ADR 0018](../docs/decisions/0018-native-app-swift-session.md)
-decided. **The app does not use it yet.** It imports Foundation and nothing else, so it can be built for other Apple systems.
+decided. **The app links it but does not use it yet.** It imports Foundation and nothing else, so it can be built for other Apple systems.
 
 | Folder | What it does |
 | --- | --- |
@@ -982,7 +1023,7 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 ## The edit queue
 
 `Sources/Editing` (`ImageFlowEditing`) stands before the `BookSession` of an open book: `EditQueue.submit` takes an `EditRequest` from a panel, a menu or
-the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app does not use it yet.** It needs neither AppKit nor the browser.
+the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app links it but does not use it yet.** It needs neither AppKit nor the browser.
 
 - *Order.* One edit at a time, Undo and Redo among them, in the order of the calls of `submit`.
 - *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so

@@ -1,0 +1,320 @@
+import AppKit
+import ImageFlowBook
+import ImageFlowBookDocument
+
+/// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
+@MainActor
+struct DocumentSetup {
+    let engine: EditorEngine
+    let options: LaunchOptions
+    let locations: (URL) -> BookLocations
+    let rules: (URL) throws -> any BookRules
+    /// How long a save may take when a book is closed.
+    var patience: TimeInterval = 10
+}
+
+/// Runs `body` from the run loop and not from the main queue, where a `Task` of the main actor runs. AppKit may show an alert or quit in `body`, with
+/// a run loop of its own inside; inside a block of the main queue nothing else on that queue would run until it ended.
+func onRunLoop(_ body: @escaping @MainActor () -> Void) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { body() } }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
+/// What AppKit tried and was refused, by name: a check looks here.
+enum AppKitRefusals {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var names: [String] = []
+    static var all: [String] { lock.withLock { names } }
+    @discardableResult
+    static func note(_ name: String = #function) -> CocoaError {
+        lock.withLock { names.append(name) }
+        return CocoaError(.featureUnsupported)
+    }
+}
+
+/// An open book for AppKit: a thin front for its `BookSession`, which alone reads and writes the folder.
+///
+/// AppKit's own document machinery replaces the whole folder when it saves, copies it when it duplicates, and closes what it believes has no
+/// edits. So nothing here calls `super` where AppKit would open, save, copy, revert or decide about closing. What `super` still does is
+/// renaming and moving the folder.
+///
+/// Whether there are unsaved edits is said in one way only: `setDocumentEdited` of the window controller, which shows the dot. For AppKit the document
+/// is never edited, so it neither autosaves nor asks about it.
+@objc(BookDocument)
+final class BookDocument: NSDocument {
+    static let type = "ch.wirhabenzeit.imageflow.book"
+
+    /// Set before the document is given to AppKit, and never changed.
+    nonisolated(unsafe) private(set) var session: BookSession!
+    private var setup: DocumentSetup!
+    private(set) var book: BookWindowController?
+    private(set) var hasUnsavedEdits = false
+    /// Why the book cannot be saved now.
+    private(set) var problem: BookError?
+    /// What Undo and Redo of the window ask.
+    var history: DocumentHistory?
+    private var following: [Task<Void, Never>] = []
+
+    /// The document of an open session. `current` is the session's.
+    static func make(_ session: BookSession, _ setup: DocumentSetup) async -> BookDocument {
+        let document = BookDocument()
+        (document.session, document.setup) = (session, setup)
+        // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
+        await session.setPresenter(BookPresenter(document))
+        let current = await session.current
+        document.fileType = type
+        document.fileURL = current.snapshot.folder
+        document.hasUndoManager = false
+        let history = SessionHistory(session) { [weak document] error in document?.present(error) }
+        document.history = history
+        document.show(current, history)
+        document.follow(history)
+        return document
+    }
+
+    private func follow(_ history: SessionHistory) {
+        let session = session!
+        following = [
+            Task { [weak self] in
+                for await _ in session.durability {
+                    let current = await session.current
+                    self?.show(current, history)
+                }
+                self?.sessionEnded()
+            },
+            Task { [weak self] in
+                for await event in session.events {
+                    switch event {
+                    case .moved(let url), .found(let url): self?.follow(to: url)
+                    default: break
+                    }
+                }
+            },
+        ]
+    }
+
+    private func show(_ current: BookState, _ history: SessionHistory) {
+        history.update(current.history)
+        (hasUnsavedEdits, problem) = (current.hasUnsavedEdits, current.durability.problem)
+        // Else AppKit takes the session's saves for changes by another program.
+        if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
+        for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
+    }
+
+    /// AppKit notices most moves itself (`presentedItemDidMove`).
+    private func follow(to url: URL) {
+        let place = BookPlace.canonical(url)
+        if fileURL.map(BookPlace.canonical) != place { fileURL = place }
+    }
+
+    func present(_ error: Error) {
+        guard let window = windowForSheet else { return onRunLoop { NSDocumentController.shared.presentError(error) } }
+        onRunLoop { self.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil) }
+    }
+
+    // MARK: - What AppKit may believe
+
+    override class var autosavesInPlace: Bool { true }
+    override class var preservesVersions: Bool { false }
+    override class var autosavesDrafts: Bool { false }
+    override var isDocumentEdited: Bool { false }
+    override var hasUnautosavedChanges: Bool { false }
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {}
+    override func updateChangeCount(withToken token: Any, for operation: NSDocument.SaveOperationType) {}
+    override func scheduleAutosaving() {}
+
+    // MARK: - Opening and writing are the session's
+
+    override func read(from url: URL, ofType type: String) throws { throw AppKitRefusals.note() }
+    override func read(from wrapper: FileWrapper, ofType type: String) throws { throw AppKitRefusals.note() }
+    override func read(from data: Data, ofType type: String) throws { throw AppKitRefusals.note() }
+    override func write(to url: URL, ofType type: String) throws { throw AppKitRefusals.note() }
+    override func write(to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType, originalContentsURL: URL?) throws {
+        throw AppKitRefusals.note()
+    }
+    override func writeSafely(to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType) throws { throw AppKitRefusals.note() }
+    override func fileWrapper(ofType type: String) throws -> FileWrapper { throw AppKitRefusals.note() }
+    override func data(ofType type: String) throws -> Data { throw AppKitRefusals.note() }
+
+    // MARK: - Saving
+
+    /// ⌘S. Not `super`, which looks for reasons to ask or to save elsewhere first.
+    override func save(_ sender: Any?) {
+        guard let url = fileURL else { return }
+        save(to: url, ofType: Self.type, for: .saveOperation) { [weak self] error in if let error { self?.present(error) } }
+    }
+
+    /// With `super` AppKit writes a new folder in the place of the book, and the session loses it.
+    override func save(to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
+        guard operation == .saveOperation || operation == .autosaveInPlaceOperation, url == fileURL else { return completionHandler(AppKitRefusals.note()) }
+        let session = session!, limit = setup.patience
+        performAsynchronousFileAccess { done in
+            Task { @MainActor in
+                do {
+                    let saved = try await session.save(within: limit)
+                    if let date = saved.folderModified { self.fileModificationDate = date }
+                    onRunLoop { done(); completionHandler(nil) }
+                } catch { onRunLoop { done(); completionHandler(error) } }
+            }
+        }
+    }
+    override func autosave(withImplicitCancellability implicit: Bool, completionHandler: @escaping (Error?) -> Void) {
+        // The session saves by itself.
+        completionHandler(nil)
+    }
+
+    // MARK: - Another program
+
+    override func presentedItemDidChange() { look() }
+    /// `NSDocument` does not implement it: `super` raises.
+    override func presentedSubitemDidChange(at url: URL) { look() }
+    private nonisolated func look() {
+        guard let session else { return }
+        Task { await session.checkOutside() }
+    }
+    /// A program is about to read or write the folder and gets what is shown. AppKit would find no edits to save.
+    override func savePresentedItemChanges(completionHandler: @escaping (Error?) -> Void) {
+        guard let session else { return completionHandler(nil) }
+        Task {
+            do { _ = try await session.save(within: 5); completionHandler(nil) } catch { completionHandler(error) }
+        }
+    }
+    /// The session takes its own turns with other programs. AppKit would read the book again when they are done.
+    override func relinquishPresentedItem(toReader reader: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) { reader(nil) }
+    override func relinquishPresentedItem(toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) { writer { self.look() } }
+    /// AppKit would close the document. The session keeps the book in memory and waits for its folder.
+    override func accommodatePresentedItemDeletion(completionHandler: @escaping (Error?) -> Void) {
+        completionHandler(nil)
+        look()
+    }
+
+    // MARK: - Rename and Move To
+
+    override func move(to url: URL, completionHandler: ((Error?) -> Void)? = nil) {
+        let session = session!
+        super.move(to: url) { error in
+            if let error { completionHandler?(error); return }
+            Task {
+                do {
+                    // The app itself has moved it, so a folder on a disk that cannot say where the old one went is no copy.
+                    try await session.moved(to: url, confirmed: true)
+                    onRunLoop { completionHandler?(nil) }
+                } catch { onRunLoop { completionHandler?(error) } }
+            }
+        }
+    }
+    override func presentedItemDidMove(to url: URL) {
+        super.presentedItemDidMove(to: url)
+        guard let session else { return }
+        // Where it cannot follow, the book is `missing`, and says so.
+        Task { try? await session.moved(to: url) }
+    }
+
+    // MARK: - Commands
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), history) else { return super.validateUserInterfaceItem(item) }
+        if let title = offer.title { (item as? NSMenuItem)?.title = title }
+        return offer.isEnabled
+    }
+    @objc func undo(_ sender: Any?) { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
+    @objc func redo(_ sender: Any?) { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
+
+    override func duplicate(_ sender: Any?) { AppKitRefusals.note() }
+    override func duplicate() throws -> NSDocument { throw AppKitRefusals.note() }
+    override func revertToSaved(_ sender: Any?) { AppKitRefusals.note() }
+    override func revert(toContentsOf url: URL, ofType type: String) throws { throw AppKitRefusals.note() }
+    override func browseVersions(_ sender: Any?) { AppKitRefusals.note() }
+    override func saveAs(_ sender: Any?) { AppKitRefusals.note() }
+    override func saveTo(_ sender: Any?) { AppKitRefusals.note() }
+    override func moveToUbiquityContainer(_ sender: Any?) { AppKitRefusals.note() }
+    // There is no printing yet. AppKit raises an exception for a document without a print operation, which ends the CEF app.
+    override func printDocument(_ sender: Any?) { AppKitRefusals.note() }
+    override func print(withSettings settings: [NSPrintInfo.AttributeKey: Any], showPrintPanel: Bool, delegate: Any?, didPrint selector: Selector?,
+                        contextInfo: UnsafeMutableRawPointer?) {
+        AppKitRefusals.note()
+        guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
+        typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(false), contextInfo)
+    }
+    override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation { throw AppKitRefusals.note() }
+    override func runPageLayout(_ sender: Any?) { AppKitRefusals.note() }
+    override func saveToPDF(_ sender: Any?) { AppKitRefusals.note() }
+    /// AppKit's, though not in its headers.
+    @objc func shareUbiquitousDocument(_ sender: Any?) { AppKitRefusals.note() }
+    override func lock(_ sender: Any?) { AppKitRefusals.note() }
+    override func lock(completionHandler: ((Error?) -> Void)? = nil) { completionHandler?(AppKitRefusals.note()) }
+    override func unlock(_ sender: Any?) { AppKitRefusals.note() }
+    override func unlock(completionHandler: ((Error?) -> Void)? = nil) { completionHandler?(AppKitRefusals.note()) }
+
+    // MARK: - The window
+
+    /// Until the window is joined to the session (the next step), its page and panels show a disposable copy of the book, which the document service
+    /// makes: the session alone writes the book.
+    override func makeWindowControllers() {
+        let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
+        let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service, copyOf: fileURL!)
+        let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self)
+        self.book = book
+        // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
+        book.window.isRestorable = false
+        let menu = makeMainMenu()
+        book.show(menu: menu)
+        DocumentMenu.addCommands(to: menu)
+        let window = book.window as! BookDocumentWindow
+        window.menuBar = menu
+        NSApp.mainMenu = menu
+        // The title has the document's menu, with Rename and Move To.
+        window.titleVisibility = .visible
+        addWindowController(BookDocumentWindowController(window: window))
+    }
+
+    // MARK: - Closing
+
+    /// The answer to a request to close, while the session saves and the user is asked. Quitting waits for it.
+    private(set) var closing: Task<Bool, Never>?
+    lazy var questions = UnsavedSheet(self)
+
+    /// AppKit asks before it closes the document, and does so when it is told true. Not `super`, which knows no edits and closes at once.
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        let delegate = delegate as AnyObject
+        let answer = { [unowned self] (may: Bool) in
+            guard let selector, let method = delegate.method(for: selector) else { return }
+            typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
+            unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(may), contextInfo)
+        }
+        guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
+        let (session, limit) = (session!, setup.patience)
+        let task = Task { await ClosingBooks.close(session, within: limit, asking: self.questions) }
+        closing = task
+        Task {
+            let may = await task.value
+            onRunLoop {
+                self.closing = nil
+                answer(may)
+                if may { self.sessionEnded() }
+            }
+        }
+    }
+
+    /// The session has closed the book: for quitting, which may be cancelled for the sake of another book. The window goes with it.
+    private func sessionEnded() {
+        guard closing == nil else { return }
+        onRunLoop {
+            if NSDocumentController.shared.documents.contains(self) { self.close() }
+        }
+    }
+
+    override func close() {
+        for task in following { task.cancel() }
+        if let window = book?.window { for sheet in window.sheets { window.endSheet(sheet) } }
+        super.close()
+        book?.closeWithDocument()
+        book = nil
+        // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
+        // opened or the app quits.
+        let session = session!
+        Task { await session.close(within: 1) }
+    }
+}
