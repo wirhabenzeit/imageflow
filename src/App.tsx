@@ -1770,8 +1770,10 @@ export function App() {
       consequence = describeLayoutChange(switchLayout(sheet, target, layouts));
     }, () => (definition ? layouts[definition].label : 'Blank page') + (consequence ? ' · ' + consequence : ''), undefined, undefined,
     // The place in the book decides which page a layout is for.
-    ({ project }) => definition ? [{ op: 'switch_layout', ...addressOf(id, editorLayoutTarget(layouts, definition, template.format,
-      { index: project.spreads.findIndex((item) => item.id === id), count: project.spreads.length }, side).page), definition }] : undefined);
+    ({ project }) => {
+      const { page } = editorLayoutTarget(layouts, definition, template.format, { index: project.spreads.findIndex((item) => item.id === id), count: project.spreads.length }, side);
+      return definition ? [{ op: 'switch_layout', ...addressOf(id, page), definition }] : page && [{ op: 'clear_page', spread: id, page }];
+    });
     clearCanvasEditors();
     setEditing(undefined);
     setElementEditor(undefined);

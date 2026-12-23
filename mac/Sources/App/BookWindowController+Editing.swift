@@ -273,6 +273,8 @@ extension BookWindowController {
         }
     }
 
+    /// What the layout picker calls the blank page (`LayoutChoice.id` of src/service-protocol.ts).
+    private static let blankPage = "__blank__"
     /// `shown`: the choices of the sheet, where they are on show. A page layout on a sheet of two pages is for one of them.
     /// `ifStale`: whether the choice means the same whatever the sheet has by then.
     func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule, in editing: BookEditing) {
@@ -282,7 +284,10 @@ extension BookWindowController {
             guard let answer, case let state = answer.state, let choice = state.choices.first(where: { $0.id == definition }) else { return refuseUnsupported() }
             let side = page ?? state.page
             let isFacing = side != nil || state.choices.first { $0.id == state.current }?.span == "spread"
-            if await editing.edit([.switchLayout(ExactString(sheet), page: choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") : nil, to: ExactString(definition))],
+            let target = choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") ?? .left : nil
+            let operation: EditOperation = definition == Self.blankPage ? .clearPage(ExactString(sheet), target ?? .left)
+                : .switchLayout(ExactString(sheet), page: target, to: ExactString(definition))
+            if await editing.edit([operation],
                                label: choice.label, basedOn: answer.revision, ifStale: ifStale) { return }
             inspector.showBook()
         }

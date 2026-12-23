@@ -666,7 +666,7 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Sender | On a newer book |
 | --- | --- |
 | Undo, Redo | `.apply`: they mean whatever came last. |
-| Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout or a blank page | `.apply`: they name the spreads, or the sheet and the layout, by id. |
 | The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.refuse`, as every edit from the page: the box may hold something else by now. |
 | New Spread, Duplicate, Delete, Move and Swap Pages in the page's menu | `.apply`: the window's own commands, by the spread's id. |
 | The first spreads of an empty book | `.applyIfEmpty`: pressed twice, they are added once. An unrelated newer book does not matter. |

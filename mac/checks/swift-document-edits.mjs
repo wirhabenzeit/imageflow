@@ -318,6 +318,24 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(one.definition));
     await until('the picker follows', async () => (await window.layouts('state')).current === one.definition, 10);
   });
+  await check('edits: one page is left blank, takes a layout again, and Undo brings its content back', async () => {
+    const start = await project();
+    const found = await window.find(async (sheet, id) => (await window.layouts('state')).allowedChoices.includes('__blank__') && { sheet, id }).catch(() => undefined);
+    if (!found) return console.log('     (this book has no facing pages)');
+    const { saved, undo } = await edit('blank page', () => window.layouts('switch', { definition: '__blank__' }));
+    assert.equal(undo, 'Blank page');
+    const spread = sheetOf(saved, found.id), side = ['left', 'right'].find(page => !spread.pages[page]?.definition);
+    assert.ok(spread.split && side, JSON.stringify(spread));
+    const { allowedChoices, choices, spans } = await until('the layouts of the blank page', async () => { const now = await window.layouts('state'); return now.current === '__blank__' && now; }, 10).catch(() => window.layouts('state'));
+    const definition = allowedChoices.find(one => one !== '__blank__' && spans[choices.indexOf(one)] === 'page');
+    if (definition) {
+      const after = await edit('a layout for the page', () => window.layouts('switch', { definition }));
+      assert.ok(Object.values(sheetOf(after.saved, found.id).pages).some(page => page?.definition === definition));
+      await edit('undo of the layout of the page', () => menu('undoBook:'));
+    }
+    await edit('undo of the blank page', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+  });
   await check('edits: a spread moves in the sidebar, and stays selected', async () => {
     const { ids, movable } = await window.settled(), before = await project();
     const sheet = movable.findIndex((can, index) => can && movable[index + 1]);
