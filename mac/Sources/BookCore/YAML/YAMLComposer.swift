@@ -4,7 +4,13 @@
 /// Makes values of the tokens, and counts what is wrong: the merge asks whether there are errors, never which.
 final class YAMLComposer {
     var errors = 0
-    private struct Props { var comma: YAMLToken?, found: YAMLToken?, hasNewline = false, anchor: YAMLToken?, tag: YAMLToken?, newlineAfterProp: YAMLToken?, end = 0, start = 0 }
+    /// Whether the text has something whose value JSON cannot hold. It is read to its end all the same, for its errors.
+    var isUnsupported = false
+    /// Comments, blank lines and tags so far.
+    private var extras = 0
+    /// What `%TAG` and `%YAML` lines say.
+    private var tagPrefixes = ["!!": "tag:yaml.org,2002:"], atDirectives = false, isVersion11 = false
+    private struct Props { var hasComment = false, comma: YAMLToken?, found: YAMLToken?, hasNewline = false, anchor: YAMLToken?, tag: YAMLToken?, newlineAfterProp: YAMLToken?, end = 0, start = 0 }
     var atRoot = true
 
     /// The first document's root, and whether the text has an error or more documents than one.
@@ -12,15 +18,36 @@ final class YAMLComposer {
         var docs: [YAMLNode] = []
         for token in tokens {
             switch token.type {
-            case .document: docs.append(try composeDoc(token))
+            case .directive: directive(token)
+            case .document:
+                docs.append(try composeDoc(token))
+                if atDirectives && !includes(token.start, .docStart) { errors += 1 }
+                atDirectives = false
             case .byteOrderMark, .space, .comment, .newline: break
             case .docEnd:
                 if docs.isEmpty { errors += 1 } else { _ = resolveEnd(token.end, 0, true) }
             default: errors += 1
             }
         }
-        if docs.count > 1 { errors += 1 }
+        if docs.count > 1 || docs.isEmpty && atDirectives { errors += 1 }
         return docs.first
+    }
+    /// `Directives.add`. Only what comes before the first document counts, as a second one is an error.
+    private func directive(_ token: YAMLToken) {
+        isUnsupported = true
+        atDirectives = true
+        let parts = trimmed(String(decoding: token.source, as: UTF16.self)).utf8.split { $0 == 0x20 || $0 == 0x09 }.map { String(Substring($0)) }
+        switch parts.first {
+        case "%TAG"?:
+            if parts.count != 3 { errors += 1 }
+            if parts.count >= 3 { tagPrefixes[parts[1]] = parts[2] }
+        case "%YAML"?:
+            guard parts.count == 2 else { errors += 1; return }
+            if parts[1] == "1.1" || parts[1] == "1.2" { isVersion11 = parts[1] == "1.1"; return }
+            let numbers = parts[1].utf8.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+            if numbers.count != 2 || !numbers.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isDigit) }) { errors += 1 }
+        default: break
+        }
     }
     private func composeDoc(_ doc: YAMLToken) throws -> YAMLNode {
         atRoot = true
@@ -35,7 +62,9 @@ final class YAMLComposer {
         for token in end ?? [] {
             switch token.type {
             case .space, .newline: hasSpace = true
-            case .comment: if reqSpace && !hasSpace { errors += 1 }
+            case .comment:
+                extras += 1
+                if reqSpace && !hasSpace { errors += 1 }
             default: errors += 1
             }
             offset += token.source.count
@@ -68,9 +97,12 @@ final class YAMLComposer {
                 if !flow && (indicator != .docStart || next?.type != .flowCollection) && token.source.contains(unit("\t")) { tab = token }
                 hasSpace = true
             case .comment:
+                extras += 1
+                p.hasComment = true
                 if !hasSpace { errors += 1 }
                 atNewline = false
             case .newline:
+                if atNewline && (p.found == nil || indicator != .seqItemInd) { extras += 1 }
                 atNewline = true
                 p.hasNewline = true
                 if p.anchor != nil || p.tag != nil { p.newlineAfterProp = token }
@@ -81,6 +113,7 @@ final class YAMLComposer {
                 start = start ?? token.offset
                 atNewline = false; hasSpace = false; reqSpace = true
             case .tag:
+                extras += 1
                 if p.tag != nil { errors += 1 }
                 p.tag = token
                 start = start ?? token.offset
@@ -118,6 +151,7 @@ final class YAMLComposer {
         }
         if let node {
             if let anchor = props.anchor, token.type != .alias { try name(node, anchor) }
+            if props.hasComment { node.hasComment = true }
             return node
         }
         return try composeEmptyNode(token.offset, nil, props)
@@ -141,9 +175,17 @@ final class YAMLComposer {
         }
         let node = try composeScalar(YAMLToken(.scalar, at, -1), props.tag)
         if let anchor = props.anchor { try name(node, anchor) }
+        node.hasComment = props.hasComment
         return node
     }
-    /// `Directives.tagName` with the default `!!` only.
+    /// The key of a mapping. What stands before it is no part of its name.
+    private func composeKey(_ token: YAMLToken?, _ start: [YAMLToken], _ props: Props) throws -> YAMLNode {
+        let before = extras
+        let node = try token.map { try composeNode($0, props) } ?? composeEmptyNode(props.end, start, props)
+        node.hasExtras = extras > before
+        return node
+    }
+    /// `Directives.tagName`.
     private func tagName(_ token: YAMLToken) throws -> String? {
         let s = try string(token.source)
         if s == "!" { return "!" }
@@ -156,15 +198,46 @@ final class YAMLComposer {
         guard let bang = s.lastIndex(of: "!") else { errors += 1; return nil }
         let handle = s[...bang], suffix = String(s[s.index(after: bang)...])
         if suffix.isEmpty { errors += 1 }
-        if handle == "!!" {
+        if let prefix = tagPrefixes[String(handle)] {
             guard let decoded = suffix.removingPercentEncoding else { errors += 1; return nil }
-            return "tag:yaml.org,2002:" + decoded
+            return prefix + decoded
         }
         if handle == "!" { return s }
         errors += 1
         return nil
     }
-    private static let otherTags = ["binary", "merge", "omap", "pairs", "set", "timestamp"].map { "tag:yaml.org,2002:" + $0 }
+    /// The short name of a tag whose value is another object, if this kind of value can have it.
+    private func objectTag(_ tag: String, _ names: [String]) -> String? {
+        let known = isVersion11 ? nil : names.first { tag == "tag:yaml.org,2002:" + $0 }
+        if known != nil { isUnsupported = true }
+        return known
+    }
+    /// `/^\d{4}-\d\d?-\d\d?(?:(?:t|T|[ \t]+)\d\d?:\d\d?:\d\d?(\.\d+)?(?:[ \t]*(Z|[-+][012]?\d(?::\d\d)?))?)?$/`
+    private static func isTimestamp(_ text: UTF16Text) -> Bool {
+        var rest = text[...]
+        func digits(_ least: Int, _ most: Int) -> Bool {
+            let count = rest.prefix(most).prefix { $0 >= 48 && $0 <= 57 }.count
+            rest = rest.dropFirst(count)
+            return count >= least
+        }
+        func skip(_ characters: String) -> Bool {
+            guard let first = rest.first, units(characters).contains(first) else { return false }
+            rest = rest.dropFirst()
+            return true
+        }
+        func skipBlanks() -> Bool { let had = skip(" \t"); while skip(" \t") {}; return had }
+        guard digits(4, 4), skip("-"), digits(1, 2), skip("-"), digits(1, 2) else { return false }
+        if rest.isEmpty { return true }
+        guard skip("tT") || skipBlanks(), digits(1, 2), skip(":"), digits(1, 2), skip(":"), digits(1, 2) else { return false }
+        if skip("."), !digits(1, .max) { return false }
+        if rest.isEmpty { return true }
+        _ = skipBlanks()
+        if skip("Z") { return rest.isEmpty }
+        guard skip("-+") else { return false }
+        let hour = rest.prefix { $0 >= 48 && $0 <= 57 }
+        guard digits(1, 2), hour.count == 1 || hour.first.map({ $0 <= 50 }) == true else { return false }
+        return rest.isEmpty || skip(":") && digits(2, 2) && rest.isEmpty
+    }
     private func composeScalar(_ token: YAMLToken, _ tagToken: YAMLToken?) throws -> YAMLNode {
         let value: UTF16Text, node = YAMLNode(.scalar(.null))
         if token.type == .blockScalar { value = resolveBlockScalar(token); node.nodeEnd = token.offset + blockScalarLength(token) }
@@ -178,18 +251,31 @@ final class YAMLComposer {
             }
             node.nodeEnd = resolveEnd(token.end, token.offset + token.source.count, true)
         }
-        func plain() throws -> YAMLScalar {
+        node.source = value
+        node.hasComment = includes((token.end ?? []) + token.props, .comment)
+        node.hasTag = tagToken != nil
+        switch token.type {
+        case .singleQuoted: node.style = .singleQuoted
+        case .doubleQuoted: node.style = .doubleQuoted
+        case .blockScalar: node.style = .block
+        default: break
+        }
+        func plain() -> YAMLScalar {
             if YAMLCore.isNull(value) { return .null }
             if let b = YAMLCore.bool(value) { return .bool(b) }
-            if let n = try YAMLCore.number(value) { return .number(n) }
+            if let n = YAMLCore.number(value) { return .number(n) }
             return .string(value)
         }
         guard let tagToken, let tag = try tagName(tagToken) else {
-            node.kind = .scalar(token.type == .scalar ? try plain() : .string(value))
+            node.kind = .scalar(token.type == .scalar ? plain() : .string(value))
             return node
         }
-        if YAMLComposer.otherTags.contains(tag) { throw YAMLUnsupported() }
-        let read = try plain()
+        if let object = objectTag(tag, ["binary", "timestamp", "merge"]) {
+            if object == "timestamp" && !Self.isTimestamp(value) { errors += 1 }
+            node.object = object
+            return node
+        }
+        let read = plain()
         switch (tag, read) {
         case ("tag:yaml.org,2002:null", .null), ("tag:yaml.org,2002:bool", .bool): node.kind = .scalar(read)
         case ("tag:yaml.org,2002:int", .number) where YAMLCore.isOct(value) || YAMLCore.isInt(value) || YAMLCore.isHex(value): node.kind = .scalar(read)
@@ -199,15 +285,40 @@ final class YAMLComposer {
         return node
     }
     private func composeCollection(_ token: YAMLToken, _ props: Props) throws -> YAMLNode {
-        if let tagToken = props.tag, let tag = try tagName(tagToken), YAMLComposer.otherTags.contains(tag) { throw YAMLUnsupported() }
+        let isMap = token.type == .blockMap || token.type == .flowCollection && token.open?.type == .flowMapStart
+        let object = try props.tag.flatMap { try tagName($0) }.flatMap { objectTag($0, isMap ? ["set"] : ["omap", "pairs"]) }
         if token.type == .blockSeq {
             let last = [props.anchor, props.tag].compactMap { $0?.offset }.max()
             if let last, props.newlineAfterProp.map({ $0.offset < last }) ?? true { errors += 1 }
         }
+        let node: YAMLNode
         switch token.type {
-        case .blockMap: return try resolveBlockMap(token)
-        case .blockSeq: return try resolveBlockSeq(token)
-        default: return try resolveFlowCollection(token)
+        case .blockMap: node = try resolveBlockMap(token)
+        case .blockSeq: node = try resolveBlockSeq(token)
+        default: node = try resolveFlowCollection(token)
+        }
+        if let object { node.object = object; check(node, as: object) }
+        return node
+    }
+    /// What `!!set`, `!!omap` and `!!pairs` ask of their collection.
+    private func check(_ node: YAMLNode, as object: String) {
+        switch node.kind {
+        case .map(let items):
+            func isNull(_ value: YAMLNode?) -> Bool {
+                guard let value else { return true }
+                if case .scalar(.null) = value.kind { return !value.hasComment && !value.hasTag }
+                return false
+            }
+            if !items.allSatisfy({ isNull($0.value) }) { errors += 1 }
+        case .seq(let items):
+            var keys = Set<YAMLMapKey>()
+            for item in items {
+                if case .map(let pairs) = item.kind, pairs.count > 1 { errors += 1 }
+                let key = item.pairKey
+                // An alias is looked at only when the value is made (`YAMLValues`).
+                if object == "omap", case .scalar = key.kind, !keys.insert(YAMLMapKey(key)).inserted { errors += 1 }
+            }
+        default: break
         }
     }
     private func containsNewline(_ key: YAMLToken?) -> Bool {
@@ -219,9 +330,9 @@ final class YAMLComposer {
         default: return true
         }
     }
-    /// Counts a key that the mapping has already.
+    /// Counts a key that the mapping has already. Two dates are two objects, so they are never the same key.
     private func check(_ key: YAMLNode, among keys: inout Set<YAMLScalar>) {
-        if case .scalar(let scalar) = key.kind, !keys.insert(scalar).inserted { errors += 1 }
+        if key.object == nil, case .scalar(let scalar) = key.kind, !keys.insert(scalar).inserted { errors += 1 }
     }
     private func resolveBlockMap(_ bm: YAMLToken) throws -> YAMLNode {
         atRoot = false
@@ -238,7 +349,7 @@ final class YAMLComposer {
                 if keyProps.anchor == nil && keyProps.tag == nil && sep == nil { commentEnd = keyProps.end; continue }
                 if keyProps.newlineAfterProp != nil || containsNewline(key) { errors += 1 }
             } else if keyProps.found?.indent != bm.indent { errors += 1 }
-            let keyNode = try key.map { try composeNode($0, keyProps) } ?? composeEmptyNode(keyProps.end, item.start, keyProps)
+            let keyNode = try composeKey(key, item.start, keyProps)
             check(keyNode, among: &keys)
             let valueProps = resolveProps(sep ?? [], indicator: .mapValueInd, next: value, offset: keyNode.nodeEnd, parentIndent: bm.indent,
                                           startOnNewline: key == nil || key?.type == .blockScalar)
@@ -302,7 +413,7 @@ final class YAMLComposer {
                 offset = node.nodeEnd
                 if isBlock(value) { errors += 1 }
             } else {
-                let keyNode = try key.map { try composeNode($0, props) } ?? composeEmptyNode(props.end, item.start, props)
+                let keyNode = try composeKey(key, item.start, props)
                 if isBlock(key) { errors += 1 }
                 let valueProps = resolveProps(sep ?? [], flow: true, indicator: .mapValueInd, next: value, offset: keyNode.nodeEnd, parentIndent: fc.indent, startOnNewline: false)
                 if let found = valueProps.found {

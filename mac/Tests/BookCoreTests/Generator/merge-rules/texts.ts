@@ -7,6 +7,17 @@ import type { Json } from '../shared';
 import type { MakeRules } from './index';
 import { documents, plainJson, values, wellFormed } from './values';
 
+/** A merge of three texts with what TypeScript makes of it. */
+export function textCase(base: string, local: string, remote: string, prefer: MergeSide, choose?: Json): Json | undefined {
+  if (![base, local, remote].every(wellFormed)) return undefined;
+  let result: Json;
+  try { const m = mergeMarkdown(base, local, remote, prefer, choose && ((field?: string, fallback?: MergeSide) => Object.hasOwn(choose, field ?? '') ? choose[field ?? ''] : fallback!)); result = { text: m.text, conflicts: JSON.parse(plainJson(m.conflicts)) };
+    // `JSON.stringify` escapes half a character, which the Swift parser of the cases refuses as the port does.
+    if (/(^|[^\\])(\\\\)*\\ud[89a-f]/.test(JSON.stringify(result))) result = { halfCharacter: true }; }
+  catch (error) { result = { throws: String((error as Error).name) }; }
+  return { base, local, remote, prefer, ...(choose ? { choose } : {}), result };
+}
+
 export const texts: MakeRules = (random) => {
   const { next: rnd, int, pick } = random, { mutate, key, value, record } = values(random);
   const body = ['First paragraph.', '', 'Second paragraph, with é.', '', '- one', '- two', '', 'Last line.'];
@@ -14,15 +25,7 @@ export const texts: MakeRules = (random) => {
   const editRecord = (r: Json): Json => { const copy = clone(r); for (let n = int(3); n > 0; n--) { const k = rnd() < .7 && Object.keys(copy).length ? pick(Object.keys(copy)) : key(); const what = rnd(); if (what < .25) delete copy[k]; else if (what < .4 && copy[k] && typeof copy[k] === 'object' && !Array.isArray(copy[k])) copy[k] = editRecord(copy[k]); else copy[k] = value(1); } return copy; };
   const texts: Json[] = [];
   const markdown = (meta: string | undefined, lines: string[], nl: string, end: boolean) => ((meta === undefined ? '' : '---\n' + meta + (meta && !meta.endsWith('\n') ? '\n' : '') + pick(['---', '---', '---', '...', '--- ']) + '\n') + lines.join('\n') + (end ? '\n' : '')).replace(/\r?\n/g, nl);
-  const addText = (base: string, local: string, remote: string, prefer: MergeSide, choose?: Json) => {
-    if (![base, local, remote].every(wellFormed)) return;
-    let result: Json;
-    try { const m = mergeMarkdown(base, local, remote, prefer, choose && ((field?: string, fallback?: MergeSide) => Object.hasOwn(choose, field ?? '') ? choose[field ?? ''] : fallback!)); result = { text: m.text, conflicts: JSON.parse(plainJson(m.conflicts)) };
-      // `JSON.stringify` escapes half a character, which the Swift parser of the cases refuses as the port does.
-      if (/(^|[^\\])(\\\\)*\\ud[89a-f]/.test(JSON.stringify(result))) result = { halfCharacter: true }; }
-    catch (error) { result = { throws: String((error as Error).name) }; }
-    texts.push({ base, local, remote, prefer, ...(choose ? { choose } : {}), result });
-  };
+  const addText = (base: string, local: string, remote: string, prefer: MergeSide, choose?: Json) => { const made = textCase(base, local, remote, prefer, choose); if (made) texts.push(made); };
   for (let i = 0; i < 400; i++) {
     const nl = rnd() < .8 ? '\n' : '\r\n', other = rnd() < .9 ? nl : nl === '\n' ? '\r\n' : '\n', end = rnd() < .8;
     const baseMeta = rnd() < .75 ? record() : undefined, lines = editLines(body);

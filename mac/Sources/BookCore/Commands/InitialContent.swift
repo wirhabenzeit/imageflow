@@ -20,9 +20,12 @@ struct InitialContent {
         self.definition = definition
         parameters = fields.parameterValues("params")
         boxes = fields.records("boxes") { box in
-            let read = box.shallowCopy()
-            if box.has("params") { read["params"] = .object(OperationFields(box).parameterValues("params")) }
-            if box.has("crops") { read["crops"] = .object(OperationFields(box).records("crops") { $0 }) }
+            // In the order of the operation's schema, which counts for reserved keys (`CommandRun.checked`).
+            let read = JObject(), given = OperationFields(box)
+            for key in ["photo", "text"] { read[key] = box[key] }
+            read["params"] = .object(given.parameterValues("params"))
+            if box.has("crops") { read["crops"] = .object(given.records("crops") { $0 }) }
+            read["focus"] = box["focus"]
             return read
         }
         elements = fields.records("elements") { .init([("params", .object(OperationFields($0).parameterValues("params")))]) }

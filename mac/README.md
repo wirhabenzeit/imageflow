@@ -811,19 +811,11 @@ stack; Electron's own limit is between 3,000 and 4,000 levels.
 - onto or from a photo box that holds a text (`BOX_TYPE_MISMATCH`);
 - of a photo that `photos.json` does not list (`SOURCE_NOT_FOUND`).
 
-**Front matter in rare YAML** is merged by line, where TypeScript merges it key by key: directives, `!!binary` and
-similar tags, and lists or maps as keys, which includes an unquoted `{{placeholder}}`. The smallest case:
-
-```yaml
-# base                 # local                # remote (preferred)
-created: {{date}}      created: {{date}}      created: {{date}}
-title: A               title: B               title: C
-place: P               place: Q               place: P
-```
-
-Swift gives `created: {{date}}`, `title: C`, `place: P` and one conflict, "overlapping edits", with the local `place: Q` in it.
-TypeScript gives `title: C` and `place: Q`, but turns the first line into `created:` and `"{ date }": null` below it. Which
-is right is for the owner to decide, as it means changing the TypeScript.
+**Front matter in rare YAML** is merged by line whenever both headers would be compared, where TypeScript still merges by key if it can
+do so without damage: directives, `!!pairs` and `!!merge`, a field with an object of another type (`!!timestamp`, `!!binary`) as its
+key, a field named `__proto__`, a value with half a character, nesting beyond about 62 levels, and lists or maps as keys that
+hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
+`yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
 
 ### The rules are written twice
 

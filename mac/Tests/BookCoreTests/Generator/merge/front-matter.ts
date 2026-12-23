@@ -14,4 +14,9 @@ export const frontMatter: MakeMerges = (cases) => {
   ];
   for (const [label, x, y, base] of fronts) add(label, [text(x)], [text(y)], [text(base ?? fm(meta))]);
   add('not-finite', [text(fm(meta + 'a: .inf\n'))], [text(fm(meta + 'b: 1\n'))], [text(fm(meta))]);
+  // An unquoted placeholder is a mapping as a key, which cannot be written back.
+  const placed = 'created: {{date}}\n' + meta;
+  add('placeholder', [text(fm(placed.replace('Harbour', 'Quay')))], [text(fm(placed.replace('1.10', '12')))], [text(fm(placed))]);
+  add('placeholder-same-key', [text(fm(placed.replace('Harbour', 'Quay')))], [text(fm(placed.replace('Harbour', 'Pier')))], [text(fm(placed))]);
+  add('placeholder-field-twice', [text(fm(placed.replace('title', 'more: 1\ntitle')))], [text(fm(placed + 'more: 2\n'))], [text(fm(placed))]);
 };

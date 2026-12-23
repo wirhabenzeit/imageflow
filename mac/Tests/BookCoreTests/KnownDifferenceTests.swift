@@ -44,14 +44,13 @@ final class KnownDifferenceTests: XCTestCase {
         XCTAssertEqual(try message(Array(start.utf8) + [0xFF] + Array(#""}"#.utf8)), "project.json: A text is not UTF-8")
     }
 
-    /// `{{date}}` without quotes is a map with a map as its key, which TypeScript rewrites; here the front matter merges by line.
-    func testFrontMatterWithAPlaceholderIsMergedByLine() {
-        func text(_ title: String, _ place: String) -> String { "---\ncreated: {{date}}\ntitle: \(title)\nplace: \(place)\n---\nBody\n" }
-        let merged = mergeMarkdown(text("A", "P"), text("B", "Q"), text("C", "P"), prefer: .remote)
-        XCTAssertEqual(merged.text, text("C", "P"))
-        XCTAssertEqual(merged.conflicts.count, 1)
-        XCTAssertEqual(merged.conflicts.first?.winner, .remote)
-        XCTAssertNil(merged.conflicts.first?.field, "the overlapping edits as a whole, not one field")
+    /// A key that is a map with a comment in it: TypeScript knows its name, takes the two headers for the same and keeps the
+    /// preferred one. Here they merge by line.
+    func testFrontMatterWithACommentInAKeyIsMergedByLine() {
+        func text(_ title: String) -> String { "---\ncreated: {{date # when\n  }}\ntitle: \(title)\n---\nBody\n" }
+        let merged = mergeMarkdown(text("A"), text("A # one"), text("A # two"), prefer: .remote)
+        XCTAssertEqual(merged.text, text("A # two"))
+        XCTAssertEqual(merged.conflicts.map(\.winner), [.remote], "TypeScript has no conflict")
     }
 
     /// An unknown key keeps its value however deeply that is nested, up to a limit that a thread's stack allows.

@@ -9,7 +9,7 @@ final class YAMLTokenParser {
 
     static func parse(_ text: UTF16Text) throws -> [YAMLToken] {
         let p = YAMLTokenParser()
-        for lexeme in try YAMLLexer.lex(text) {
+        for lexeme in YAMLLexer.lex(text) {
             p.next(lexeme)
             // What follows calls itself for each level, and no front matter is nested so deeply.
             if p.stack.count > 64 { throw YAMLUnsupported() }
@@ -103,7 +103,7 @@ final class YAMLTokenParser {
     }
     func stream() {
         switch type {
-        case .byteOrderMark, .space, .comment, .newline: out.append(sourceToken)
+        case .directive, .byteOrderMark, .space, .comment, .newline: out.append(sourceToken)
         case .docMode, .docStart:
             let doc = YAMLToken(.document, offset, 0)
             if type == .docStart { doc.start.append(sourceToken) }

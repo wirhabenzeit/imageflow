@@ -48,6 +48,21 @@ public enum BookSchema {
     static func parseTexts(_ value: JObject) throws -> JObject { try inside("project.json", "texts") { try read(.object(value), as: textsShape) } }
     static func parseFiles(_ value: JObject) throws -> JObject { try inside("project.json", "files") { try read(.object(value), as: filesShape) } }
 
+    /// A parsed value with the keys of its objects in the order of `written`, of which it was made; what the parse added
+    /// comes last. The parse puts the keys it knows first, which the TypeScript commands do only when a batch has ended.
+    static func inWrittenOrder(_ parsed: JSON, _ written: JSON?) -> JSON {
+        if let object = parsed.object, let source = written?.object {
+            let ordered = JObject()
+            for key in source.keys { if let value = object[key] { ordered[key] = inWrittenOrder(value, source[key]) } }
+            for (key, value) in object.entries where !ordered.has(key) { ordered[key] = value }
+            return .object(ordered)
+        }
+        if let array = parsed.array, let source = written?.array, array.items.count == source.items.count {
+            return .list(zip(array.items, source.items).map { inWrittenOrder($0, $1) })
+        }
+        return parsed
+    }
+
     // MARK: The book format
 
     /// `bookFormatOf`: the oldest format that holds everything in the project, and in the photo index if given.

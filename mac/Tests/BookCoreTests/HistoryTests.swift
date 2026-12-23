@@ -237,7 +237,7 @@ final class HistoryTests: XCTestCase {
             init(_ fields: OperationFields) throws { self.init(photo: "", text: "", file: "") }
             func run(in run: inout CommandRun) throws {
                 func without(_ id: String, _ record: Record?) -> JObject { let list = (record?.object ?? JObject()).shallowCopy(); list[id] = nil; return list }
-                try run.save(photos: without(photo, run.book.photos.record))
+                run.save(photos: run.book.photos.removing([ExactString(photo)]))
                 try run.save(texts: without(text, run.book.texts.value.record))
                 try run.save(files: without(file, run.book.files.value.record))
                 run.changed("Removed", [])

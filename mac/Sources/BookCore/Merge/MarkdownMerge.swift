@@ -50,13 +50,35 @@ func mergeMarkdown(_ base: String, _ local: String, _ remote: String, prefer: Me
     let side = choose(nil, prefer)
     guard let header = mergeHeaders(b, l, r, prefer: prefer, choose: choose) else {
         let merged = mergeTextLines(Array(base.utf8)[...], Array(local.utf8)[...], Array(remote.utf8)[...], prefer: side)
-        return (String(decoding: merged.text, as: UTF8.self), merged.conflicted ? [TextConflict(winner: side)] : [])
+        let text = String(decoding: merged.text, as: UTF8.self)
+        // Lines that merge cleanly can still make a header nobody can read, such as one with a field twice. If both sides
+        // were readable, one side's header is taken whole, as a conflict that covers the body's conflicts too.
+        if !l.meta.isInvalid && !r.meta.isInvalid {
+            let made = Markdown(text)
+            if made.meta.isInvalid || made.header == nil && l.header != nil && r.header != nil {
+                let body = mergeTextLines(b.body, l.body, r.body, prefer: side)
+                return (withBody(Array((side == .local ? l : r).header ?? []), body.text), [TextConflict(winner: side)])
+            }
+        }
+        return (text, merged.conflicted ? [TextConflict(winner: side)] : [])
     }
-    var text = header.text
     let body = mergeTextLines(b.body, l.body, r.body, prefer: side)
-    // A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
-    if let last = text.last, last != lineByte, !body.text.isEmpty { text += (zip(text, text.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n").utf8 }
-    return (String(decoding: text + body.text, as: UTF8.self), header.conflicts + (body.conflicted ? [TextConflict(winner: side)] : []))
+    return (withBody(header.text, body.text), header.conflicts + (body.conflicted ? [TextConflict(winner: side)] : []))
+}
+
+/// A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
+private func withBody(_ header: [UInt8], _ body: [UInt8]) -> String {
+    var text = header
+    if let last = header.last, last != lineByte, !body.isEmpty {
+        text += (zip(header, header.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n").utf8
+    }
+    return String(decoding: text + body, as: UTF8.self)
+}
+
+/// Whether a record anywhere in the value has one of these keys.
+private func hasKey(_ value: JSON, in names: [String]) -> Bool {
+    if let record = value.object { return names.contains(where: record.has) || record.allValues.contains { hasKey($0, in: names) } }
+    return value.array?.items.contains { hasKey($0, in: names) } ?? false
 }
 
 /// The merged front matter with its fences; nil if there is none, or none that can be merged by key.
@@ -78,6 +100,12 @@ private func mergeHeaders(_ b: Markdown, _ l: Markdown, _ r: Markdown, prefer: M
         func state(_ side: Markdown) -> JSON { .string(side.header != nil ? "Edited" : "Removed") }
         return (Array((winner == .local ? l.header : r.header) ?? []), [TextConflict(field: "frontmatter", local: state(l), remote: state(r), winner: winner)])
     }
+    // A collection as a key cannot be written back. Whether the merged header has one is asked for both sides of every
+    // conflict, so that a choice made in one never turns it into another conflict.
+    let names = l.collectionKeys + r.collectionKeys
+    if !names.isEmpty && [MergeSide.local, .remote].contains(where: { winner in
+        hasKey(.object(mergeRecords(bMeta, lMeta, rMeta, choose: { _ in winner }, onConflict: { _, _, _, _ in })), in: names)
+    }) { return nil }
     var conflicts: [TextConflict] = []
     let merged = mergeRecords(bMeta, lMeta, rMeta, choose: { choose($0.joined(separator: "."), prefer) }) { path, local, remote, winner in
         conflicts.append(TextConflict(field: path.joined(separator: "."), local: local, remote: remote, winner: winner))
@@ -95,7 +123,7 @@ private struct Markdown {
         /// It is meant as YAML and is none, or no mapping.
         case invalid
         case record(JObject)
-        /// YAML beyond what JSON can hold, which can be neither compared nor written back.
+        /// YAML beyond what JSON can hold, which can be neither compared nor written back. It is readable all the same.
         case opaque
         case absent
 
@@ -106,6 +134,9 @@ private struct Markdown {
     /// The front matter as it is written, with its fences.
     private(set) var header: ArraySlice<UInt8>?
     private(set) var meta = Meta.absent
+    /// What `meta` calls the keys that are collections: `created: {{date}}` is YAML for a mapping with the mapping `{date}`
+    /// as its key. Written back, such a key would be a string.
+    private(set) var collectionKeys: [String] = []
     private(set) var body: ArraySlice<UInt8>
     /// "\r\n" if any line ends so.
     let newLine: String
@@ -122,10 +153,10 @@ private struct Markdown {
         switch YAMLReader.read(yaml.joined(separator: "\n")) {
         case .malformed: if !isMeantAsYAML { return }; meta = .invalid
         case .unreadable: meta = .invalid
-        case .unsupported: meta = .opaque
-        case .value(.null): meta = .record(JObject())
-        case .value(.object(let record)): meta = .record(record)
-        case .value: if !isMeantAsYAML { return }; meta = .invalid
+        case .unsupported(isMapping: true): meta = .opaque
+        case .value(.null, _): meta = .record(JObject())
+        case .value(.object(let record), let keys): meta = .record(record); collectionKeys = keys
+        case .value, .unsupported: if !isMeantAsYAML { return }; meta = .invalid
         }
         let end = source[lines[close].endIndex...].firstIndex(of: lineByte).map { $0 + 1 } ?? source.count
         header = source[..<end]

@@ -6,7 +6,7 @@ final class YAMLToken {
     enum Kind {
         case byteOrderMark, docMode, flowErrorEnd, scalar, docStart, docEnd, newline, seqItemInd, explicitKeyInd, mapValueInd
         case flowMapStart, flowMapEnd, flowSeqStart, flowSeqEnd, comma, space, comment, alias, anchor, tag, singleQuoted, doubleQuoted, blockScalarHeader
-        case error, document, blockScalar, blockMap, blockSeq, flowCollection
+        case error, directive, document, blockScalar, blockMap, blockSeq, flowCollection
         static func of(_ s: UTF16Text) -> Kind? {
             if s.isEmpty { return .newline }
             if s.count == 1 {
@@ -39,6 +39,7 @@ final class YAMLToken {
             case unit("'"): return .singleQuoted
             case unit("\""): return .doubleQuoted
             case unit("|"), unit(">"): return .blockScalarHeader
+            case unit("%"): return .directive
             default: return nil
             }
         }

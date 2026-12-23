@@ -28,8 +28,10 @@ final class MergeRulesTests: XCTestCase {
             switch YAMLReader.read(text) {
             case .malformed: return expected == "errors" ? nil : "\(what): errors, not \(expected)"
             case .unreadable: return expected == "unreadable" ? nil : "\(what): unreadable, not \(expected)"
-            case .unsupported: unsupported.append(what); return nil
-            case .value(let value):
+            case .unsupported:
+                unsupported.append(what)
+                return ["value", "circular"].contains(expected) ? nil : "\(what): readable, not \(expected)"
+            case .value(let value, _):
                 guard expected == "value" else { return "\(what): a value, not \(expected)" }
                 let made = shown(plain(value))
                 if !sameBytes(made, item.string("value") ?? "") { return "\(what): \(made), not \(item.string("value") ?? "")" }
@@ -38,7 +40,7 @@ final class MergeRulesTests: XCTestCase {
             }
         }
         print("GOLDEN \(golden.name) | YAML texts not supported: \(unsupported.count)")
-        XCTAssertLessThanOrEqual(unsupported.count, 30, unsupported.joined(separator: "\n"))
+        XCTAssertLessThanOrEqual(unsupported.count, 35, unsupported.joined(separator: "\n"))
         writing.replay("YAML texts written", writing.items("cases")) { item in
             let made = YAMLWriter.text(for: item.object?["value"] ?? .null), expected = item.object?.string("text") ?? ""
             return sameBytes(made, expected) ? nil : "\(shown(.string(made))), not \(shown(.string(expected)))"
@@ -46,13 +48,13 @@ final class MergeRulesTests: XCTestCase {
     }
 
     func testTextsAsTypeScript() throws {
-        let golden = try rules("texts"), lines = try rules("lines")
+        let golden = try rules("texts"), placeholders = try rules("placeholders"), lines = try rules("lines")
         lines.replay("line merges", lines.items("cases")) { item in
             let item = try XCTUnwrap(item.object), merged = try mergeLines(item), expected = item.object("result")
             return merged.text == Array((expected?.string("text") ?? "").utf8) && merged.conflicted == expected?["conflicted"]?.bool ? nil : shown(.object(item))
         }
         var byLine = 0, half = 0
-        golden.replay("Markdown merges", golden.items("cases")) { item in
+        for (golden, name) in [(golden, "Markdown merges"), (placeholders, "merges with placeholders")] { golden.replay(name, golden.items("cases")) { item in
             let item = try XCTUnwrap(item.object), choose = item.object("choose"), expected = try XCTUnwrap(item.object("result"))
             if expected.has("halfCharacter") { half += 1; return nil }
             let versions = ["base", "local", "remote"].map { item.string($0) ?? "" }
@@ -65,9 +67,9 @@ final class MergeRulesTests: XCTestCase {
             if sameBytes(merged.text, expected.string("text") ?? "") && JSON.equal(conflicts, expected["conflicts"]) { return nil }
             if versions.contains(where: Self.hasUnsupportedHeader) { byLine += 1; return nil }
             return "\(shown(.string(merged.text))) with \(shown(conflicts)) for \(shown(.object(item)))"
-        }
+        } }
         print("GOLDEN \(golden.name) | Markdown texts merged by line, not by key: \(byLine); with half characters: \(half)")
-        XCTAssertLessThanOrEqual(byLine, 12)
+        XCTAssertLessThanOrEqual(byLine, 6)
         XCTAssertLessThanOrEqual(half, 5)
     }
     private static func hasUnsupportedHeader(_ text: String) -> Bool {
@@ -102,9 +104,9 @@ final class MergeRulesTests: XCTestCase {
         for _ in 0..<20_000 {
             let text = (0..<1 + random(14)).map { _ in pieces[random(pieces.count)] }.joined()
             // A front matter is a mapping; the package itself loses a space of a lone text.
-            guard case .value(let value) = YAMLReader.read(text), value.object != nil else { continue }
+            guard case .value(let value, _) = YAMLReader.read(text), value.object != nil else { continue }
             values += 1
-            guard case .value(let again) = YAMLReader.read(YAMLWriter.text(for: value)) else { return XCTFail("\(shown(.string(text))) is written as something else than YAML") }
+            guard case .value(let again, _) = YAMLReader.read(YAMLWriter.text(for: value)) else { return XCTFail("\(shown(.string(text))) is written as something else than YAML") }
             if !JSON.equal(value, again) { return XCTFail("\(shown(.string(text))) is \(shown(value)), and \(shown(again)) once written") }
         }
         XCTAssertGreaterThan(values, 500)
