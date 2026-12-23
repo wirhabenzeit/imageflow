@@ -3434,6 +3434,12 @@ export async function startRender(root: HTMLElement) {
         } else if (data?.type === 'provisional-empty') {
           latestProvisional = typeof data.box === 'string' ? data : undefined;
           paintProvisionalEmpty();
+        } else if (data?.type === 'sheet-pictures') {
+          // The native app keeps a picture of the sheet that leaves the editor, and asks whether its pictures are in it.
+          const { drawing, settle } = window.imageflowSheetPictures!;
+          const answer = (state: 'drawn' | 'drawing' | 'failed') => event.ports[0]?.postMessage(state);
+          if (drawing()) answer('drawing');
+          else void Promise.all([settle(), afterPaint()]).then(([failed]) => answer(drawing() ? 'drawing' : failed ? 'failed' : 'drawn'));
         } else if (data?.type === 'sheet-revision') {
           if (data.spread !== targetId || typeof data.revision !== 'string' || !data.data || typeof data.data !== 'object') return;
           scheduleUpdate(data.revision, data.data as RenderProject);

@@ -693,7 +693,8 @@ declare global {
     // Set with it: the template's default format, whichever format the book is in.
     imageflowDefaultFormat?: string;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
-    // is, and how many failed once all are done. The native app's sheet previews ask it.
+    // is, and how many failed once all are done. The native app's sheet previews ask it, and by a
+    // `sheet-pictures` message its live editor.
     imageflowSheetPictures?: { drawing: () => boolean; settle: () => Promise<number> };
     imageflowNextPictures?: () => Promise<{ pending: number; errors: Issue[] } | null>;
   }

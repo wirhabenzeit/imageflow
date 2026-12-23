@@ -166,7 +166,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var queuedClick: CGPoint?
 
     var previewTask: Task<Void, Never>? { didSet { chromeChanged() } }
+    /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
+    var previewPass: PreviewPass?
     var captureTask: Task<Void, Never>?
+    /// The sheet whose preview file a capture wrote after the pass wrote one last.
+    var capturedSheet: Int?
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
     var previewGeneration = 0
@@ -1669,7 +1673,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         capture(index, edited: sidebar.dirtyIDs.contains(ids[index]), revision: revision, preview: previewURLs[index], command: command)
     }
 
-    /// Keeps a picture of the sheet that leaves the editor, if it looks different.
+    /// Keeps a picture of the sheet that leaves the editor, if it looks different. One without all the pictures its template draws is
+    /// shown for now, and the sheet stays owed a preview with them.
     private func capture(_ index: Int, edited: Bool, revision: String?, preview: String, command: DocumentCoordinator.Command) {
         guard !coordinator.isClosing, edited || !canvas.document.sheets[index].isReadable, let browser,
               coordinator.beginCapture() else {
@@ -1678,29 +1683,34 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         // Hold further commands until the capture is installed.
         let started = ProcessInfo.processInfo.systemUptime
+        sidebar.previewOwed(index)
         captureTask = Task { @MainActor [weak self] in
             defer { self?.captureTask = nil }
             guard let self else { return }
             var cancelled = false
             do {
-                let png = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision,
-                                                              spread: ServiceURL.spread(preview))
+                let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision,
+                                                               spread: ServiceURL.spread(preview))
                 try Task.checkCancellation()
                 guard !self.coordinator.isClosing else { cancelled = true; return }
-                let file = self.previewFile(index)
-                try png.write(to: file, options: .atomic)
-                let item = SheetItem(url: file)
-                await self.prepareReplacement(item, at: index)
-                try Task.checkCancellation()
-                guard !self.coordinator.isClosing else { cancelled = true; return }
-                self.canvas.document.sheets[index] = item
-                self.sidebar.previewReady(index)
-                self.canvas.document.displayIfNeeded()
+                // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
+                if live.pictures != .drawing || self.sidebar.isPreviewOwed(index) {
+                    let file = self.previewFile(index)
+                    try live.png.write(to: file, options: .atomic)
+                    self.capturedSheet = index
+                    let item = SheetItem(url: file)
+                    await self.prepareReplacement(item, at: index)
+                    try Task.checkCancellation()
+                    guard !self.coordinator.isClosing else { cancelled = true; return }
+                    self.canvas.document.sheets[index] = item
+                    if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
+                    self.canvas.document.displayIfNeeded()
+                }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
                 // sheet, so the handoff completes without waiting for them.
                 // Not under a book that is older than the picture.
-                if self.changesToShow.isEmpty { self.storeInCache(png, index: index, previewURL: preview) }
+                if live.pictures == .drawn, self.changesToShow.isEmpty { self.storeInCache(live.png, index: index, previewURL: preview) }
             } catch {
                 if !Task.isCancelled && !self.coordinator.isClosing {
                     fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
@@ -1709,6 +1719,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
             fputs("preview spread \(index + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
             guard !cancelled, !self.coordinator.isClosing else { return }
+            if self.sidebar.isPreviewOwed(index) { self.drawOwedPictures(index) }
             self.finishEndedUI()
             self.perform(self.coordinator.completeCapture(sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy))
         }
