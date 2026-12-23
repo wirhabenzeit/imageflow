@@ -24,7 +24,7 @@ providePhotosLibrary(null);
 // Each test opens a book through the whole service, which takes seconds on a CI runner.
 const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 const templates: NonNullable<Parameters<typeof createNodeBackend>[0]>['templates'] = {
-  info: () => Promise.reject(new Error('This test reads no template.')), titles: async () => ({}), close: async () => {},
+  info: () => Promise.reject(new Error('This test reads no template.')), defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {},
 };
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;

@@ -21,7 +21,7 @@ const userData = join(work, 'user-data');
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 const templates: NonNullable<Parameters<typeof createNodeBackend>[0]>['templates'] = {
-  info: () => Promise.reject(new Error('This test reads no template.')), titles: async () => ({}), close: async () => {},
+  info: () => Promise.reject(new Error('This test reads no template.')), defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {},
 };
 const exists = (path: string) => stat(path).then(() => true, () => false);
 const names = (folder: string) => readdir(folder).then((found) => found.sort(), () => [] as string[]);

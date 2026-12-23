@@ -47,7 +47,7 @@ import { capabilities, capabilitiesFor } from './runtime-exports';
 import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { withDefaultCover } from './default-cover';
-import { bookIndex, chooseFormat, pageTitles, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
+import { bookIndex, chooseFormat, defaultFormatId, pageTitles, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
 import type { AnchorLookup, FacingPage, FacingResolution, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
@@ -2936,7 +2936,13 @@ export async function startRender(root: HTMLElement) {
     // own, takes the declarations above, and asks here for the sheet names of each revision of the book; nothing is
     // drawn. The editor never opens it.
     if (book.mode === 'edit' && query.get('view') === 'declarations' && window.parent === window) {
-      window.imageflowSheetTitles = (next) => {
+      window.imageflowDefaultFormat = defaultFormatId(declaredData);
+      let last: RenderProject | undefined;
+      window.imageflowSheetTitles = (revision) => {
+        // Sent with the project alone, the book is otherwise as it was last sent whole.
+        if ('photos' in revision) last = revision;
+        else if (!last) throw new Error('This page was never sent the whole book.');
+        const next = { ...last, project: revision.project };
         completeCover(next);
         setTemplateFiles(next.files);
         const sequence = pageSequence(next.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);

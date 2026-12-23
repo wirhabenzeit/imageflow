@@ -275,7 +275,7 @@ previews until they are drawn, a preview pass while an edit is under way, CEF's 
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app yet (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
@@ -299,6 +299,58 @@ path left in the environment, so a check or a plain run never writes a real book
   files, `assets-meta.json`). Its cache and source cache stay in its own temporary workspace.
 
 Sync proxies of originals that are not on this Mac are not read.
+
+## Following a book the app edits
+
+Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
+service follows it (`service/follower.ts`). No window uses this yet. The app opens the book with
+`openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
+photos, approvals?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
+answer from it; the Book check is of the last save.
+
+- **Nothing is written into the book.** It is loaded read-only: no writer lock, no save journal or cut-off sync pull is
+  finished (also not on a later load; they are the writer's), and its folder is not watched, which the app does. The
+  service's state for it (history, approvals, caches) is in its temporary workspace. `approvals` is the text of the app's
+  `approvals.json`; without it no linked original is read. The app adds the trust it was asked for (`confirmBookTrust`)
+  to that record itself. Approvals that cannot be read are refused, and a follow that fails leaves the ones before it in
+  force: the app hands them over again with the next.
+- **The revision is the app's**, a lower-case UUID, and names the state in every render URL. A revision that was used
+  for another state is refused, as is anything of another shape. When the service draws the same state anew (a linked
+  original or a preview changed), it uses an ID of its own and says in `bookChanged` which revision it `followed`.
+  `order`, where the app gives one, counts its states up: a follow that is not newer than the last accepted one is
+  refused, unless it repeats that revision.
+- **When files are read again**: by itself when the manifests name a source the service has not read, which is one that is
+  new, points at another file, or came back by Undo of a removal; and when `approvals` changed. The app asks with
+  `reload: true` for what the manifests cannot tell: anything under `template/`, or a changed text, picture or file. That
+  also asks again for previews that failed. **It reads the disk, so save first**: a text the app has changed and not
+  written yet is read as it was. A new source in the book whose file is not there yet is missing until a follow after the
+  save that brings it; that one reads it by itself, but with no edit to follow, the app sends a reload. Every load takes the manifests last handed over, never the ones on the disk, which may be older. A load that fails is refused
+  and the state before it stays, so the app sends it again once the cause is gone.
+- **Only reads are answered**, from a list (`followerRefusal`): saves, undo, imports, source repairs and reloads are
+  refused, whether the app or the page asks. `history`, `canUndo` and `canRedo` say nothing about such a book, no answer
+  calls it read-only, and `getBookInfo` leaves out `editsInPlace`.
+- **`followBook` does not wait** for a sheet that is opening, nor for Lightroom Classic. Any other request answers for the
+  follows sent before it, and perhaps for a later one: an answer names the one revision that all of it is of. Assets or
+  book info of a revision that is no longer kept (24 are) are left out of it.
+- **A sheet is opened by its spread**: `openSheet {sheet, spread}`, where `sheet` is not looked at, because an edit can move
+  the sheets while the request waits. The answer says where the spread is in the `revision` that the page drew. A spread
+  that is gone by then is refused. The other queries still take an index, which counts the sheets of the revision they
+  answer for; `getLayouts` and `getInspector` name the spread they describe (`spreadId`), to be compared.
+- **`getDefaultDeclarations {}`** answers `{readFor: "defaultFormat", defaultFormatId, declarations, templateHash}`: what the
+  template declares in its default format, whatever format the book chose, as JSON text, and which format that is by the
+  template itself. The panels' answers are in the book's format. `followBook` and `bookChanged` carry the `templateHash`
+  too: when it is another one, ask again. A template that does not compile refuses the follow, and the one before stays;
+  one that does not load fails the request with what is wrong. It takes at most 30 s (`declarationsLoadMs`).
+- **Save before a Book check.** It reads the folder, so it is of the last save, and where a save was cut off and is not
+  finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
+  followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
+
+Known gaps: nobody updates `assets-meta.json` or `mirror/` in this mode, so facts of new photos and copies of linked texts
+are not recorded for other Macs; what the service learns of photos without a file it keeps in memory. The Mac's sync record is
+not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
+
+`getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
+compares a followed book's answers with those of a full load after edits of each kind, also in a book without facing pages.
 
 ## Changes from outside
 

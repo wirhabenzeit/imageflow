@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 7;
+export const protocolVersion = 8;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -325,7 +325,13 @@ const openedBook = named('OpenedBook', z.object({
   assets: assetState.optional(),
   info: bookInfo.optional(),
 }));
-const openedSheet = named('OpenedSheet', z.object({ sheet: int }));
+const openedSheet = named('OpenedSheet', z.object({
+  /** Where the sheet is. Of a followed book, in `revision`, the one the editor drew it from. */
+  sheet: int,
+  /** Of a followed book: the spread that is open. */
+  spread: string.optional(),
+  revision: string.optional(),
+}));
 const finishedSheet = named('FinishedSheet', z.object({
   /** Where the finished sheet is now. */
   sheet: int,
@@ -339,6 +345,18 @@ const finishedSheet = named('FinishedSheet', z.object({
 const reloadedBook = named('ReloadedBook', z.object({
   templateHash: string.optional(), revision: string.optional(), history: history.optional(),
   assets: assetState.optional(), info: bookInfo.optional(),
+}));
+/** The followed book as the service shows it now. */
+const followedBook = named('FollowedBook', z.object({
+  /** What the render URLs name it by: the revision that was sent, or an ID of the service's own where that revision was
+   * shown already and is drawn differently now (a `reload` of it). */
+  revision: string,
+  /** Render URLs of every sheet, as `OpenedBook.previews`. */
+  previews: z.array(string),
+  /** The book's files were read again, rather than only its two manifests taken over. */
+  reloaded: boolean,
+  /** Another one than before: the template changed, and with it what `getDefaultDeclarations` answers. */
+  templateHash: string.optional(),
 }));
 /** How the book stands after a command that can change it. */
 const bookEdit = named('BookEdit', z.object({
@@ -377,6 +395,15 @@ const checkStarted = named('CheckStarted', z.object({
   started: boolean,
   /** A check was running: one more follows it. */
   queued: boolean.optional(),
+}));
+const defaultDeclarations = named('DefaultDeclarations', z.object({
+  readFor: z.literal('defaultFormat'),
+  /** Which format that is, by the template itself: "default" where it declares only one. */
+  defaultFormatId: string,
+  /** The JSON of the declarations (`TemplateInfo`, src/desktop.ts), as a text: the order of the layouts counts. */
+  declarations: string,
+  /** The template they are of, as `FollowedBook` and `bookChanged` name it. */
+  templateHash: string.optional(),
 }));
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
@@ -447,13 +474,37 @@ export const serviceOperations = {
     /** The app reads the Photos library for the service, and this is its access now (`photosStatus` reports changes); the
      * service then asks the app for the library's answers (`photosFacts` and the like) instead of using PhotoKit itself. */
     photos: photosAccess.optional() }, hello),
-  openBook: withoutBook({}, openedBook),
-  /** Mounts the sheet in the embedded editor. */
-  openSheet: onBook(sheetOnly, openedSheet),
+  /** `follow`: a book the app edits itself, which the service then only reads (mac/README.md, "Following a book the app
+   * edits"). It is opened where it is, without the writer lock; every operation that would change it is refused, and
+   * `history` in any answer says nothing. `folder` is its absolute path and `approvals` the text of what the user allowed
+   * it on this Mac (`approvals.json`); without it no linked original is read. Without `follow` the service opens the book
+   * its environment names, or a copy of the starter. */
+  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional() }).optional() }, openedBook),
+  /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
+   * written yet. `revision` names this state in every render URL from now on: a lower-case UUID (the routes take 36
+   * hexadecimal digits and hyphens), and a new one for every state; any other is refused. A follow that is refused
+   * leaves the state before it.
+   *
+   * The service reads the book's other files again by itself where the manifests name a source it has not read: one
+   * that is new, points elsewhere, or came back by Undo. `reload` asks for it where they cannot tell: a file under
+   * template/ or the content of a text, picture or file changed. It may repeat the last revision with the same texts. It
+   * reads the disk, so a file the app itself changes must be saved before, and a source whose file a later save brings
+   * is missing until a follow after that save. It also asks again for previews that failed.
+   * `approvals`, when they changed, also reads again; a text that cannot be read is refused, and a refused follow leaves
+   * the approvals before it, so the app hands them over again.
+   *
+   * `order` counts the app's states up. A follow whose `order` is not above that of the last one accepted is refused,
+   * unless it repeats that revision. */
+  followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
+  /** Mounts the sheet in the embedded editor. Of a followed book `spread` names it, and is required: `sheet` is then not
+   * looked at, since an edit handed over meanwhile can move the sheets. It opens in the book of the follows sent before
+   * this, and is refused if a later one has removed it. */
+  openSheet: onBook({ sheet, spread: string.optional() }, openedSheet),
   /** Saves and unmounts the live sheet. */
   finishSheet: onBook(sheetOnly, finishedSheet),
   reloadBook: onBook({}, reloadedBook),
-  getSidebar: onBook(sheetOnly, bookEdit),
+  /** `assets: false` leaves the book's assets out of the answer, whose size grows with its photos. */
+  getSidebar: onBook({ sheet, assets: boolean.optional() }, bookEdit),
   moveSpread: onBook({ ...spreadEdit, target: int }, bookEdit),
   swapSpreadPages: onBook(spreadEdit, bookEdit),
   undo: onBook(spreadEdit, bookEdit),
@@ -473,6 +524,10 @@ export const serviceOperations = {
   setSelectedParameter: onBook({ ...pageEdit, ...selectedBox, path: string, value: parameterValue }, bookEdit),
   replacePhoto: onBook({ ...pageEdit, ...selectedBox, photo: string }, bookEdit),
   getAssets: onBook({}, bookAssets),
+  /** What the book's template declares in its default format, whatever format the book chose. It answers for the follows
+   * sent before it and does not wait for a sheet that is opening. It fails with what is wrong with the template, or after
+   * the time a template has to load (30 s, `declarationsLoadMs` in mac/service/pages.ts). */
+  getDefaultDeclarations: onBook({}, defaultDeclarations),
   getBookInfo: onBook({}, bookInfoResult),
   importFiles: onBook({ sheet, paths: z.array(string), mode: z.enum(['copy', 'link']).optional(),
     kind: z.enum(['photo', 'markdown', 'file']).optional(), accept: z.array(string).optional() }, bookEdit),
@@ -576,6 +631,12 @@ const bookChanged = named('BookChanged', z.object({
   quiet: boolean.optional(),
   error: string.optional(),
   revision: string.optional(),
+  /** Of a followed book: the last `followBook` revision, which this is a new drawing of (a linked picture changed, or a
+   * preview came). Absent before the first. Follows overtake this event: one that names an older revision than the app's
+   * is out of date, and what changed is in the answers for the newer one. */
+  followed: string.optional(),
+  /** As in `FollowedBook`: any load of the book can bring a changed template. */
+  templateHash: string.optional(),
   previews: z.array(string).optional(),
   sidebar: sidebarState.optional(),
   history: history.optional(),

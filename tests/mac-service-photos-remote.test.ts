@@ -73,7 +73,7 @@ async function connect(handlers: Handlers, { access = 'authorized' }: { access?:
   }, {
     openBackend: async (_app, _trust, photos) => { library = photos; return backend; },
     startEditor: async () => ({ url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' }, ready: async () => {},
-      select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }), close: () => {} }),
+      select: async () => {}, openSpread: async () => undefined, reload: async () => {}, finish: async () => ({ sheet: 0 }), close: () => {} }),
   });
   let last = 0;
   const reply = (id: number) => until(() => lines.find((message) => message.kind === 'response' && message.id === id));

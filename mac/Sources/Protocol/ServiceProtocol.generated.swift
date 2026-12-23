@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 7
+    static let version = 8
 }
 
 struct BookHistory: Codable, Equatable {
@@ -365,6 +365,8 @@ struct OpenedBook: Codable, Equatable {
 
 struct OpenedSheet: Codable, Equatable {
     let sheet: Int
+    var spread: String? = nil
+    var revision: String? = nil
 }
 
 struct FinishedSheet: Codable, Equatable {
@@ -383,6 +385,13 @@ struct ReloadedBook: Codable, Equatable {
     var history: BookHistory? = nil
     var assets: AssetState? = nil
     var info: BookInfo? = nil
+}
+
+struct FollowedBook: Codable, Equatable {
+    let revision: String
+    let previews: [String]
+    let reloaded: Bool
+    var templateHash: String? = nil
 }
 
 struct BookEdit: Codable, Equatable {
@@ -449,6 +458,13 @@ struct CheckStarted: Codable, Equatable {
     var queued: Bool? = nil
 }
 
+struct DefaultDeclarations: Codable, Equatable {
+    let readFor: String
+    let defaultFormatId: String
+    let declarations: String
+    var templateHash: String? = nil
+}
+
 struct BookInfoResult: Codable, Equatable {
     var info: BookInfo? = nil
 }
@@ -513,6 +529,8 @@ struct BookChanged: Codable, Equatable {
     var quiet: Bool? = nil
     var error: String? = nil
     var revision: String? = nil
+    var followed: String? = nil
+    var templateHash: String? = nil
     var previews: [String]? = nil
     var sidebar: SidebarState? = nil
     var history: BookHistory? = nil
@@ -571,6 +589,23 @@ struct OpenBookRequest: ServiceRequest {
     typealias Reply = OpenedBook
     static let operation = "openBook"
     static let concernsBook = false
+    struct Follow: Codable, Equatable {
+        let folder: String
+        var approvals: String? = nil
+    }
+    var follow: Follow? = nil
+}
+
+struct FollowBookRequest: ServiceRequest {
+    typealias Reply = FollowedBook
+    static let operation = "followBook"
+    static let concernsBook = true
+    let revision: String
+    var order: Int? = nil
+    let project: String
+    let photos: String
+    var approvals: String? = nil
+    var reload: Bool? = nil
 }
 
 struct OpenSheetRequest: ServiceRequest {
@@ -578,6 +613,7 @@ struct OpenSheetRequest: ServiceRequest {
     static let operation = "openSheet"
     static let concernsBook = true
     let sheet: Int
+    var spread: String? = nil
 }
 
 struct FinishSheetRequest: ServiceRequest {
@@ -598,6 +634,7 @@ struct GetSidebarRequest: ServiceRequest {
     static let operation = "getSidebar"
     static let concernsBook = true
     let sheet: Int
+    var assets: Bool? = nil
 }
 
 struct MoveSpreadRequest: ServiceRequest {
@@ -763,6 +800,12 @@ struct ReplacePhotoRequest: ServiceRequest {
 struct GetAssetsRequest: ServiceRequest {
     typealias Reply = BookAssets
     static let operation = "getAssets"
+    static let concernsBook = true
+}
+
+struct GetDefaultDeclarationsRequest: ServiceRequest {
+    typealias Reply = DefaultDeclarations
+    static let operation = "getDefaultDeclarations"
     static let concernsBook = true
 }
 

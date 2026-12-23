@@ -670,6 +670,9 @@ export type RenderStatus = {
 };
 export type LayoutFailure = { spread: string; page?: PageSide; message: string; stack?: string };
 
+/** A revision whose sheets are to be named: the whole book, or its project alone where the rest is as it was last sent. */
+export type TitledRevision = RenderProject | Pick<RenderProject, 'project'>;
+
 declare global {
   interface Window {
     imageflow?: DesktopApi;
@@ -682,7 +685,9 @@ declare global {
     imageflowRunPanelBatch?: (search: string, revisionData?: RenderProject, revisionId?: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
     imageflowRunBookStatus?: (revisionData: RenderProject, revisionId: string) => Promise<{ status: RenderStatus; sheets?: SheetMetadata[]; superseded?: true }>;
     // Set by the native app's `view=declarations` frame once the template has loaded: the sheet names of a revision.
-    imageflowSheetTitles?: (revisionData: RenderProject) => Record<string, string>;
+    imageflowSheetTitles?: (revision: TitledRevision) => Record<string, string>;
+    // Set with it: the template's default format, whichever format the book is in.
+    imageflowDefaultFormat?: string;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
     // is, and how many failed once all are done. The native app's sheet previews ask it.
     imageflowSheetPictures?: { drawing: () => boolean; settle: () => Promise<number> };

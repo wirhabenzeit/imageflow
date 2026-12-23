@@ -5,8 +5,7 @@
 // - else a Chromium installed outside the app, driven by Playwright (chromium.ts): the headless checks, the unit tests
 //   and the WebKit build. Only then is Playwright loaded (context.ts).
 // This file is what the two share, and imports neither.
-import type { RenderStatus } from '../../src/desktop';
-import type { RenderProject } from '../../src/project';
+import type { RenderStatus, TitledRevision } from '../../src/desktop';
 
 /** How long a template may take to load in its frame, and to name the sheets. */
 export const declarationsLoadMs = 30_000;
@@ -48,7 +47,7 @@ export type BookRenderer = {
 /** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
 export type DeclarationsFrame = {
   declarations: string;
-  titles(data: RenderProject): Promise<string>;
+  titles(data: TitledRevision): Promise<string>;
   alive(): boolean;
   close(): Promise<void>;
 };
@@ -91,7 +90,7 @@ export const declarationsTimeout = () =>
 /** Run in a declarations page once it is ready or has failed: what is read of it. Passed to the page as source. */
 export const reportDeclarations = () => {
   const status = window.imageflowRenderStatus;
-  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
+  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate, defaultFormatId: window.imageflowDefaultFormat }
     : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
       : { error: 'The template did not load.' });
 };

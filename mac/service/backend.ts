@@ -11,16 +11,18 @@
 // the layout picker's state and switches (#535) use the editor's own editorLayoutPreviews, editorLayoutChoices and
 // switchLayout planner, and its preview tiles come from the same view=layouts render URL the Inspector captures.
 //
+// A book the app edits itself is followed instead (`follow`, follower.ts): read-only, kept up to date by `follow` calls.
+//
 // The book's template is code from whoever made the book. This process never evaluates it (#538): its declarations and
 // sheet names come as data from a render frame (template-reader.ts).
 
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData } from '../../desktop/project';
+import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData, withProjectFiles } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
@@ -44,8 +46,8 @@ import { hostWithout } from '../../desktop/host-surfaces';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { keepBookIn } from '../../desktop/book-folders';
-import { approveNetwork, approvedNetwork, bookTrusted, transferSourceAccess, trustBook } from '../../desktop/source-access';
-import { acquireProjectLock } from '../../desktop/persistence';
+import { approveNetwork, approvedNetwork, bookTrusted, replaceSourceAccess, transferSourceAccess, trustBook } from '../../desktop/source-access';
+import { acquireProjectLock, saveIsPending } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
 import { AssetFacts } from '../../desktop/asset-facts';
@@ -59,6 +61,8 @@ import type { BookHost, BookShare, ContextOptions } from './context';
 import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
+import { followerRefusal, missingFileCame, namesUnreadSource, readFollow } from './follower';
+import type { Follow, FollowRequest, Manifests } from './follower';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
@@ -75,7 +79,7 @@ import { inspectorModel } from '../../src/inspector-model';
 import { layoutPreviewKey } from '../../src/layout-preview';
 import { formatSentinel, makeSentinel } from '../../src/capture-sentinel';
 import { canSwapPagesOf, insertionAfter } from '../../src/spread-commands';
-import { insertionProblem, spreadOrder, spreadSelectionOrder } from '../../src/spread-order';
+import { insertionProblem, spreadMoves, spreadOrder, spreadSelectionOrder } from '../../src/spread-order';
 import { continuedSpread, editorLayoutsAt, newEditorSpread, readEdit, resolveEditPath, writeEdit } from '../../src/editing';
 import { assetUsage, asideText, fileExtensions, usageLabel } from '../../src/asset-usage';
 import { captureWallTime, photoDate } from '../../src/photo-view';
@@ -190,6 +194,9 @@ export type BookOptions = {
   book?: string;
   /** A book to open in place, under its writer lock (IMAGEFLOW_EDIT, `mac/run.mjs --edit PATH`). */
   edit?: string;
+  /** A book the app itself edits, to open read-only and keep up to date from what the app hands over (follower.ts).
+   *  Then the environment names no book. */
+  follow?: Follow;
   /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
   templates?: TemplateReader;
   /** The app's hidden pages, where it hosts them: templates are read, and the Book check and PDF export render,
@@ -218,9 +225,9 @@ async function carryApprovals(from: string, to: string) {
   await transferSourceAccess(from, to, sourceEntries({ project: withBookFormat(project, photoIndex), photoIndex }), { readOnly: true });
 }
 
-export async function createNodeBackend({ userData, photos, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), ...options }: BackendOptions = {}) {
+export async function createNodeBackend({ userData, photos, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), follow, ...options }: BackendOptions = {}) {
   if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, photos, closeWhenEmpty: true });
-  return await oneBook.openBook({ book, edit, ...options });
+  return await oneBook.openBook({ ...(follow ? { follow } : { book, edit }), ...options });
 }
 
 /**
@@ -235,8 +242,10 @@ function editFromEnvironment() {
   return undefined;
 }
 
-async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader, app, trust }: BookOptions) {
+async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, follow, templates: reader, app, trust }: BookOptions) {
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
+  if (follow && (copied || edit)) throw new Error('A book to follow is opened where it is, and only followed.');
+  if (follow && !isAbsolute(follow.folder)) throw new Error('A book to follow is named by its absolute path.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
   // Where this book's template runs, chosen here for all of it (pages.ts).
@@ -272,12 +281,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   try {
     shared = host.join();
     workspace = await createProjectWorkspace({ workRoot: work,
-      ...(edit ? { projectFolder: edit } : source ? { copyFolder: source } : { bookName: 'Along the coast' }) });
+      ...(edit || follow ? { projectFolder: edit || follow!.folder } : source ? { copyFolder: source } : { bookName: 'Along the coast' }) });
     ({ bookFolder, cache } = workspace);
     // A book edited in place shares the writer lock, save journal and history, and the approvals of linked originals,
     // with the desktop app. A disposable copy keeps them in its workspace: under userData they would stay behind,
     // keyed by a folder that is gone. The source cache is each book's own either way.
-    const persistent = workspace.mode === 'persistent';
+    // A followed book takes no lock, which is its writer's, and keeps all of that in the workspace, as a copy does.
+    const persistent = workspace.mode === 'persistent' && !follow;
     if (persistent) releaseLock = await acquireProjectLock(bookFolder);
     // Only now: an open the lock refused must leave the folders of the book that holds it.
     leaveFolders = await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
@@ -290,16 +300,21 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (source && !persistent) {
       await carryApprovals(source, bookFolder).catch((error) => console.error('ImageFlow document service could not carry the book\'s approvals to its copy:', errorMessage(error)));
     }
+    if (follow) {
+      await replaceSourceAccess(bookFolder, follow.approvals);
+      // What providers report of the photos stays in memory: without the writer lock it is never written into the book.
+      await AssetFacts.forBook(await realpath(bookFolder));
+    }
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
     const stopCollecting = backgroundPreviews(await realpath(bookFolder), { wanted: (previews) => openWanted.push(...previews), problem: () => undefined });
-    loaded = await loadProject(bookFolder, cache, false, false).finally(stopCollecting);
+    loaded = await loadProject(bookFolder, cache, !!follow, false, follow ? { previews: 'background', manifests: 'as-stored' } : {}).finally(stopCollecting);
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateFrames?.close().catch(() => {});
     await shared?.closing();
     if (leaveFolders) await SourceStore.release(bookFolder!).catch(() => {});
-    if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
+    if (releaseLock || follow) await AssetFacts.release(bookFolder!).catch(() => {});
     await unlock();
     leaveFolders?.();
     await removeWork();
@@ -369,12 +384,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let loads = 0;
   // The load of a book to show: whatever must be ready before it can be shown belongs here. Safe for a load that
   // is then thrown away.
-  async function loadBook(folder: string) {
+  // A followed book is loaded with project.json and photos.json as they were last followed, never as the folder has them:
+  // the app writes them some time after it handed them over, so a load for a changed picture would show an older book.
+  async function loadBook(folder: string, manifests: Manifests = session.book.manifests) {
     loads++;
     try {
       // The same load options as the initial load: no read-only pinning, no source pinning. The previews it lacks are
       // fetched in the background (`previewSource`).
-      const book = await loadProject(folder, cache, false, false);
+      const book = await loadProject(folder, cache, !!follow, false, follow ? { previews: 'background', manifests } : {});
       await prepareNetwork(book);
       return book;
     } finally {
@@ -397,9 +414,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     jobListener?.({ kind: 'bookChanged', change });
   }
 
-  function activate(book: OpenProject) {
+  /** Shows `book` under a revision of its own, or under the one the app gave it (`follow`). */
+  function activate(book: OpenProject, id: string = randomUUID()) {
     session.book = book;
-    const id = randomUUID();
     activeId = id;
     sinceOutsideChange.add(id);
     renders.set(id, { id, book, mode: 'edit', pictureSession: makePictureSession(book) });
@@ -424,7 +441,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // What the watch has reported and no reload has read yet.
   const linkedChanges = new Set<string>();
 
-  const factsOf = (book: OpenProject) => book.readOnly ? AssetFacts.readOnly(book.folder) : AssetFacts.forBook(book.folder);
+  const factsOf = (book: OpenProject) => book.readOnly && !follow ? AssetFacts.readOnly(book.folder) : AssetFacts.forBook(book.folder);
 
   function watchLinkedSources(book: OpenProject) {
     const generation = ++linkedGeneration;
@@ -598,8 +615,79 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   previewSource(session.book.folder);
   activate(session.book);
-  // Watched from the moment the book was read, so edits made while the app is still starting are not missed.
-  watcher.watch(session.book.folder);
+  // Watched from the moment the book was read, so edits made while the app is still starting are not missed. The folder of
+  // a followed book is its writer's to watch, which hands over what changed.
+  if (!follow) watcher.watch(session.book.folder);
+
+  // --- A followed book (follower.ts) -------------------------------------------------------------------------------
+  // The app's own revision of the book on show. A load of this service's own (a linked original or a preview changed)
+  // shows the same revision of the book under another render ID, `activeId`.
+  let followed: string | undefined;
+  const followedBefore = new Set<string>();
+  let approvals = follow?.approvals;
+  // The `order` of the last follow that gave one.
+  let followedOrder: number | undefined;
+
+  /** What tells one state of a book's template from another. */
+  const templateOf = ({ templateHash }: OpenProject) => (templateHash === undefined ? {} : { templateHash });
+
+  /** The answer of a command with the revision it is of, and the app's own one of a followed book. A state is of the book
+   *  on show when it was asked for, which a load may replace meanwhile (`saved`); an edit, of the book it left. */
+  async function stamped<T>(request: { op?: unknown } | undefined, command: () => Promise<T>) {
+    const onShow = () => ({ revision: activeId, ...templateOf(session.book), ...(followed === undefined ? {} : { followed }) });
+    const asked = onShow();
+    const value = await command();
+    return { value, ...(request?.op === 'state' ? asked : onShow()) };
+  }
+
+  /** The book under `revision`, as long as its render URLs answer; without one, the book on show. */
+  function bookAt(revision: string | undefined) {
+    if (revision === undefined || revision === activeId) return { book: session.book, revision: activeId };
+    const snapshot = renders.get(revision);
+    if (!snapshot) throw new Error('This revision of the book is no longer kept.');
+    return { book: snapshot.book, revision };
+  }
+
+  /** Shows the book as the app has it now. One that cannot be shown is refused, and the book on show stays. */
+  async function followCommand(request: FollowRequest) {
+    if (!follow) throw new Error('This book is not one the app edits itself.');
+    const before = session.book;
+    const { revision, order, manifests, files } = readFollow(request, before);
+    const unchanged = manifests['project.json'].equals(before.manifests['project.json']) && manifests['photos.json'].equals(before.manifests['photos.json']);
+    const again = revision === followed;
+    if (again ? !unchanged : renders.has(revision) || followedBefore.has(revision)) throw new Error('This revision already names another state of the book.');
+    // Each follow is newer than the one before it; only a repeat of the last is as old as itself.
+    if (order !== undefined && followedOrder !== undefined && (again ? order < followedOrder : order <= followedOrder)) {
+      throw new Error('This follow is older than the book on show: its order is ' + order + ', after ' + followedOrder + '.');
+    }
+    const allowed = request.approvals !== undefined && request.approvals !== approvals;
+    // Undo of a removal is a load too: what had been read of the source went with it.
+    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before);
+    if (again && !reloaded) {
+      followedOrder = order ?? followedOrder;
+      return { revision: activeId, ...templateOf(before), reloaded, sheets: await sheetIds(before) };
+    }
+    const allowedBefore = allowed ? await replaceSourceAccess(bookFolder, request.approvals) : undefined;
+    // Asked for by hand, as Retry is.
+    if (request.reload) retryPreviews();
+    let next: OpenProject;
+    try {
+      next = reloaded ? await loadBook(bookFolder, manifests) : { ...withProjectFiles(before, files), manifests };
+    } catch (error) {
+      // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
+      if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
+      throw error;
+    }
+    if (allowed) approvals = request.approvals;
+    followedOrder = order ?? followedOrder;
+    session.adoptExternal(next);
+    // What is drawn differs from the last load of this revision, so it needs an ID of its own.
+    activate(next, again ? undefined : revision);
+    followed = revision;
+    followedBefore.add(revision);
+    if (statusListener) emitProjectChanged();
+    return { revision: activeId, ...templateOf(next), reloaded, sheets: await sheetIds(next) };
+  }
 
   function originsFor(book: OpenProject) {
     return network.get(book.templateHash ?? '') ?? [];
@@ -714,12 +802,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
   }
 
-  function summary() {
+  function summary(book = session.book, id = activeId) {
     return {
-      ...projectSummary(session.book, activeId, { scope: photoScope, epoch: photoEpoch }),
+      ...projectSummary(book, id, { scope: photoScope, epoch: photoEpoch }),
       handle: session.handle,
       history: session.history,
-      network: [...originsFor(session.book)],
+      network: [...originsFor(book)],
     };
   }
 
@@ -741,10 +829,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     };
   }
 
-  function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[]): BookMutation {
-    // activeId is the revision of the book now loaded, set by activate() after every mutation.
+  function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[],
+    // The book now loaded, set by activate() after every mutation.
+    revision = activeId): BookMutation {
     const problem = undescribed.get(sidebar);
-    return { sheet, sidebar, changed, revision: activeId, affectedSpreadIDs, history: historyMetadata(),
+    return { sheet, sidebar, changed, revision, affectedSpreadIDs, history: historyMetadata(),
       ...(problem === undefined ? {} : { message: problem }) };
   }
 
@@ -825,8 +914,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   // `required`: a template that cannot be read is the answer, as for a book that opens or changed outside. A reply to a
   // save never fails for it.
-  async function sidebarMetadata(required = false): Promise<SidebarState> {
-    const book = await shown(session.book);
+  async function sidebarMetadata(required = false, saved = session.book): Promise<SidebarState> {
+    const book = await shown(saved);
     let info: TemplateInfo;
     try {
       ({ info } = await loadTemplateInfo(book));
@@ -841,15 +930,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const ids = await sheetIds(book);
     const coverCount = ids[0] === '.cover' ? 1 : 0;
     const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format);
-    const movable = ids.map((id, sheetIndex) => {
-      if (sheetIndex < coverCount) return false;
-      const start = spreadIndexById(spreads, id);
-      if (start < 0) return false;
-      for (let target = 0; target < spreads.length; target++) {
-        if (target !== start && spreadOrder(spreads, id, target, info)) return true;
-      }
-      return false;
-    });
+    // The spreads follow the cover in the list, in the book's order (`sheetIds`).
+    const moves = spreadMoves(spreads, info);
+    const movable = ids.map((_, sheetIndex) => moves[sheetIndex - coverCount]?.movable ?? false);
     const swappable = ids.map((id, sheetIndex) => sheetIndex >= coverCount &&
       canSwapPagesOf({ spreads, template: info, sequence }, id));
     const bookInfo = sidebarBook(book, info, sequence.count);
@@ -870,10 +953,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     });
     // The quick actions the Electron "Spreads" row and the right-click menu offer, per sheet
     // (src/spread-commands spreadCommandState for one selected spread).
-    const actions: SidebarSheetActions[] = ids.map((id, sheetIndex) => {
+    const actions: SidebarSheetActions[] = ids.map((_, sheetIndex) => {
       if (sheetIndex < coverCount) return { add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false };
-      const at = spreadIndexById(spreads, id);
-      if (at < 0) return { add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false };
+      const at = sheetIndex - coverCount;
+      if (!spreads[at]) return { add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false };
       const anchor = spreads[at];
       const add = editorLayoutsAt(info.spreads, info.format,
         { index: insertionAfter(anchor, spreads, info), count: spreads.length + 1 }).length > 0;
@@ -881,10 +964,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         add,
         duplicate: !fixedEndAt(info, sequence, at),
         delete: true,
-        up: !!spreadSelectionOrder(spreads, [id], 'up', info),
-        down: !!spreadSelectionOrder(spreads, [id], 'down', info),
-        start: !!spreadSelectionOrder(spreads, [id], 'start', info),
-        end: !!spreadSelectionOrder(spreads, [id], 'end', info),
+        up: moves[at].up, down: moves[at].down, start: moves[at].start, end: moves[at].end,
       };
     });
     // The layouts each spread's menu offers under Change Layout, as the Electron spread menu lists them
@@ -913,11 +993,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (op !== 'move' && op !== 'swap' && op !== 'undo' && op !== 'redo' && op !== 'state' &&
         op !== 'add' && op !== 'duplicate' && op !== 'delete' && op !== 'start' && op !== 'end' && op !== 'format') throw new Error('Unknown sidebar action.');
     const sheet = request.sheet;
-    const idsBefore = await sheetIds(session.book);
+    // A state need not hold the queue (`saved`), so another book may be on show before it is made: it is of this one.
+    const asked = session.book, askedOf = activeId;
+    const idsBefore = await sheetIds(asked);
     if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
     const sheetIndex = sheet as number;
     if (op === 'state') {
-      return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved), false, []);
+      return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved, asked), false, [], askedOf);
     }
     if (typeof request.spread !== 'string' || request.spread !== idsBefore[sheetIndex]) {
       throw new Error('The book changed. Refresh the sidebar and try again.');
@@ -1441,11 +1523,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
     return {
       spreadId: found.id, page: page ?? null, box, label: declared.label ?? box,
-      readOnly: session.book.readOnly, photo, caption,
+      readOnly: editingRefused(), photo, caption,
       values: scalarValues(boxValues), documentValues: scalarValues(documentValues),
       boxSections, attachedSections,
     };
   }
+
+  // A followed book is read-only here alone: the app edits it.
+  const editingRefused = () => session.book.readOnly && !follow;
 
   async function inspectorState(sheetIndex: number, requestedPage?: PageSide, selection?: PhotoSelectionRequest): Promise<InspectorState> {
     const found = await sheetAt(session.book, sheetIndex);
@@ -1486,7 +1571,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return {
       spreadId, page: page ?? null,
       title: isCover ? 'Cover settings' : page ? 'Page settings' : 'Spread settings',
-      readOnly: session.book.readOnly,
+      readOnly: editingRefused(),
       familyChoices, sections,
       documentEditors: inspectorModel(info, session.book.project, { sheet: spreadId, ...(page ? { page } : {}) }).sections
         .flatMap(({ editor, title }) => editor?.kind === 'document' ? [{ id: editor.id, label: title }] : []),
@@ -1768,10 +1853,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     });
   }
 
-  async function assetsState(): Promise<AssetState> {
+  async function assetsState(revision?: string): Promise<AssetState> {
     // One consistent snapshot: the book is read from the reference taken here, whatever mutations follow.
-    const book = session.book;
-    const current = summary();
+    const { book, revision: id } = bookAt(revision);
+    const current = summary(book, id);
     const usage = await assetsUsage(book);
     const sheets = await sheetIds(book);
     const importOrder = new Map(Object.keys(current.photoIndex).map((id, index) => [id, index]));
@@ -2181,6 +2266,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const revisionBefore = activeId;
         const book = await loadProject(bookFolder, privateCache, true, true, {
           ...(surface ? { surface } : {}),
+          // A followed book is printed as it was last followed, saved or not.
+          ...(follow ? { manifests: session.book.manifests } : {}),
           progress: ({ done, total }) => {
             if (total) {
               if (done < total) exportReport('Preparing originals', { done, total });
@@ -2276,6 +2363,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   async function runCheck(job: AbortController) {
     try {
       const book = session.book;
+      // A load of a followed book leaves a cut-off save to the app; the check reads the folder as it is, so it cannot.
+      if (follow && await saveIsPending(book.folder)) {
+        throw new Error('A save of this book was cut off and is not finished yet, so it cannot be checked. Finish the save, then check again.');
+      }
       // The render checkProject asks for: one `?view=check` frame of the book it loaded, reporting the ready
       // status whose errors and warnings are the check's findings (desktop/preview.ts checkBookRender's role).
       const render: Parameters<typeof checkProject>[3] = async (snapshot, _preview, signal, _inspect, _cover) => {
@@ -2322,12 +2413,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // What the app needs to know about the book as a whole: its title (the export panel's default name), whether
   // it has a cover (the export menu's cover item), and the print size its sheets have in mm (zoom to actual
   // size). A template that will not load leaves the sizes out; the app falls back to fit-only zoom.
-  async function bookInfo() {
-    const book = await shown(session.book);
+  async function bookInfo(revision?: string) {
+    const book = await shown(bookAt(revision).book);
     const info: BookInfo = {
       title: book.project.title || basename(book.folder),
       hasCover: !!book.project.cover,
-      editsInPlace: workspace?.mode === 'persistent',
+      // Of a followed book the app knows, not this service.
+      ...(follow ? {} : { editsInPlace: workspace?.mode === 'persistent' }),
       // As `projectSummary` names the book to the editor page, whose text backups are kept under it.
       draftKey: book.viewKey ?? createHash('sha256').update(book.folder).digest('hex'),
     };
@@ -2482,7 +2574,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     editingChanged,
 
     async call(method: string, args: unknown[]) {
+      const refusal = follow && followerRefusal(method, args);
+      if (refusal) return { error: refusal };
       switch (method) {
+        case 'follow': {
+          // On the mutation queue, so every state read is of one revision, and in the order the app sent them.
+          try {
+            return { value: await serializedMutation(() => followCommand(args[0] as FollowRequest)) };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
+        }
         case 'currentProject':
           // `sheets` is the sidebar's own list of sheet IDs (the cover only where the format has one), which the
           // embedded editor and the document service count a sheet index by.
@@ -2558,14 +2660,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         case 'sidebar': {
           const [request] = args as [SidebarRequest];
           try {
-            const answer = async () => {
+            const answer = () => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return sidebarCommand(request);
-            };
+              return await sidebarCommand(request);
+            });
             // What follows a save only reads, and the book on show stays until a load ends: it does not wait for one,
             // so that closing does not wait for a template.
-            const value = await (request?.saved && loads ? answer() : serializedMutation(answer));
-            return { value };
+            return await (request?.saved && loads ? answer() : serializedMutation(answer));
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2575,11 +2676,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // sees a book a queued save is about to replace and a switch never interleaves with one.
           const [request] = args as [LayoutsRequest];
           try {
-            const value = await serializedMutation(async () => {
+            return await serializedMutation(() => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return layoutsCommand(request);
-            });
-            return { value };
+              return await layoutsCommand(request);
+            }));
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2588,18 +2688,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // The native Inspector's state query and parameter edit (#536), on the mutation queue like layouts.
           const [request] = args as [InspectorRequest];
           try {
-            const value = await serializedMutation(async () => {
+            return await serializedMutation(() => stamped(request, async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
-              return inspectorCommand(request);
-            });
-            return { value };
+              return await inspectorCommand(request);
+            }));
           } catch (error) {
             return { error: errorMessage(error) };
           }
         }
         case 'assets': {
           try {
-            return { value: await assetsState() };
+            return { value: await assetsState((args[0] as { revision?: string } | undefined)?.revision) };
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2623,7 +2722,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // queue), the rest only ask Lightroom Classic or open it.
           const [request] = args as [SourceCommand];
           try {
-            const value = await serializedMutation(() => sourceCommand(request));
+            // Of a followed book only the latter are answered (follower.ts), and Lightroom Classic can take half a minute:
+            // the next follow does not wait for it.
+            const value = await (follow ? sourceCommand(request) : serializedMutation(() => sourceCommand(request)));
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };
@@ -2649,9 +2750,19 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
             return { error: errorMessage(error) };
           }
         }
+        case 'defaultDeclarations': {
+          // Not in the queue: the template of the book on show, which the answer names.
+          const book = session.book;
+          try {
+            const { info, defaultFormatId } = await templates.defaults(book);
+            return { value: { readFor: 'defaultFormat', defaultFormatId, declarations: JSON.stringify(info), ...templateOf(book) } };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
+        }
         case 'bookInfo': {
           try {
-            return { value: await bookInfo() };
+            return { value: await bookInfo((args[0] as { revision?: string } | undefined)?.revision) };
           } catch (error) {
             return { error: errorMessage(error) };
           }
@@ -2818,7 +2929,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     // The sources first, as the desktop app does: a photo digest that ends while they are released is still among
     // the derived asset facts, which are written while the lock is still held (ADR 0010).
     await settledWithin(SourceStore.release(bookFolder), 5000);
-    if (releaseLock) await AssetFacts.release(bookFolder).catch(() => {});
+    if (releaseLock || follow) await AssetFacts.release(bookFolder).catch(() => {});
     // The session's rendition cache waits for any in-flight check job before it closes; bound that wait so
     // a stalled job can never keep the disposable work folder alive (and leak it) past close().
     await settledWithin(Promise.resolve(session.close()), 5000);
