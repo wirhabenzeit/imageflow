@@ -1881,7 +1881,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// selected-photo section in `InspectorController.applyInspector`.
     func refreshSelectedPhoto(spread: String, page: String?, box: String, attached: [String]) {
         guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
-        if editing != nil { return showInspector(of: spread, photo: PhotoPlace(page: page, box: box, attached: attached)) }
+        if editing != nil { return showInspector(of: spread) }
         callService(GetInspectorRequest(sheet: requested, page: page, spread: spread, box: box, attached: attached)) { _ in }
     }
 

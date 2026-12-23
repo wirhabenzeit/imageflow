@@ -72,6 +72,11 @@ public actor SwiftBookRules: BookRules {
         throw CancellationError()
     }
 
+    /// The book of a state as an edit of it finds it. Waits for the declarations, as an edit does.
+    public func loaded(_ snapshot: BookSnapshot) async throws -> LiveBook {
+        try await prepare(for: snapshot)
+        return try book(snapshot)
+    }
     private func book(_ snapshot: BookSnapshot) throws -> LiveBook {
         if let state = snapshot.rulesState as? State, state.reading == declared?.reading { return state.book }
         return try book(project: snapshot.project, photos: snapshot.photos)

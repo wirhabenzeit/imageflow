@@ -620,8 +620,10 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 
-- **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, waits for the edits of its own controls,
-  and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused, that step stops and says why. A page that has told
+- **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control
+  still holds back (a colour waits for a pause; `InspectorController.enterPending()`), waits for the answers to the edits of its own controls,
+  and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused or cannot be entered, that step stops and says why; ⌘S then
+  answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
 - **Edited so far:** moving spreads, the Inspector's and the document's parameters, the parameters of a photo in its box, layouts; on the page crops, turning, dropping, swapping and
@@ -634,7 +636,20 @@ panels follow when the service has the book, and the previews of the changed she
 `src/host-edits.ts` is the page's side. The editor makes an edit as it does in Electron, and names the same change as operations of `src/project-commands.ts`. With the document service it saves the
 project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. Edits queue in the page, so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
-refused as well (`ifStale: .refuse`): it may mean another box than there is now. Undo and Redo apply to the book as it is.
+refused as well (`ifStale: .refuse`): it may mean another box than there is now.
+
+### Edits from the native controls
+
+A control sends with its edit what it showed when the user began: the revision of the book, the spread, the page, the layout and, for a photo, its box and file (`ControlBasis`).
+The service names the revision (`followed`) and the layout in its answers for the panels. What may be done to a newer book is said by each sender, and a refused edit puts the book's value back into the control:
+
+| Sender | On a newer book |
+| --- | --- |
+| Undo, Redo | `.apply`: they mean whatever came last. |
+| Moving a spread, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| Settings of the whole book | `.apply`: the setting is the same one in any book. |
+| Settings of a page or spread, the choice within a layout family | `.applyIf` the page still has that layout. |
+| Settings of a photo in its box | `.applyIf` the page still has that layout and the box that photo. |
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
@@ -1063,8 +1078,10 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
 - *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so
   ids must be unique for as long as the book is open: a page that counts from 1 needs something of its own in them. The last 100 answers are kept; an older request is refused as
   `ALREADY_ANSWERED`.
-- *Older books.* `basedOn` is the `BookRevision` the sender saw. With `ifStale: .apply` the edit is applied to the book as it is now, if it is valid there;
-  with `.refuse` it is refused as `STALE_REVISION`, Undo and Redo as well. The session compares when it is the edit's turn there. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
+- *Older books.* `basedOn` is the `BookRevision` the sender saw. Unless the sender says otherwise, an edit of an older book is refused as
+  `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIf(expectation)` it is applied if the sheet's page
+  still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can
+  come between the check and the edit: if the book has changed by then, it checks again. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
 - *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the service makes a new one when a linked
   picture arrives, which is no edit. They are different types, and edits only take the first.
 - *The follower.* The service is fed from `EditQueue.follow()` and from nothing else, not from the answers. It tells of every change, whoever made it: edits, Undo, another program,

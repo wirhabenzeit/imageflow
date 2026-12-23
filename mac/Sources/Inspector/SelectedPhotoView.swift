@@ -9,8 +9,8 @@ import AppKit
 /// callbacks. The controller hides the section when the crop editor closes.
 @MainActor
 final class SelectedPhotoView: NSView {
-    /// Called with (edit path, value) when a box or attached field commits.
-    var onChangeParameter: ((String, ParameterValue) -> Void)?
+    /// Called with (edit path, value, what the control showed) when a box or attached field commits.
+    var onChangeParameter: ((String, ParameterValue, ControlBasis?) -> Void)?
     /// Called with another photo's ID when Replace Photo… is chosen.
     var onReplacePhoto: ((String) -> Void)?
     /// Called when the Caption button asks the embedded page to open its on-canvas caption editor.
@@ -21,8 +21,9 @@ final class SelectedPhotoView: NSView {
     var thumbnailPath: ((String) -> String?)?
 
     private(set) var state: SelectedPhotoState?
+    private(set) var basis: ControlBasis?
     /// The fields currently shown (sections and fields whose `when` clauses pass), in order.
-    private(set) var visibleFields: [ParameterField] = []
+    var visibleFields: [ParameterField] { sectionBoxes.flatMap { $0.controls.map(\.field) } }
 
     var visibleFieldKeys: [String] { visibleFields.map(\.key) }
     var boxFieldKeys: [String] { visibleFields.filter { $0.scope == "box" }.map(\.key) }
@@ -70,20 +71,21 @@ final class SelectedPhotoView: NSView {
     // MARK: - Public API
 
     /// Shows `next`, or the loading placeholder when nil (a crop editor opened and its state query is in flight).
-    func apply(_ next: SelectedPhotoState?) {
+    func apply(_ next: SelectedPhotoState?, revision: String? = nil) {
         state = next
+        basis = next?.basis(revision)
         if let next {
             loadingLabel.isHidden = true
             subtitleLabel.stringValue = next.label
             subtitleLabel.isHidden = next.label.isEmpty
             updatePhoto(next)
             updateCaption(next)
-            rebuildSections(next)
+            showSections(next)
         } else {
             loadingLabel.isHidden = false
             subtitleLabel.stringValue = ""
             subtitleLabel.isHidden = true
-            visibleFields = []
+            (sectionBoxes, schema) = ([], [])
             clear(boxStack)
             clear(attachedStack)
             photoStack.isHidden = true
@@ -252,17 +254,26 @@ final class SelectedPhotoView: NSView {
 
     /// The native parameter controls the section shows now.
     private var sectionBoxes: [SectionBox] = []
+    private var schema: [[SectionSchema]] = []
 
-    /// Applies `when` clauses against the box's and the book's resolved values, then rebuilds the existing native
-    /// parameter controls (`SectionBox`) for the fields that show. Each control commits its shared edit path.
-    private func rebuildSections(_ state: SelectedPhotoState) {
-        clear(boxStack)
-        clear(attachedStack)
-        visibleFields = []
-        sectionBoxes = []
-
+    /// Applies `when` clauses against the box's and the book's resolved values, and shows the values. The existing native
+    /// parameter controls (`SectionBox`) are built again when others are to show; what the user is entering then goes
+    /// with them, so whoever wants it calls `commitPending` before (`keepsControls`). Each control commits its shared edit path.
+    private func showSections(_ state: SelectedPhotoState) {
         let boxSections = shownSections(state.boxSections, state: state)
         let attachedSections = shownSections(state.attachedSections, state: state)
+        let next = [boxSections, attachedSections].map { $0.map(SectionSchema.init) }
+        if next != schema { build(boxSections, attachedSections) }
+        schema = next
+        for (box, section) in zip(sectionBoxes, boxSections + attachedSections) {
+            for (control, field) in zip(box.controls, section.fields) { control.show(field, enabled: !state.readOnly, basis: basis) }
+        }
+    }
+
+    private func build(_ boxSections: [ParameterSection], _ attachedSections: [ParameterSection]) {
+        clear(boxStack)
+        clear(attachedStack)
+        sectionBoxes = []
         for section in boxSections {
             let box = SectionBox(section: section)
             wire(box)
@@ -296,13 +307,22 @@ final class SelectedPhotoView: NSView {
         sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
     }
 
+    func commitPending() { for box in sectionBoxes { box.commitPending() } }
+    /// Shows what the book has in the field with this edit path, whatever was entered there.
+    func revert(_ path: String) {
+        for box in sectionBoxes { box.discard(path) }
+        apply(state, revision: basis?.revision)
+    }
+    func keepsControls(for next: SelectedPhotoState) -> Bool {
+        schema == [next.boxSections, next.attachedSections].map { shownSections($0, state: next).map(SectionSchema.init) }
+    }
+
     private func wire(_ box: SectionBox) {
         sectionBoxes.append(box)
         for control in box.controls {
-            visibleFields.append(control.field)
             control.onCommit = { [weak self, weak control] value in
                 guard let self, let control, let path = control.field.path else { return }
-                self.onChangeParameter?(path, value)
+                self.onChangeParameter?(path, value, control.basis)
             }
         }
     }

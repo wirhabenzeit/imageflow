@@ -34,12 +34,35 @@ public struct EditRequest: Equatable, Sendable {
         case undo, redo
     }
     /// What to do with an edit that was chosen against an older book than the one it meets. `EditQueue.commit` and the session decide by it.
-    /// A later rule, such as "apply it if this box still holds that photo", is another case here with its expectations, and is checked there.
-    public enum StaleRule: Sendable {
-        /// Carry it out if it is valid in the book as it is now. For the small commands of the native panels, which name what they change.
-        case apply
-        /// Refuse it (`EditRefusal.stale`).
+    public enum StaleRule: Equatable, Sendable {
+        /// Refuse it (`EditRefusal.stale`). The rule unless the sender says otherwise.
         case refuse
+        /// Carry it out if it is valid in the book as it is now. Only for a command that names all it is about, so that it means the same in any book.
+        case apply
+        /// Carry it out if this is so in the book as it is now, and refuse it otherwise (`EditRefusal.changed`). For a command that names a place, and means
+        /// what the sender saw there.
+        case applyIf(Expectation)
+    }
+    /// What a place in the book has to hold.
+    public struct Expectation: Equatable, Sendable {
+        /// The spread, or the cover (`coverID`), and which of its pages if it is shown as two.
+        public let sheet: ExactString, page: PageSide?
+        /// The layout there: what a box or a parameter is, is a matter of the layout.
+        public let layout: ExactString
+        /// One of its boxes with the photo in it, nil for an empty one.
+        public let box: Box?
+        public struct Box: Equatable, Sendable {
+            public let id: ExactString, photo: ExactString?
+            public init(_ id: ExactString, photo: ExactString?) { (self.id, self.photo) = (id, photo) }
+        }
+        public init(sheet: ExactString, page: PageSide? = nil, layout: ExactString, box: Box? = nil) {
+            (self.sheet, self.page, self.layout, self.box) = (sheet, page, layout, box)
+        }
+        func isMet(in book: LiveBook) -> Bool {
+            guard let sheet = book.sheet(sheet), sheet.isSplit == (page != nil), let state = sheet.state(page), state["definition"]?.text == layout else { return false }
+            guard let box else { return true }
+            return state["boxes"]?.record?[box.id]?.record?["photo"]?.text == box.photo
+        }
     }
 
     public let operationID: OperationID
@@ -52,7 +75,7 @@ public struct EditRequest: Equatable, Sendable {
     /// What the rules have to know besides the book: `RulesContext(originals:)` for `replace_source`.
     public let context: RulesContext
 
-    public init(operationID: OperationID = OperationID(), basedOn: BookRevision, edit: Edit, label: String? = nil, ifStale: StaleRule = .apply,
+    public init(operationID: OperationID = OperationID(), basedOn: BookRevision, edit: Edit, label: String? = nil, ifStale: StaleRule = .refuse,
                 context: RulesContext = RulesContext()) {
         (self.operationID, self.basedOn, self.edit) = (operationID, basedOn, edit)
         (self.label, self.ifStale, self.context) = (label, ifStale, context)

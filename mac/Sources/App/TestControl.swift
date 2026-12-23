@@ -1,5 +1,8 @@
 import AppKit
 import IOSurface
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowEditing
 #if IMAGEFLOW_WEBKIT
 import ScreenCaptureKit
 #endif
@@ -237,7 +240,7 @@ final class TestControl {
                 guard let key = command["key"] as? String, let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
                     return reply(["error": "setAndKill needs a key and a scalar value"])
                 }
-                book.inspector.parameterInspector.onChangeParameter?(key, value, command["scope"] as? String ?? "spread")
+                book.inspector.parameterInspector.onChangeParameter?(key, value, command["scope"] as? String ?? "spread", book.inspector.parameterInspector.basis)
             case "duplicateAndKill":
                 book.sidebar.list.onAction?("duplicate", command["sheet"] as? Int ?? book.requested)
             case "importAndKill":
@@ -702,7 +705,7 @@ final class TestControl {
             if let collapsed = command["collapsed"] as? Bool { section.setOpen(!collapsed) }
             if let key = command["set"] as? String, let raw = command["value"],
                let value = ParameterValue(jsonObject: raw) {
-                section.onChangeParameter?(key, value)
+                section.onChangeParameter?(key, value, section.basis)
             }
             if let format = command["format"] as? String { section.onChangeFormat?(format) }
         case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
@@ -1171,15 +1174,15 @@ final class TestControl {
         let selected = inspector.selectedPhotoView
         switch command["op"] as? String {
         case "type":
-            // Types into the form's field of that key without committing it, as a user in the middle of an edit.
+            // Types into the field of that key, or picks a colour (#rrggbb), without committing it, as a user in the middle of an edit.
             guard let key = command["key"] as? String, let text = command["text"] as? String,
-                  form.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
+                  form.beginTyping(key: key, text: text) || book.sidebar.list.bookSettings.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
         case "set":
             guard let key = command["key"] as? String, let raw = command["value"],
                   let value = ParameterValue(jsonObject: raw), !form.state.spreadId.isEmpty else {
                 return reply(["error": "set needs a key and a scalar value"])
             }
-            form.onChangeParameter?(key, value, command["scope"] as? String ?? "spread")
+            form.onChangeParameter?(key, value, command["scope"] as? String ?? "spread", form.basis)
         case "setSelected":
             // The selected-photo section's own commit path for a box or attached field, named by its key (or path).
             guard let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
@@ -1192,7 +1195,14 @@ final class TestControl {
                 let editPath = field.path else {
                 return reply(["error": "setSelected: no such selected-photo field"])
             }
-            selected.onChangeParameter?(editPath, value)
+            // Another writer whose edits come just before: the section still shows the book without them.
+            if let editing = book.editing, let others = command["meanwhile"] as? [[String: Any]] {
+                guard let data = try? JSONSerialization.data(withJSONObject: others), let list = try? JSONParser.parse(data).array else {
+                    return reply(["error": "meanwhile needs operations"])
+                }
+                editing.queue.submit(EditRequest(basedOn: editing.panels.shown ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
+            }
+            selected.onChangeParameter?(editPath, value, selected.basis)
         case "replacePhoto":
             guard let photo = command["photo"] as? String else { return reply(["error": "replacePhoto needs a photo id"]) }
             selected.onReplacePhoto?(photo)

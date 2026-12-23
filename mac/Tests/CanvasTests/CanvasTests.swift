@@ -1064,7 +1064,7 @@ final class ParameterInspectorTests: XCTestCase {
     func testCommittingAControlReportsKeyValueAndScope() throws {
         let (_, view) = makeInspector()
         var reported: [(String, ParameterValue, String)] = []
-        view.onChangeParameter = { reported.append(($0, $1, $2)) }
+        view.onChangeParameter = { key, value, scope, _ in reported.append((key, value, scope)) }
         var chosen: [String] = []
         view.onChooseLayout = { chosen.append($0) }
         let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [

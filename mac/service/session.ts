@@ -483,8 +483,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     // The state queries are reads, so the picker and the Inspector can fill in while a sheet is open.
     getLayouts: onBook(async ({ sheet, page }: { sheet: number; page?: string }) => {
       requireSheet(sheet);
-      const { value: layouts, revision } = await askStamped<LayoutsState>('layouts', { op: 'state', sheet, page });
-      return { sheet, layouts, revision: revision ?? await currentRevision() };
+      const { value: layouts, revision, followed } = await askStamped<LayoutsState>('layouts', { op: 'state', sheet, page });
+      return { sheet, layouts, revision: revision ?? await currentRevision(), ...(followed ? { followed } : {}) };
     }),
     switchLayout: onBook(async (request: { sheet: number }) => {
       requireSheet(request.sheet);
@@ -493,8 +493,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     }),
     getInspector: onBook(async (request: { sheet: number }) => {
       requireSheet(request.sheet);
-      const { value: inspector, revision } = await askStamped<InspectorState>('inspector', { ...request, op: 'state' });
-      return { sheet: request.sheet, inspector, revision: revision ?? await currentRevision() };
+      const { value: inspector, revision, followed } = await askStamped<InspectorState>('inspector', { ...request, op: 'state' });
+      return { sheet: request.sheet, inspector, revision: revision ?? await currentRevision(), ...(followed ? { followed } : {}) };
     }),
     setParameter: inspectorEdit('set'),
     setSelectedParameter: inspectorEdit('set'),

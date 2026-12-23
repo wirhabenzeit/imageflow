@@ -42,13 +42,13 @@ async function until(what, read, seconds = 15) {
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-async function copyOf(name) {
+async function copyOf(name, from = source) {
   const folder = join(copies, 'books', name + '.imageflow');
   await rm(folder, { recursive: true, force: true });
-  await cp(source, folder, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: path => basename(path) !== 'node_modules' });
+  await cp(from, folder, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: path => basename(path) !== 'node_modules' });
   await mkdir(join(folder, 'texts'), { recursive: true });
   // The starters of the repository share their photos.
-  if (source === resolve('sample/starter')) await cp(resolve('sample/shared/photos'), join(folder, 'photos'), { recursive: true });
+  if (from === resolve('sample/starter')) await cp(resolve('sample/shared/photos'), join(folder, 'photos'), { recursive: true });
   return folder;
 }
 const has = async (folder, line) => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).title.includes(line);
@@ -425,6 +425,21 @@ async function documents() {
     assert.ok(await has(rescued, 'edit of a lost book'));
   });
 
+  await check('a colour that still waits for its pause is in the book before it is saved or closed', async () => {
+    const colours = await copyOf('Colours', resolve('sample/typography'));
+    await app.open(colours);
+    await app.page('Colours');
+    const inspector = command => app.request({ cmd: 'window', book: 'Colours', command: { cmd: 'inspector', ...command } });
+    await until('the settings', async () => (await inspector({ op: 'state' })).documentValues?.accent, 30);
+    const accent = async () => JSON.parse(await readFile(join(colours, 'project.json'), 'utf8')).params.accent;
+    await inspector({ op: 'type', key: 'accent', text: '#0a5c36' });
+    assert.equal((await app.request({ cmd: 'save', book: 'Colours' })).answer, 'saved');
+    assert.equal(await accent(), '#0a5c36');
+    await inspector({ op: 'type', key: 'accent', text: '#123456' });
+    await app.close('Colours');
+    await app.gone('Colours');
+    assert.equal(await accent(), '#123456');
+  });
   await check('quitting: Cancel keeps both books, and nothing is lost', async () => {
     await block(beta, true);
     await app.edit('Beta', 'edit that keeps the app open');
