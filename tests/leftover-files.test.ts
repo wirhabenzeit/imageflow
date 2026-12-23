@@ -8,7 +8,7 @@ import { acquireProjectLock } from '../desktop/persistence';
 import { leftoverFiles } from '../desktop/leftover-files';
 import { importIntoProject, loadProject } from '../desktop/project';
 import { ProjectSession } from '../desktop/project-session';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import { removeSources } from '../desktop/source-actions';
 import { configureSourceAccess } from '../desktop/source-access';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
@@ -56,7 +56,7 @@ test('an undone import is left over only once the session that can redo it has e
   await mkdir(cache);
   configureSourceStore(join(root, 'source-cache'));
   configureSourceAccess(join(root, 'source-access'));
-  await copySample(resolve('sample/starter'), book);
+  await copyLeanStarter(book);
   const release = await acquireProjectLock(book);
   t.after(async () => { await SourceStore.drain(); await AssetFacts.release(book); await release(); });
   const photo = join(root, 'Rigi.jpg');

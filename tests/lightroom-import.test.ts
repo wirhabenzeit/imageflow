@@ -12,7 +12,7 @@ import { configureProxyStore } from '../desktop/proxy-store';
 import { AssetFacts, readAssetFacts } from '../desktop/asset-facts';
 import { acquireProjectLock } from '../desktop/persistence';
 import { importProvidedPhotos, loadProject } from '../desktop/project';
-import { copySample } from '../desktop/sample-book.mjs';
+import { copyLeanStarter } from './lean-starter';
 import type { LightroomLocator } from '../src/source-locator';
 import { catalogId, FakeLightroom, otherCatalogId, uuid } from './lightroom-fake';
 import './persistence-root';
@@ -31,7 +31,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   const bridge = new LightroomBridge({ file: join(root, 'bridge.json'), version: 'test', hold: 300, grace: 5000, closeGrace: 200 });
   await bridge.start();
   const unregister = registerProvider(lightroomProvider(bridge));
-  await copySample(resolve('sample/starter'), folder);
+  await copyLeanStarter(folder);
   const release = await acquireProjectLock(folder);
   const plugin = new FakeLightroom(join(root, 'bridge.json'));
   t.after(async () => {

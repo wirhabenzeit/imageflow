@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { build } from 'esbuild';
 import { checkTemplateTypes } from '../desktop/typecheck';
+import { nightly } from './nightly';
 
 async function fixture(t: TestContext) {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-types-')));
@@ -35,13 +36,13 @@ test('installed types check a standalone starter without project packages or tru
   assert.ok(!result.files.includes('template/types/imageflow.d.ts'));
 });
 
-test('the calendar starter typechecks against the canonical installed SDK', async (t) => {
+test('the calendar starter typechecks against the canonical installed SDK', nightly, async (t) => {
   const { folder, check } = await fixture(t);
   await cp(resolve('sample/calendar/template'), join(folder, 'template'), { recursive: true });
   assert.deepEqual((await check()).diagnostics, []);
 });
 
-test('the typography starter typechecks against the canonical installed SDK', async (t) => {
+test('the typography starter typechecks against the canonical installed SDK', nightly, async (t) => {
   const { folder, check } = await fixture(t);
   await cp(resolve('sample/typography/template'), join(folder, 'template'), { recursive: true });
   assert.deepEqual((await check()).diagnostics, []);
@@ -81,7 +82,7 @@ test('JSON, text and explicit module imports accepted by the bundler also typech
   assert.ok(errors.some(({ location, details }) => location?.path === 'template/index.tsx' && details?.typescriptCode === 2322));
 });
 
-test('React default exposes runtime hooks while named exports match the template loader', async (t) => {
+test('React default exposes runtime hooks while named exports match the template loader', nightly, async (t) => {
   const { entry, check } = await fixture(t);
   await writeFile(entry, "import React from 'react';\nexport function Editor() { const [value, setValue] = React.useState(1); React.useEffect(() => setValue(2), []); return <span>{value}</span>; }\n");
   assert.deepEqual((await check()).diagnostics, []);
@@ -113,13 +114,16 @@ test('worker deadlines and cancellation terminate typechecking without a stale r
 });
 
 test('every shipped example template type-checks against the installed declarations', async (t) => {
-  const { entry, check } = await fixture(t);
+  const { folder, entry, check } = await fixture(t);
   const examples = (await readdir(resolve('docs/examples'))).filter((name) => name.endsWith('.tsx'));
   assert.ok(examples.length >= 6);
-  for (const name of examples) {
-    await writeFile(entry, await readFile(resolve('docs/examples', name), 'utf8'));
-    assert.deepEqual((await check()).diagnostics, [], name);
-  }
+  // All in one run of the compiler, which takes seconds each time: every example is a module of its own, and a finding
+  // names its file.
+  for (const name of examples) await cp(resolve('docs/examples', name), join(folder, 'template', name));
+  const shipped = await check();
+  assert.deepEqual(shipped.diagnostics, []);
+  for (const name of examples) assert.ok(shipped.files.includes('template/' + name), name);
+  for (const name of examples) await rm(join(folder, 'template', name));
   // Layout-typed components and requires reject what the layout or the app does not have.
   const minimal = await readFile(resolve('docs/examples/minimal.tsx'), 'utf8');
   await writeFile(entry, minimal.replace('<ctx.PhotoBox id="hero"', '<ctx.PhotoBox id="heor"')
