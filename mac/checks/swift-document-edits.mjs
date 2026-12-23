@@ -101,15 +101,27 @@ export function windowOf(tell, until) {
       });
     },
     bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
+    /** A click as the view gets it; WebKit's gives checks no way in, so there it is one that the page is told of. */
+    async click(x, y) {
+      try { await tell({ cmd: 'surface', click: true, x, y }); return true; }
+      catch (error) { if (error.message !== 'no document surface') throw error; }
+      await evaluate(`(() => {
+        const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, detail: 1, pointerId: 1, isPrimary: true };
+        const target = document.elementFromPoint(at.clientX, at.clientY);
+        for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) target.dispatchEvent(new Kind(type, at));
+        return 'true';
+      })()`);
+      return false;
+    },
     async opensCrop([x, y]) {
-      if (!await tell({ cmd: 'surface', click: true, x, y }).catch(() => undefined)) return false;
+      if (!await window.click(x, y).then(() => true, () => false)) return false;
       const opened = await until('', async () => await window.bar() === 'crop', 3).catch(() => false);
       if (opened) { await window.act('done'); await until('the crop is closed', async () => await window.bar() === 'none', 5); }
       return opened;
     },
     act: (name, payload) => tell({ cmd: 'page', op: 'actions', actions: [{ name, ...(payload ? { payload } : {}) }] }),
     async crop([x, y]) {
-      await tell({ cmd: 'surface', click: true, x, y });
+      await window.click(x, y);
       await until('the crop is open', async () => await window.bar() === 'crop', 10);
       await window.act('zoomStep', { factor: 1.3 });
       await sleep(150);
@@ -182,6 +194,29 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     if (!key) return console.log('     (this book has none to switch)');
     const after = await edit('document parameter', () => window.inspector('set', { key, value: !documentValues[key], scope: 'document' }));
     assert.equal(after.saved.params[key], !documentValues[key]);
+  });
+  await check('edits: a text typed on the page, and Undo of the typing alone', async () => {
+    // The heading of the starter's title page.
+    const { ids } = await window.settled(), sheet = ids.indexOf('title');
+    if (sheet < 0) return console.log('     (only the starter has a heading at a known place)');
+    await window.select(sheet);
+    if (!await window.click(0.73, 0.83)) return console.log('     (WebKit takes no keys from a check)');
+    await until('the text is open', async () => await window.bar() === 'text', 10);
+    await until('typing', async () => (await state()).typing, 5);
+    const { number } = await state(), before = await project();
+    const type = text => tell({ cmd: 'surface', text });
+    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    const heading = await typed();
+    await type('typed ');
+    await until('typed', async () => (await typed())?.includes('typed'), 5);
+    await menu('undoBook:');
+    await until('the typing is gone', async () => await typed() === heading, 5);
+    assert.equal((await state()).number, number, 'no edit of the book was taken back');
+    await type('kept ');
+    await until('typed again', async () => (await typed())?.includes('kept'), 5);
+    const after = await edit('text', () => window.act('done'));
+    assert.ok(JSON.stringify(sheetOf(after.saved, 'title')).includes('kept '));
+    assert.notDeepEqual(after.saved, before);
   });
   await check('edits: another layout', async () => {
     const one = await window.findLayout(), before = await project();
