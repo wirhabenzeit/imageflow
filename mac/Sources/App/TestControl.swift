@@ -441,7 +441,13 @@ final class TestControl {
                 replacementRange: NSRange(location: NSNotFound, length: 0))
         }
         if let text = command["text"] as? String {
-            book.window.firstResponder?.insertText(text)
+            // `replace` is what an accent menu or a correction gives: the range of the text that goes.
+            if let replace = command["replace"] as? [Int], replace.count == 2 {
+                (book.window.firstResponder as? NSTextInputClient)?.insertText(text,
+                    replacementRange: NSRange(location: replace[0], length: replace[1]))
+            } else {
+                book.window.firstResponder?.insertText(text)
+            }
         }
         let contents = view.layer?.contents
         let surface = contents as? IOSurface
