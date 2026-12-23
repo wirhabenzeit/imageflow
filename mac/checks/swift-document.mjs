@@ -16,8 +16,8 @@ import { checkEdits } from './swift-document-edits.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
-/** Only the steps with these words in their names, and the first of all, while one is being written. */
-const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1] : undefined;
+/** Only the steps with these words in their names (`a|b` for several), and the first of all, while one is being written. */
+const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1].split('|') : undefined;
 /** `edits` or `documents`: only that half. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
@@ -31,7 +31,7 @@ const reportsBefore = new Set(await reports());
 let passed = 0, apps = 0;
 const failures = [];
 async function check(name, body) {
-  if (step && !name.includes(step) && !name.startsWith('edits: the window shows')) return;
+  if (step && !step.some(words => name.includes(words)) && !name.startsWith('edits: the window shows')) return;
   try { await body(); passed += 1; console.log('ok   ' + name); }
   catch (error) { failures.push(name); console.log('FAIL ' + name + '\n     ' + String(error.stack ?? error).split('\n').slice(0, 6).join('\n     ')); }
 }

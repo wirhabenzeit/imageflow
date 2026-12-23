@@ -70,6 +70,32 @@ const popover = {
   pressOutside: `(document.querySelector('.canvas-live-frame').parentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'true')`,
 };
 
+/** The caption panel of the selected photo. */
+const captionPanel = {
+  open: `JSON.stringify(document.querySelector('.caption-field textarea')?.value ?? null)`,
+  type: text => `(() => {
+    const field = document.querySelector('.caption-field textarea');
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(text)});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    return 'true';
+  })()`,
+  enter: `(document.querySelector('.caption-field textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })), 'true')`,
+};
+/** Presses the button of a story's text, and answers its menu, which the system would show, with the entry that is named so. */
+const textMenu = label => `(() => {
+  const { popupMenu } = window.imageflow;
+  let found = false;
+  window.imageflow.popupMenu = async items => {
+    window.imageflow.popupMenu = popupMenu;
+    const chosen = items.flatMap(item => item.submenu ?? [item]).find(item => item.label === ${JSON.stringify(label)});
+    found = !!chosen;
+    return chosen?.id ?? null;
+  };
+  document.querySelector('.edit-popover .text-source-menu .action-menu-trigger').click();
+  return String(found);
+})()`;
+
 /** Drives one window. `tell(command)` sends a command of `TestControl` to it. */
 export function windowOf(tell, until) {
   const evaluate = async script => JSON.parse((await tell({ cmd: 'eval', script })).result);
@@ -433,6 +459,69 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.equal(await save(), 'saved');
     assert.equal((await project()).params?.textSize, typed);
     await agreed('saved after all');
+  });
+  await check('edits: a caption is saved with its photo, the first one switches the box on, and Undo takes both back', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const photos = async () => JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
+    // Of the starter, a sheet whose photos have the switch turned off.
+    const { ids } = await window.settled();
+    if (ids.includes('water')) await window.select(ids.indexOf('water'));
+    const one = await window.findPhoto(), start = await photos(), before = await project();
+    const type = async text => {
+      if (await window.bar() !== 'crop') {
+        await window.click(...one.place);
+        await until('the photo is selected', async () => await window.bar() === 'crop', 10);
+      }
+      if (await window.evaluate(captionPanel.open) === null) await window.act('caption');
+      await until('the caption panel', async () => await window.evaluate(captionPanel.open) !== null, 10);
+      await window.evaluate(captionPanel.type(text));
+    };
+    const changed = async () => { const now = await photos(); return Object.keys(now).filter(id => (now[id].caption ?? null) !== (start[id].caption ?? null)); };
+    const enter = () => window.evaluate(captionPanel.enter);
+    await type('');
+    const none = await edit('caption taken away', enter);
+    assert.equal(none.undo, 'Caption updated');
+    const [photo, ...others] = await changed();
+    assert.deepEqual([others, (await photos())[photo].caption], [[], '']);
+    assert.deepEqual(none.saved, before);
+    await type('A first caption');
+    const first = await edit('caption', enter);
+    assert.equal((await photos())[photo].caption, 'A first caption');
+    if (ids.includes('water')) assert.ok(JSON.stringify(sheetOf(first.saved, one.id)).includes('"caption":true'));
+    await edit('undo of a caption', () => menu('undoBook:'));
+    assert.deepEqual([await project(), (await photos())[photo].caption], [before, '']);
+    // Typed and not entered yet.
+    await type('A caption saved with the book');
+    assert.equal((await app.request({ cmd: 'save', book })).answer, 'saved');
+    assert.equal((await photos())[photo].caption, 'A caption saved with the book');
+    await agreed('caption by Save');
+  });
+  await check('edits: another text is chosen for a story, and taken out', async () => {
+    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
+    const { ids } = await window.settled(), sheet = ids.indexOf('notebook'), start = await project();
+    if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
+    await window.select(sheet);
+    const story = (await window.inspector('state')).contents.find(one => one.kind === 'markdown');
+    const choose = async label => {
+      if (!await window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`)) await window.inspector('selectContent', { id: story.id });
+      await until('the menu of the text', () => window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`), 10);
+      assert.equal(await window.evaluate(textMenu(label)), true, label);
+    };
+    const texts = async () => Object.values(boxesOf(sheetOf((await agreed('text')).saved, 'notebook'))).map(one => one.text ?? null);
+    const was = await texts(), other = Object.keys(start.texts).find(id => !was.includes(id));
+    const names = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify(value.texts))`);
+    const title = /^(?:title:|#+) (.*)$/m.exec(names[other])?.[1];
+    await edit('text chosen', () => choose(title));
+    const now = await texts();
+    assert.equal(now.filter((text, at) => text !== was[at]).join(), other);
+    assert.match((await state()).undo, / placed in /);
+    await edit('undo of the text', () => menu('undoBook:'));
+    assert.deepEqual(await texts(), was);
+    await edit('text taken out', () => choose('Remove Text'));
+    assert.match((await state()).undo, /^Text removed from /);
+    assert.equal((await texts()).filter(Boolean).length, was.length - 1);
+    await edit('undo of taking it out', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
   });
   await check('edits: a setting of a photo in its box is for that photo alone', async () => {
     if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');

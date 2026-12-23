@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import { CloseButton, useBarFlyout } from './EditingBar';
 import { Field } from './Fields';
-import type { ProjectSummary } from './desktop';
+import type { EditOperation, ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { boxBase } from './project';
 import { takePhotoOut } from './photo-sets';
@@ -19,8 +19,14 @@ import { centered, placementIn, setPlacement } from './spread';
 // their assignment, crop and text flow are edited here, next to the template's box parameters, wherever the box
 // is edited (its popover on the page, or the crop toolbar of a selected photo).
 
-type Change<T = SpreadState> = (update: (spread: T) => void, notice?: string) => void;
+/** `operation` says the same as a command about the box, from the layout as the update left it. The caller knows where the box is. */
+export type BoxOperation = (spread: PhotoLayout) => EditOperation | undefined;
+type Change<T = SpreadState> = (update: (spread: T) => void, notice: string, operation: BoxOperation) => void;
 type PhotoLayout = Pick<SpreadState, 'definition' | 'boxes'>;
+
+/** The crop a box has, as the command that sets it. */
+const cropOperation = ({ boxes, definition }: PhotoLayout, box: string) =>
+  boxes[box]?.photo ? { op: 'set_crop', ...placementIn(boxes[box], definition) } : undefined;
 
 // What a box's editor and the crop toolbar's menu do with its photo: choose another, take it out, and its crop as numbers.
 export function boxPhoto({ summary, spread, box, label, change, assigned: reassigned }: {
@@ -35,12 +41,12 @@ export function boxPhoto({ summary, spread, box, label, change, assigned: reassi
     if (!photo || photo === assigned) return;
     reassigned?.();
     change((item) => { item.boxes[box] = { ...boxBase(item.boxes[box]), photo }; },
-      (summary.photoIndex[photo]?.title || photo) + ' placed in ' + label);
+      (summary.photoIndex[photo]?.title || photo) + ' placed in ' + label, () => ({ op: 'assign_source', kind: 'photo', source: photo }));
   }
   function remove() {
     reassigned?.();
     // A set item goes with its photo; a fixed box is emptied.
-    change((item) => takePhotoOut(item, box), 'Photo removed from ' + label);
+    change((item) => takePhotoOut(item, box), 'Photo removed from ' + label, () => ({ op: 'clear_box' }));
   }
   const fields = <div className="crop-values-fields">
     {([['centerX', 'Horizontal'], ['centerY', 'Vertical'], ['zoom', 'Zoom']] as const).map(([key, name]) =>
@@ -50,7 +56,7 @@ export function boxPhoto({ summary, spread, box, label, change, assigned: reassi
         change={(value) => change((item) => {
           const state = item.boxes[box];
           if (state?.photo) setPlacement(state, item.definition, { ...placementIn(state, item.definition), [key]: value });
-        }, 'Crop updated')} />,
+        }, 'Crop updated', (item) => cropOperation(item, box))} />,
     )}
   </div>;
   return { assigned, placement, choose, remove, fields };
@@ -105,7 +111,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
         {adjustCrop && <button type="button" onClick={adjustCrop}>Adjust Crop</button>}
         <button type="button" disabled={!moved} onClick={() => change((item) => {
           if (item.boxes[box]?.photo) setPlacement(item.boxes[box], item.definition, centered);
-        }, 'Crop reset')}>Reset Crop</button>
+        }, 'Crop reset', (item) => cropOperation(item, box))}>Reset Crop</button>
       </div>
       {cropValues}
     </div>}
@@ -175,7 +181,8 @@ export function textSource({ summary, spread, box, label, change, importText, fl
   function assign(value?: string) {
     change((item) => {
       item.boxes[box] = { ...boxBase(item.boxes[box]), ...(value ? { text: value } : {}) };
-    }, value ? (choices.find(([id]) => id === value)?.[1] ?? value) + ' placed in ' + label : 'Text removed from ' + label);
+    }, value ? (choices.find(([id]) => id === value)?.[1] ?? value) + ' placed in ' + label : 'Text removed from ' + label,
+    () => value ? { op: 'assign_source', kind: 'text', source: value } : { op: 'clear_box' });
   }
   // The text's own editor first, and the book's other texts in a submenu: dragging a text onto the box is the usual way
   // to place one (F-043). Quick Look and the default app are offered only for a text linked from outside the book, and
