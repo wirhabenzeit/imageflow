@@ -37,6 +37,8 @@ public struct BookHistoryState: Equatable, Sendable {
     public let redo: String?
     /// Steps were given up because the files they changed were changed outside the app, and nothing was recorded since.
     public let shortened: Bool
+    public var canUndo: Bool { undo != nil }
+    public var canRedo: Bool { redo != nil }
 
     public init(undo: String?, redo: String?, shortened: Bool = false) { (self.undo, self.redo, self.shortened) = (undo, redo, shortened) }
 }

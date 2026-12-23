@@ -279,6 +279,7 @@ previews until they are drawn, a preview pass while an edit is under way, CEF's 
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app yet (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
+| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, not used by the app yet (see [The edit queue](#the-edit-queue)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -625,6 +626,10 @@ save a copy, decide the conflict, or drop the edits with `abandon()`. A save tha
 A book without edits is also refused if its manifests on disk are broken or its folder is gone. Otherwise it closes at once, whatever another program or the rules
 hold up. The limit is for the whole call. If someone calls `abandon()` meanwhile and edits are dropped, the answer is `.abandoned`.
 
+**Edits in a queue.** `close`, `prepareToClose` and `closeAll` first wait for the edits that were submitted to an `EditQueue` before (`waitBeforeClosing`), within the same limit. If one of them
+takes too long the answer is `stillEditing`: the book stays open and nothing is dropped. An edit submitted later waits for the outcome: if the book takes edits again it is carried out, and
+if the book closes it is refused. What is given directly to `BookSession.apply` is not waited for.
+
 `close` has two halves. `prepareToClose(within:)` refuses edits and saves, and keeps the book open and locked; then `finish()` closes it, or `resume()` takes edits
 again. `finish()` drops nothing: if the book in memory has become the only good one in between, it answers `notSaved`.
 
@@ -637,7 +642,8 @@ would save the edits; that is a mistake of the caller, and stops a debug build.
 the reason. (Except when a book breaks on the disk while others still save: then only that one is returned and goes on, and the others are closed.) The app asks, and calls it again or `abandonAll(within:)`. Both end in a bounded time. While something is unsaved the session holds off sudden termination
 (`ProcessInfo.disableSuddenTermination`), from before an edit is answered until it is safe, so an app that supports it need not do anything itself.
 
-**Listening.** Each call of `events` and `durability` is a listener of its own. `durability` begins with the present state, `events` with what is wrong now (a conflict, a missing
+**Listening.** `updates` tells of every change of the book and of its history, whoever made it, numbered in the session's order. A listener gets the latest state only, with the steps it
+missed (up to 20). It is what the document service is fed from, by [the edit queue](#the-edit-queue). Each call of `events` and `durability` is a listener of its own, too. `durability` begins with the present state, `events` with what is wrong now (a conflict, a missing
 or unreadable folder, a failed save). Notices that came before anybody listened go to the first listener, that is, to the first use of `events`, whether it reads on or not.
 A listener that does not read misses the oldest of more than 1000. If a book cannot be opened after all, because it does not read or the rules refuse it, what the attempt
 put back or kept is not told: the files are there, and the next opening has nothing to say of them. `BookError.recoverySuggestion` says what the user can do.
@@ -839,8 +845,32 @@ It does not read or write files, take locks, notice changes from outside or rend
 Every other operation of `src/project-commands.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
 in JavaScript to learn what it declares.
 
-`Sources/BookRules` puts the core behind the book store: `SwiftBookRules` finds the `LiveBook` of a state by its bytes and
-hands back the changed files. Its reply to a command contains the `LiveChange` as JSON.
+`Sources/BookRules` puts the core behind the book store: `SwiftBookRules` hands back the changed files, and the `LiveBook` with them
+(`BookChange.rulesState`), which the store returns with those files. Its reply to a command contains the `LiveChange` as JSON. It is given two things from outside:
+
+- **The template's declarations in its default format**, whatever format the book chose (`DefaultFormatDeclarations`), at the start or from a
+  `TemplateDeclarationsSource`, which is asked when the book opens. The panels' `templates.info(book)` is in the book's format, and does not
+  say which one is the default. So the service has to answer with three fields:
+  - `readFor`: `"defaultFormat"`;
+  - `defaultFormatId`: `!template.formats ? "default" : template.defaultFormat ?? Object.keys(template.formats)[0]`. Declarations with another `formatId` are refused. It has to come from the
+    template and not from the declarations, or it checks nothing;
+  - `declarations`: the JSON **text** of `templateInfo(chooseFormat(template))`. As a decoded dictionary it would lose the order of the layouts.
+- **What is known of photos' originals**, with each `replace_source` (`RulesContext(originals:)`): size and own caption. Without them the command
+  is refused as `ORIGINALS_UNKNOWN`, since it would reset the crops. A photo whose original cannot be read is passed as nil, and then
+  its crop is reset, as in TypeScript. A photo replaced with itself needs neither.
+
+**A book whose template does not load opens all the same**, as in today's app: opening checks the two files, which takes no template, and waits for none. Until there
+are declarations, edits are refused as `TEMPLATE_UNAVAILABLE`, with the error of the source if that is a `LocalizedError`. Each such edit asks the source again. When the template
+was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book need not be opened again. Three limits play a part:
+
+| | |
+| --- | --- |
+| `declarationsLoadMs` of `mac/service/pages.ts`, 30 s | how long the service lets a template load. **What the app waits for the service has to be longer**, or the user gets the app's words for a service that does not answer instead of the template's error |
+| `patience` of `SwiftBookRules(template:patience:)`, 20 s | how long an edit waits for a source that is being asked. Then it is refused with "ImageFlow is still reading the template of this book"; the source goes on, and a later edit has its answer |
+| `rulesPatience` of `BookSession.open`, 30 s | how long the rules may take for an edit, that wait included. It has to be longer than `patience` |
+
+**The first edit writes the book's id.** A `project.json` without a `bookId`, or with the one of another book, gets this one with the first edit, also with an edit that else changes only
+`photos.json` (the title of a photo). `project.json` is then written as the app writes it, so one that was formatted by hand is formatted anew.
 
 ### Known differences from TypeScript
 
@@ -879,7 +909,7 @@ book folder; `tests/book-core-session.test.ts` fails when the two part:
 ```sh
 npm ci
 node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 5 s
-swift test --package-path mac --filter 'BookCoreTests|BookRulesTests'
+swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
 ```
 
 The same sources give the same fixtures, so `git diff` shows what a rule change did. The tests themselves need neither Node
@@ -925,8 +955,8 @@ other families.
 - *Names in a batch.* A new spread can have a `ref`; later operations write `$name` wherever a spread is named. The edit
   says which IDs the names stand for, and which spreads were `created`.
 - *All or nothing.* A batch with a refused operation leaves the book and its history as they were. An agent's batch has at most
-  100 operations. The editor passes `limit: nil`, since deleting 150 selected spreads is one step. (`SwiftBookRules` keeps the limit until
-  it can tell the two apart.)
+  100 operations. The editor passes `limit: nil`, since deleting 150 selected spreads is one step, and so does
+  `SwiftBookRules`: whoever passes on an agent's batch holds it to `LiveBook.agentBatchLimit`.
 - *Sources that come and go.* A step knows by itself which photos, texts and files its batch took out
   (`SourceMembership`), and Undo and Redo change exactly those: what was added later stays listed. A photo that Undo
   brings back is listed after all others; a text or file returns to its old place. The app's imports go
@@ -948,6 +978,43 @@ times opening, the commands, Undo and a merge on a generated book of 400 spreads
 On the development Mac (medians, December 2026) opening took 35 ms and a merge 73 ms. Most commands took 0.6 ms and their Undo
 under 0.05 ms. Those that change the list of photos took longer: `replace_source` 1.5 ms, `set_photo_metadata` 2.2 ms (Undo
 1.6 ms) and `remove_sources` for one photo 3.6 ms (Undo 2.4 ms).
+
+## The edit queue
+
+`Sources/Editing` (`ImageFlowEditing`) stands before the `BookSession` of an open book: `EditQueue.submit` takes an `EditRequest` from a panel, a menu or
+the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app does not use it yet.** It needs neither AppKit nor the browser.
+
+- *Order.* One edit at a time, Undo and Redo among them, in the order of the calls of `submit`.
+- *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so
+  ids must be unique for as long as the book is open: a page that counts from 1 needs something of its own in them. The last 100 answers are kept; an older request is refused as
+  `ALREADY_ANSWERED`.
+- *Older books.* `basedOn` is the `BookRevision` the sender saw. With `ifStale: .apply` the edit is applied to the book as it is now, if it is valid there;
+  with `.refuse` it is refused as `STALE_REVISION`, Undo and Redo as well. The session compares when it is the edit's turn there. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
+- *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the service makes a new one when a linked
+  picture arrives, which is no edit. They are different types, and edits only take the first.
+- *The follower.* The service is fed from `EditQueue.follow()` and from nothing else, not from the answers. It tells of every change, whoever made it: edits, Undo, another program,
+  a decided conflict. Each call is a listener, which begins with the book as it is and a reload; so the app calls it again when the service was restarted. A listener that is behind
+  gets the latest book only. `FollowerBook.number` grows in the session's order: whoever also asks `current()` leaves out a book with a lower number than the last. It is not sent to the service.
+  If only the history changed, the revision is the one before and there is nothing to send. That the folder has moved is said by `BookSession.events` alone.
+- *Reloads.* `needsReload` says that the service has to read the folder too, so the app calls `saveNow` first. If that throws, the folder does not hold this book yet. The app then sends the two files
+  without the reload, so that the layout is right, and remembers that a reload is due. After `unresolvedConflict` it asks the user, and when the conflict is over (its own `resolve` has returned, or `conflictEnded`)
+  it saves again and sends `current()`, which has the reload. After another error it does so once `durability.hasUnsavedEdits` is false. Until then an export or a book check is refused with the
+  same error, since both read the folder.
+- *Closing* is the session's and waits for the edits submitted before (see [What is shown and what is safe](#what-is-shown-and-what-is-safe)). The queue has nothing to be called for it.
+- *Saving* stays the session's. `saveNow` includes every edit submitted before, for an export or a book check.
+
+`EditingTests` replays the edits of the native panels from the golden cases through all layers: the first few of each kind, and all
+with `IMAGEFLOW_EDITING_REPLAY=all`, as the nightly run does. How long an edit takes on a real book, of which `<cases>` were made as [above](#the-rules-are-written-twice):
+
+```sh
+IMAGEFLOW_REAL_BOOK=<book> IMAGEFLOW_EDITING_MEASURE=<cases>/edits/<name> swift test --package-path mac -c release -Xswiftc -enable-testing --filter EditingMeasurements
+```
+
+`EditingStress` lets edits, another program, listeners that come and go, and closing meet in any order, for as many rounds as it is told:
+
+```sh
+IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStress
+```
 
 ## How the pieces work together
 

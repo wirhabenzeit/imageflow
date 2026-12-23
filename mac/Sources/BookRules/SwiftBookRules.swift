@@ -5,33 +5,82 @@ import ImageFlowBookCore
 /// The document core as the rules of an open book: it stands between the store, which keeps a book as bytes, and the core,
 /// which keeps it as a `LiveBook`.
 ///
-/// The store hands over whole files with every call and goes back to earlier files itself. So the states that are in
-/// memory are found again by their bytes. Not by the revision: the store lets `validate` see new files under the
-/// revision of the old ones.
+/// The store hands over whole files with every call and goes back to earlier files itself. It keeps the `LiveBook` of a state with
+/// its files (`BookChange.rulesState`) and hands it back with them; the states it has none for, such as the book as it was opened,
+/// are found again by their bytes. Not by the revision: the store lets `validate` see new files under the revision of the old ones.
 public actor SwiftBookRules: BookRules {
-    private struct State { let project: Data, photos: Data, book: LiveBook }
+    /// `reading` tells which declarations the book was read with: after another template a state is no use.
+    private struct State { let project: Data, photos: Data, book: LiveBook, reading: UUID }
     /// The latest last. Their files are the ones the store's own history keeps, so they cost little more than that.
     private var states: [State] = []
     private static let maximumStates = 101
-    private var template: Template
+    private var declared: (template: Template, reading: UUID)?
+    private let source: (any TemplateDeclarationsSource)?
+    private let patience: TimeInterval
+    /// The source is being asked.
+    private var reading: Task<Void, Error>?
+    private let random: RandomBytes
 
-    /// `template`: what the book's template declares in its default format, as `templateInfo(chooseFormat(template))` of
-    /// src/template.tsx gives it, in JSON. It has to be the default format, whatever the book chose: the declarations do not
-    /// say which one that is, and a book that chose none opens in the one they were read for.
-    public init(template: Data) throws { self.template = try Template(json: Array(template)) }
-
-    /// The template was edited; `template` is as in `init`. That the book has another of its formats needs no call: a state
-    /// goes by its own choice, and one without a choice by the default format.
-    public func use(template: Data) throws {
-        self.template = try Template(json: Array(template))
-        states = []
+    /// `random` is for tests: what new names are made of.
+    public init(template: DefaultFormatDeclarations, random: RandomBytes = .system) {
+        (declared, source, patience, self.random) = ((template.template, UUID()), nil, 0, random)
+    }
+    /// Rules that ask for the declarations when the store validates the book it opens: it has the book's lock by then, and has finished
+    /// an interrupted save, so another process may read the folder.
+    ///
+    /// **The book opens without them**, also when its template is broken, since showing a book takes none. An edit needs them. It waits for a source that is being
+    /// asked, at most `patience` seconds, and is then refused as `late`; the source goes on, so a later edit finds its answer. After a source
+    /// failed, an edit asks it once more, and is refused with its error if it fails again. `use(template:)` ends all that at any time.
+    ///
+    /// `patience` has to be shorter than `rulesPatience` of `BookSession.open`, or the edit ends with the general words for rules that do not answer.
+    public init(template source: any TemplateDeclarationsSource, patience: TimeInterval = 20) {
+        (declared, self.source, self.patience, random) = (nil, source, patience, .system)
     }
 
-    private func book(_ snapshot: BookSnapshot) throws -> LiveBook { try book(project: snapshot.project, photos: snapshot.photos) }
+    /// The template was edited. That the book has another of its formats needs no call: a state goes by its own choice, and
+    /// one without a choice by the default format.
+    public func use(template: DefaultFormatDeclarations) {
+        declared = (template.template, UUID())
+        states = []
+    }
+    /// Asks the source unless it is being asked.
+    private func read(for book: BookSnapshot) -> Task<Void, Error>? {
+        guard declared == nil, let source else { return nil }
+        if let reading { return reading }
+        let task = Task {
+            defer { reading = nil }
+            let found = try await source.defaultFormatDeclarations(for: book)
+            // `use` may have been faster, and has the newer ones.
+            if declared == nil { use(template: found) }
+        }
+        reading = task
+        return task
+    }
+    private func prepare(for book: BookSnapshot) async throws {
+        guard let reading = read(for: book) else { return }
+        // Whichever is first; the end without a value is that of the asking task.
+        let (ends, end) = AsyncStream<Result<Void, Error>>.makeStream()
+        Task { end.yield(await reading.result) }
+        let limit = DispatchWorkItem { end.yield(.failure(TemplateDeclarationsError.late)) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: limit)
+        defer { limit.cancel() }
+        for await result in ends {
+            // Also after an error of the source `use` may have given them.
+            if case .failure(let error) = result, declared == nil { throw TemplateDeclarationsError.reading(error) }
+            return
+        }
+        throw CancellationError()
+    }
+
+    private func book(_ snapshot: BookSnapshot) throws -> LiveBook {
+        if let state = snapshot.rulesState as? State, state.reading == declared?.reading { return state.book }
+        return try book(project: snapshot.project, photos: snapshot.photos)
+    }
     private func book(project: Data, photos: Data) throws -> LiveBook {
         if let known = states.last(where: { $0.project == project && $0.photos == photos }) { return known.book }
-        let book = try LiveBook(project: Array(project), photos: Array(photos), template: template)
-        remember(State(project: project, photos: photos, book: book))
+        guard let declared else { throw TemplateDeclarationsError.missing }
+        let book = try LiveBook(project: Array(project), photos: Array(photos), template: declared.template)
+        remember(State(project: project, photos: photos, book: book, reading: declared.reading))
         return book
     }
     private func remember(_ state: State) {
@@ -41,25 +90,61 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
-    public func validate(_ book: BookSnapshot) throws { _ = try self.book(book) }
+    /// Whether a book can be shown does not depend on its template: nothing here waits for that.
+    public func validate(_ book: BookSnapshot) async throws {
+        _ = read(for: book)
+        if declared == nil { _ = try BookSchema.load(project: Array(book.project), photos: Array(book.photos)) } else { _ = try self.book(book) }
+    }
 
     /// `commands` is `{ "operations": [...], "label": "..." }`, with the operations of `apply_book_changes`; the label is
     /// optional. The reply is `{ "messages", "unchanged", "affectedSpreads", "affectedCover", "reflow", "renumbered",
     /// "created", "references", "change" }`: `created` lists the new spreads and `references` those that got a name in the
     /// batch, and `change` is a `LiveChange` with the new data of the changed spreads. What is empty is left out, but for
     /// the first of the lists and `affectedSpreads`.
-    public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) throws -> BookChange {
-        let request = try JSONParser.parse(commands).object, before = try book(snapshot)
-        let edit = try before.applying(request?["operations"] ?? .null)
+    ///
+    /// Any number of operations: an edit of 150 selected spreads is one batch. Who passes on the batch of an agent holds it to
+    /// `LiveBook.agentBatchLimit`. `replace_source` is refused unless `context` says what is known of both photos
+    /// (`RulesContext.init(originals:)`), as the crops it keeps or resets depend on it.
+    public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        try await prepare(for: snapshot)
+        let request = try JSONParser.parse(commands).object, operations = request?["operations"] ?? .null
+        var before = try book(snapshot)
+        // The id the store has for the book. One that `project.json` lacks, or has of another book, is written with the first edit.
+        if let id = snapshot.bookID, before.id?.text.lowercased() != id { before.id = nil }
+        let edit = try before.applying(operations, limit: nil, random: random, originals: originals(for: operations, in: before, context),
+                                       makeID: { snapshot.bookID ?? UUID().uuidString.lowercased() })
         let label = request?.string("label") ?? edit.messages.first ?? "Book edit"
-        return BookChange(edits: files(of: edit.book, edit.change, snapshot), label: label, reply: reply(edit))
+        // The core gives a book its id when project.json changes anyway, but the store does with any edit.
+        var book = edit.book
+        if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
+        let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
+        return BookChange(edits: edits, label: label, reply: reply(edit), rulesState: state)
+    }
+
+    /// What `replace_source` has to know. Without it the core would reset every crop.
+    private func originals(for operations: JSON, in book: LiveBook, _ context: RulesContext) throws -> [ExactString: PhotoOriginal] {
+        let replaced = (operations.array?.items ?? []).enumerated().filter { $1.object?.string("op") == "replace_source" }
+        if replaced.isEmpty { return [:] }
+        let known = try context.originals()
+        for (index, operation) in replaced {
+            let photos = ["source", "with"].compactMap { operation.object?.string($0).map(ExactString.init) }
+            // Replaced with itself it stays, whatever its size.
+            if photos.count == 2, photos[0] == photos[1] { continue }
+            // Photos the book does not list are the core's to refuse.
+            for photo in photos where book.photos[photo] != nil && !known.keys.contains(photo) {
+                throw CommandError("ORIGINALS_UNKNOWN", "ImageFlow does not know the size of these photos yet, so it cannot tell whether their crops still fit. Try again in a moment.",
+                                   operationIndex: index)
+            }
+        }
+        return known.compactMapValues { $0 }
     }
 
     /// The files of a step whose book moved on since, as `ProjectSession.undo` of desktop/project-session.ts puts them
     /// together: photos, texts and files listed since stay listed, and all are where they are now. What the step itself took
     /// out of the book goes again when it is repeated. (What it added stays when it is taken back, as the store wants it;
     /// `ProjectSession.undo` takes it out.) Files are only written where the book lists a text (`textEdits`).
-    public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) throws -> BookChange {
+    public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
+        try await prepare(for: snapshot)
         let wanted = direction == .undo ? step.undo : step.redo
         func bytes(_ path: String, otherwise current: Data) -> Data {
             if case .write(let data)? = wanted[path] { return data }
@@ -73,9 +158,9 @@ public actor SwiftBookRules: BookRules {
             removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
         }
         let next = try then.restored(over: now, membership: removed), change = LiveChange(from: now, to: next)
-        var edits = files(of: next, change, snapshot)
+        var (edits, state) = files(of: next, change, snapshot)
         for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }
-        return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)))
+        return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)), rulesState: state)
     }
 
     /// What a step does to texts. A text may have moved since: its content goes where the text is in `next`, and nowhere if
@@ -112,24 +197,31 @@ public actor SwiftBookRules: BookRules {
         return edits
     }
 
-    private func files(of book: LiveBook, _ change: LiveChange, _ snapshot: BookSnapshot) -> [String: FileEdit] {
-        if change.isEmpty { return [:] }
-        let project = change.project ? Data(book.projectFile()) : snapshot.project, photos = change.photos ? Data(book.photosFile()) : snapshot.photos
-        remember(State(project: project, photos: photos, book: book))
+    /// The files that are new, and the state for the store to keep with them.
+    private func files(of book: LiveBook, _ change: LiveChange, _ snapshot: BookSnapshot, gainsID: Bool = false) -> ([String: FileEdit], State?) {
+        guard !change.isEmpty, let declared else { return ([:], nil) }
+        let isNew = change.project || gainsID
+        let project = isNew ? Data(book.projectFile()) : snapshot.project, photos = change.photos ? Data(book.photosFile()) : snapshot.photos
+        let state = State(project: project, photos: photos, book: book, reading: declared.reading)
+        remember(state)
         var edits: [String: FileEdit] = [:]
-        if change.project { edits["project.json"] = .write(project) }
+        if isNew { edits["project.json"] = .write(project) }
         if change.photos { edits["photos.json"] = .write(photos) }
-        return edits
+        return (edits, state)
     }
 
     // MARK: Replies
 
     /// What lies between two states of the store, in the form of an edit's reply. The store takes most steps back itself
     /// and has no reply for those; whoever shows the book asks here.
-    public func change(from old: BookSnapshot, to new: BookSnapshot) throws -> Data {
-        let (before, after) = (try book(old), try book(new))
+    public func change(from old: BookSnapshot, to new: BookSnapshot) async throws -> Data {
+        try await prepare(for: new)
+        let (before, after) = try books(old, new)
         return encoded(record(of: LiveChange(from: before, to: after), after))
     }
+    /// Two states of the store as the core holds them, to compare. Throws `TemplateDeclarationsError.missing` while there are no declarations, and does not
+    /// wait for them.
+    public func books(_ old: BookSnapshot, _ new: BookSnapshot) throws -> (LiveBook, LiveBook) { (try book(old), try book(new)) }
     private func record(of change: LiveChange, _ book: LiveBook) -> Record {
         var reply = Record()
         reply.set("change", .record(change.record(with: book)))
