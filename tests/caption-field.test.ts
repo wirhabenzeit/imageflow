@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { captionEdit, captionSwitch, declaresCaptionBoxes, printsCaption } from '../src/CaptionField';
+import type { EditOperation } from '../src/desktop';
 import { p, parameterSchema } from '../src/parameters';
 import type { Parameters } from '../src/parameters';
 import { projectSchema } from '../src/project';
@@ -26,6 +27,18 @@ test('a photo’s first caption switches on the box parameter that shows it (UI-
   assert.deepEqual(apply(files(), ' '), [' ', undefined]);
   assert.deepEqual(apply(files('Before', { showCaption: false }), 'After'), ['After', false], 'a switch turned off stays off when a caption changes');
   assert.deepEqual(apply(files('Before', { showCaption: true }), ''), ['', true]);
+});
+
+test('a caption tells what it changed as commands, for a host that edits the book itself', () => {
+  const said = (book: ReturnType<typeof files>, value: string) => {
+    const operations: EditOperation[] = [];
+    captionEdit(book, 'photo', value, { parameters, address: { spread: 's', owner: 'hero' }, find: ({ project }) => project.spreads[0].boxes.hero }, operations)(book);
+    return operations;
+  };
+  const caption = (value: string) => ({ op: 'set_photo_metadata', photo: 'photo', values: { caption: value } });
+  assert.deepEqual(said(files(), 'At the pass'), [caption('At the pass'),
+    { op: 'set_parameter', scope: 'box', spread: 's', owner: 'hero', key: 'showCaption', value: true }]);
+  assert.deepEqual(said(files('Before'), 'After'), [caption('After')]);
 });
 
 test('a caption from the photo’s provider counts as one, and a box that holds another photo by now is left alone', () => {

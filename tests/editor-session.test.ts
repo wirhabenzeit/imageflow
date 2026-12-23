@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mm } from '../src/format';
 import { editorChanges } from '../src/editor-changes';
-import { changedValues, documentEditorFor, editingContext, editorOwnedDocument, editorState, editorTargetGone, queuedEditorSave } from '../src/editor-session';
+import { changedValues, documentEditorFor, editingContext, editorOperations, editorOwnedDocument, editorState, editorTargetGone, queuedEditorSave } from '../src/editor-session';
 import type { EditorTarget } from '../src/editor-session';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
@@ -179,6 +179,16 @@ test('a document editor sets only its own document parameters', () => {
     "set() ignored accent: it is not one of this editor's parameters, so it is edited in template controls. This editor edits markedDates.",
     'set() ignored holidays: the document has no such parameter. This editor edits markedDates.',
   ]);
+});
+
+test('an editor tells its changes as commands: the document’s, or the element’s and those of its layout', () => {
+  assert.deepEqual(editorOperations({ kind: 'document', spread: 'feb', layout: 'month', editor: 'markedDays' }, { values: { markedDates: '1.1' }, spread: {} }),
+    [{ op: 'set_parameter', scope: 'document', key: 'markedDates', value: '1.1' }]);
+  assert.deepEqual(editorOperations({ kind: 'element', spread: 'feb', page: 'left', element: 'grid' }, { values: { size: 2 }, spread: { wide: true } }), [
+    { op: 'set_parameter', scope: 'element', spread: 'feb', page: 'left', owner: 'grid', key: 'size', value: 2 },
+    { op: 'set_parameter', scope: 'spread', spread: 'feb', page: 'left', key: 'wide', value: true }]);
+  assert.deepEqual(editorOperations({ kind: 'element', spread: '.cover', element: 'grid' }, { values: { size: 2 }, spread: { wide: true } }).map(({ op, value, ...at }) => at),
+    [{ scope: 'element', cover: true, owner: 'grid', key: 'size' }, { scope: 'cover', key: 'wide' }]);
 });
 
 test('a refreshed context follows the format the newer book chose', () => {

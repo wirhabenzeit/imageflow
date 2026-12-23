@@ -113,6 +113,7 @@ extension BookWindowController {
             if change.concernsSources { assetsOutdated = true }
         }
         changesToShow.removeAll { $0.number <= book.number }
+        if let id = editing?.sheetToSelect(from: sidebar.state?.ids ?? [], to: book.sheets.ids, number: book.number) { sheetToSelect = id }
         bookChanged(BookChanged(revision: book.drawing, previews: book.previews, sidebar: book.sheets), dirty: dirty ?? Set(book.sheets.ids), isEdit: true)
         jobs.note(revision: book.drawing, info: nil, isEdit: true)
         if let id = sheetToSelect, let index = book.sheets.ids.firstIndex(of: id) {
@@ -193,7 +194,25 @@ extension BookWindowController {
         // The first and the last spread may have to stay where they are.
         case "start": move(sheet, to: state.movable.firstIndex(of: true) ?? sheet, state, editing)
         case "end": move(sheet, to: state.movable.lastIndex(of: true) ?? sheet, state, editing)
+        case "add", "duplicate", "delete", "swap": change(op, state.ids[sheet], editing)
         default: refuseUnsupported()
+        }
+    }
+    /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
+    private func change(_ op: String, _ id: String, _ editing: BookEditing) {
+        guard id != coverID.text else { return NSSound.beep() }
+        let spread = ExactString(id), shown = editing.panels.shown
+        // What is typed for the spread goes with its copy.
+        inspector.commitPending()
+        editing.begin {
+            switch op {
+            case "add":
+                guard let operation = try? await editing.queue.newSpread(behind: spread) else { return editing.refuse("No layout of this book fits after this spread.") }
+                await editing.editSheets(operation, label: "Spread added", basedOn: shown, ifStale: .apply)
+            case "duplicate": await editing.editSheets(.duplicateSpread(spread), label: "Spread duplicated", basedOn: shown, ifStale: .apply)
+            case "delete": await editing.editSheets(.removeSpread(spread), label: "Spread deleted", basedOn: shown, ifStale: .apply)
+            default: await editing.edit([.swapPages(spread)], label: "Pages swapped", basedOn: shown, ifStale: .apply)
+            }
         }
     }
     private func move(_ sheet: Int, to target: Int, _ state: SidebarState, _ editing: BookEditing) {

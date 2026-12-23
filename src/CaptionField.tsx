@@ -1,7 +1,7 @@
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton, DiscardPrompt } from './EditingBar';
-import type { ProjectSummary } from './desktop';
+import type { EditOperation, ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import type { Edit } from './Inspector';
 import { captionSwitch, resolveValue } from './parameters';
@@ -41,18 +41,24 @@ const shownCaption = (files: Pick<ProjectSummary, 'photoIndex' | 'photoProvided'
 /**
  * Saves a caption. The first caption of a photo switches on the box it was entered at, as a switch that is off prints
  * nothing; changing one that was there leaves a switch the user turned off alone. `find` is the box as it is when the
- * edit applies, or undefined when it no longer holds the photo.
+ * edit applies, or undefined when it no longer holds the photo. The change writes what it did to `operations`, as commands, with `address` for
+ * the box.
  */
 export function captionEdit(summary: Pick<ProjectSummary, 'photoIndex' | 'photoProvided'>, photo: string, value: string,
-  toggle?: { parameters: Parameters; find: (files: ProjectFiles) => SpreadState['boxes'][string] | undefined }): Edit {
+  toggle?: { parameters: Parameters; find: (files: ProjectFiles) => SpreadState['boxes'][string] | undefined; address?: Record<string, unknown> },
+  operations: EditOperation[] = []): Edit {
   const first = !shownCaption(summary, photo).trim() && !!value.trim();
   return (files) => {
     const entry = files.photoIndex[photo];
     if (!entry) return;
     entry.caption = value;
+    operations.splice(0, operations.length, { op: 'set_photo_metadata', photo, values: { caption: value } });
     const key = captionSwitch(toggle?.parameters);
     const box = first && key !== undefined ? toggle!.find(files) : undefined;
-    if (box && box.photo === photo && resolveValue(toggle!.parameters[key!], box.params[key!]) !== true) box.params[key!] = true;
+    if (box && box.photo === photo && resolveValue(toggle!.parameters[key!], box.params[key!]) !== true) {
+      box.params[key!] = true;
+      operations.push({ op: 'set_parameter', scope: 'box', ...toggle!.address, key: key!, value: true });
+    }
   };
 }
 

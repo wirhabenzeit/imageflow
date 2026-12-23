@@ -563,7 +563,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private func replacePhoto(_ photo: String) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
         queue(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
-              spread: selection.spread, page: selection.page)
+              spread: selection.spread, page: selection.page, basis: selectedPhotoView.basis)
     }
 
     /// Why a value is not in the book when the window takes none.
@@ -606,18 +606,23 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                 if scope == "document" { book.sidebar.list.bookSettings.revert(id) } else { parameterInspector.revert(id) }
                 book.refreshInspector()
             }
-        case .selectedParameter(let path, let value, let selection):
-            let own = "boxes." + selection.box + "."
-            guard path.hasPrefix(own) else { return refuseSelected() }
-            let key = String(path.dropFirst(own.count))
-            let address = ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), owner: .box(ExactString(selection.box)), key: ExactString(key))
-            let label = (selectedPhotoState?.boxSections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? key) + " updated"
+        case .selectedParameter(let path, let value, _):
+            guard let address = ParameterAddress(path: path, sheet: ExactString(basis?.spread ?? spread), page: (basis?.page ?? page).flatMap(PageSide.init)) else { return refuseSelected() }
+            let sections = selectedPhotoState.map { $0.boxSections + $0.attachedSections } ?? []
+            let label = (sections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? address.key.text) + " updated"
             editing.begin { [self] in
-                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
+                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: address, in: basis)) { return }
                 selectedPhotoView.revert(path)
                 book.refreshInspector()
             }
-        case .replacePhoto: refuseSelected()
+        case .replacePhoto(let photo, let selection):
+            let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page.flatMap(PageSide.init))
+            let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.label ?? selection.box)
+            editing.begin { [self] in
+                // In the place of the photo the section showed, not of one that has come since.
+                if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
+                book.refreshInspector()
+            }
         }
     }
     private func refuseSelected() {
@@ -630,6 +635,15 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// A setting of the whole book is the same one in any book.
     static func rule(for basis: ControlBasis?, scope: String) -> EditRequest.StaleRule { scope == "document" ? .apply : rule(for: basis) }
+    /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the whole book, of the layout or an element of it,
+    /// or of another box. Which photo that one held is not known here, so only the very book that was shown will do.
+    private static func rule(for address: ParameterAddress, in basis: ControlBasis?) -> EditRequest.StaleRule {
+        guard address.sheet != nil else { return .apply }
+        if case .box(let id) = address.owner { return id.text == basis?.box ? rule(for: basis) : .refuse }
+        var layout = basis
+        layout?.box = nil
+        return rule(for: layout)
+    }
     /// A setting of a layout or a box is of what the control showed: that layout, and that photo in the box.
     private static func rule(for basis: ControlBasis?) -> EditRequest.StaleRule {
         guard let basis, let layout = basis.layout else { return .refuse }
@@ -644,14 +658,19 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let refused = editing.refusals.count
         // Again if the user went on meanwhile.
         while uncommittedLoss(in: book.window.firstResponder) != nil {
-            parameterInspector.commitPending()
-            book.sidebar.list.bookSettings.commitPending()
-            selectedPhotoView.commitPending()
+            commitPending()
             if uncommittedLoss(in: book.window.firstResponder) != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()
             guard editing.refusals.count == refused else { return editing.refusals.words }
         }
         return nil
+    }
+
+    /// Without waiting for the book.
+    func commitPending() {
+        parameterInspector.commitPending()
+        book.sidebar.list.bookSettings.commitPending()
+        selectedPhotoView.commitPending()
     }
 
     /// The parameter the Inspector shows for the key, as the service last reported it.

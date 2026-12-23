@@ -72,9 +72,11 @@ import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
 import { unsupportedEdit } from './host-edits';
-import type { EditOperations } from './desktop';
+import type { EditOperation, EditOperations } from './desktop';
 import { textEditorOwner, textFits } from './inline-text';
 import { boxPhoto, PhotoContent, textSource } from './BoxContent';
+import type { BoxOperation } from './BoxContent';
+import { captionAddress } from './inline-caption';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
 import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
@@ -1619,7 +1621,8 @@ export function App() {
   function deleteSelected(ids: string[]) {
     if (!canChangeBook || !ids.length) return;
     // The sheet after the deleted ones then takes the selection (adopt), so the thumbnails stay where the user was.
-    edit(({ project }) => { project.spreads = project.spreads.filter(({ id }) => !ids.includes(id)); }, ids.length === 1 ? 'Spread deleted' : ids.length + ' spreads deleted');
+    edit(({ project }) => { project.spreads = project.spreads.filter(({ id }) => !ids.includes(id)); }, ids.length === 1 ? 'Spread deleted' : ids.length + ' spreads deleted',
+      undefined, undefined, ids.map((spread) => ({ op: 'remove_spread', spread })));
     spreadSelection.setSelection([]);
   }
   function duplicateSelected(ids: string[]) {
@@ -1951,13 +1954,18 @@ export function App() {
       setEmptiedBox((now) => now !== emptied ? now : current.current?.id === base ? undefined : { ...emptied, saved: true });
     });
   }
+  /** What a change of a box did, as a command (BoxContent). */
+  const boxOperations = (id: string, page: PageSide | undefined, box: string, operation: BoxOperation): EditOperations => ({ project }) => {
+    const state = scopeSpread(sheetIn(project, id), page), one = state && operation(state);
+    return one && [{ ...one, ...addressOf(id, page), box }];
+  };
   // The same for the spread an inline editor is open on, and only while it shows the layout it opened in.
-  function changeSpreadInline(update: (spread: SpreadState) => void, notice?: string) {
+  function changeSpreadInline(box: string, update: (spread: SpreadState) => void, notice: string, operation: BoxOperation) {
     return editInline(({ project }) => {
       const sheet = sheetIn(project, liveInline?.spread.id);
       const state = editableSpread(sheet, liveInline?.target.page);
       if (state) { update(state); keepSets(sheet, liveInline?.target.page, state); }
-    }, notice);
+    }, notice, liveInline && boxOperations(liveInline.spread.id, liveInline.target.page, box, operation));
   }
   function ownerLabel(spread: SpreadState, owner: Owner) {
     const layout = templateOf(spread.id)?.spreads[scopeSpread(spread, owner.page)?.definition ?? ''];
@@ -2064,10 +2072,11 @@ export function App() {
   function saveCaption(at: { spread: string; box: string; page?: PageSide; layout: string }, photo: string, caption: string) {
     if (!summary) return Promise.resolve(false);
     const parameters = boxDeclaration(templateOf(at.spread)?.spreads[at.layout], scopeSpread(sheetById(at.spread), at.page), at.box, { beyondMax: true })?.parameters;
-    return edit(captionEdit(summary, photo, caption, parameters && { parameters, find: ({ project }) => {
+    const operations: EditOperation[] = [];
+    return edit(captionEdit(summary, photo, caption, parameters && { parameters, address: captionAddress(at), find: ({ project }) => {
       const state = editableSpread(sheetIn(project, at.spread), at.page);
       return state?.definition === at.layout ? state.boxes[at.box] : undefined;
-    } }), 'Caption updated');
+    } }, operations), 'Caption updated', undefined, undefined, () => operations);
   }
   // Opens the popover of a node the template marked, such as a ctx.Text heading, from the sidebar's list.
   function openTarget(target: Target, panel = false) {
@@ -2754,9 +2763,9 @@ export function App() {
       <ModelFields nodes={cropFields?.nodes ?? []} values={cropFields?.values ?? {}} update={saveCropSetting} />
     </div>}
     {cropMarked && <div className="photo-settings">
-      <MarkedFields {...cropMarked} edit={(change, notice) => edit((files) => {
+      <MarkedFields {...cropMarked} edit={(change, notice, operations) => edit((files) => {
         if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
-      }, notice)} />
+      }, notice, undefined, undefined, operations)} />
     </div>}
   </>;
   // The same as rows of the crop toolbar.
@@ -2764,7 +2773,7 @@ export function App() {
     ...(cropOwn ? [{ id: 'box', nodes: visibleControls(cropFields?.nodes ?? [], cropFields?.values ?? {}), write: saveCropSetting }] : []),
     ...(cropMarked ? [{ id: 'marked', nodes: markedNodes(cropMarked), write: ({ target, param }: FieldNode, value: Values[string]) => edit(({ project }) => {
       if (editableSpread(sheetIn(project, cropping.spread), cropping.page)?.definition === cropping.layout) writeField(project, target, value);
-    }, param.label + ' updated') }] : []),
+    }, param.label + ' updated', undefined, undefined, [{ op: 'set_parameter', ...target, value }]) }] : []),
   ] : undefined;
   // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
   const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
@@ -3393,7 +3402,7 @@ export function App() {
                 openCaption={() => askCaption(cropping.spread, cropping.box, cropping.page)} inspector={<>
                   <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box}
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} inspect={source => { deselectPhoto(); choose(source); }} cropping
-                    change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
+                    change={(update, notice, operation) => changeSpreadAt(cropping.spread, update, notice, cropping.page, boxOperations(cropping.spread, cropping.page, cropping.box, operation))} />
                   {summary.photoIndex[cropPhoto] && captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page) !== false &&
                     <button type="button" className="inspect-caption" aria-label="Edit caption" title={summary.photoIndex[cropPhoto].caption || 'Add caption…'} onClick={() => askCaption(cropping.spread, cropping.box, cropping.page)}>{summary.photoIndex[cropPhoto].caption || 'Add caption…'}</button>}
                   {cropSettings}
@@ -3404,7 +3413,7 @@ export function App() {
                 bar={{
                   summary,
                   photo: cropState && boxPhoto({ summary, spread: scopeSpread(sheetById(cropping.spread), cropping.page)!, box: cropping.box,
-                    label: cropBox?.label ?? cropping.box, assigned: deselectPhoto, change: (update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page) }),
+                    label: cropBox?.label ?? cropping.box, assigned: deselectPhoto, change: (update, notice, operation) => changeSpreadAt(cropping.spread, update, notice, cropping.page, boxOperations(cropping.spread, cropping.page, cropping.box, operation)) }),
                   turn: turnCropped, settings: cropRows,
                   caption: summary.photoIndex[cropPhoto] ? { photo: cropPhoto, usage,
                     request: captionAsked(cropping.spread, cropping.box, cropping.page), printed: captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page),
@@ -3426,12 +3435,12 @@ export function App() {
                     ? [{ id: 'open-editor', label: (editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…',
                       run: () => openElementEditor(editing.spread, editElement, inline.target.page) }] : undefined}
                 source={editing.owner?.type === 'markdown' ? textSource({ summary, spread: scopeSpread(inline.spread, inline.target.page)!, box: editing.owner.id,
-                  label: ownerLabel(inline.spread, editing.owner), change: changeSpreadInline, quickLook: setQuick, failure: setError,
+                  label: ownerLabel(inline.spread, editing.owner), change: (...change) => changeSpreadInline(editing.owner!.id, ...change), quickLook: setQuick, failure: setError,
                   flow: readyFlow?.[editing.spread + ':' + (inline.target.page ? inline.target.page + ':' : '') + editing.owner.id],
                   importText: () => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } }) }) : undefined}>
 
                 {editing.owner?.type === 'photo' && <PhotoContent summary={summary} spread={scopeSpread(inline.spread, inline.target.page)!} box={editing.owner.id}
-                  label={ownerLabel(inline.spread, editing.owner)} change={changeSpreadInline} inspect={choose} values={!!boxSource(editing.spread, editing.owner.id, inline.target.page)}
+                  label={ownerLabel(inline.spread, editing.owner)} change={(...change) => changeSpreadInline(editing.owner!.id, ...change)} inspect={choose} values={!!boxSource(editing.spread, editing.owner.id, inline.target.page)}
                   caption={{ usage, done: closeEditor, autoFocus: captionAsked(editing.spread, editing.owner.id, inline.target.page) !== undefined,
                     printed: captionPrinted(scopeSpread(inline.spread, inline.target.page)?.definition, editing.owner.id, editing.spread, inline.target.page),
                     save: (photo, text) => saveCaption({ spread: inline.spread.id, box: editing.owner!.id, page: inline.target.page,
@@ -3469,7 +3478,7 @@ export function App() {
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
         // reload (reloadSettled), and a reload that changed its own values shows it as stale.
         blocked={agentWorking === 'exclusive' ? 'Agent is updating the book…' : reloading.current && reloadBlocks ? 'Editing is paused while the book reloads…' : previewError || undefined}
-        canvasReady={canvasInteractive} geometry={geometry} edit={edit} close={() => {
+        canvasReady={canvasInteractive} geometry={geometry} edit={(change, notice, operations) => edit(change, notice, undefined, undefined, operations)} close={() => {
           if (elementEditor.presentation === 'inline' && inlineShown) setLeavingEditor(elementEditor);
           else setElementEditor((current) => current === elementEditor ? undefined : current);
         }} importFile={importProjectFile}

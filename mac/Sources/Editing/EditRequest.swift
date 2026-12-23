@@ -98,6 +98,13 @@ public struct EditOperation: Equatable, Sendable {
     public static func moveSpread(_ spread: ExactString, after: ExactString?) -> EditOperation {
         EditOperation("move_spread", [("spread", .text(spread)), ("after", after.map(Value.text) ?? .null)])
     }
+    /// Adds a copy of a spread behind it.
+    public static func duplicateSpread(_ spread: ExactString) -> EditOperation { EditOperation("duplicate_spread", [("spread", .text(spread))]) }
+    public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
+    /// Exchanges the two pages of a spread.
+    public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
+    /// Chooses one of the template's print formats for the book.
+    public static func selectFormat(_ format: ExactString) -> EditOperation { EditOperation("select_format", [("format", .text(format))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
     public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
         let scope: ExactString, owner: ExactString?
@@ -111,6 +118,10 @@ public struct EditOperation: Equatable, Sendable {
         return EditOperation("set_parameter", [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? [])
                              + [("key", .text(address.key)), ("value", value)])
     }
+    /// Puts a photo into a box, or in the place of an item of a photo set. The crops of the one before go, the settings of the box stay.
+    public static func placePhoto(_ photo: ExactString, in box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation {
+        EditOperation("assign_source", place(sheet, page) + [("box", .text(box)), ("kind", .text("photo")), ("source", .text(photo))])
+    }
     /// Gives a spread, one of its pages or the cover (`coverID`) another layout.
     public static func switchLayout(_ sheet: ExactString, page: PageSide? = nil, to definition: ExactString) -> EditOperation {
         EditOperation("switch_layout", place(sheet, page) + [("definition", .text(definition))])
@@ -119,6 +130,21 @@ public struct EditOperation: Equatable, Sendable {
         guard let sheet else { return [] }
         if sheet == coverID { return [("cover", .bool(true))] }
         return [("spread", .text(sheet))] + (page.map { [("page", .text(ExactString($0.rawValue)))] } ?? [])
+    }
+}
+
+extension ParameterAddress {
+    /// What a template calls a parameter it marks (`resolveEditPath` of src/editing.ts): `key` of the layout, `document.key`, `boxes.box.key`, where the box may be
+    /// an item of a photo set, or `elements.element.key`. nil for anything else.
+    public init?(path: String, sheet: ExactString, page: PageSide?) {
+        let parts = path.split(separator: ".", omittingEmptySubsequences: false).map { ExactString(String($0)) }
+        switch (parts.count, parts[0]) {
+        case (1, _) where !path.isEmpty: self.init(sheet: sheet, page: page, key: parts[0])
+        case (2, "document"): self.init(sheet: nil, key: parts[1])
+        case (3, "boxes"): self.init(sheet: sheet, page: page, owner: .box(parts[1]), key: parts[2])
+        case (3, "elements"): self.init(sheet: sheet, page: page, owner: .element(parts[1]), key: parts[2])
+        default: return nil
+        }
     }
 }
 
