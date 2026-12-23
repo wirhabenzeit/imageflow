@@ -72,6 +72,32 @@ test('the document service brings only books newer than the page, or with anothe
   assert.equal(tell(summary('r3', 3, project(spread('a')))), 0);
   assert.equal(tell({ ...summary('r3', 3, project(spread('a'))), photoRevisions: { p: 'new' } } as any), 2);
   assert.equal(tell(summary('r4', 4, project(spread('a')))), 1);
+  // Its photos in another order are the same photos.
+  const photos = (...ids: string[]) => ({ photoRevisions: Object.fromEntries(ids.map((id) => [id, 'key of ' + id])) });
+  host.edits.adopted({ ...summary('r5', 5, project(spread('a'))), ...photos('p', 'q') } as any);
+  assert.equal(tell({ ...summary('r5', 5, project(spread('a'))), ...photos('q', 'p') } as any), 0);
+});
+
+test('a book read again that draws no sheet differently leaves the page as it is', async () => {
+  const { host, change } = connected();
+  const sources = (state: string) => ({ sources: { 'photo:p': { kind: 'photo', state } } });
+  const book = (id: string, order: number, revision: string, state: string, more = {}) =>
+    ({ ...summary(id, order, project(spread('a')), revision), ...sources(state), ...more }) as any as ProjectSummary;
+  const tell = (value: ProjectSummary, redraw?: string[]) => host.changes({ value, ...(redraw ? { redraw } : {}) }).length;
+  host.edits.adopted(book('render', 1, 'r1', 'offline'));
+  // Not before the page has drawn it and knows its template.
+  assert.equal(tell(book('again', 1, 'r1', 'available'), []), 1);
+  await host.renderData('render');
+  host.onStatus({ project: 'render', type: 'status', status: { state: 'ready' } });
+  assert.equal(tell(book('again', 1, 'r1', 'available')), 1);
+  assert.equal(tell(book('again', 1, 'r1', 'available'), ['a']), 1);
+  assert.equal(tell(book('again', 1, 'r1', 'available', { photoRevisions: { q: 'new' } }), []), 1);
+  assert.equal(tell(book('later', 2, 'r2', 'available'), []), 1);
+  assert.equal(tell(book('again', 1, 'r1', 'available'), []), 0);
+  // Nor does the edit after it, which the service follows with the sources as they are now.
+  change('r1', 'r2', 2, 'Two');
+  assert.equal(tell(book('r2', 2, 'r2', 'available')), 0);
+  assert.equal((await host.renderData('r2') as any).media, 'kept');
 });
 
 test('an edit says the book it was made on, and a refusal has its words and its code', async () => {

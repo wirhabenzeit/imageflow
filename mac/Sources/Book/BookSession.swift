@@ -79,7 +79,8 @@ public actor BookSession {
     /// do not ask for it without listening. Ends when the book closes. Of more than 1000 that wait to be heard, the oldest are dropped.
     public nonisolated var events: AsyncStream<BookEvent> { report.stream() }
     private nonisolated let report = Listeners<BookEvent>()
-    /// `current.durability`, and then each change of it, in order. Each call is a listener of its own. Ends when the book closes.
+    /// `current.durability`, and then each change of it, in order; the same again when the session has changed the folder without an edit
+    /// (`current.folderModified`). Each call is a listener of its own. Ends when the book closes.
     public nonisolated var durability: AsyncStream<BookDurability> { durabilityReport.stream() }
     private nonisolated let durabilityReport: Listeners<BookDurability>
     /// Every change of the book and of its history, whoever made it, for whoever shows the book elsewhere. Each call is a listener of its own,
@@ -171,6 +172,8 @@ public actor BookSession {
     private var searching = false
     private var lastFailure: BookError?
     private var lookPending = false
+    /// What was learned of pictures and is not in `assets-meta.json` yet.
+    private var pictureFacts: [String: Data] = [:]
     /// Tests stop saves with it.
     var probe: @Sendable (SaveStep) throws -> Void = { _ in }
     private var way: BookSaver.Way?
@@ -758,6 +761,7 @@ public actor BookSession {
                 durable = target.revision
                 changed()
                 await noteHome()
+                await writePictureFacts()
                 try? await offMain { try probe(.noted) }
                 return target.revision
             } catch BookError.changedOutside(let paths) {
@@ -951,6 +955,39 @@ public actor BookSession {
         report.end()
         durabilityReport.end()
         updateReport.end()
+    }
+
+    // MARK: - What is known of the pictures
+
+    /// Keeps what was learned of pictures in the book's `assets-meta.json`, for the next opening and for other Macs: by picture, its entry there as
+    /// JSON. It is no edit: the revision, Undo and what is unsaved stay as they are, and to the session its own write is no change from outside.
+    ///
+    /// Returns when it is written, or cannot be: then it is tried again with the next facts and after the next save, and lost when the book closes
+    /// before, as is what comes while it closes. The facts are read anew then. Another program's changes of the file are kept, but
+    /// for the entries of these pictures, which are newer here. A book that is open read-only keeps none.
+    public func record(pictureFacts facts: [String: Data]) async {
+        guard access == .edit, !closed else { return }
+        // Anything that is no JSON object would spoil the whole file.
+        pictureFacts.merge(facts.filter { JSONObject($0.value) != nil }) { $1 }
+        await files.enter(self)
+        defer { files.leave() }
+        await writePictureFacts()
+    }
+
+    /// Needs a turn in `files`.
+    private func writePictureFacts() async {
+        let facts = pictureFacts
+        guard !facts.isEmpty, !closed, let folder = try? await locate() else { return }
+        let coordination = self.coordination
+        let written = try? await offMain {
+            try coordination.write(folder) { url in (try PictureFactsFile.write(facts, in: url.path), try? BookFiles.modified(url.path)) }
+        }
+        guard let (isChanged, modified) = written else { return }
+        // Those that came meanwhile have a turn of their own.
+        pictureFacts = pictureFacts.filter { facts[$0.key] != $0.value }
+        guard isChanged, !closed else { return }
+        folderModified = modified
+        durabilityReport.tell(shown) { $0 }
     }
 
     // MARK: - Moves and copies

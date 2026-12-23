@@ -2,7 +2,6 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
-@testable import ImageFlowCanvas
 @testable import ImageFlowPictures
 
 /// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
@@ -113,7 +112,7 @@ final class PictureModelTests: PicturesTestCase {
     /// A revision that came out differently from Electron's would fetch every preview of every book again.
     func testPhotosRevisionsAndFactsAreElectrons() throws {
         for item in try XCTUnwrap(golden()["photos"]?.array) {
-            let row = try JSONDecoder().decode(PhotosFact.self, from: XCTUnwrap(item["row"]).data())
+            let row = try JSONDecoder().decode(PhotosRow.self, from: XCTUnwrap(item["row"]).data())
             let revisions = PhotosProvider.revisions(row)
             XCTAssertEqual(revisions.revision, item["revisions"]?["revision"]?.string)
             XCTAssertEqual(revisions.contentRevision, item["revisions"]?["contentRevision"]?.string)
@@ -121,7 +120,7 @@ final class PictureModelTests: PicturesTestCase {
         }
         for item in try XCTUnwrap(golden()["failures"]?.array) {
             let parts = try XCTUnwrap(item["code"]?.string).split(separator: ":")
-            let problem = PhotosProvider.problem(ServiceFailure.photos("Message", domain: String(parts[0]), code: Int(parts[1])!))
+            let problem = PhotosProvider.problem(PhotosSourceFailure(message: "Message", code: String(parts[0]) + ":" + String(Int(parts[1])!)))
             XCTAssertEqual(problem.state.rawValue, item["state"]?.string)
             XCTAssertEqual(problem.text, item["problem"]?.string)
         }

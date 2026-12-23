@@ -51,6 +51,7 @@ import { acquireProjectLock, saveIsPending } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
 import { AssetFacts } from '../../desktop/asset-facts';
+import type { AssetFact } from '../../src/asset-facts';
 import { readTemplatePreview } from '../../desktop/template-preview-file';
 import { checkProject } from '../../desktop/check';
 import { CheckRenditionCache } from '../../desktop/check-cache';
@@ -163,7 +164,9 @@ export type JobEvent =
    *  only what is drawn of photos did, or the sites the template may reach. */
   | { kind: 'bookChanged'; change: ProjectChange; redraw?: string[]; fromDisk?: true }
   /** How far the previews of photos without a file have come; no `done` and `total` once none is being fetched. */
-  | { kind: 'previewProgress'; done?: number; total?: number };
+  | { kind: 'previewProgress'; done?: number; total?: number }
+  /** Of a followed book: what was learned of its photos, each as its entry of `assets-meta.json`, which the app writes. */
+  | { kind: 'photoFacts'; facts: Record<string, AssetFact> };
 
 /** What a sidebar command, a layout switch or a parameter edit leaves: the sheet now selected and the book as it
  *  stands. The session turns it into the protocol's `BookEdit`. */
@@ -274,6 +277,15 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const templateFrames = reader ? undefined : pages.frames();
   const renderer = pages.renderer(() => ({ origin: renderOrigin, secret: renderSecret, cookieName: renderCookie }));
   const templates = reader ?? createTemplateReader({ frames: templateFrames!, dist });
+  // Long jobs (a print export) and outside changes of the book report to this one listener; the
+  // worker turns each event into a protocol line for the app. The book state of a command rides its reply instead.
+  let jobListener: ((event: JobEvent) => void) | undefined;
+  // Facts learned before anybody listened, which the listener is told first.
+  let unheardFacts: Record<string, AssetFact> = {};
+  const handOver = (facts: Record<string, AssetFact>) => {
+    if (jobListener) jobListener({ kind: 'photoFacts', facts });
+    else Object.assign(unheardFacts, facts);
+  };
   let loaded: OpenProject;
   const openWanted: WantedPreview[] = [];
   let bookFolder: string;
@@ -304,8 +316,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
     if (follow) {
       await replaceSourceAccess(bookFolder, follow.approvals);
-      // What providers report of the photos stays in memory: without the writer lock it is never written into the book.
-      await AssetFacts.forBook(await realpath(bookFolder));
+      // What providers report of the photos is the app's to write into the book.
+      await AssetFacts.keptBy(await realpath(bookFolder), handOver);
     }
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
@@ -343,9 +355,6 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let renderSecret = '';
   let renderCookie = '';
   let closed = false;
-  // Long jobs (a print export) and outside changes of the book report to this one listener; the
-  // worker turns each event into a protocol line for the app. The book state of a command rides its reply instead.
-  let jobListener: ((event: JobEvent) => void) | undefined;
 
   photoScopes.set(photoScope, (photoId, key) => {
     const current = session.book.photos.get(photoId);
@@ -426,7 +435,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       if (!otherManifests) redraw = changed;
       otherManifests = false;
     }
-    statusListener?.('projectChanged', change);
+    statusListener?.('projectChanged', redraw ? { ...change, redraw } : change);
     jobListener?.({ kind: 'bookChanged', change, ...(redraw ? { redraw } : {}), ...(fromDisk ? { fromDisk: true } : {}) });
   }
 
@@ -2573,6 +2582,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       jobListener = listener;
       // Whoever listens can be told the answer's effect: the book is open, and the question can go to the app.
       if (listener) askAboutNetwork(session.book);
+      if (listener && Object.keys(unheardFacts).length) { handOver(unheardFacts); unheardFacts = {}; }
     },
 
     /** The app's access to the Photos library changed (the user answered the system prompt): the photos from it are

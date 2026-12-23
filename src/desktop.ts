@@ -249,7 +249,9 @@ export type McpCommandAgent = Extract<McpClientTarget, 'opencode' | 'pi' | 'anti
  */
 export type TaskProgress = { text: string; done?: number; total?: number; cancel?: boolean };
 // `stage` says what a reload the app started is doing, such as rendering previews of imported photos, with its count.
-export type ProjectChange = Result<ProjectSummary> | { building: true; stage?: string; done?: number; total?: number;
+export type ProjectChange = Result<ProjectSummary> & {
+  /** The spreads that are drawn differently, where the native app's document service knows them; all without it. */
+  redraw?: string[] } | { building: true; stage?: string; done?: number; total?: number;
   /** Photos changed in their source or their previews came: no file of the book changed. */
   photos?: true;
   /** Only texts, photos or files of the book changed, not its project, photo index or template: the editor's controls

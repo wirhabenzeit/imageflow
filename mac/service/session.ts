@@ -9,6 +9,7 @@
 import { protocolVersion } from '../../src/service-protocol';
 import type { BookHistory, InspectorState, LayoutsState, ServiceResult, SidebarState } from '../../src/service-protocol';
 import type { ProjectChange } from '../../src/desktop';
+import { canonicalJson } from '../../src/canonical-json';
 import { createAppFrames } from './app-frames';
 import type { AppFrames } from './app-frames';
 import { createChannel } from './channel';
@@ -346,6 +347,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       } else if (event.kind === 'previewProgress') {
         const { done, total } = event;
         if (!appGone && !cleaning) channel.event('previewProgress', source.handle, { ...(done !== undefined ? { done } : {}), ...(total !== undefined ? { total } : {}) });
+      } else if (event.kind === 'photoFacts') {
+        // Also while the service closes: the app may still take them.
+        if (!appGone) channel.event('photoFacts', source.handle, { facts: Object.fromEntries(Object.entries(event.facts).map(([id, fact]) => [id, canonicalJson(fact)])) });
       } else if (event.kind === 'bookChanged') {
         // At once, not in turn: a command queued after the change must reload the mounted page at this revision.
         if ('value' in event.change) lastRevision = event.change.value.id;

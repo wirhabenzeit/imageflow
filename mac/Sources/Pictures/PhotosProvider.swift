@@ -1,11 +1,6 @@
 import Foundation
-#if SWIFT_PACKAGE
-// The library protocol, PhotoKit's implementation and the fake one. In the app everything is one module; the package
-// exists for the tests, which build with testing enabled.
-@testable import ImageFlowCanvas
-#endif
 
-/// Pictures in the Photos library of this Mac (ADR 0013), read through a `PhotosLibraryPort`: PhotoKit in the app, a fake
+/// Pictures in the Photos library of this Mac (ADR 0013), read through a `PhotosSource`: PhotoKit, or a fake
 /// in tests. What it writes into a book is what desktop/providers/photos.ts writes, to the letter: a revision that came
 /// out differently would fetch every preview of every book again.
 ///
@@ -24,7 +19,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     private struct Watcher { var ids: [String: Set<String>]; let all: [PictureReference]; let report: @Sendable (PictureProviderEvent) -> Void; var search: Task<Void, Never>? }
 
-    private let library: PhotosLibraryPort
+    private let library: PhotosSource
     private let recheck: Duration
     private let stall: Duration
     private let lock = NSLock()
@@ -33,11 +28,11 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     private var watchers: [UUID: Watcher] = [:]
     private var recent: [String: Date] = [:]
     private var lastStatus: String
-    private var subscription: PhotosSubscription?
+    private var subscription: PictureWatch?
 
     /// `stall`: how long a picture may take without any progress. A download from iCloud can hang for good, and a few of
     /// them would keep every other picture waiting.
-    init(library: PhotosLibraryPort, recheck: Duration = .seconds(300), stall: Duration = .seconds(60)) {
+    init(library: PhotosSource, recheck: Duration = .seconds(300), stall: Duration = .seconds(60)) {
         self.stall = stall
         self.library = library
         self.recheck = recheck
@@ -106,7 +101,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     static func problem(_ error: Error) -> PictureProblem {
         // As a place that cannot be reached: asked again with the next look.
         if error is PictureTimeout { return PictureProblem(state: .offline, text: "Photos did not deliver this picture in time.") }
-        let failure = error as? ServiceFailure
+        let failure = error as? PhotosSourceFailure
         let message = failure?.message ?? error.localizedDescription
         let cloud = PictureProblem(state: .offline, text: "Not downloaded from iCloud, and iCloud cannot be reached now.")
         if failure?.underlying != nil { return cloud }
@@ -129,7 +124,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     /// A number as JavaScript writes it into a string: the revisions in books hold times this way.
     private static func text(_ number: Double) -> String { number == number.rounded() && abs(number) < 1e21 ? String(format: "%.0f", number) : "\(number)" }
 
-    static func revisions(_ row: PhotosFact) -> PictureRevisions {
+    static func revisions(_ row: PhotosRow) -> PictureRevisions {
         let content = [row.adjusted.map(text) ?? "none", "\(row.width)x\(row.height)", row.base ?? "compressed"].joined(separator: ":")
         let caption = row.caption.flatMap { $0.isEmpty ? nil : ":" + PictureHash.sha256($0).prefix(16) } ?? ""
         return PictureRevisions(revision: content + caption, contentRevision: content)
@@ -148,7 +143,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
                               offset: String(format: "%@%02d:%02d", offset < 0 ? "-" : "+", zone / 60, zone % 60))
     }
 
-    static func facts(_ row: PhotosFact) -> PictureFacts {
+    static func facts(_ row: PhotosRow) -> PictureFacts {
         var facts = PictureFacts(width: row.width, height: row.height)
         facts.captured = captured(row.created, offsetMinutes: row.offsetMinutes)
         if let latitude = row.latitude, let longitude = row.longitude, latitude.isFinite, longitude.isFinite { (facts.latitude, facts.longitude) = (latitude, longitude) }
@@ -165,7 +160,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     }
 
     /// The local identifier and facts of each picture, both nil for one this library does not have.
-    private func resolve(_ pictures: [PictureReference]) async throws -> [(local: String?, row: PhotosFact?)] {
+    private func resolve(_ pictures: [PictureReference]) async throws -> [(local: String?, row: PhotosRow?)] {
         let known: [(cloud: String, local: String?)] = lock.withLock {
             pictures.map { picture in
                 guard case .photos(let cloud, let local, _) = picture.locator else { return ("", nil) }
@@ -173,12 +168,12 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
             }
         }
         guard !known.isEmpty else { return [] }
-        let rows = try await library.facts(known.map { $0.local ?? "" })
+        let rows = try await library.rows(known.map { $0.local ?? "" })
         var found = zip(known, rows).map { (local: $1 == nil ? nil : $0.local, row: $1) }
         let missing = found.indices.filter { found[$0].row == nil && !known[$0].cloud.isEmpty }
         guard !missing.isEmpty else { return found }
         let looked = try await library.localIdentifiers(missing.map { known[$0].cloud })
-        let again = looked.contains { $0 != nil } ? try await library.facts(looked.map { $0 ?? "" }) : looked.map { _ in nil }
+        let again = looked.contains { $0 != nil } ? try await library.rows(looked.map { $0 ?? "" }) : looked.map { _ in nil }
         for (at, index) in missing.enumerated() {
             guard let local = looked[at], let row = again[at] else { continue }
             found[index] = (local, row)
@@ -232,7 +227,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
             guard let local = found.local else { return await deliver(picture.id, .unavailable(Self.gone)) }
             // Named by place, not by ID: an ID is the book's text.
             let file = folder.appendingPathComponent("\(index).jpg")
-            do { _ = try await withPictureDeadline(stall) { alive in try await library.image(local: local, file: file.path, full: full, progress: { _ in alive() }) } }
+            do { try await withPictureDeadline(stall) { alive in try await library.image(local: local, file: file, full: full, progress: { alive() }) } }
             catch { return Task.isCancelled ? () : await deliver(picture.id, .unavailable(Self.problem(error))) }
             switch await observe([picture])[0] {
             case .failure(let problem): await deliver(picture.id, .unavailable(problem))

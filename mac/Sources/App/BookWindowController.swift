@@ -1504,6 +1504,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             apply(change.news)
             bookChanged(change)
         case .previewProgress(let progress): jobs.previewProgress(progress)
+        case .photoFacts(let learned): editing?.follower.learned(learned)
         case .exportProgress(let progress): jobs.exportProgress(progress)
         }
     }

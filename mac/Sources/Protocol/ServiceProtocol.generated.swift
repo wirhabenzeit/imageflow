@@ -545,6 +545,10 @@ struct PreviewProgress: Codable, Equatable {
     var total: Int? = nil
 }
 
+struct PhotoFacts: Codable, Equatable {
+    let facts: [String: String]
+}
+
 struct ServiceError: Codable, Equatable {
     let message: String
     var code: String? = nil
@@ -1100,6 +1104,7 @@ struct PhotosTrackRequest: ServiceRequest {
 enum ServiceEvent: Equatable {
     case bookChanged(BookChanged)
     case previewProgress(PreviewProgress)
+    case photoFacts(PhotoFacts)
     case exportProgress(ServiceProgress)
 
     /// The event a line holds; nil for one this build does not know.
@@ -1108,6 +1113,7 @@ enum ServiceEvent: Equatable {
         switch name {
         case "bookChanged": self = .bookChanged(try decoder.decode(EventLine<BookChanged>.self, from: line).data)
         case "previewProgress": self = .previewProgress(try decoder.decode(EventLine<PreviewProgress>.self, from: line).data)
+        case "photoFacts": self = .photoFacts(try decoder.decode(EventLine<PhotoFacts>.self, from: line).data)
         case "exportProgress": self = .exportProgress(try decoder.decode(EventLine<ServiceProgress>.self, from: line).data)
         default: return nil
         }
