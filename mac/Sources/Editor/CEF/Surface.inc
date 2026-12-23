@@ -20,6 +20,7 @@ static void IFWithHost(NSView *view, void (^action)(cef_browser_host_t *)) {
   if (!browser || gCEFStopping) return;
   auto *host = browser->get_host(browser);
   if (!host) return;
+  IFPumpExpectWork();
   action(host);
   host->base.release(&host->base);
 }

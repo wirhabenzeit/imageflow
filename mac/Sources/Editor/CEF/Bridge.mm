@@ -72,6 +72,11 @@ bool gPumpActive = false;
 bool gReentrancyDetected = false;
 const int32_t kIFTimerDelayPlaceholder = INT_MAX;
 const int64_t kIFMaxTimerDelay = 1000 / 30;  // 30 fps
+// CEF does not ask for all work: a frame that is due, for example, is only found by looking. But what leads to such work
+// asks, or comes from the app (IFPumpExpectWork). So the pump looks at 30 fps until it has been quiet for a moment, then seldom.
+const int64_t kIFIdleTimerDelay = 250;
+const CFTimeInterval kIFQuietTime = 0.25;
+CFTimeInterval gPumpLastAsked = 0;
 
 // --- CEF C API client / app structures -------------------------------------
 
@@ -373,6 +378,14 @@ void IFKillPumpTimer(void) {
   }
 }
 
+// The app gives Chromium something to do.
+void IFPumpExpectWork(void) {
+  gPumpLastAsked = CACurrentMediaTime();
+  if (gPumpTimer && gPumpTimer.fireDate.timeIntervalSinceNow * 1000 > kIFMaxTimerDelay) {
+    gPumpTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:kIFMaxTimerDelay / 1000.0];
+  }
+}
+
 void IFPumpTimerFired(void) {
   gPumpTimer = nil;
   IFPumpDoWork();
@@ -417,6 +430,9 @@ void IFHandleScheduleWork(int64_t delay_ms) {
     return;
   }
 
+  if (delay_ms != kIFTimerDelayPlaceholder) {
+    gPumpLastAsked = CACurrentMediaTime();
+  }
   IFKillPumpTimer();
 
   if (delay_ms <= 0) {
@@ -424,9 +440,8 @@ void IFHandleScheduleWork(int64_t delay_ms) {
     return;
   }
 
-  if (delay_ms > kIFMaxTimerDelay) {
-    delay_ms = kIFMaxTimerDelay;
-  }
+  const bool isQuiet = CACurrentMediaTime() - gPumpLastAsked > kIFQuietTime;
+  delay_ms = std::min(delay_ms, isQuiet ? kIFIdleTimerDelay : kIFMaxTimerDelay);
 
   const NSTimeInterval interval =
       static_cast<NSTimeInterval>(delay_ms) / 1000.0;
@@ -1032,6 +1047,7 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   if (!host) {
     return @"The embedded browser is not ready.";
   }
+  IFPumpExpectWork();
   NSError *jsonError = nil;
   NSData *json = [NSJSONSerialization dataWithJSONObject:(params ?: @{})
                                                  options:0
@@ -1167,6 +1183,7 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
   pending.doneCompletion = completion;
   _pending[@(messageID)] = pending;
+  IFPumpExpectWork();
   const int sent = host->send_dev_tools_message(host, json.bytes, json.length);
   host->base.release(&host->base);
   // The result may have come from inside the call.
@@ -1595,6 +1612,7 @@ void IFClickBrowser(NSView *view, int x, int y) {
   if (!box || box.closed || !box.browser) return;
   cef_browser_host_t *host = box.browser->get_host(box.browser);
   if (!host) return;
+  IFPumpExpectWork();
   cef_mouse_event_t event{};
   event.x = x;
   event.y = y;

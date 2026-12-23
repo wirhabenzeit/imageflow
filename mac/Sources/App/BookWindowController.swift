@@ -1149,11 +1149,31 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         refreshChrome()
     }
 
+    /// What the bars show of the canvas. The rest of what they show calls `chromeChanged`.
+    private struct ViewportChrome: Equatable {
+        let zoom, printZoom, minimum, maximum: Double
+        let width: CGFloat?
+        let approximate: Bool
+        let sheets: Int
+
+        @MainActor init(_ canvas: CanvasScrollView) {
+            (zoom, printZoom) = (Double(canvas.magnification), canvas.printZoom)
+            (minimum, maximum) = (Double(canvas.minMagnification), Double(canvas.maxMagnification))
+            (width, approximate, sheets) = (canvas.sheetWidthMM, canvas.displayScale.approximate, canvas.document.sheets.count)
+        }
+    }
+    private var viewportChrome: ViewportChrome?
+
     /// A scroll that moves the edited sheet entirely out of view selects the sheet at the viewport centre, but never
     /// right after a click (focusing a sheet moves the viewport too).
     private func viewportChanged() {
         placeBrowser()
-        refreshChrome()
+        // Not with every step of a scroll: setting the toolbar's items lays it out again, which costs more than the scroll.
+        let shown = ViewportChrome(canvas)
+        if shown != viewportChrome {
+            viewportChrome = shown
+            refreshChrome()
+        }
         guard !sidebar.busy else { return }
         settling?.cancel()
         let task = DispatchWorkItem { [weak self] in
