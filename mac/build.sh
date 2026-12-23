@@ -20,14 +20,16 @@ module() {
   while IFS= read -r file; do files+=("$file"); done < <(find "$sources" -name '*.swift' | LC_ALL=C sort)
   for below in "$@"; do uses+=(-I "$modules/$below"); done
   digest="$({ echo "$compiler" "${module_flags[@]}"; shasum -a 256 "${files[@]}"; for below in "$@"; do cat "$modules/$below/digest"; done; } | shasum -a 256)"
-  [[ "$(cat "$out/digest" 2>/dev/null)" == "$digest" ]] && return
-  rm -rf "$out" "$out.new"
-  mkdir -p "$out.new"
-  swiftc "${module_flags[@]}" -module-name "$name" ${uses[@]+"${uses[@]}"} -emit-module -emit-module-path "$out.new/$name.swiftmodule" \
-    -emit-library -static -o "$out.new/lib$name.a" "${files[@]}"
-  echo "$digest" > "$out.new/digest"
+  [[ "$(cat "$out/digest" 2>/dev/null)" == "$digest" && -f "$out/lib$name.a" && -f "$out/$name.swiftmodule" ]] && return
+  # The builds for the two editors may run at once.
+  mkdir -p "$modules"
+  local new="$(mktemp -d "$modules/$name.new.XXXXXX")"
+  swiftc "${module_flags[@]}" -module-name "$name" ${uses[@]+"${uses[@]}"} -emit-module -emit-module-path "$new/$name.swiftmodule" \
+    -emit-library -static -o "$new/lib$name.a" "${files[@]}" || { rm -rf "$new"; exit 1; }
+  echo "$digest" > "$new/digest"
   # Only a whole one gets its name.
-  mv "$out.new" "$out"
+  rm -rf "$out"
+  mv "$new" "$out"
 }
 module ImageFlowBook mac/Sources/Book & book=$!
 module ImageFlowBookCore mac/Sources/BookCore & core=$!
