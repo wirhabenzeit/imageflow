@@ -27,6 +27,38 @@ final class BookDifferenceTests: EditingTestCase {
         XCTAssertTrue(try XCTUnwrap(XCTUnwrap(move).sheets).isSuperset(of: ids[1...2]))
         await book.session.abandon()
     }
+
+    /// The asset strip is asked for again only after an edit that may change what it says.
+    func testWhichEditsConcernTheSources() async throws {
+        let book = try await open(EditGolden("everything")), books = book.queue.follow()
+        func crop(_ x: Double) -> EditOperation {
+            EditOperation(Record(JObject([("op", .string("set_crop")), ("spread", .string("title")), ("box", .string("hero")), ("centerX", .number(x)), ("centerY", .number(0.5)), ("zoom", .number(1.5))])))
+        }
+        let caption = ParameterAddress(sheet: "every", key: "caption")
+        let edits: [(String, EditOperation, Bool)] = [
+            ("a number", .setParameter(ParameterAddress(sheet: "every", key: "count"), to: .number(7)), false),
+            ("a text", .setParameter(caption, to: .text("Another one")), false),
+            ("the id of a text", .setParameter(caption, to: .text("arrival")), true),
+            ("no longer the id of a text", .setParameter(caption, to: .text("Another one")), true),
+            ("a first crop", crop(0.25), false),
+            ("another crop", crop(0.75), false),
+            ("a layout", .switchLayout("coast", page: .left, to: "photo"), true),
+            ("a title", EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string("Another"))]))), true),
+            ("a move", .moveSpread("coast", after: "days"), true)
+        ]
+        var before = try await books.book()
+        for (what, edit, concerns) in edits {
+            _ = await book.ask(edit)
+            let after = try await books.book()
+            XCTAssertNotEqual(after.project, before.project, what)
+            for (from, to, way) in [(before, after, what), (after, before, what + ", undone")] {
+                let difference = await book.queue.difference(from: from, to: to)
+                XCTAssertEqual(try XCTUnwrap(difference).concernsSources, concerns, way)
+            }
+            before = after
+        }
+        await book.session.abandon()
+    }
     private static func sheets(_ book: FollowerBook) throws -> [String] {
         let project = try XCTUnwrap(JSONSerialization.jsonObject(with: book.project) as? [String: Any])
         return (project["spreads"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }

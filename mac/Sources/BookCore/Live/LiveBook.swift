@@ -68,6 +68,8 @@ public struct LiveBook: Sendable {
         }
         return files
     }
+    /// Whether this is the id of a photo, a text or a file of the book.
+    public func lists(_ source: ExactString) -> Bool { photos[source] != nil || texts.value.record?[source] != nil || files.value.record?[source] != nil }
     public var title: ExactString { titleSection.value.text ?? "" }
     /// The print format the book chose (`format`); nil while it has the template's default.
     public var chosenFormat: ExactString? { settings.first { $0.key == "format" }?.value.text }

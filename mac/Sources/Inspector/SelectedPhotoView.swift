@@ -8,7 +8,7 @@ import AppKit
 /// through `onChangeParameter` with the shared edit path; replacing the photo and opening the caption use their own
 /// callbacks. The controller hides the section when the crop editor closes.
 @MainActor
-final class SelectedPhotoView: NSView {
+final class SelectedPhotoView: NSView, NSMenuDelegate {
     /// Called with (edit path, value, what the control showed) when a box or attached field commits.
     var onChangeParameter: ((String, ParameterValue, ControlBasis?) -> Void)?
     /// Called with another photo's ID when Replace Photo… is chosen.
@@ -30,7 +30,8 @@ final class SelectedPhotoView: NSView {
     var attachedFieldKeys: [String] { visibleFields.filter { $0.scope == "attached" }.map(\.key) }
     var photoNameText: String { nameLabel.stringValue }
     var replaceTitleText: String { replacePopUp.itemTitle(at: 0) }
-    var photoChoicesCount: Int { max(0, replacePopUp.numberOfItems - 1) }
+    /// How many the menu offers once it is open.
+    var photoChoicesCount: Int { choices().count }
     var captionButtonTitle: String? { captionStack.isHidden || captionButton.isHidden ? nil : captionButton.title }
     var captionButtonVisible: Bool { !captionStack.isHidden && !captionButton.isHidden }
 
@@ -100,22 +101,38 @@ final class SelectedPhotoView: NSView {
         invalidateInspectorLayout()
     }
 
-    /// Rebuilds the Replace Photo… menu when the book's assets change or the selected photo does.
-    func reloadPhotoChoices() {
-        replacePopUp.removeAllItems()
-        let hasPhoto = state?.photo != nil
-        replacePopUp.addItem(withTitle: hasPhoto ? "Replace Photo…" : "Choose Photo…")
+    private func choices() -> [(id: String, title: String, enabled: Bool)] {
         let current = state?.photo?.id
-        let choices = (photoChoices?() ?? []).filter { $0.id != current }
-        for choice in choices {
-            replacePopUp.addItem(withTitle: choice.title)
-            replacePopUp.lastItem?.representedObject = choice.id
-            replacePopUp.lastItem?.isEnabled = choice.enabled
-        }
+        return (photoChoices?() ?? []).filter { $0.id != current }
+    }
+
+    /// The book's assets changed or the selected photo did. The menu lists every photo of the book, so its items are made only when it opens.
+    func reloadPhotoChoices() {
+        // One that is open keeps what it shows.
+        guard !choicesAreOpen else { return }
+        let hasPhoto = state?.photo != nil
+        replacePopUp.removeAllItems()
+        replacePopUp.addItem(withTitle: hasPhoto ? "Replace Photo…" : "Choose Photo…")
         replacePopUp.selectItem(at: 0)
-        replacePopUp.isEnabled = choices.contains { $0.enabled }
+        // The view shows no photo while none is selected.
+        replacePopUp.isEnabled = state != nil && choices().contains { $0.enabled }
         replacePopUp.toolTip = hasPhoto ? "Replace the photo in this box" : "Choose a photo for this box"
     }
+    private var choicesAreOpen = false
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard !choicesAreOpen, let title = menu.items.first else { return }
+        // To the menu itself: `NSPopUpButton.addItem` looks through all the others for one of the same title, and takes that away.
+        menu.items = [title] + choices().map { choice in
+            let item = NSMenuItem(title: choice.title, action: title.action, keyEquivalent: "")
+            item.target = title.target
+            item.representedObject = choice.id
+            item.isEnabled = choice.enabled
+            return item
+        }
+    }
+    func menuWillOpen(_ menu: NSMenu) { choicesAreOpen = true }
+    func menuDidClose(_ menu: NSMenu) { choicesAreOpen = false }
 
     /// The height the whole section needs at `width`, header included.
     func naturalHeight(width: CGFloat) -> CGFloat {
@@ -171,6 +188,7 @@ final class SelectedPhotoView: NSView {
 
         replacePopUp.target = self
         replacePopUp.action = #selector(replaceChosen(_:))
+        replacePopUp.menu?.delegate = self
         replacePopUp.controlSize = .small
         replacePopUp.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         replacePopUp.setContentHuggingPriority(.defaultLow, for: .horizontal)

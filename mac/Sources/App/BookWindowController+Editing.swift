@@ -13,7 +13,7 @@ extension BookWindowController {
             self?.report(message)
             NSSound.beep()
         }
-        editing.onChange = { [weak self] number, sheets in self?.sheetsChange(number, sheets) }
+        editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         editing.panels.onBook = { [weak self] in self?.show($0) }
         editing.follower.onMoved = { [weak self] in Task { await self?.bookMoved() } }
         editing.follower.onProblem = { [weak self] message in
@@ -99,8 +99,8 @@ extension BookWindowController {
     // MARK: Changes of the book
 
     /// The previews of these sheets are out of date (nil: all). They are drawn again once whoever draws them has the book, by its number.
-    private func sheetsChange(_ number: Int, _ sheets: Set<String>?) {
-        changesToShow.append((number, sheets))
+    private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
+        changesToShow.append((number, sheets, concernsSources))
         sidebar.markDirty(sheets ?? Set(sidebar.state?.ids ?? []))
         refreshChrome()
     }
@@ -108,15 +108,18 @@ extension BookWindowController {
     private func show(_ book: ShownBook) {
         guard !coordinator.isClosing else { return }
         var dirty: Set<String>? = []
-        for change in changesToShow where change.number <= book.number { dirty = change.sheets.flatMap { dirty?.union($0) } }
+        for change in changesToShow where change.number <= book.number {
+            dirty = change.sheets.flatMap { dirty?.union($0) }
+            if change.concernsSources { assetsOutdated = true }
+        }
         changesToShow.removeAll { $0.number <= book.number }
         bookChanged(BookChanged(revision: book.drawing, previews: book.previews, sidebar: book.sheets), dirty: dirty ?? Set(book.sheets.ids), isEdit: true)
-        jobs.note(revision: book.drawing, info: nil)
+        jobs.note(revision: book.drawing, info: nil, isEdit: true)
         if let id = sheetToSelect, let index = book.sheets.ids.firstIndex(of: id) {
             sheetToSelect = nil
             sidebar.navigate(index, animated: true)
         }
-        refreshAssetsSoon()
+        if assetsOutdated { refreshAssetsSoon() }
     }
 
     /// Draws the sheets that are out of date once edits pause: a slider makes many.
@@ -160,7 +163,12 @@ extension BookWindowController {
     }
     func showAssets() {
         guard let panels = editing?.panels else { return }
-        Task { [weak self] in if let state = try? await panels.assets() { self?.apply(assets: state) } }
+        Task { [weak self] in
+            // One that is of an older book than the window shows leaves them outdated: the next book asks again.
+            guard let state = try? await panels.assets(), let self else { return }
+            self.assetsOutdated = false
+            self.apply(assets: state)
+        }
     }
     /// Only the sheet the user is on is worth showing.
     private func place(of sheet: String) -> Int? {

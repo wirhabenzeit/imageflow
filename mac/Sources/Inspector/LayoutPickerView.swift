@@ -713,11 +713,11 @@ private final class LayoutCardView: NSView {
 /// the artwork, over a quiet placeholder while the batch renders.
 private final class LayoutPreviewView: NSView {
     var image: CGImage? {
-        didSet { needsDisplay = true }
+        didSet { if oldValue !== image { needsDisplay = true } }
     }
     /// How opaque the artwork draws: dimmed choices paint at a fraction.
     var imageFraction: CGFloat = 1 {
-        didSet { needsDisplay = true }
+        didSet { if oldValue != imageFraction { needsDisplay = true } }
     }
     /// Draw the preview with rounded corners in the compact rail's ring-only frames.
     var compact = false {

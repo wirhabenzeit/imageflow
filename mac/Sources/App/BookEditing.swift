@@ -17,8 +17,9 @@ final class BookEditing: DocumentHistory {
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
-    /// A book has changed: which sheets may look different (nil: all). Before the page has it.
-    var onChange: ((_ number: Int, _ sheets: Set<String>?) -> Void)?
+    /// A book has changed: which sheets may look different (nil: all), and whether the photos, texts and files may be others or elsewhere.
+    /// Before the page has it.
+    var onChange: ((_ number: Int, _ sheets: Set<String>?, _ concernsSources: Bool) -> Void)?
     /// An edit was refused, in words for the user.
     var onRefusal: ((String) -> Void)?
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
@@ -173,8 +174,8 @@ final class BookEditing: DocumentHistory {
         // The first one is what the page loads.
         guard let before else { return }
         let isSame = before.revision == book.revision
-        let difference = isSame ? BookDifference(change: "{}", sheets: []) : await queue.difference(from: before, to: book)
-        onChange?(book.number, book.needsReload ? nil : difference?.sheets)
+        let difference = isSame ? BookDifference(change: "{}", sheets: [], concernsSources: false) : await queue.difference(from: before, to: book)
+        onChange?(book.number, book.needsReload ? nil : difference?.sheets, book.needsReload || difference?.concernsSources != false)
         // A new picture, text or template comes with the whole book, from whoever reads those (src/host-edits.ts).
         guard !book.needsReload, let difference, let page, page.isConnected else { return }
         let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.change, undo: book.history.undo, redo: book.history.redo)

@@ -215,24 +215,28 @@ final class BookJobs {
     }
 
     /// Every reply names the book's revision; a new one means the book changed and wants a check.
-    func note(revision: String?, info next: BookInfo?) {
+    func note(revision: String?, info next: BookInfo?, isEdit: Bool = false) {
         if let next { info = next }
         guard let revision, revision != latestRevision else { return }
         latestRevision = revision
+        quietNow = isEdit ? Self.quietTimeOfEdits : Self.quietTime
         dirtyAt = ProcessInfo.processInfo.systemUptime
         quiet?.cancel()
         let look = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.checkIfQuiet() } }
         quiet = look
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietTime, execute: look)
+        DispatchQueue.main.asyncAfter(deadline: .now() + quietNow, execute: look)
     }
 
     private static let quietTime = 1.0
+    /// A check draws the whole book: many times the work of the edit before it. Edits that follow each other within this time share one.
+    private static let quietTimeOfEdits = 4.0
+    private var quietNow = BookJobs.quietTime
     private var quiet: DispatchWorkItem?
 
     /// A changed book is checked once it has been quiet for a moment and no work runs: looked at when that moment is
     /// over, and with every change of what the window is doing (`refreshChrome`).
     func checkIfQuiet() {
-        guard let dirtyAt, ProcessInfo.processInfo.systemUptime - dirtyAt >= Self.quietTime,
+        guard let dirtyAt, ProcessInfo.processInfo.systemUptime - dirtyAt >= quietNow,
               book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
               !StatusBarView.workInProgress(book) else { return }
         self.dirtyAt = nil

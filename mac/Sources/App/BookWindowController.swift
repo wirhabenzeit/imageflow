@@ -26,7 +26,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Edits the book, where the app does that itself; nil where the document service does.
     let editing: BookEditing?
     /// The changes the panels do not show yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
-    var changesToShow: [(number: Int, sheets: Set<String>?)] = []
+    var changesToShow: [(number: Int, sheets: Set<String>?, concernsSources: Bool)] = []
+    /// The strip's assets are of a book whose photos, texts and files were others or elsewhere.
+    var assetsOutdated = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
     var previewsDue: DispatchWorkItem?
