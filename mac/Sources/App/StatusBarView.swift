@@ -33,6 +33,8 @@ final class StatusBarView: NSView {
     /// The text of the last report, shown whenever no task is.
     private var reported = "Starting the editor…"
     private var taskText: String?
+    /// What the user has to know as long as it is so: it stands in front of every report.
+    var problem: String? { didSet { showText() } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -155,7 +157,10 @@ final class StatusBarView: NSView {
     }
 
     private func showText() {
-        statusField.stringValue = taskText ?? reported
+        statusField.stringValue = problem ?? taskText ?? reported
+        statusField.textColor = problem == nil ? .labelColor : .systemRed
+        // The bar may be too short for all of it.
+        statusField.toolTip = problem
     }
 
     /// The editing hint, only while nothing is selected: "Click a photo or text to edit" shows when the

@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 
@@ -7,7 +8,7 @@ import ImageFlowEditing
 extension BookWindowController {
     func connectEditing() {
         guard let editing else { return }
-        editing.settlePage = { [weak self] in await self?.settlePage() ?? true }
+        editing.settlePage = { [weak self] in await self?.settlePage() == nil }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
             NSSound.beep()
@@ -24,7 +25,7 @@ extension BookWindowController {
 
     /// A new service opens the book where it is now, and the window goes on with that one as after a crash, but without a word about it.
     private func bookMoved() async {
-        _ = await settlePage()
+        _ = await settlePage(always: true)
         guard !coordinator.isClosing, supervisor.replace() else { return }
         isFollowingMove = true
         serviceEnded(message: "The book is at another place.")
@@ -32,18 +33,62 @@ extension BookWindowController {
 
     // MARK: The page
 
-    /// Ends what the page has open and saves what was typed there. False when the page keeps it, having said why.
-    func settlePage() async -> Bool {
-        guard pageHasEditor, let page, page.isConnected else { return true }
-        await withCheckedContinuation { continuation in page.afterActions { continuation.resume() } }
-        do {
-            _ = try await page.request(PageAsksFinishEditing(), timeout: .seconds(30), mustGo: true)
-            return true
-        } catch let failure as PageFailure where failure.code == .failed || failure.code == .timeout {
-            report(failure.message)
-            NSSound.beep()
-            return false
-        } catch { return true }
+    /// Before the book is saved, closed or read by the service: enters what is being typed, in the window's own fields and in the page, and waits until the
+    /// book has it. Otherwise says why not, which the user has been told.
+    func settle() async -> String? {
+        guard let editing else { return nil }
+        let refused = editing.refusals.count
+        // While the window has no service its fields take no edit: what is typed there stays, and its banner offers the text.
+        if acceptsEdits {
+            // Leaving a field enters it. The page's own view is no text of the window.
+            if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+            // A colour is entered once the user pauses.
+            for _ in 0..<50 where inspector.uncommittedLoss(in: window.firstResponder) != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        await editing.whenDone()
+        guard editing.refusals.count == refused else { return editing.refusals.words }
+        return await settlePage(always: true)
+    }
+
+    /// Ends what the page has open and saves what was typed there. If the page keeps it, says why, which the user has been told.
+    /// `always`: also asks a page that has told of nothing: it may have a moment ago.
+    func settlePage(always: Bool = false) async -> String? {
+        var isAsked = false
+        while let page, page.isConnected, pageHasEditor || pageHasEdits || always && !isAsked {
+            isAsked = true
+            await withCheckedContinuation { continuation in page.afterActions { continuation.resume() } }
+            let hasWork = pageHasEditor || pageHasEdits
+            do {
+                // A page that hangs, or never gets its book, is not to keep a window open that has nothing to lose.
+                _ = try await page.request(PageAsksFinishEditing(), timeout: .seconds(hasWork ? 30 : 3), mustGo: true)
+                return nil
+            } catch let failure as PageFailure where failure.code == .failed || failure.code == .timeout && hasWork {
+                report(failure.message)
+                NSSound.beep()
+                return failure.message
+            } catch let failure as PageFailure where failure.code == .timeout { continue } catch { return nil }
+        }
+        return nil
+    }
+
+    /// Why the book cannot be saved now, in the status bar as long as that is so.
+    func show(problem: BookError?, hasUnsavedEdits: Bool) {
+        guard let problem else {
+            if statusBar.problem != nil {
+                statusBar.problem = nil
+                report("The book can be saved again.")
+            }
+            return
+        }
+        let start = hasUnsavedEdits ? "Your last changes are not saved." : "This book cannot be saved now."
+        let choices = hasUnsavedEdits ? "If you close the book, you can try again, save a copy or drop the changes." : nil
+        let text = [start, problem.localizedDescription, problem.recoverySuggestion, choices].compactMap { $0 }.joined(separator: " ")
+        guard statusBar.problem != text else { return }
+        statusBar.problem = text
+        fputs(text + "\n", stderr)
+        NSSound.beep()
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     // MARK: Changes of the book
@@ -142,7 +187,7 @@ extension BookWindowController {
         let previous = target > 0 ? others[target - 1] : nil
         guard id != coverID.text, !(target == 0 && state.ids.first == coverID.text) else { return refuseUnsupported() }
         sheetToSelect = id
-        Task {
+        editing.begin { [self] in
             if await editing.edit([.moveSpread(ExactString(id), after: previous.flatMap { $0 == coverID.text ? nil : ExactString($0) })], label: "Spread moved") { return }
             sheetToSelect = nil
             sidebar.sync()
@@ -151,7 +196,7 @@ extension BookWindowController {
 
     /// `shown`: the choices of the sheet, where they are on show. A page layout on a sheet of two pages is for one of them.
     func switchLayout(of sheet: String, page: String?, to definition: String, shown: LayoutsState?, in editing: BookEditing) {
-        Task {
+        editing.begin { [self] in
             var state = shown
             if state == nil { state = try? await editing.panels.layouts(of: sheet) }
             guard let state, let choice = state.choices.first(where: { $0.id == definition }) else { return refuseUnsupported() }
@@ -162,18 +207,20 @@ extension BookWindowController {
         }
     }
 
-    /// Runs `body` with a book the disk has, as what reads the folder needs. False when there is none, which the user has been told.
-    func withSavedBook() async -> Bool {
-        guard let editing else { return true }
-        guard await settlePage() else { return false }
+    /// Has the disk and the service get the book as it is, as an export and the book check need. Otherwise says why not, which the user has been told.
+    func bringServiceUpToDate() async -> String? {
+        guard let editing else { return nil }
+        if let problem = await settle() { return problem }
+        var problem: String?
         do {
             try await editing.queue.saveNow(within: 30)
-            await editing.follower.shows(await editing.session.current.number)
-            return true
-        } catch {
-            report(error.localizedDescription)
+            // With an older book the PDF would not be what is on the screen.
+            if await !editing.follower.shows(await editing.session.current.number) { problem = editing.follower.problem }
+        } catch { problem = error.localizedDescription }
+        if let problem {
+            report(problem)
             NSSound.beep()
-            return false
         }
+        return problem
     }
 }

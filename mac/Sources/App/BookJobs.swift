@@ -241,7 +241,7 @@ final class BookJobs {
 
     func runCheck() {
         guard book.editing != nil else { return askForCheck() }
-        Task { if await book.withSavedBook() { askForCheck() } }
+        Task { if await book.bringServiceUpToDate() == nil { askForCheck() } }
     }
     private func askForCheck() {
         expected += 1

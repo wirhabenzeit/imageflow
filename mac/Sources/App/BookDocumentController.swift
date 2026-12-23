@@ -147,7 +147,7 @@ final class BookDocumentController: NSDocumentController {
         let limit = setup?.patience ?? 10
         // Before a session refuses edits: a page may have one to make.
         for document in books where document.closing == nil {
-            guard await document.book?.settlePage() ?? true else {
+            guard await document.settle() else {
                 isQuitting = false
                 openWaiting()
                 return false

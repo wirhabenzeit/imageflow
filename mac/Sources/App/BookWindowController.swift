@@ -48,6 +48,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var pageEditing = false
     /// Text is being typed in the page: ⌘Z is about that.
     private(set) var pageTyping = false
+    /// The page has edits the app has not answered, or has not even been asked for.
+    private(set) var pageHasEdits = false
     var pageHasEditor: Bool { pageEditing || editBarState.kind != .none }
     /// The bar follows the page: the editor is live on a sheet.
     private var editBarFollows = false
@@ -284,6 +286,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.pageEditing = editing.active
             self?.applyEditBar()
         }
+        next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
         editing?.connect(next)
         next.observe(PageEventSaved.self) { [weak self] _ in self?.pageSaved() }
@@ -300,6 +303,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self.pageBar = nil
             self.pageEditing = false
             self.pageTyping = false
+            self.pageHasEdits = false
             self.hideEditBar()
         }
         if BookJobs.automated {
@@ -320,6 +324,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         pageBar = nil
         pageEditing = false
         pageTyping = false
+        pageHasEdits = false
     }
 
     private func startEditBar() {
@@ -614,7 +619,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if editing != nil {
             Task {
-                guard await withSavedBook() else { return completion(.success(ExportResult(cancelled: true))) }
+                if let problem = await bringServiceUpToDate() { return completion(.failure(ServiceFailure(message: problem))) }
                 sent(ask(ExportBookRequest(surface: surface), then: completion))
             }
             return

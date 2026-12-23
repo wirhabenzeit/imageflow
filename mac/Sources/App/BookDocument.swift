@@ -99,8 +99,12 @@ final class BookDocument: NSDocument {
         // Else AppKit takes the session's saves for changes by another program.
         if let date = current.folderModified, fileModificationDate != date { fileModificationDate = date }
         for controller in windowControllers { controller.setDocumentEdited(hasUnsavedEdits) }
+        book?.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         book?.refreshChrome()
     }
+
+    /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
+    func settle() async -> Bool { await book?.settle() == nil }
 
     /// AppKit notices most moves itself (`presentedItemDidMove`).
     private func follow(to url: URL) {
@@ -152,8 +156,8 @@ final class BookDocument: NSDocument {
         performAsynchronousFileAccess { done in
             Task { @MainActor in
                 do {
-                    // What was typed last is to be saved too. The page has said what is wrong with it if it is not.
-                    guard await self.book?.settlePage() ?? true else { return onRunLoop { done(); completionHandler(nil) } }
+                    // What was typed last is to be saved too. The window has said what is wrong with it if it is not.
+                    guard await self.settle() else { return onRunLoop { done(); completionHandler(nil) } }
                     let saved = try await session.save(within: limit)
                     if let date = saved.folderModified { self.fileModificationDate = date }
                     onRunLoop { done(); completionHandler(nil) }
@@ -259,6 +263,7 @@ final class BookDocument: NSDocument {
         let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service)
         let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
         self.book = book
+        book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
         book.window.isRestorable = false
         let menu = makeMainMenu()
@@ -290,7 +295,7 @@ final class BookDocument: NSDocument {
         let (session, limit) = (session!, setup.patience)
         let task = Task {
             // Before the session refuses edits: the page may have one to make.
-            guard await self.book?.settlePage() ?? true else { return false }
+            guard await self.settle() else { return false }
             return await ClosingBooks.close(session, within: limit, asking: self.questions)
         }
         closing = task

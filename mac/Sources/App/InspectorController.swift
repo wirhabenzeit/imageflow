@@ -550,7 +550,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private func send(_ change: Change, spread: String, page: String?, to editing: BookEditing) {
         let side = page.flatMap(PageSide.init), sheet = ExactString(spread)
         func set(_ address: ParameterAddress, _ value: ParameterValue, _ label: String) {
-            Task {
+            editing.begin { [self] in
                 if await editing.edit([.setParameter(address, to: value.value)], label: label + " updated") { return }
                 parameterInspector.apply(parameterInspector.state)
                 book.sidebar.list.bookSettings.revert()
