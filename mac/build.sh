@@ -83,8 +83,8 @@ fi
 
 sdk="$PWD/.build/cef"
 archive="$PWD/.build/cef.tar.bz2"
-version='156.0.15+gcf671c0+chromium-156.0.8078.80'
-hash=a27f1d856e84047657ed2a14caf355fb04480c4fe1963f04249a8a3184af1c30
+version='158.0.7+g8900448+chromium-158.0.8127.108'
+hash=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647
 mkdir -p "$sdk"
 if ! grep -qF "$version" "$sdk/include/cef_version.h" 2>/dev/null || [[ ! -f "$sdk/.verified-$version" ]]; then
   if [[ ! -f "$archive" ]] || [[ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$hash" ]]; then
@@ -115,7 +115,8 @@ name="Chromium Embedded Framework"
 mkdir -p "$contents/MacOS" "$frameworks"
 if [[ ! -f "$out/.bundled-$version" ]]; then
   # ditto merges into an existing framework; replace it so stale files of an older CEF cannot survive.
-  rm -rf "$frameworks/$name.framework"
+  # The marks of other versions go too, or a build of an older checkout would keep this framework.
+  rm -rf "$frameworks/$name.framework" "$out"/.bundled-*
   ditto "$sdk/Release/$name.framework" "$frameworks/$name.framework"
   touch "$out/.bundled-$version"
 fi
