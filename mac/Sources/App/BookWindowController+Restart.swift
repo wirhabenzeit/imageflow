@@ -31,7 +31,10 @@ extension BookWindowController {
         removeSessionCookie()
         jobs.serviceStopped()
         editing?.follower.stop()
-        let decision = supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
+        // One that ends while it is being replaced, or after that, is a crash again.
+        let isReplaced = isFollowingMove && supervisor.isReconnecting && service.isRunning
+        if !isReplaced { isFollowingMove = false }
+        let decision = isReplaced ? .restart : supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
         let restarting = decision == .restart
         // The window already gave up (the reopen was refused, say): the service going away is no news, and the reason
         // on the banner stays.
@@ -40,7 +43,7 @@ extension BookWindowController {
             return
         }
         let effects = coordinator.serviceStopped(
-            message: restarting ? "The document service stopped. Reconnecting…" : message,
+            message: restarting ? reconnecting : message,
             sidebarBusy: sidebar.busy, layoutBusy: inspector.busy, restarting: restarting)
         if !effects.isEmpty {
             previewTask?.cancel()
@@ -55,7 +58,7 @@ extension BookWindowController {
         case .ignore:
             break
         case .restart:
-            banner.show(.reconnecting("The document service stopped. Reconnecting…"))
+            if !isReplaced { banner.show(.reconnecting(reconnecting)) }
             startRestart()
         case .stop(let reason):
             giveUp(reason)
@@ -95,9 +98,11 @@ extension BookWindowController {
 
     // MARK: - Starting over
 
+    private var reconnecting: String { isFollowingMove ? "Opening the book at its new place…" : "The document service stopped. Reconnecting…" }
+
     func startRestart() {
         restartTask?.cancel()
-        report("The document service stopped. Reconnecting…")
+        report(reconnecting)
         restartTask = Task { @MainActor [weak self] in await self?.restart() }
     }
 
@@ -373,14 +378,14 @@ extension BookWindowController {
         // The sheets, as after a change from outside: the book may hold a save the dead service had begun.
         bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
                                 history: book.history, assets: book.assets, info: book.info))
-        banner.show(.reconnecting("Reconnected. Checking what the last moments changed…"))
+        if !isFollowingMove { banner.show(.reconnecting("Reconnected. Checking what the last moments changed…")) }
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in await self?.settleAfterRestart(generation) }
     }
 
     private func settleAfterRestart(_ generation: Int) async {
         // Where the app has the book, a service that ends takes nothing of it along.
-        var notes = [editing == nil ? "The document service stopped and was restarted. This book is open again; its Undo history is gone."
+        var notes = isFollowingMove ? [] : [editing == nil ? "The document service stopped and was restarted. This book is open again; its Undo history is gone."
             : "The document service stopped and was restarted. No change of the book was lost."]
         if editing == nil, jobs.info?.editsInPlace != true {
             notes.append("This is a temporary copy, so it started again from the starter book.")
@@ -397,8 +402,9 @@ extension BookWindowController {
         self.rescued = nil
         restartNotes = []
         supervisor.opened()
-        banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n")))
-        report("The document service was restarted.")
+        if !notes.isEmpty { banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n"))) }
+        report(isFollowingMove ? "Click a photo or text to edit" : "The document service was restarted.")
+        isFollowingMove = false
         perform(coordinator.resumeAfterReconnect(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
         refreshLayouts()
         refreshInspector()

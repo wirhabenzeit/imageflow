@@ -30,6 +30,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
     var previewsDue: DispatchWorkItem?
+    /// The service is being replaced because the folder of the book moved.
+    var isFollowingMove = false
     var assetsDue: DispatchWorkItem?
     let canvas = CanvasScrollView(frame: .zero)
     /// The canvas and the asset strip below it, as the sidebar split's right pane: the left thumbnail

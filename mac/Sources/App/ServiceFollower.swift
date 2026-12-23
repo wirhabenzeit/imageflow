@@ -10,6 +10,8 @@ final class ServiceFollower: BookPanels {
     var onBook: ((ShownBook) -> Void)?
     /// Why the service does not show the book as it is, for the user.
     var onProblem: ((String) -> Void)?
+    /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
+    var onMoved: (() -> Void)?
 
     private let session: BookSession
     private let queue: EditQueue
@@ -81,6 +83,15 @@ final class ServiceFollower: BookPanels {
                     if await session.approvals != self.approvals { self.order.approvalsChanged() }
                     if !now.hasUnsavedEdits, now.durability.problem == nil { self.order.saved(now.number) }
                     await self.sendWhatIsDue()
+                }
+            },
+            Task { [weak self] in
+                for await event in session.events {
+                    guard !Task.isCancelled else { return }
+                    switch event {
+                    case .moved, .found: self?.onMoved?()
+                    default: break
+                    }
                 }
             },
         ]

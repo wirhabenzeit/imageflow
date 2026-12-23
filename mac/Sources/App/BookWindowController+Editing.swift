@@ -14,11 +14,20 @@ extension BookWindowController {
         }
         editing.onChange = { [weak self] number, sheets in self?.sheetsChange(number, sheets) }
         editing.panels.onBook = { [weak self] in self?.show($0) }
+        editing.follower.onMoved = { [weak self] in Task { await self?.bookMoved() } }
         editing.follower.onProblem = { [weak self] message in
             guard let self, !self.coordinator.isClosing else { return }
             self.report(message)
             NSSound.beep()
         }
+    }
+
+    /// A new service opens the book where it is now, and the window goes on with that one as after a crash, but without a word about it.
+    private func bookMoved() async {
+        _ = await settlePage()
+        guard !coordinator.isClosing, supervisor.replace() else { return }
+        isFollowingMove = true
+        serviceEnded(message: "The book is at another place.")
     }
 
     // MARK: The page
