@@ -644,14 +644,19 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let refused = editing.refusals.count
         // Again if the user went on meanwhile.
         while uncommittedLoss(in: book.window.firstResponder) != nil {
-            parameterInspector.commitPending()
-            book.sidebar.list.bookSettings.commitPending()
-            selectedPhotoView.commitPending()
+            commitPending()
             if uncommittedLoss(in: book.window.firstResponder) != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()
             guard editing.refusals.count == refused else { return editing.refusals.words }
         }
         return nil
+    }
+
+    /// Without waiting for the book.
+    func commitPending() {
+        parameterInspector.commitPending()
+        book.sidebar.list.bookSettings.commitPending()
+        selectedPhotoView.commitPending()
     }
 
     /// The parameter the Inspector shows for the key, as the service last reported it.

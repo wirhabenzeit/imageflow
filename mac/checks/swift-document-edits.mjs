@@ -278,6 +278,57 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.deepEqual(after.saved.spreads.map(one => one.id), order);
     assert.equal(after.ids[after.requested], ids[sheet]);
   });
+  await check('edits: a spread is added, duplicated and deleted, each selected as it should be, and Undo brings all back', async () => {
+    const start = await project(), { ids, movable } = await window.settled();
+    const sheet = movable.findIndex(Boolean), id = ids[sheet];
+    await window.select(sheet);
+    /** One edit or Undo by the sidebar, and which sheet is selected then. */
+    const change = async (what, act, named) => {
+      const before = await state();
+      timings[what] = await window.timed(act);
+      await until(what, async () => (await state()).number > before.number);
+      const after = await agreed(what);
+      if (named) assert.equal(after.undo, named);
+      return { ...after, selected: after.ids[after.requested] };
+    };
+    const undo = () => menu('undoBook:');
+    const added = await change('add', () => window.sidebar('add', { sheet }), 'Spread added');
+    assert.equal(added.saved.spreads.length, start.spreads.length + 1);
+    assert.equal(added.ids[sheet + 1], added.selected);
+    assert.ok(!ids.includes(added.selected));
+    const same = await change('undo of add', undo);
+    assert.deepEqual(same.saved, start);
+    assert.equal(same.selected, id);
+
+    const copied = await change('duplicate', () => window.sidebar('duplicate', { sheet }), 'Spread duplicated');
+    assert.deepEqual({ ...sheetOf(copied.saved, copied.selected), id }, sheetOf(start, id));
+    assert.equal(copied.ids[sheet + 1], copied.selected);
+    assert.equal((await change('undo of duplicate', undo)).selected, id);
+
+    const deleted = await change('delete', () => window.sidebar('delete', { sheet }), 'Spread deleted');
+    assert.deepEqual(deleted.ids, ids.filter(one => one !== id));
+    assert.equal(deleted.selected, ids[sheet + 1], 'the sheet that follows');
+    const back = await change('undo of delete', undo);
+    assert.deepEqual([back.saved, back.ids, back.selected], [start, ids, id]);
+
+    // The Delete key with the sheet on the page.
+    const pressed = await change('Delete on the page', () => window.evaluate(`(document.querySelector('.canvas').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })), 'true')`), 'Spread deleted');
+    assert.deepEqual([pressed.ids, pressed.selected], [deleted.ids, deleted.selected]);
+    assert.deepEqual((await change('undo of Delete', undo)).saved, start);
+  });
+  await check('edits: the pages of a spread are swapped, and Undo swaps them back', async () => {
+    const { swappable, ids } = await window.settled(), sheet = swappable.findIndex(Boolean), start = await project();
+    if (sheet < 0) return console.log('     (this book has no pages to swap)');
+    await window.select(sheet);
+    const was = sheetOf(start, ids[sheet]).pages ?? {};
+    const after = await edit('swap', () => window.sidebar('swap', { sheet }));
+    const now = sheetOf(after.saved, ids[sheet]).pages ?? {};
+    assert.deepEqual([now.left, now.right], [was.right, was.left]);
+    assert.equal(after.undo, 'Pages swapped');
+    assert.equal(after.ids[after.requested], ids[sheet]);
+    await edit('undo of a swap', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+  });
   await check('edits: a crop, and Undo with the page in focus', async () => {
     const one = await window.findPhoto(), before = await project();
     await window.crop(one.place);
@@ -410,13 +461,10 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await until('on disk', async () => JSON.stringify(sheetOf(await project(), one.id)).includes(JSON.stringify(one.value)), 5);
     await agreed('typed');
   });
-  await check('edits: what has no command yet is refused, and changes nothing', async () => {
-    const before = await project(), { number, ids } = await state();
-    for (const op of ['duplicate', 'delete']) {
-      await window.sidebar(op, { sheet: ids.length - 2 });
-      assert.match((await state()).status, /cannot be made in this version/);
-    }
-    await sleep(300);
+  await check('edits: what waits for the pictures library is refused, and changes nothing', async () => {
+    const before = await project(), { number } = await state();
+    await tell({ cmd: 'import', op: 'files', paths: [join(folder, 'photos.json')] }).catch(() => {});
+    await until('refused', async () => /cannot be made in this version/.test((await state()).status), 5);
     assert.equal((await state()).number, number);
     assert.deepEqual(await project(), before);
   });

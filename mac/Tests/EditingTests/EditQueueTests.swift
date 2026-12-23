@@ -610,4 +610,30 @@ final class EditQueueTests: EditingTestCase {
             XCTAssertEqual(Set(imports).subtracting(["import Foundation", "import ImageFlowBook", "import ImageFlowBookCore", "import ImageFlowBookRules"]), [], file.lastPathComponent)
         }
     }
+
+    /// New Spread is chosen for the book after the edits before it, and may be sent for an older one: it names all it is about.
+    func testSpreadsComeAndGo() async throws {
+        let book = try await open(EditGolden("starter")), start = await book.revision
+        func sheets() async throws -> [String] { try await book.rules.loaded(book.session.current.snapshot).spreads.map(\.id.text) }
+        func ask(_ operation: EditOperation) async -> EditOutcome {
+            await book.queue.request(EditRequest(basedOn: start, edit: .operations([operation]), ifStale: .apply))
+        }
+        let before = try await sheets(), closing = try XCTUnwrap(before.last)
+        guard case .applied = await ask(.removeSpread("coast")) else { return XCTFail("not removed") }
+        let gone = try await book.queue.newSpread(behind: "coast")
+        XCTAssertNil(gone)
+        let chosen = try await book.queue.newSpread(behind: ExactString(closing)), new = try XCTUnwrap(chosen)
+        guard case .applied = await ask(new) else { return XCTFail("not added") }
+        guard case .applied = await ask(.duplicateSpread("arriving")) else { return XCTFail("not duplicated") }
+        guard case .applied = await ask(.swapPages("arriving")) else { return XCTFail("not swapped") }
+        let after = try await sheets()
+        XCTAssertEqual(after.count, before.count + 1)
+        XCTAssertEqual(after.last, closing, "the closing page stays the last")
+        guard case .refused(let refusal) = await ask(.removeSpread("coast")) else { return XCTFail("removed twice") }
+        XCTAssertNotEqual(refusal.code, EditRefusal.stale)
+        for _ in 0..<4 { _ = await book.queue.request(EditRequest(basedOn: start, edit: .undo, ifStale: .apply)) }
+        let back = try await sheets()
+        XCTAssertEqual(back, before)
+        await book.session.abandon()
+    }
 }

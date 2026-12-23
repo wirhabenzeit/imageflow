@@ -98,6 +98,11 @@ public struct EditOperation: Equatable, Sendable {
     public static func moveSpread(_ spread: ExactString, after: ExactString?) -> EditOperation {
         EditOperation("move_spread", [("spread", .text(spread)), ("after", after.map(Value.text) ?? .null)])
     }
+    /// Adds a copy of a spread behind it.
+    public static func duplicateSpread(_ spread: ExactString) -> EditOperation { EditOperation("duplicate_spread", [("spread", .text(spread))]) }
+    public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
+    /// Exchanges the two pages of a spread.
+    public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
     public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
         let scope: ExactString, owner: ExactString?

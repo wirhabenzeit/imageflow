@@ -1619,7 +1619,8 @@ export function App() {
   function deleteSelected(ids: string[]) {
     if (!canChangeBook || !ids.length) return;
     // The sheet after the deleted ones then takes the selection (adopt), so the thumbnails stay where the user was.
-    edit(({ project }) => { project.spreads = project.spreads.filter(({ id }) => !ids.includes(id)); }, ids.length === 1 ? 'Spread deleted' : ids.length + ' spreads deleted');
+    edit(({ project }) => { project.spreads = project.spreads.filter(({ id }) => !ids.includes(id)); }, ids.length === 1 ? 'Spread deleted' : ids.length + ' spreads deleted',
+      undefined, undefined, ids.map((spread) => ({ op: 'remove_spread', spread })));
     spreadSelection.setSelection([]);
   }
   function duplicateSelected(ids: string[]) {
