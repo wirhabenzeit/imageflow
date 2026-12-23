@@ -706,7 +706,7 @@ stack; Electron's own limit is between 3,000 and 4,000 levels.
 **Front matter in rare YAML** is merged by line whenever both headers would be compared, where TypeScript still merges by key if it can
 do so without damage: directives, `!!pairs` and `!!merge`, a field with an object of another type (`!!timestamp`, `!!binary`) as its
 key, a field named `__proto__`, a value with half a character, nesting beyond about 62 levels, and lists or maps as keys that
-hold a comment (or have one behind them), a blank line, a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
+hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
 `yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
 
 ### The rules are written twice

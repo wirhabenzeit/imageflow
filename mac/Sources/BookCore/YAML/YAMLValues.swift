@@ -27,11 +27,17 @@ final class YAMLValues {
             case .number(let n): res = .number(n)
             case .string(let s): res = .string(text(s))
             }
-        case .seq(let items): res = .array(JArray(try items.map(value)))
+        case .seq(let items):
+            var keys = Set<YAMLMapKey>()
+            res = .array(JArray(try items.map { item in
+                let made = try value(item)
+                if node.object == "omap", !keys.insert(YAMLMapKey(target(of: item.pairKey))).inserted { throw YAMLUnreadable() }
+                return made
+            }))
         case .map(let pairs):
             let object = JObject()
             for (key, v) in pairs {
-                if key.isMerge { try checkMerge(v); continue }
+                if key.object == "merge" { try checkMerge(v); continue }
                 let name = try name(of: key)
                 if sameBytes(name, "__proto__") { isUnsupported = true }
                 object[name] = try value(v)
@@ -40,6 +46,10 @@ final class YAMLValues {
         }
         data?.res = res
         return res
+    }
+    private func target(of node: YAMLNode) -> YAMLNode {
+        if case .alias(let name) = node.kind { return anchors[ExactString(name)]?.node ?? node }
+        return node
     }
     /// `Alias.resolve`: what the alias stands for, once it is counted.
     private func resolved(_ name: String) throws -> Anchor {
@@ -87,5 +97,22 @@ final class YAMLValues {
         case .map(let pairs): return pairs.map { max(aliasCount($0.key), aliasCount($0.value)) }.max() ?? 0
         case .scalar: return 1
         }
+    }
+}
+
+/// A key of an `!!omap`, which is a JavaScript `Map`: scalars are the same when their values are, `.nan` included, and
+/// anything else only when it is the same object.
+enum YAMLMapKey: Hashable {
+    case scalar(YAMLScalar), nan, object(ObjectIdentifier)
+    init(_ node: YAMLNode) {
+        guard node.object == nil, case .scalar(let scalar) = node.kind else { self = .object(ObjectIdentifier(node)); return }
+        if case .number(let number) = scalar, number.isNaN { self = .nan } else { self = .scalar(scalar) }
+    }
+}
+extension YAMLNode {
+    /// The key of an item of an `!!omap`: that of its pair, or the item itself.
+    var pairKey: YAMLNode {
+        guard case .map(let pairs) = kind else { return self }
+        return pairs.first?.key ?? YAMLNode(.scalar(.null))
     }
 }

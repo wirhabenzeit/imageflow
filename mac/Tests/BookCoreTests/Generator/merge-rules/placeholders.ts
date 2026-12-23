@@ -54,16 +54,30 @@ export const placeholders: MakeRules = (random) => {
   add('a fence deleted', '---\na: 1\nb: 2\na: 3\n---\nOne.\n', '--- \na: 1\nb: 2\nc: 3\n---\nOne.\n', 'a: 1\nc: 4\nb: 2\na: 3\n---\nOne.\n');
   add('other line ends on one side', text(all), text([created, 'title: B', place, mood, end]).replace(/\n/g, '\r\n'), text([created, title, place, 'mood: N', end]));
 
-  for (let i = 0; i < 45; i++) {
-    const made = randomTexts(rnd, int, pick);
-    const result = textCase(...made, pick(['local', 'remote'] as const));
-    if (result) cases.push(result);
+  const addRandom = (count: number, special?: readonly string[]) => {
+    for (let i = 0; i < count; i++) {
+      const result = textCase(...randomTexts(rnd, int, pick, special), pick(['local', 'remote'] as const));
+      if (result) cases.push(result);
+    }
+  };
+  addRandom(25);
+
+  // Values that are other objects in JavaScript, as keys: two of them are never the same key.
+  const plain = 'One.\nTwo.\n';
+  add('a header with two dates as keys on one side', plain, text(['? !!timestamp 2026-01-01', ': 1', '? !!timestamp 2026-01-02', ': 2'], plain), text([place], plain));
+  add('a header that is a list of dates on one side', plain, text(['- !!timestamp 2026-01-01'], plain), text([place], plain));
+  for (const lines of [['!!timestamp 2026-01-01: a', '!!timestamp 2026-01-02: b'], ['!!binary aGk=: a', '~: b'], ['s: !!set {!!timestamp 2026-01-01, !!timestamp 2026-01-02}'], ['o: !!omap [!!binary aGk=: 1, !!binary aGk=: 2]'], ['!!merge <<: {q: 1}', '!!merge <<: {w: 1}'], ['o: !!omap [.nan: 1, .nan: 2]'], ['x: &x 1', 'o: !!omap [*x : 1, *x : 2]']]) {
+    add('added twice beside ' + lines.join(', '), text([title, ...lines, end], plain), text([title, 'caption: L', ...lines, end], plain), text([title, ...lines, end, 'caption: R'], plain));
   }
+  addRandom(6, taggedKeys);
   return { cases, report: { conflicts: cases.filter((c) => c.result.conflicts?.length).length } };
 };
 
 const keys = ['title', 'place', 'mood', 'caption', 'end'];
 const placed = ['created: {{date}}', 'x: {{date}} # later', '{{title}}', '{{title}}: 1', 'x: {{ date }}', '? [a, b]\n: 1', '[a]: 1', 'x:\n  - on: {{date:YYYY-MM-DD}}', 'x: {{a}: {{b}}}', 'x: &x [a]\ny:\n  *x : 1', 'd: !!timestamp 2026-01-01', 'x: "{{date}}"', 'x:\n  "{ date }": null', '? {a: 1.10, b: "c", d: ~}\n: 1', 'x: {{date}: 1, {date}: 2}', '# note'];
+
+/** Fields whose key is another object in JavaScript, or holds one. */
+export const taggedKeys = ['!!timestamp 2026-01-01: a', '!!timestamp 2026-01-02: b', '? !!timestamp 2026-01-01\n: 1', '!!binary aGk=: a', '!!binary eA==: b', '~: n', '!!merge <<: {q: 1}', '!!merge <<: {w: 1}', 's: !!set {!!timestamp 2026-01-01, !!timestamp 2026-01-02}', 's: !!set {!!binary aGk=, ~}', 'o: !!omap [!!timestamp 2026-01-01: 1, !!timestamp 2026-01-01: 2]', 'o: !!omap [~: 1, !!binary aGk=: 2, ~: 3]', 'o: !!omap [.nan: 1, .nan: 2]', 'y: &x 1\no: !!omap [*x : 1, *x : 2]', 'x: {!!timestamp 2026-01-01: 1, !!timestamp 2026-01-01: 2}', '{!!binary aGk=: 1}: 2', '? !!set {a}\n: 1', '? !!set {a}\n: 2', '{{date}}: 1'];
 
 /** Three versions of a text with a short header, near enough to each other to collide. */
 export function randomTexts(rnd: () => number, int: (n: number) => number, pick: <T>(of: readonly T[]) => T, special: readonly string[] = placed): [string, string, string] {

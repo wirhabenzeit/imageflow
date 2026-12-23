@@ -153,10 +153,10 @@ private struct Markdown {
         switch YAMLReader.read(yaml.joined(separator: "\n")) {
         case .malformed: if !isMeantAsYAML { return }; meta = .invalid
         case .unreadable: meta = .invalid
-        case .unsupported: meta = .opaque
+        case .unsupported(isMapping: true): meta = .opaque
         case .value(.null, _): meta = .record(JObject())
         case .value(.object(let record), let keys): meta = .record(record); collectionKeys = keys
-        case .value: if !isMeantAsYAML { return }; meta = .invalid
+        case .value, .unsupported: if !isMeantAsYAML { return }; meta = .invalid
         }
         let end = source[lines[close].endIndex...].firstIndex(of: lineByte).map { $0 + 1 } ?? source.count
         header = source[..<end]

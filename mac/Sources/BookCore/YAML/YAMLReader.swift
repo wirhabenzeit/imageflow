@@ -43,9 +43,13 @@ enum YAMLReader {
         /// An alias without its anchor, or too many aliases.
         case unreadable
         /// What the package reads and this port does not. (Of very deep nesting that is not known, only assumed.)
-        case unsupported
+        case unsupported(isMapping: Bool)
         /// The value, and what it calls the keys that are collections (`collectionKeys` in src/sync-merge.ts).
         case value(JSON, collectionKeys: [String])
+    }
+    private static func isMapping(_ root: YAMLNode?) -> Bool {
+        if let root, root.object == nil, case .map = root.kind { return true }
+        return false
     }
     static func read(_ text: String) -> Result {
         do {
@@ -53,7 +57,7 @@ enum YAMLReader {
             let root = try composer.compose(try YAMLTokenParser.parse(units(text)))
             if composer.errors > 0 { return .malformed }
             let values = YAMLValues(), value = try values.value(root)
-            return composer.isUnsupported || values.isUnsupported ? .unsupported : .value(value, collectionKeys: values.collectionKeys)
-        } catch is YAMLUnreadable { return .unreadable } catch { return .unsupported }
+            return composer.isUnsupported || values.isUnsupported ? .unsupported(isMapping: isMapping(root)) : .value(value, collectionKeys: values.collectionKeys)
+        } catch is YAMLUnreadable { return .unreadable } catch { return .unsupported(isMapping: true) }
     }
 }

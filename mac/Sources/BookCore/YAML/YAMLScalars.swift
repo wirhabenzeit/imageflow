@@ -11,8 +11,8 @@ final class YAMLNode {
     var hasTag = false, hasComment = false
     /// Of a key: whether its text has comments or blank lines, or parts with a tag, which its name would show (`YAMLKeyText`).
     var hasExtras = false
-    /// `!!merge`: the value's own keys go into the mapping.
-    var isMerge = false
+    /// The tag of a value that is another object in JavaScript ("timestamp", "set"); `kind` is then only what it was read from.
+    var object: String?
     /// Where what belongs to the value ends, comments included (`range[2]`).
     var nodeEnd = 0
     init(_ kind: Kind) { self.kind = kind }

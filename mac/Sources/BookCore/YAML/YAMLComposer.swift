@@ -102,7 +102,7 @@ final class YAMLComposer {
                 if !hasSpace { errors += 1 }
                 atNewline = false
             case .newline:
-                if atNewline { extras += 1 }
+                if atNewline && (p.found == nil || indicator != .seqItemInd) { extras += 1 }
                 atNewline = true
                 p.hasNewline = true
                 if p.anchor != nil || p.tag != nil { p.newlineAfterProp = token }
@@ -272,7 +272,7 @@ final class YAMLComposer {
         }
         if let object = objectTag(tag, ["binary", "timestamp", "merge"]) {
             if object == "timestamp" && !Self.isTimestamp(value) { errors += 1 }
-            node.isMerge = object == "merge"
+            node.object = object
             return node
         }
         let read = plain()
@@ -297,7 +297,7 @@ final class YAMLComposer {
         case .blockSeq: node = try resolveBlockSeq(token)
         default: node = try resolveFlowCollection(token)
         }
-        if let object { check(node, as: object) }
+        if let object { node.object = object; check(node, as: object) }
         return node
     }
     /// What `!!set`, `!!omap` and `!!pairs` ask of their collection.
@@ -311,14 +311,12 @@ final class YAMLComposer {
             }
             if !items.allSatisfy({ isNull($0.value) }) { errors += 1 }
         case .seq(let items):
-            var keys = Set<YAMLScalar>()
+            var keys = Set<YAMLMapKey>()
             for item in items {
-                var key = item
-                if case .map(let pairs) = item.kind {
-                    if pairs.count > 1 { errors += 1 }
-                    key = pairs.first?.key ?? YAMLNode(.scalar(.null))
-                }
-                if object == "omap" { check(key, among: &keys) }
+                if case .map(let pairs) = item.kind, pairs.count > 1 { errors += 1 }
+                let key = item.pairKey
+                // An alias is looked at only when the value is made (`YAMLValues`).
+                if object == "omap", case .scalar = key.kind, !keys.insert(YAMLMapKey(key)).inserted { errors += 1 }
             }
         default: break
         }
@@ -332,9 +330,9 @@ final class YAMLComposer {
         default: return true
         }
     }
-    /// Counts a key that the mapping has already.
+    /// Counts a key that the mapping has already. Two dates are two objects, so they are never the same key.
     private func check(_ key: YAMLNode, among keys: inout Set<YAMLScalar>) {
-        if case .scalar(let scalar) = key.kind, !keys.insert(scalar).inserted { errors += 1 }
+        if key.object == nil, case .scalar(let scalar) = key.kind, !keys.insert(scalar).inserted { errors += 1 }
     }
     private func resolveBlockMap(_ bm: YAMLToken) throws -> YAMLNode {
         atRoot = false

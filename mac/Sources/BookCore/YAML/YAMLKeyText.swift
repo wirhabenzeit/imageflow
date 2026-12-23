@@ -5,18 +5,23 @@
 enum YAMLKeyText {
     /// nil where the name would show a comment, a blank line, a tag or a number in an unusual form, which are not ported.
     static func text(of key: YAMLNode) throws -> UTF16Text? {
-        if case .alias(let name) = key.kind { return [unit("*")] + units(name) }
+        if case .alias(let name) = key.kind { return [unit("*")] + (try checked(name)) }
         if key.hasExtras { return nil }
         do { return try body(key, YAMLContext(inFlow: true)) } catch is YAMLUnsupported { return nil }
     }
     /// `stringify(item, ctx)`. Like the original it leaves the width of an anchor in the caller's context.
     private static func node(_ node: YAMLNode, _ ctx: inout YAMLContext) throws -> UTF16Text {
-        if case .alias(let name) = node.kind { return [unit("*")] + units(name) + (ctx.implicitKey ? [space] : []) }
-        guard let anchor = node.anchor.map(units), !anchor.isEmpty else { return try body(node, ctx) }
-        // `anchorIsValid`
-        if anchor.contains(where: { $0 <= 0x19 || jsSpaces.contains(UInt32($0)) || YAMLLexer.isFlowIndicator($0) }) { throw YAMLUnreadable() }
+        if case .alias(let name) = node.kind { return [unit("*")] + (try checked(name)) + (ctx.implicitKey ? [space] : []) }
+        guard let name = node.anchor, !name.isEmpty else { return try body(node, ctx) }
+        let anchor = try checked(name)
         ctx.indentAtStart = (ctx.indentAtStart ?? 0) + anchor.count + 2
         return [unit("&")] + anchor + [space] + (try body(node, ctx))
+    }
+    /// `anchorIsValid`, which an alias is asked too.
+    private static func checked(_ anchor: String) throws -> UTF16Text {
+        let name = units(anchor)
+        if name.contains(where: { $0 <= 0x19 || jsSpaces.contains(UInt32($0)) || YAMLLexer.isFlowIndicator($0) }) { throw YAMLUnreadable() }
+        return name
     }
     private static func body(_ node: YAMLNode, _ ctx: YAMLContext) throws -> UTF16Text {
         var itemCtx = ctx
