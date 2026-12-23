@@ -15,6 +15,8 @@ import ImageFlowBook
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
 ///   {"cmd":"window","book":…,"path":…}           saves a picture of the window
+///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
+///   {"cmd":"print","path":…}                     the Finder's Print
 ///   {"cmd":"quit"}                               Quit in the app menu
 @MainActor
 final class DocumentTestControl {
@@ -76,7 +78,26 @@ final class DocumentTestControl {
         case "action":
             let window = try document(command).book!.window, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
             guard offer(item, window) else { return ["enabled": false] }
-            return ["enabled": true, "done": window.tryToPerform(item.action!, with: item)]
+            return ["enabled": true, "done": NSApp.sendAction(item.action!, to: target(item, window), from: item)]
+        case "type":
+            // As keys in a text field of the window do.
+            let window = try document(command).book!.window
+            if window.firstResponder as? NSTextView == nil {
+                let field = NSTextField(string: "")
+                window.contentView!.addSubview(field)
+                window.makeFirstResponder(field)
+            }
+            guard let editor = window.firstResponder as? NSTextView else { throw EditorError("No text field") }
+            if !text("text").isEmpty { editor.insertText(text("text"), replacementRange: editor.selectedRange()) }
+        case "typed": return ["text": (try document(command).book!.window.firstResponder as? NSTextView)?.string ?? NSNull()]
+        case "endTyping":
+            let window = try document(command).book!.window, field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+            window.makeFirstResponder(nil)
+            field?.removeFromSuperview()
+        case "print":
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.isForPrinting = true
+            _ = try? await NSWorkspace.shared.open([URL(fileURLWithPath: text("path"))], withApplicationAt: Bundle.main.bundleURL, configuration: configuration)
         case "validate":
             let window = try document(command).book!.window
             var offers: [String: Any] = [:]
@@ -125,12 +146,17 @@ final class DocumentTestControl {
         return [:]
     }
 
-    /// As a menu asks: the first in the window's responder chain that has the command.
-    private func offer(_ item: NSMenuItem, _ window: NSWindow) -> Bool {
+    /// As `NSApp.target(forAction:)` finds it for the key window, which there is none of while the screen is locked: the first in the window's responder chain
+    /// that has the command, then the document.
+    private func target(_ item: NSMenuItem, _ window: NSWindow) -> AnyObject? {
         var next: NSResponder? = window.firstResponder ?? window
         while let one = next, !one.responds(to: item.action!) { next = one.nextResponder }
         let target: AnyObject? = next ?? window.windowController?.document as AnyObject?
-        guard let target, target.responds(to: item.action!) else { return false }
+        return target?.responds(to: item.action!) == true ? target : nil
+    }
+    /// As a menu asks.
+    private func offer(_ item: NSMenuItem, _ window: NSWindow) -> Bool {
+        guard let target = target(item, window) else { return false }
         if let target = target as? NSMenuItemValidation { return target.validateMenuItem(item) }
         return (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
     }
@@ -148,8 +174,8 @@ final class DocumentTestControl {
                 "sheets": (window?.sheets ?? []).map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] },
             ])
         }
-        return ["documents": documents, "refusals": AppKitRefusals.all, "sessions": BookSession.live.count, "quitting": controller.isQuitting,
-                "recents": controller.recentDocumentURLs.count, "windows": NSApp.windows.filter(\.isVisible).count, "active": NSApp.isActive,
+        return ["documents": documents, "refusals": AppKitRefusals.all, "sessions": BookSession.live.count, "quitting": controller.isQuitting, "prints": DocumentAppDelegate.printRequests,
+                "recents": controller.recentDocumentURLs.count, "windows": NSApp.windows.filter { $0 is BookDocumentWindow && $0.isVisible }.count, "active": NSApp.isActive,
                 "menus": NSApp.mainMenu?.items.compactMap(\.submenu?.title) ?? []]
     }
 

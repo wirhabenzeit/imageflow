@@ -1,13 +1,19 @@
 import Foundation
+import ImageFlowBook
 
 /// How the app is launched with the Swift book session:
-///   ImageFlow --swift-document --state DIR [--book PATH]…
+///   ImageFlow --swift-document --user-data DIR [--state DIR] [--copies DIR] [--book PATH]…
 /// Each book is opened where it is; whoever wants a copy makes it first (mac/run.mjs).
 public struct DocumentLaunch: Equatable, Sendable {
     public static let flag = "--swift-document"
 
-    /// Where the state of books is kept, one folder for each `bookId`. There is no default: a trial must not end up beside the real state unasked.
-    public let state: URL
+    /// ImageFlow's folder in Application Support, for the books that are opened in place: their state, and what 1.0 keeps of them, by which a book that is open there
+    /// is refused. There is no default: a trial must not end up in the real one unasked.
+    public let userData: URL
+    /// Keeps the state of those books here instead, for checks.
+    public let state: URL?
+    /// The books in this folder are disposable copies. Their state is in it, too, and nothing of 1.0 is looked at.
+    public let copies: URL?
     public let books: [URL]
 
     public struct Problem: LocalizedError, Equatable {
@@ -23,7 +29,14 @@ public struct DocumentLaunch: Equatable, Sendable {
                 return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
             }
         }
-        guard let state = try values("--state").last else { throw Problem(errorDescription: "\(Self.flag) needs --state DIR, where the state of books is kept.") }
-        (self.state, books) = (state, try values("--book"))
+        guard let userData = try values("--user-data").last else { throw Problem(errorDescription: "\(Self.flag) needs --user-data DIR, ImageFlow’s folder in Application Support.") }
+        (self.userData, state, copies, books) = (userData, try values("--state").last, try values("--copies").last, try values("--book"))
+    }
+
+    /// `folder` is as `BookPlace.canonical` has it.
+    public func locations(for folder: URL) -> BookLocations {
+        if let copies, folder.path.hasPrefix(BookPlace.canonical(copies).path + "/") { return BookLocations(books: copies.appendingPathComponent("state", isDirectory: true)) }
+        func place(_ name: String) -> URL { userData.appendingPathComponent(name, isDirectory: true) }
+        return BookLocations(books: state ?? place("books"), electronState: place("persistence"), electronApprovals: place("source-access"), electronSources: place("source-cache/books"))
     }
 }

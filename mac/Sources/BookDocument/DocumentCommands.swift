@@ -47,7 +47,7 @@ public enum DocumentCommands {
     /// session's back (Revert ended the app). Save As would do so, too. Duplicate and Revert come back with the session's own.
     public static let refused: Set<String> = [
         "lockDocument:", "unlockDocument:", "browseDocumentVersions:", "duplicateDocument:", "revertDocumentToSaved:", "saveDocumentAs:", "saveDocumentTo:",
-        "moveDocumentToUbiquityContainer:", "newDocument:",
+        "moveDocumentToUbiquityContainer:", "newDocument:", "printDocument:", "runPageLayout:", "saveDocumentToPDF:", "shareUbiquitousDocument:",
     ]
 
     public struct Offer: Equatable, Sendable {

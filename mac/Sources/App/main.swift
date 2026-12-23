@@ -73,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app declares a document type (build.sh), for `--swift-document`. Without that flag it has no documents, and AppKit is not to make one.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
+    /// Nor is it to open one for printing. Before the app had a document type nothing happened.
+    func application(_ application: NSApplication, printFiles files: [String], withSettings settings: [NSPrintInfo.AttributeKey: Any],
+                     showPrintPanels: Bool) -> NSApplication.PrintReply { .printingCancelled }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -96,7 +100,7 @@ do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
 }
 // The flag has no value; the options are read in pairs.
 guard let options = LaunchOptions(CommandLine.arguments.filter { $0 != DocumentLaunch.flag }) else {
-    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH [--swift-document --state DIR [--book PATH]…] (see mac/run.mjs)\n", stderr)
+    fputs("Usage: ImageFlow --work DIR --node PATH --service PATH [--swift-document --user-data DIR [--state DIR] [--copies DIR] [--book PATH]…] (see mac/run.mjs)\n", stderr)
     exit(2)
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }

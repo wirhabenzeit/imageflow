@@ -7,10 +7,11 @@
 // --book PATH opens a copy of that .imageflow book instead of the starter; the original is never written.
 // --edit PATH opens that book where it is: edits are saved into it, under the writer lock the desktop app takes.
 // --swift-document runs the app that opens books as documents (mac/README.md). It has no edits in place through the service, so --book and the starter are
-// copied into the work folder here. --edit then needs --state DIR, a folder for what the app keeps about the book: unsaved edits, history and backups.
+// copied into the work folder here, with a state folder of their own that goes with them. A book opened with --edit, or by File > Open, has its state in
+// ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
 import { spawn, execFileSync } from 'node:child_process';
-import { constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, cpSync, createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +36,7 @@ function bookArgument(flag) {
 const bookPath = bookArgument('--book');
 const editPath = bookArgument('--edit');
 const statePath = pathArgument('--state');
-if (bookPath && editPath || Boolean(statePath) !== Boolean(swiftDocument && editPath)) usage();
+if (bookPath && editPath || statePath && !(swiftDocument && editPath)) usage();
 // The document service reads these (mac/service/backend.ts). A book is edited in place only when --edit asks for it,
 // never because the variable was left in the shell.
 const env = { ...process.env };
@@ -52,15 +53,16 @@ const appArguments = [
 ];
 if (swiftDocument) {
   for (const name of ['IMAGEFLOW_BOOK', 'IMAGEFLOW_EDIT', 'IMAGEFLOW_EDIT_LAUNCH']) delete env[name];
+  appArguments.push('--swift-document', '--user-data', join(homedir(), 'Library/Application Support/ImageFlow'));
+  if (statePath) appArguments.push('--state', statePath);
   let book = editPath;
   if (!book) {
+    appArguments.push('--copies', join(work, 'copies'));
     const source = bookPath ?? join(root, 'sample/starter');
-    book = join(work, 'books', basename(source).replace(/(\.imageflow)?$/, '.imageflow'));
+    book = join(work, 'copies', basename(source).replace(/(\.imageflow)?$/, '.imageflow'));
     cpSync(source, book, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => basename(path) !== 'node_modules' });
   }
-  const state = statePath ?? join(work, 'state');
-  mkdirSync(state, { recursive: true });
-  appArguments.push('--swift-document', '--state', state, '--book', book);
+  appArguments.push('--book', book);
 }
 if (!asApp) {
   let child;

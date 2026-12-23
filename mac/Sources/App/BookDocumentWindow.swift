@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 
 /// The window of a book document. `NSWindow` answers `undo:` with an undo manager, before the document is asked; here the document is.
 ///
-/// A focused text field answers earlier than either. So does the CEF view, which hands ⌘Z to the page: with the focus there and no text field active nothing
-/// happens yet.
+/// While text is typed in a native field, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back from there. The CEF
+/// view answers earlier than the window and hands ⌘Z to the page: with the focus there nothing happens yet.
 final class BookDocumentWindow: NSWindow {
     /// The menu bar while this window is the main one: its commands belong to one window.
     var menuBar: NSMenu?
@@ -18,15 +18,31 @@ final class BookDocumentWindow: NSWindow {
         if let menuBar { NSApp.mainMenu = menuBar }
     }
 
-    @objc func undo(_ sender: Any?) { document?.undo(sender) }
-    @objc func redo(_ sender: Any?) { document?.redo(sender) }
+    /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.
+    private var typing: NSTextView? { firstResponder as? NSTextView }
+
+    @objc func undo(_ sender: Any?) {
+        guard let typing else { document?.undo(sender); return }
+        typing.breakUndoCoalescing()
+        if let manager = typing.undoManager, manager.canUndo { manager.undo() } else { NSSound.beep() }
+    }
+    @objc func redo(_ sender: Any?) {
+        guard let typing else { document?.redo(sender); return }
+        if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { NSSound.beep() }
+    }
 
     private func isHistory(_ action: Selector?) -> Bool { action == #selector(undo(_:)) || action == #selector(redo(_:)) }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        isHistory(item.action) ? document?.validateUserInterfaceItem(item) ?? false : super.validateMenuItem(item)
+        isHistory(item.action) ? offersHistory(item) : super.validateMenuItem(item)
     }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        isHistory(item.action) ? document?.validateUserInterfaceItem(item) ?? false : super.validateUserInterfaceItem(item)
+        isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
+    }
+    private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let typing else { return document?.validateUserInterfaceItem(item) ?? false }
+        let (manager, isUndo) = (typing.undoManager, item.action == #selector(undo(_:)))
+        (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
+        return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
     }
 }
 
@@ -86,7 +102,12 @@ final class UnsavedSheet: UnsavedQuestions {
             alert.informativeText = copyProblem.localizedDescription + "\n\nThe book itself has changes that are not saved. " + reason.localizedDescription
         } else {
             alert.messageText = "The changes to “\(name)” could not be saved."
-            alert.informativeText = [reason.localizedDescription, reason.recoverySuggestion].compactMap { $0 }.joined(separator: " ")
+            // The usual words ask for a choice that this sheet does not have.
+            if case .unresolvedConflict = reason {
+                alert.informativeText = "Another program has changed the book too, and its version is on the disk. Save a copy to keep yours beside it. If you don’t save, only the one on the disk is left."
+            } else {
+                alert.informativeText = [reason.localizedDescription, reason.recoverySuggestion].compactMap { $0 }.joined(separator: " ")
+            }
         }
         for (title, answer) in Self.buttons { alert.addButton(withTitle: title).hasDestructiveAction = answer == .dontSave }
         let index = await run(alert).rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue

@@ -16,7 +16,7 @@ public protocol UnsavedQuestions: AnyObject {
 }
 
 /// The book as closing needs it: a `BookSession`.
-public protocol ClosableBook: Sendable {
+public protocol ClosableBook: AnyObject, Sendable {
     func close(within limit: TimeInterval) async -> BookCloseResult
     func abandon(within limit: TimeInterval) async
     func copyAside(to url: URL) async throws -> CopyAside
@@ -67,23 +67,26 @@ public enum ClosingBooks {
     /// Closes every book, for quitting. False when the user cancels.
     ///
     /// `closings` are the closings of single books that have begun: the user may still be answering for one of those. They end first, and a
-    /// Cancel there is one here. `closeAll` is `BookSession.closeAll`. What the user gives up is dropped only when all questions of a round are
-    /// answered, so that a Cancel at the last one loses nothing. Books that `closeAll` has closed before stay closed.
+    /// Cancel there is one here. `closeAll` is `BookSession.closeAll`. What the user gives up is dropped only when there is nothing left to ask,
+    /// so that a Cancel loses nothing, also one after a Try Again that failed. Books that `closeAll` has closed before stay closed.
     public static func closeAll<Book: ClosableBook>(after closings: [() async -> Bool] = [], within limit: TimeInterval,
                                                     closeAll: () async -> [Unsaved<Book>], asking questions: (Book) -> UnsavedQuestions) async -> Bool {
         for closing in closings where await !closing() { return false }
+        var givenUp: [Book] = []
         while true {
             let unsaved = await closeAll()
             if unsaved.isEmpty { return true }
-            var dropped: [Book] = []
-            for one in unsaved {
+            var isAsking = false
+            for one in unsaved where !givenUp.contains(where: { $0 === one.book }) {
                 switch await decide(about: one.book, one.reason, questions(one.book)) {
-                case .again: continue
-                case .drop: dropped.append(one.book)
+                case .again: isAsking = true
+                case .drop: givenUp.append(one.book)
                 case .cancel: return false
                 }
             }
-            for book in dropped { await book.abandon(within: limit) }
+            if isAsking { continue }
+            for book in givenUp { await book.abandon(within: limit) }
+            givenUp = []
         }
     }
 

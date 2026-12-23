@@ -21,7 +21,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = DocumentMenu.withoutBook()
-        controller.start(DocumentSetup(engine: engine, options: options, state: launch.state, rules: { _ in TrialRules() }))
+        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, rules: { _ in TrialRules() }))
         for url in launch.books {
             controller.openDocument(withContentsOf: url, display: true) { [controller] _, _, error in
                 guard let error else { return }
@@ -35,6 +35,15 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         for document in controller.books { Task { await document.session.checkOutside() } }
     }
+
+    /// The Finder's Print. There is no printing yet, and AppKit would open the book to print it by itself.
+    func application(_ application: NSApplication, printFiles files: [String], withSettings settings: [NSPrintInfo.AttributeKey: Any],
+                     showPrintPanels: Bool) -> NSApplication.PrintReply {
+        Self.printRequests += 1
+        return .printingCancelled
+    }
+    /// For checks.
+    private(set) static var printRequests = 0
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

@@ -41,7 +41,7 @@ final class DocumentLogicTests: XCTestCase {
 
     func testTheCommandsThatAppKitWouldCarryOutItselfAreRefused() {
         for action in ["lockDocument:", "unlockDocument:", "browseDocumentVersions:", "duplicateDocument:", "revertDocumentToSaved:", "saveDocumentAs:",
-                       "saveDocumentTo:", "moveDocumentToUbiquityContainer:"] {
+                       "saveDocumentTo:", "moveDocumentToUbiquityContainer:", "printDocument:", "runPageLayout:", "saveDocumentToPDF:", "shareUbiquitousDocument:"] {
             XCTAssertEqual(DocumentCommands.offer(action, nil), .init(false), action)
         }
         for action in ["renameDocument:", "moveDocument:", "performClose:"] { XCTAssertNil(DocumentCommands.offer(action, nil), action) }
@@ -51,11 +51,20 @@ final class DocumentLogicTests: XCTestCase {
 
     func testTheLaunchArguments() throws {
         XCTAssertNil(try DocumentLaunch(["ImageFlow", "--work", "/w", "--book", "/a"]))
-        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document"]))
-        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document", "--state", "/s", "--book"]))
-        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--state", "--swift-document"]))
-        let launch = try XCTUnwrap(DocumentLaunch(["ImageFlow", "--work", "/w", "--book", "/a", "--state", "/s", "--book", "/b", "--swift-document"]))
-        XCTAssertEqual(launch.state.path, "/s")
+        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document", "--state", "/s"]))
+        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--swift-document", "--user-data", "/u", "--book"]))
+        XCTAssertThrowsError(try DocumentLaunch(["ImageFlow", "--user-data", "--swift-document"]))
+        let launch = try XCTUnwrap(DocumentLaunch(["ImageFlow", "--work", "/w", "--book", "/a", "--user-data", "/u", "--copies", "/c", "--book", "/b", "--swift-document"]))
         XCTAssertEqual(launch.books.map(\.path), ["/a", "/b"])
+        let copy = launch.locations(for: URL(fileURLWithPath: "/c/Book.imageflow"))
+        XCTAssertEqual(copy.books.path, "/c/state")
+        XCTAssertNil(copy.electronState)
+        for folder in ["/a", "/copies/Book.imageflow"] {
+            let real = launch.locations(for: URL(fileURLWithPath: folder))
+            XCTAssertEqual([real.books, real.electronState, real.electronApprovals, real.electronSources].map { $0?.path },
+                           ["/u/books", "/u/persistence", "/u/source-access", "/u/source-cache/books"])
+        }
+        let test = try XCTUnwrap(DocumentLaunch(["ImageFlow", "--swift-document", "--user-data", "/u", "--state", "/s"])).locations(for: URL(fileURLWithPath: "/a"))
+        XCTAssertEqual([test.books.path, test.electronState?.path], ["/s", "/u/persistence"])
     }
 }

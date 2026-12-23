@@ -7,7 +7,7 @@ import ImageFlowBookDocument
 struct DocumentSetup {
     let engine: EditorEngine
     let options: LaunchOptions
-    let state: URL
+    let locations: (URL) -> BookLocations
     let rules: (URL) throws -> any BookRules
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
@@ -228,6 +228,20 @@ final class BookDocument: NSDocument {
     override func saveAs(_ sender: Any?) { AppKitRefusals.note() }
     override func saveTo(_ sender: Any?) { AppKitRefusals.note() }
     override func moveToUbiquityContainer(_ sender: Any?) { AppKitRefusals.note() }
+    // There is no printing yet. AppKit raises an exception for a document without a print operation, which ends the CEF app.
+    override func printDocument(_ sender: Any?) { AppKitRefusals.note() }
+    override func print(withSettings settings: [NSPrintInfo.AttributeKey: Any], showPrintPanel: Bool, delegate: Any?, didPrint selector: Selector?,
+                        contextInfo: UnsafeMutableRawPointer?) {
+        AppKitRefusals.note()
+        guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
+        typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(false), contextInfo)
+    }
+    override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation { throw AppKitRefusals.note() }
+    override func runPageLayout(_ sender: Any?) { AppKitRefusals.note() }
+    override func saveToPDF(_ sender: Any?) { AppKitRefusals.note() }
+    /// AppKit's, though not in its headers.
+    @objc func shareUbiquitousDocument(_ sender: Any?) { AppKitRefusals.note() }
     override func lock(_ sender: Any?) { AppKitRefusals.note() }
     override func lock(completionHandler: ((Error?) -> Void)? = nil) { completionHandler?(AppKitRefusals.note()) }
     override func unlock(_ sender: Any?) { AppKitRefusals.note() }

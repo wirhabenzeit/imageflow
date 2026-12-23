@@ -1,5 +1,5 @@
 // Runs the app with `--swift-document` on copies of the starter book: opening (launch argument, `open -a`, the same book twice), an edit of the
-// session, the dot, saving, Undo, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
+// session, the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
 // Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
@@ -11,11 +11,14 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { connect } from './service-client.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
+const copies = join(work, 'copies'), userData = join(work, 'home/Library/Application Support/ImageFlow');
+await mkdir(join(copies, 'books'), { recursive: true });
 const environment = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') };
 const reports = async () => (await readdir(join(homedir(), 'Library/Logs/DiagnosticReports')).catch(() => [])).filter(name => name.startsWith('ImageFlow'));
 const reportsBefore = new Set(await reports());
@@ -38,7 +41,7 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch { return
 
 let text;
 async function copyOf(name) {
-  const folder = join(work, 'books', name + '.imageflow');
+  const folder = join(copies, 'books', name + '.imageflow');
   await rm(folder, { recursive: true, force: true });
   await cp(source, folder, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: path => basename(path) !== 'node_modules' });
   const texts = join(folder, 'texts');
@@ -57,7 +60,7 @@ class App {
   log = '';
   constructor() {
     this.arguments = ['--work', join(work, 'app-' + ++apps), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
-      '--state', join(work, 'state'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])];
+      '--user-data', userData, '--copies', copies, ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])];
     // After a crash macOS would ask about reopening windows, and the app would wait for the answer.
     this.quiet = ['-ApplePersistenceIgnoreState', 'YES'];
   }
@@ -188,7 +191,7 @@ try {
   });
   await check('a folder that is no book gives an error and no document; two requests for one book are one opening', async () => {
     const gamma = await copyOf('Gamma');
-    const [none, first, second, open] = await app.open(join(work, 'state'), gamma, gamma, alpha);
+    const [none, first, second, open] = await app.open(join(copies, 'state'), gamma, gamma, alpha);
     assert.equal(none.opened, false);
     assert.match(none.error, /Missing book file/);
     assert.deepEqual([first.opened, first.wasOpen, second.opened, second.wasOpen, open.wasOpen], [true, false, true, true, true]);
@@ -218,18 +221,50 @@ try {
     await app.request({ cmd: 'action', book: 'Alpha', action: 'redo:' });
     await until('done again on disk', () => has(alpha, 'first edit'));
   });
+  await check('Undo and Redo while text is typed are about that text, and never take back an edit of the book', async () => {
+    const send = action => app.request({ cmd: 'action', book: 'Alpha', action });
+    const offer = async action => (await app.request({ cmd: 'validate', book: 'Alpha', actions: [action] })).offers[action];
+    const typed = async () => (await app.request({ cmd: 'typed', book: 'Alpha' })).text;
+    await app.request({ cmd: 'type', book: 'Alpha', text: '' });
+    assert.equal((await offer('undo:')).enabled, false, 'nothing typed yet');
+    await app.request({ cmd: 'type', book: 'Alpha', text: 'word' });
+    const { enabled, title } = await offer('undo:');
+    assert.ok(enabled && !title.includes('Add Line'), title);
+    assert.equal((await send('undo:')).done, true);
+    assert.equal(await typed(), '');
+    assert.equal((await offer('undo:')).enabled, false);
+    assert.equal((await send('redo:')).done, true);
+    assert.equal(await typed(), 'word');
+    await app.request({ cmd: 'endTyping', book: 'Alpha' });
+    assert.equal((await offer('undo:')).title, 'Undo Add Line');
+    assert.ok(await has(alpha, 'first edit'));
+  });
+  await check('printing from the Finder, also of a book that is not open, does nothing', async () => {
+    const { documents } = await app.state();
+    for (const path of [alpha, await copyOf('Printed')]) await app.request({ cmd: 'print', path });
+    await until('both requests came', async () => (await app.state()).prints === 2);
+    await sleep(500);
+    assert.deepEqual((await app.state()).documents.map(one => one.book), documents.map(one => one.book));
+  });
   await check('Save writes at once, and the commands AppKit would carry out itself are off', async () => {
+    // After a save that failed the session tries again by itself in 2 s (BookSaving.retries).
+    await block(alpha, true);
     await app.edit('Alpha', 'saved by hand');
-    await app.request({ cmd: 'action', book: 'Alpha', action: 'saveDocument:' });
+    await app.failing('Alpha');
+    await block(alpha, false);
+    const asked = Date.now();
+    assert.equal((await app.request({ cmd: 'action', book: 'Alpha', action: 'saveDocument:' })).done, true);
+    await until('saved', () => has(alpha, 'saved by hand'));
+    assert.ok(Date.now() - asked < 1500, 'saved after ' + (Date.now() - asked) + ' ms');
     await app.saved('Alpha');
-    assert.ok(await has(alpha, 'saved by hand'));
-    const off = ['lockDocument:', 'unlockDocument:', 'browseDocumentVersions:', 'duplicateDocument:', 'revertDocumentToSaved:', 'saveDocumentAs:', 'saveDocumentTo:', 'moveDocumentToUbiquityContainer:'];
+    const off = ['lockDocument:', 'unlockDocument:', 'browseDocumentVersions:', 'duplicateDocument:', 'revertDocumentToSaved:', 'saveDocumentAs:', 'saveDocumentTo:',
+      'moveDocumentToUbiquityContainer:', 'printDocument:', 'runPageLayout:', 'saveDocumentToPDF:', 'shareUbiquitousDocument:'];
     const on = ['saveDocument:', 'renameDocument:', 'moveDocument:', 'performClose:'];
     const { offers } = await app.request({ cmd: 'validate', book: 'Alpha', actions: [...off, ...on] });
     assert.deepEqual(Object.keys(offers).filter(action => offers[action].enabled).sort(), on.sort());
   });
   await check('a move from the title bar and one by another program keep an edit that waits', async () => {
-    const [renamed, elsewhere] = ['Renamed', 'Elsewhere'].map(name => join(work, 'books', name + '.imageflow'));
+    const [renamed, elsewhere] = ['Renamed', 'Elsewhere'].map(name => join(copies, 'books', name + '.imageflow'));
     await app.edit('Alpha', 'edit before the move');
     await app.request({ cmd: 'move', book: 'Alpha', path: renamed });
     const one = await app.saved('Renamed');
@@ -285,7 +320,7 @@ try {
     assert.ok(await has(alpha, 'edit that fails') && await has(alpha, 'edit after Cancel'));
   });
   await check('Save a Copy: the copy has the edit, the book does not', async () => {
-    const copy = join(work, 'books', 'Copy.imageflow');
+    const copy = join(copies, 'books', 'Copy.imageflow');
     await app.open(alpha);
     await app.page('Alpha');
     await block(alpha, true);
@@ -315,8 +350,25 @@ try {
     assert.equal(await has(alpha, 'edit to drop'), false);
     assert.equal((await app.document('Alpha')).unsaved, false);
   });
+  await check('a book that is asked for while it is closing opens again', async () => {
+    await app.open(alpha);
+    await app.page('Alpha');
+    await block(alpha, true);
+    await app.edit('Alpha', 'edit before opening again');
+    await app.failing('Alpha');
+    await app.close('Alpha');
+    await app.sheet('Alpha');
+    execFileSync('open', ['-a', bundle, alpha]);
+    await sleep(500);
+    assert.ok((await app.document('Alpha')).page);
+    await block(alpha, false);
+    await app.press('Alpha', 'Try Again');
+    // Another window: its page has yet to come.
+    await app.when('Alpha', 'open afresh', one => one?.visible && !one.page && !one.unsaved && !one.sheets.length);
+    assert.ok(await has(alpha, 'edit before opening again'));
+  });
   await check('a book that another program deletes stays open, and what is in memory can be saved', async () => {
-    const delta = await copyOf('Delta'), rescued = join(work, 'books', 'Rescued.imageflow');
+    const delta = await copyOf('Delta'), rescued = join(copies, 'books', 'Rescued.imageflow');
     await app.open(delta);
     await app.page('Delta');
     await app.edit('Delta', 'edit of a lost book');
@@ -356,7 +408,7 @@ try {
     assert.equal((await app.state()).quitting, true);
     await app.request({ cmd: 'quit' });
     // Not awaited: commands are answered in turn, and this one waits for the end of quitting.
-    execFileSync('open', ['-a', bundle, join(work, 'books', 'Copy.imageflow')]);
+    execFileSync('open', ['-a', bundle, join(copies, 'books', 'Copy.imageflow')]);
     await sleep(500);
     assert.equal((await app.state()).documents.length, 2);
     await app.press('Beta', 'Cancel');
@@ -390,9 +442,28 @@ try {
     assert.deepEqual([await has(beta, 'edit dropped on quitting'), await has(beta, 'edit that keeps the app open'), await has(alpha, 'last edit')], [false, true, true]);
     assert.deepEqual([app.ended.code, app.ended.signal], [0, null]);
   });
+  await check('in place: a book that ImageFlow 1.0 or another run has open is refused', async () => {
+    const mine = join(work, 'Mine.imageflow');
+    await cp(source, mine, { recursive: true, filter: path => basename(path) !== 'node_modules' });
+    const worker = spawn(process.execPath, [resolve('mac/service/worker.mjs'), join(work, 'edits')],
+      { env: { ...process.env, HOME: join(work, 'home'), IMAGEFLOW_EDIT: mine, IMAGEFLOW_EDIT_LAUNCH: '1' }, stdio: ['pipe', 'pipe', 'ignore'] });
+    const ended = new Promise(done => worker.on('exit', done));
+    try {
+      assert.equal((await connect(worker).open()).info.editsInPlace, true);
+      app = launched(new App());
+      await app.start();
+      assert.match((await app.open(mine))[0].error ?? '', /already open/);
+    } finally { worker.stdin.end(); await ended; }
+    assert.equal((await app.open(mine))[0].opened, true);
+    assert.equal((await readdir(join(userData, 'books'))).filter(name => /^[0-9a-f-]{36}$/.test(name)).length, 1);
+    const other = launched(new App());
+    await other.start();
+    assert.match((await other.open(mine))[0].error ?? '', /already open/);
+    for (const one of [other, app]) { await one.request({ cmd: 'quit' }); await one.exited(); }
+  });
   await check('state is only where the app was told to keep it, and no window left files behind', async () => {
-    assert.ok((await readdir(join(work, 'state'))).length >= 2);
-    for (const name of await readdir(join(work, 'books'))) assert.equal((await readdir(join(work, 'books', name))).includes('.imageflow'), false, name);
+    assert.ok((await readdir(join(copies, 'state'))).length >= 2);
+    for (const name of await readdir(join(copies, 'books'))) assert.equal((await readdir(join(copies, 'books', name))).includes('.imageflow'), false, name);
   });
   await check('no crash report was written', async () => { assert.deepEqual((await reports()).filter(name => !reportsBefore.has(name)), []); });
 } finally {
@@ -402,7 +473,7 @@ try {
   try {
     execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', bundle], { stdio: 'ignore' });
   } catch { /* it was not noted */ }
-  for (const name of await readdir(join(work, 'books')).catch(() => [])) await block(join(work, 'books', name), false).catch(() => {});
+  for (const name of await readdir(join(copies, 'books')).catch(() => [])) await block(join(copies, 'books', name), false).catch(() => {});
   await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 console.log(`${passed} of ${passed + failures.length} (${webkit ? 'WebKit' : 'CEF'})`);

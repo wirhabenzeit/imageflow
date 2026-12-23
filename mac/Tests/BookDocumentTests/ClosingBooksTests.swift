@@ -144,6 +144,15 @@ final class ClosingBooksTests: XCTestCase {
         await assertLog(b, [])
     }
 
+    func testACancelAfterATryAgainThatFailedDropsNothing() async {
+        let a = Book("A", failures: 9), b = Book("B", failures: 9), users = ["A": User(.dontSave), "B": User(.tryAgain, .cancel)]
+        let quits = await quit([a, b], users)
+        XCTAssertFalse(quits)
+        XCTAssertEqual(users["A"]!.asked.count, 1, "what was said of a book holds")
+        await assertLog(a, [])
+        await assertLog(b, [])
+    }
+
     func testQuittingWaitsForAClosingThatIsUnderWay() async {
         let book = Book()
         let refused = await quit([book], [:], after: [{ false }])

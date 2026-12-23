@@ -32,6 +32,14 @@ final class BookDocumentController: NSDocumentController {
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping Completion) {
         guard let setup, !isQuitting else { return waiting.append((url, display, completionHandler)) }
         let folder = BookPlace.canonical(url)
+        if let closing = (document(for: folder) as? BookDocument)?.closing {
+            // It may be closed or kept. The request is made again when that is settled.
+            Task {
+                _ = await closing.value
+                onRunLoop { self.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
+            }
+            return
+        }
         if let open = document(for: folder) {
             if display { self.show(open) }
             return completionHandler(open, true, nil)
@@ -69,7 +77,7 @@ final class BookDocumentController: NSDocumentController {
     private func session(_ folder: URL, _ setup: DocumentSetup) async throws -> BookSession {
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder) { return open }
-        return try await BookSession.open(folder, locations: BookLocations(books: setup.state), rules: try setup.rules(folder))
+        return try await BookSession.open(folder, locations: setup.locations(folder), rules: try setup.rules(folder))
     }
 
     override func removeDocument(_ document: NSDocument) {
@@ -119,6 +127,8 @@ final class BookDocumentController: NSDocumentController {
     override func closeAllDocuments(withDelegate delegate: Any?, didCloseAllSelector selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         goOn(delegate, selector, contextInfo)
     }
+    /// AppKit's, though not in its headers: it closes every document without asking.
+    @objc func closeAllDocuments() { AppKitRefusals.note() }
     private func goOn(_ delegate: Any?, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
         guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
         typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
@@ -131,10 +141,13 @@ final class BookDocumentController: NSDocumentController {
         isQuitting = true
         let limit = setup?.patience ?? 10
         let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
-        let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: {
-            await BookSession.closeAll(within: limit).map { ClosingBooks.Unsaved($0.session, $0.reason) }
+        var folders: [ObjectIdentifier: URL] = [:]
+        let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
+            let unsaved = await BookSession.closeAll(within: limit)
+            for one in unsaved { folders[ObjectIdentifier(one.session)] = await one.session.current.snapshot.folder }
+            return unsaved.map { ClosingBooks.Unsaved($0.session, $0.reason) }
         }, asking: { session in
-            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: URL(fileURLWithPath: "Book"))
+            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
         })
         if !quits {
             isQuitting = false

@@ -527,24 +527,29 @@ service makes, and what is changed there is not kept. Edits of the document come
 
 ```sh
 node mac/run.mjs --swift-document [--webkit] [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
-node mac/run.mjs --swift-document --edit PATH --state DIR               # PATH itself
+node mac/run.mjs --swift-document --edit PATH [--state DIR]             # PATH itself
 ```
 
-The app itself takes `--state DIR` (unsaved edits, history and backups, one folder per book; there is no default) and opens each `--book PATH` where it is.
-Copying is the caller's matter.
+The app opens each `--book PATH` where it is; copying is the caller's matter. What it keeps outside a book (approvals, the history of saves, the record of a save that is
+under way; not unsaved edits, which are only in memory until they are saved) is in one folder per book:
+
+- in `books` of `--user-data DIR`, which `run.mjs` sets to `~/Library/Application Support/ImageFlow`. What 1.0 keeps of the book there is taken over at the first opening, and a book that 1.0, the
+  document service or another run has open is refused. The other way round 1.0 and the service do not see that this app has a book open. `--state DIR` names another folder than `books`, for tests;
+- in `state` of `--copies DIR`, for the books in that folder: disposable copies, for which nothing of 1.0 is looked at.
 
 AppKit never opens, saves, copies or reverts a book, and does not decide about quitting. What it calls goes to the session (the table under
 [Under an `NSDocument`](#under-an-nsdocument)); what it tries otherwise is refused and noted (`AppKitRefusals`), and the check wants no notes.
 
-- **Opening.** `BookDocumentController` opens a folder once: a second request for it, by any path, joins the first. Requests from before the app is ready or while
-  it quits wait. Books that AppKit wants to bring back after a restart are refused.
+- **Opening.** `BookDocumentController` opens a folder once: a second request for it, by any path, joins the first. Requests from before the app is ready, while
+  it quits or while the book is closing wait. Books that AppKit wants to bring back after a restart are refused.
 - **Closing.** A book that cannot be saved asks in a sheet: Try Again, Save a Copy…, Don’t Save, Cancel. After a copy, an edit that is not in it is asked about again.
-- **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing; books that were closed by then stay closed. `applicationShouldTerminate`
+- **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
   `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
-- **Off** in the menus: Duplicate, Revert, Save As, Lock, Browse Versions, Move to iCloud. Rename and Move To work.
+- **Off** in the menus: Duplicate, Revert, Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
 - **The type.** `build.sh` declares `ch.wirhabenzeit.imageflow.book` as imported and with rank Alternate; the Electron app exports it and is the Owner. As an owner a
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
+- **Undo** in the menu is the book's, except while text is typed in a native field: then it is only about that text.
 - **Not there yet:** editing in the window and its Undo while the page has the focus, messages about conflicts, a missing book or a failed save (there is only the dot),
   Open Recent, and Ctrl-C as a quit.
 
