@@ -362,8 +362,12 @@ answer from it; the Book check is of the last save.
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
 
-Known gaps: nobody updates `assets-meta.json` or `mirror/` in this mode, so facts of new photos and copies of linked texts
-are not recorded for other Macs; what the service learns of photos without a file it keeps in memory. The Mac's sync record is
+What the service learns of photos without a file (Apple Photos, Lightroom Classic) it hands to the app in `photoFacts`
+events, each as its entry of `assets-meta.json`, and `BookSession.record(pictureFacts:)` writes it there. So a picture is
+fetched once, and again only when the library has another content revision of it than the recorded one.
+
+Known gaps: facts of photos that are files, and `mirror/`, are not updated in this mode, so those and copies of linked texts
+are not recorded for other Macs, and nobody drops the facts of photos that left the book. The Mac's sync record is
 not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
 
 `getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
@@ -889,6 +893,21 @@ Undo steps hold only the files they changed. A change from outside removes the s
 before them, instead of all. Undo restores bytes. The rules replay the step instead where a change that is not undoable came
 in between, and where Undo would take a photo or file out of the book's list: as in 1.0 an imported photo stays listed, since its
 copy stays in the folder.
+
+### What is known of the pictures
+
+`assets-meta.json` is derived (ADR 0010), so it is no document of the book: `record(pictureFacts:)` writes it outside the journal, the
+revision, Undo and what counts as unsaved, and a look at the folder does not read it, so neither the session's own write nor
+another program's is a change from outside. A write takes its turn among the saves, but no save waits on its outcome:
+
+- The file is read again right before each write, and only the entries of the pictures just learned of are replaced, whole. All
+  others stay, as do keys this version does not know. If another program replaces the file meanwhile, that is read first.
+- A file of a newer version is never written over. A damaged one begins anew.
+- What could not be written is tried again with the next facts and after the next save. What is left when the book closes is
+  dropped; the next launch asks the library again.
+
+An entry carries the revision its preview was read at, so an old one cannot hide an edit: the provider compares it with the
+library at each launch.
 
 ### Under an `NSDocument`
 

@@ -659,10 +659,15 @@ const bookChanged = named('BookChanged', z.object({
  * fetched. The book loads again as they come (`bookChanged`). */
 const previewProgress = named('PreviewProgress', z.object({ done: int.optional(), total: int.optional() }));
 
+/** Of a followed book: what the service learned of its photos, by ID, each as the JSON text of its entry in
+ * `assets-meta.json`. The app keeps them there; the service writes nothing into such a book. */
+const photoFacts = named('PhotoFacts', z.object({ facts: z.record(string, string) }));
+
 /** What the service tells the app unasked. Each concerns one book and carries its handle. */
 export const serviceEvents = {
   bookChanged,
   previewProgress,
+  photoFacts,
   exportProgress,
   checkFinished: checkReport,
 };

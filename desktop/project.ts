@@ -310,9 +310,10 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
   const sources: Record<string, SourceStatus> = {};
   const entries = sourceEntries(book);
   // Only a writable, unpinned load keeps derived facts up to date, and only that one registers them for the session
-  // that owns the book; read-only, pinned and temporary loads just read the file.
+  // that owns the book; read-only, pinned and temporary loads just read the file. A book another process writes has them
+  // registered by whoever follows it: what a load learns of photos without a file goes to that process (`AssetFacts.keptBy`).
   const writable = !book.readOnly && !pinSources;
-  const facts = writable ? await AssetFacts.forBook(book.folder) : await AssetFacts.readOnly(book.folder);
+  const facts = writable || (options.manifests && !pinSources) ? await AssetFacts.forBook(book.folder) : await AssetFacts.readOnly(book.folder);
   if (!entries.length) {
     // The last source was removed: its facts go too, and so does what was mirrored.
     if (writable) facts.prune([]);

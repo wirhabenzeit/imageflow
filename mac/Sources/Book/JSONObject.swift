@@ -35,7 +35,48 @@ struct JSONObject {
     func integer(_ key: String) -> Int? {
         value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) }.flatMap { Int(exactly: $0) }
     }
+    func number(_ key: String) -> Double? { value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) } }
     func object(_ key: String) -> JSONObject? { value(key).flatMap { JSONObject(Data(bytes[$0])) } }
+
+    /// Every member, as its bytes are.
+    var values: [String: Data] { Dictionary(members.map { ($0.key, Data(bytes[$0.value])) }) { $1 } }
+
+    /// A string as JSON.
+    static func quoted(_ text: String) -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return try! encoder.encode(text)
+    }
+
+    /// JSON spaced as `JSON.stringify(value, null, 2)` spaces it. Nothing else in it changes, not even how a number is written.
+    static func indented(_ json: Data) -> Data {
+        let bytes = [UInt8](json)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count * 3 / 2)
+        var depth = 0, at = 0
+        func breakLine() { out.append(0x0a); out += repeatElement(0x20, count: depth * 2) }
+        while at < bytes.count {
+            let byte = bytes[at]
+            at += 1
+            switch byte {
+            case _ where isSpace(byte): break
+            case UInt8(ascii: "\""):
+                let start = at - 1
+                while at < bytes.count, bytes[at] != UInt8(ascii: "\"") { at += bytes[at] == UInt8(ascii: "\\") ? 2 : 1 }
+                at = min(at + 1, bytes.count)
+                out += bytes[start..<at]
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                out.append(byte)
+                while at < bytes.count, isSpace(bytes[at]) { at += 1 }
+                if at < bytes.count, bytes[at] == byte + 2 { out.append(bytes[at]); at += 1 } else { depth += 1; breakLine() }
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1; breakLine(); out.append(byte)
+            case UInt8(ascii: ","): out.append(byte); breakLine()
+            case UInt8(ascii: ":"): out += [byte, 0x20]
+            default: out.append(byte)
+            }
+        }
+        return Data(out)
+    }
 
     /// The file with the string member `key` set. A new one goes after `after`, spaced as that member is.
     func setting(_ key: String, to text: String, after: String) -> Data {

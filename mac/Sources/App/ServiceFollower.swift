@@ -29,6 +29,7 @@ final class ServiceFollower: BookPanels {
     private var approvals: Data?
     private var templateHash: String?
     private var following: [Task<Void, Never>] = []
+    private var recording: Task<Void, Never>?
     private var isSending = false, isDue = false
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
     /// Why the service does not show the newest book.
@@ -182,6 +183,16 @@ final class ServiceFollower: BookPanels {
         let ready = waiting.filter { all || order.shows($0.number) != nil }
         waiting.removeAll { all || order.shows($0.number) != nil }
         for one in ready { one.answer.resume() }
+    }
+
+    /// What the service learned of the book's pictures, for the session to keep: the service writes nothing into the book.
+    func learned(_ news: PhotoFacts) {
+        let (session, before) = (session, recording)
+        // One after the other: of two facts about one picture the later one counts.
+        recording = Task {
+            await before?.value
+            await session.record(pictureFacts: news.facts.mapValues { Data($0.utf8) })
+        }
     }
 
     private func lookAtTemplate(_ hash: String?) {

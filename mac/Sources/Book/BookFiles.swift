@@ -245,16 +245,23 @@ enum BookFiles {
         }
     }
 
-    /// Replaces a file of the state folder. After a power loss it is the old one or the new one, not necessarily the new.
-    static func replace(_ path: String, with bytes: Data) throws {
-        let staged = path + "." + newName() + ".tmp"
-        let file = try opened(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: 0o600, "Creating")
+    /// Replaces a file of the state folder, or a derived one. After a power loss it is the old one or the new one, not necessarily the new.
+    /// `isDue` is asked right before; when it says no, nothing is replaced and this returns false.
+    @discardableResult
+    static func replace(_ path: String, with bytes: Data, staged: String? = nil, mode: mode_t = 0o600, if isDue: () throws -> Bool = { true }) throws -> Bool {
+        let staged = staged ?? path + "." + newName() + ".tmp"
+        let file = try opened(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: mode, "Creating")
         defer { Darwin.close(file) }
         do {
             try write(bytes, to: file, staged)
             try flush(file, F_BARRIERFSYNC, staged)
+            guard try isDue() else {
+                remove(staged)
+                return false
+            }
             let code = try move(staged, path)
             guard code == 0 else { throw failure("Replacing", path, code) }
+            return true
         } catch {
             remove(staged)
             throw error
