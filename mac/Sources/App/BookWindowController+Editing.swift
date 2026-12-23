@@ -100,6 +100,7 @@ extension BookWindowController {
 
     /// The previews of these sheets are out of date (nil: all). They are drawn again once whoever draws them has the book, by its number.
     private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
+        jobs.bookOutdated()
         changesToShow.append((number, sheets, concernsSources))
         sidebar.markDirty(sheets ?? Set(sidebar.state?.ids ?? []))
         refreshChrome()

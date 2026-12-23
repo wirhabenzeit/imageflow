@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 8;
+export const protocolVersion = 9;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -396,11 +396,6 @@ const exportResult = named('ExportResult', z.object({
 }));
 const savedExport = named('SavedExport', z.object({ saved: string }));
 const discardedExport = named('DiscardedExport', z.object({ discarded: boolean }));
-const checkStarted = named('CheckStarted', z.object({
-  started: boolean,
-  /** A check was running: one more follows it. */
-  queued: boolean.optional(),
-}));
 const defaultDeclarations = named('DefaultDeclarations', z.object({
   readFor: z.literal('defaultFormat'),
   /** Which format that is, by the template itself: "default" where it declares only one. */
@@ -552,8 +547,9 @@ export const serviceOperations = {
   exportBook: onBook({ surface: z.enum(['content', 'cover']).optional() }, exportResult),
   commitExport: onBook({ token: string, path: string }, savedExport),
   discardExport: onBook({ token: string }, discardedExport),
-  /** Starts the authoring check; its report arrives as `checkFinished`. */
-  checkBook: onBook({}, checkStarted),
+  /** Runs the authoring check of the book as its folder has it and answers with the report. It stays in flight while the
+   * book renders and can be cancelled, which fails it. One at a time: another waits for the one before it to end. */
+  checkBook: onBook({}, checkReport),
   /** The app is about to load a sheet preview or a batch of layout previews in the hidden page `page` (a name of its
    * own): `url` is a render URL the service handed out. From now on `pageResource` answers that page for that render
    * and no other, until the next one for the page or `releasePreview`. Not in turn: a command that is under way does
@@ -664,7 +660,6 @@ export const serviceEvents = {
   bookChanged,
   previewProgress,
   exportProgress,
-  checkFinished: checkReport,
 };
 
 // ── Envelope ─────────────────────────────────────────────────────────────────────────────────────────────────────

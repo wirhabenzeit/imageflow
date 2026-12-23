@@ -177,12 +177,6 @@ final class ServiceChannelTests: XCTestCase {
         XCTAssertNil(channel.receive(line(#"{"kind":"event","event":"later","book":"one","data":{}}"#)))
         XCTAssertNil(channel.receive(line(#"{"kind":"event","event":"exportProgress","book":"one","data":{}}"#)))
         XCTAssertEqual(events, [.exportProgress(ServiceProgress(text: "Rendering…", done: 1, total: 4))])
-        deliver(channel, """
-        {"kind":"event","event":"checkFinished","book":"one","data":{"state":"ready","revision":null,"issues":[
-         {"severity":"warning","message":"Empty box","occurrences":[{"spread":"a","where":"Pages 2–3","page":"left"}]}]}}
-        """)
-        guard case .checkFinished(let report) = events.last else { return XCTFail("no report") }
-        XCTAssertEqual(report.issues?.first?.occurrences?.first?.place, "Pages 2–3")
     }
 
     func testTheServiceCanAskTheApp() async {

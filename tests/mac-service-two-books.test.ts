@@ -333,15 +333,12 @@ test('two books read their templates in one shared browser, and closing one leav
   // unit tests run.
   const { startEditor } = await import(pathToFileURL(resolve('mac/service/editor-server.mjs')).href);
   editor = await startEditor(calendar);
-  let checked!: (report: unknown) => void;
   let exported!: (done: { path?: string; error?: string }) => void;
-  const report = new Promise<unknown>((done) => { checked = done; });
   const pdf = new Promise<{ path?: string; error?: string }>((done) => { exported = done; });
   calendar.setJobListener((event) => {
-    if (event.kind === 'checkDone') checked(event.report);
     if (event.kind === 'exportDone') exported(event);
   });
-  await call(calendar, 'check', { op: 'run' });
+  const report = call(calendar, 'check', { op: 'run' });
   await call(calendar, 'export', { op: 'render' });
   await starter.close();
   assert.doesNotMatch(JSON.stringify(await report), /authoring-check-failed/);

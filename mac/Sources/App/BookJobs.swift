@@ -21,11 +21,16 @@ extension CheckFinding {
     var places: [FindingPlace] { occurrences ?? location.map { [$0] } ?? [] }
 }
 
+extension CheckReport {
+    /// Another check of the same book would say the same. What could not be loaded or drawn may be there the next time: a map from the network, say.
+    var isLasting: Bool { state == "ready" && !(issues ?? []).contains { $0.code?.hasSuffix("-failed") == true } }
+}
+
 // MARK: - The jobs
 
 /// The window's two background jobs, both run by the document service beside the editor: the print export
 /// (render, then the user's save panel decides where the PDF lands) and the book check, whose findings drive
-/// the status bar's badge. The export's progress and the check's reports are events of the service.
+/// the status bar's badge.
 @MainActor
 final class BookJobs {
     private unowned let book: BookWindowController
@@ -193,14 +198,14 @@ final class BookJobs {
 
     // MARK: Check
 
+    private var checks = CheckOrder<String, CheckReport>() { didSet { book.chromeChanged() } }
     /// The last finished report; nil until the first check ends.
-    private(set) var report: CheckReport? { didSet { book.chromeChanged() } }
-    /// Reports still to come: one per started job and per coalesced re-run.
-    private var expected = 0 { didSet { book.chromeChanged() } }
-    private var queuedOutstanding = false
+    var report: CheckReport? { checks.report }
+    var checking: Bool { checks.running != nil }
+    private typealias CheckRun = CheckOrder<String, CheckReport>.Run
+    /// The last check the service was asked for, until it has answered or was told to stop.
+    private var checkRequest: (run: CheckRun, id: Int)?
     private var latestRevision: String?
-    private var dirtyAt: TimeInterval?
-    var checking: Bool { expected > 0 }
     var findings: [CheckFinding] { report?.issues ?? [] }
     var errorCount: Int { findings.filter { $0.severity == "error" }.reduce(0) { $0 + $1.count } }
     var warningCount: Int { findings.filter { $0.severity == "warning" }.reduce(0) { $0 + $1.count } }
@@ -219,46 +224,71 @@ final class BookJobs {
         if let next { info = next }
         guard let revision, revision != latestRevision else { return }
         latestRevision = revision
-        quietNow = isEdit ? Self.quietTimeOfEdits : Self.quietTime
-        dirtyAt = ProcessInfo.processInfo.systemUptime
+        let wait = isEdit ? Self.quietTimeOfEdits : Self.quietTime
+        checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: wait)
+        stopUselessCheck()
         quiet?.cancel()
         let look = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.checkIfQuiet() } }
         quiet = look
-        DispatchQueue.main.asyncAfter(deadline: .now() + quietNow, execute: look)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: look)
+    }
+
+    /// The app's own book has changed. `note` follows once the service shows it.
+    func bookOutdated() {
+        checks.outdated()
+        stopUselessCheck()
     }
 
     private static let quietTime = 1.0
     /// A check draws the whole book: many times the work of the edit before it. Edits that follow each other within this time share one.
     private static let quietTimeOfEdits = 4.0
-    private var quietNow = BookJobs.quietTime
     private var quiet: DispatchWorkItem?
 
     /// A changed book is checked once it has been quiet for a moment and no work runs: looked at when that moment is
     /// over, and with every change of what the window is doing (`refreshChrome`).
     func checkIfQuiet() {
-        guard let dirtyAt, ProcessInfo.processInfo.systemUptime - dirtyAt >= quietNow,
-              book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
-              !StatusBarView.workInProgress(book) else { return }
-        self.dirtyAt = nil
-        runCheck()
+        guard book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed, !StatusBarView.workInProgress(book),
+              let run = checks.beginDue(at: ProcessInfo.processInfo.systemUptime) else { return }
+        Task { await check(run) }
     }
 
+    /// The check the user asks for.
     func runCheck() {
-        guard book.editing != nil else { return askForCheck() }
-        Task { if await book.bringServiceUpToDate() == nil { askForCheck() } }
+        guard let run = checks.beginByHand() else { return }
+        stopUselessCheck()
+        Task { await check(run) }
     }
-    private func askForCheck() {
-        expected += 1
-        book.callService(CheckBookRequest()) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .failure: self.expected = max(0, self.expected - 1)
-            case .success(let reply):
-                if !reply.started, reply.queued == true {
-                    if self.queuedOutstanding { self.expected = max(0, self.expected - 1) } else { self.queuedOutstanding = true }
-                }
-            }
+
+    private func check(_ run: CheckRun) async {
+        if checks.isKnown(run, await checkedState()) { return }
+        guard checks.isRunning(run) else { return }
+        if book.editing != nil {
+            if await book.bringServiceUpToDate() != nil { return checkEnded(run, nil) }
+            // What was still being typed is in the book now.
+            if checks.isKnown(run, await checkedState()) { return }
         }
+        guard checks.isRunning(run) else { return }
+        guard book.serviceAvailable else { return checkEnded(run, nil) }
+        checkRequest = (run, book.ask(CheckBookRequest()) { [weak self] result in self?.checkEnded(run, try? result.get()) })
+    }
+    /// A book of the document service has a new revision with each change, and none twice.
+    private func checkedState() async -> String? { await book.editing?.follower.checkedState() ?? latestRevision }
+
+    /// `report`: nil if the check could not be made.
+    private func checkEnded(_ run: CheckRun, _ report: CheckReport?) {
+        // One that was stopped answers too, maybe after the next one has begun.
+        guard checks.isRunning(run) else { return }
+        checkRequest = nil
+        if let report { checks.finished(run, report, isLasting: report.isLasting) } else { checks.gaveUp(run) }
+        if checks.isAskedAgain { runCheck() }
+        book.refreshChrome()
+    }
+
+    /// Has the service end a check whose report nobody waits for any more.
+    private func stopUselessCheck() {
+        guard let checkRequest, !checks.isRunning(checkRequest.run) else { return }
+        self.checkRequest = nil
+        book.cancelRequest(checkRequest.id)
     }
 
     /// Goes to the spread (or cover) a finding's place names.
@@ -287,21 +317,13 @@ final class BookJobs {
         book.refreshChrome()
     }
 
-    func checkFinished(_ next: CheckReport) {
-        if next.state != nil {
-            expected = max(0, expected - 1)
-            queuedOutstanding = false
-            report = next
-        }
-        book.refreshChrome()
-    }
-
     /// The service stopped: nothing it was doing will report any more.
     func serviceStopped() {
         phase = .idle
         progress = nil
         previewsLoading = nil
         exportRequest = nil
-        expected = 0
+        checkRequest = nil
+        checks.stopped()
     }
 }

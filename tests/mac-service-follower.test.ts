@@ -550,21 +550,16 @@ test('a Book check says that a save was cut off, and a PDF is of the book as it 
   const app = { frames: () => { throw new Error('The template is not read here.'); },
     renderer: () => ({ renderStatus: note, printPdf: note, close: async () => {} }) } as unknown as PageHost;
   const { folder, stored, backend, call, follow } = await followed(t, { app });
-  const finished = (kind: string) => within(new Promise<any>((done) => backend.setJobListener((event) => { if (event.kind === kind) done(event); })), kind);
   await follow({ ...stored, project: { ...stored.project, title: 'Not saved' } });
 
-  let done = finished('exportDone');
+  const done = within(new Promise<any>((resolve) => backend.setJobListener((event) => { if (event.kind === 'exportDone') resolve(event); })), 'exportDone');
   assert.deepEqual((await call('export', { op: 'render' })).value, { started: true });
   assert.match((await done).error, /Nothing is rendered here/);
   assert.deepEqual(rendered, ['Not saved']);
 
-  done = finished('checkDone');
-  await call('check', { op: 'run' });
-  const [issue] = (await done).report.issues;
-  assert.match(issue.message, /save of this book was cut off/);
+  const checked = async () => (await within(call('check', { op: 'run' }), 'the check')).value.issues[0].message;
+  assert.match(await checked(), /save of this book was cut off/);
   await rm(join(folder, '.imageflow/persistence/pending-save.json'));
-  done = finished('checkDone');
-  await call('check', { op: 'run' });
-  assert.match((await done).report.issues[0].message, /Nothing is rendered here/);
+  assert.match(await checked(), /Nothing is rendered here/);
   assert.deepEqual(rendered, ['Not saved', 'As stored'], 'the check is of the last save');
 });

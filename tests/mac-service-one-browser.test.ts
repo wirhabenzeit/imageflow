@@ -103,9 +103,8 @@ async function wire(t: TestContext, hiddenPages: boolean) {
 test('with the app’s pages the book opens, is checked and exported, and Playwright is never loaded', nightly, async (t) => {
   const app = await wire(t, true);
   assert.equal(app.opened.error, undefined);
-  await app.request('checkBook');
-  const report = await app.until(() => app.sent.find((message) => message.event === 'checkFinished'));
-  assert.equal(report.data.state, 'ready', JSON.stringify(report.data.issues));
+  const { result: report } = await app.request('checkBook');
+  assert.equal(report.state, 'ready', JSON.stringify(report.issues));
   const exported = await app.request('exportBook');
   assert.ok(exported.result?.token, JSON.stringify(exported));
   const path = join(app.work, 'book.pdf');
