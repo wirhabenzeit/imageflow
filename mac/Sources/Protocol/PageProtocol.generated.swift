@@ -11,8 +11,8 @@ enum PageProtocol {
     /// How long a request waits for its answer unless its sender says otherwise.
     static let timeoutMs = 10000
     /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.
-    static let reservedForApp = ["requestEdit", "readBook"]
-    static let reservedForPage = ["applyChange"]
+    static let reservedForApp: [String] = ["readBook"]
+    static let reservedForPage: [String] = []
 }
 
 enum PageErrorCode: String, Codable, Equatable {
@@ -79,6 +79,13 @@ struct PagePong: Codable, Equatable {
     let text: String
 }
 
+struct PageEditAnswer: Codable, Equatable {
+    let outcome: String
+    var label: String? = nil
+    var code: String? = nil
+    var message: String? = nil
+}
+
 struct PageSelection: Codable, Equatable {
     let opened: Bool
     var reason: String? = nil
@@ -107,7 +114,20 @@ struct PageDrafts: Codable, Equatable {
     let json: String?
 }
 
+struct PageTookChange: Codable, Equatable {
+    let taken: Bool
+}
+
+struct PageFinished: Codable, Equatable {
+    var revision: String? = nil
+    var spread: String? = nil
+}
+
 struct PageEditing: Codable, Equatable {
+    let active: Bool
+}
+
+struct PageTyping: Codable, Equatable {
     let active: Bool
 }
 
@@ -125,6 +145,16 @@ struct AppAsksPing: AppAsk {
     let text: String
     var waitMs: Int? = nil
     var length: Int? = nil
+}
+
+struct AppAsksRequestEdit: AppAsk {
+    typealias Reply = PageEditAnswer
+    static let operation = "requestEdit"
+    let operationId: String
+    let basedOn: String
+    var operations: String? = nil
+    var history: String? = nil
+    var label: String? = nil
 }
 
 struct PageAsksPing: PageAsk {
@@ -198,6 +228,22 @@ struct PageAsksAddDrafts: PageAsk {
     let json: String
 }
 
+struct PageAsksApplyChange: PageAsk {
+    typealias Reply = PageTookChange
+    static let operation = "applyChange"
+    let from: String
+    let to: String
+    let order: Int
+    let change: String
+    var undo: String? = nil
+    var redo: String? = nil
+}
+
+struct PageAsksFinishEditing: PageAsk {
+    typealias Reply = PageFinished
+    static let operation = "finishEditing"
+}
+
 enum PageEventEditBar: PageEvent {
     typealias State = EditBarReport
     static let operation = "editBar"
@@ -206,6 +252,11 @@ enum PageEventEditBar: PageEvent {
 enum PageEventEditing: PageEvent {
     typealias State = PageEditing
     static let operation = "editing"
+}
+
+enum PageEventTyping: PageEvent {
+    typealias State = PageTyping
+    static let operation = "typing"
 }
 
 enum PageEventSaved: PageEvent {

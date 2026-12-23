@@ -178,6 +178,8 @@ export type Command = PhotoViewCommand | SpreadCommand | 'book-check' | OpenActi
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;
+  /** Of a book the native app edits itself: which state of it this is a drawing of (src/host-edits.ts). */
+  followed?: { revision: string; order: number };
   pageLabels?: Record<string, string>;
   coverBoxIds?: string[];
   // The boxes of each layout, from the editor's last render: what is stored for another box is set aside, not placed.
@@ -377,6 +379,8 @@ export type DesktopApi = {
   canvasArtwork(project: string, ids: string[], maxWidth?: number): Promise<CanvasArtworkResult>;
   /** Starts or replaces the headless book-wide status & check pass for `project`. */
   requestBookStatus(project: string): Promise<void>;
+  /** Only in the native app, for a book it edits itself: edits go here and not to `saveProject`. */
+  hostEdits?: import('./host-edits').HostEdits;
   onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;

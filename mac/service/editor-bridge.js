@@ -206,7 +206,23 @@
   // Keep only the real implementation for editorNetwork (the placeholder key above makes it
   // clear this shim lists its surface explicitly).
   delete api.editorNetworkFallback;
+  if (config.follows) followHost();
   window.imageflow = api;
+
+  // A book the app edits itself: edits go to the app, whose changes the page shows at once, and the document service only
+  // brings whole books (src/host-edits.ts).
+  function followHost() {
+    const host = window.__imageflowHostEdits({
+      renderData: (id) => bridgeCall('renderData', [id]),
+      requestBookStatus: (id) => bridgeCall('requestBookStatus', [id]),
+      tellStatus: (status) => emit('bookStatus', status),
+    });
+    api.hostEdits = host.edits;
+    api.renderData = host.renderData;
+    api.requestBookStatus = host.requestBookStatus;
+    on('bookStatus', host.onStatus);
+    api.onProjectChanged = (listener) => on('projectChanged', (change) => { for (const one of host.changes(change)) listener(one); });
+  }
   // The native asset strip's Place on Current Spread: the same SourceCommand the Electron menu sends, so the editor
   // plans the placement into the live sheet's empty boxes (App.tsx placeSources) and saves it as any edit.
   window.__imageflowSourceCommand = (command) => {

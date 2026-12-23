@@ -77,6 +77,15 @@ const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R
 export const appAsks = {
   /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
   ping: { params: ping(), result: pong },
+  /** An edit of a book the app edits itself (docs/decisions/0018, decision 2), or a step of its history. `operations` is
+   * the JSON of a list of operations of src/project-commands.ts; without it and `history` the page has no words for the
+   * edit yet, and the app says so to the user. `basedOn` is the revision the edit was made against: a session that has
+   * moved past it refuses. The same `operationId` is never carried out twice.
+   *
+   * The answer comes when the page has been given what the edit changed (`applyChange`). `label` is what Undo calls it;
+   * `code` and `message` say why it was refused. */
+  requestEdit: asks({ operationId: string, basedOn: string, operations: string.optional(), history: z.enum(['undo', 'redo']).optional(), label: string.optional() },
+    named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
 } satisfies Asks;
 
 /** What the app asks of the page. */
@@ -101,6 +110,15 @@ export const pageAsks = {
   readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
   /** Adds the app's own backups to the page's. */
   addDrafts: asks({ json: string }, done),
+  /** What an accepted edit changed in a book the app edits itself, from one revision to the next, whoever made it: the JSON
+   * of a `LiveChange` (mac/Sources/BookCore). `order` counts the states of the book. It is a request, not an event: an
+   * event may be replaced by a newer one, and no change may be left out. `taken`: the page shows it, or something newer.
+   * If not, the page gets the whole book from the document service. `undo` and `redo` are what the menu offers now. */
+  applyChange: asks({ from: string, to: string, order: int, change: string, undo: string.optional(), redo: string.optional() },
+    named('PageTookChange', z.object({ taken: boolean }))),
+  /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
+   * fails if one was refused, and the editor is then still open. */
+  finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
 } satisfies Asks;
 
 /** What the page tells the app unasked. Each is the present state of its kind; a newer one replaces one on its way. */
@@ -108,6 +126,8 @@ export const pageEvents = {
   editBar: editBarReport,
   /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. */
   editing: named('PageEditing', z.object({ active: boolean })),
+  /** Whether keys go into a text of the page: Undo is then the text's. */
+  typing: named('PageTyping', z.object({ active: boolean })),
   /** The last save of the page's own that the document service took. */
   saved: named('PageSaved', z.object({ revision: string })),
   /** For tests: nothing in the product sends it. */
@@ -121,18 +141,14 @@ export const appEvents = {
 };
 
 /**
- * Names kept for the edit path of docs/decisions/0018 (decision 2). Neither side implements them: a request of one of
- * these kinds is answered with `unknown-kind`. When they are built they move into the tables above, with their shapes:
+ * A name kept for the edit path of docs/decisions/0018 (decision 2). Neither side implements it: a request of this kind is
+ * answered with `unknown-kind`. When it is built it moves into the tables above, with its shape:
  *
- * - `requestEdit` (page to app): the revision the edit was made against and what to do. The reply names the revision
- *   after it; a session that has moved past the first refuses, and the page draws the present state.
- * - `applyChange` (app to page): what an accepted edit changed, from one revision to the next, whoever made it. It is a
- *   request, not an event: an event may be replaced by a newer one, and no change may be left out. The page's reply says
- *   whether it took the change; if not, it asks for the whole book.
- * - `readBook` (page to app): the whole book at a revision. It can be larger than one message may be, so the reply is to
- *   say where to read it (an address the app serves), not carry it.
+ * - `readBook` (page to app): the whole book at a revision, for a page that could not take a change. Until then the document
+ *   service brings it. It can be larger than one message may be, so the reply is to say where to read it (an address the
+ *   app serves), not carry it.
  */
-export const reservedKinds = { app: ['requestEdit', 'readBook'], page: ['applyChange'] } as const;
+export const reservedKinds = { app: ['readBook'], page: [] } as const;
 
 /** Why a request got no reply. */
 export const pageErrorCodes = [

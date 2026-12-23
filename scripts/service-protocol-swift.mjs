@@ -124,8 +124,8 @@ export function pageSwiftFor({ version, maxMessage, maxRequests, timeoutMs, type
       + '    /// The most requests one side may have in flight.\n    static let maxRequests = ' + maxRequests + '\n'
       + '    /// How long a request waits for its answer unless its sender says otherwise.\n    static let timeoutMs = ' + timeoutMs + '\n'
       + '    /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.\n'
-      + '    static let reservedForApp = ' + list(reserved.app) + '\n'
-      + '    static let reservedForPage = ' + list(reserved.page) + '\n}',
+      + '    static let reservedForApp: [String] = ' + list(reserved.app) + '\n'
+      + '    static let reservedForPage: [String] = ' + list(reserved.page) + '\n}',
     'enum PageErrorCode: String, Codable, Equatable {\n'
       + errors.map((code) => '    case ' + camel(code) + (camel(code) === code ? '' : ' = ' + JSON.stringify(code))).join('\n') + '\n}',
   ];

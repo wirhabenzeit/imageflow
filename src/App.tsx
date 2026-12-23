@@ -71,6 +71,8 @@ import { anchoredTarget, clickWithin, elementRect, hiddenOccurrence, inlinePlace
 import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
+import { unsupportedEdit } from './host-edits';
+import type { EditOperation } from './host-edits';
 import { textEditorOwner, textFits } from './inline-text';
 import { boxPhoto, PhotoContent, textSource } from './BoxContent';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
@@ -721,6 +723,7 @@ export function App() {
     }
     const previousSpreads = current.current?.project.spreads ?? [];
     current.current = next;
+    api?.hostEdits?.adopted(next);
     candidateId.current = next.id;
     readyId.current = undefined;
     settleReadyWaiters(next.id);
@@ -783,7 +786,8 @@ export function App() {
         await task();
       } catch (error) {
         const message = error instanceof Error ? error.message : 'ImageFlow could not complete the request.';
-        if (embeddedMode) queueFailures.current.push(message);
+        // An edit the host has no way to make yet leaves nothing behind that a later finish would have to save.
+        if (embeddedMode && (error as { code?: string } | null)?.code !== unsupportedEdit) queueFailures.current.push(message);
         setError(message);
       } finally {
         setBusy('');
@@ -800,7 +804,10 @@ export function App() {
   }
 
   // `notice` may be a function, read after the change ran, for notices that describe what the change found.
-  function edit(change: (files: ProjectFiles) => void | false, notice?: string | (() => string), selected?: string, canvasId?: string) {
+  // `operations`: the same change as commands, for a host that edits the book itself (src/host-edits.ts). It refuses an edit
+  // without them. `refused` has the words for a refusal that is no failure, by its code.
+  function edit(change: (files: ProjectFiles) => void | false, notice?: string | (() => string), selected?: string, canvasId?: string,
+    operations?: EditOperation[], refused?: (code: string) => string | undefined) {
     let applied = false;
     return enqueue(async () => {
       await agentSettled();
@@ -824,6 +831,20 @@ export function App() {
       if (JSON.stringify(files.project) === JSON.stringify(before.project) &&
           JSON.stringify(files.photoIndex) === JSON.stringify(before.photoIndex)) { applied = true; return; }
       const label = (typeof notice === 'function' ? notice() : notice) ?? 'Book edit';
+      if (api.hostEdits) {
+        const { hostEdits } = api;
+        try { await persist(() => hostEdits.request({ operations, label })); }
+        catch (error) {
+          const words = refused?.((error as { code?: string }).code ?? '');
+          if (words === undefined) throw error;
+          setNotice(words);
+          return;
+        }
+        if (embeddedMode) queueFailures.current.splice(0);
+        setNotice((typeof notice === 'function' ? notice() : notice) ?? '');
+        applied = true;
+        return;
+      }
       // A structural edit shows in the book view and thumbnails while it saves (provisionalOrder).
       const ids = (spreads: readonly { id: string }[]) => spreads.map(({ id }) => id).join(' ');
       const structural = ids(files.project.spreads) !== ids(before.project.spreads);
@@ -843,8 +864,17 @@ export function App() {
     }).then(() => applied);
   }
 
-  function editCanvas(change: Edit, notice?: string | (() => string)) {
-    if (summary && readyId.current === summary.id) return edit(change, notice, undefined, summary.id);
+  // A change of the host's book: this editor's own, one of the app's controls, or an Undo.
+  const onHostChange = useEffectEvent((next: ProjectSummary) => {
+    // The book that is loading may be older; the document service brings this one after it.
+    if (reloading.current || !current.current) return false;
+    adopt(next);
+    return true;
+  });
+  useEffect(() => api?.hostEdits?.onChange((next) => onHostChange(next)), [api]);
+
+  function editCanvas(change: Edit, notice?: string | (() => string), operations?: EditOperation[], refused?: (code: string) => string | undefined) {
+    if (summary && readyId.current === summary.id) return edit(change, notice, undefined, summary.id, operations, refused);
     return Promise.resolve(false);
   }
 
@@ -854,6 +884,7 @@ export function App() {
       await agentSettled();
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current) return;
+      if (api.hostEdits) { const { hostEdits } = api; return persist(() => hostEdits.history(direction)); }
       const result = await persist(() => api.history(before.id, direction));
       if ('error' in result) throw new Error(result.error);
       if (current.current !== before) return;
@@ -1137,6 +1168,8 @@ export function App() {
     await new Promise((resolve) => setTimeout(resolve, 0)); // React publishes validation and save results.
     return attempt === quitAttempt.current && finishQuit();
   });
+  // A sheet, or one of its pages, as the operations of src/project-commands.ts name it.
+  const addressOf = (id: string, page?: PageSide) => id === coverInstance ? { cover: true } : { spread: id, ...(page ? { page } : {}) };
   // Places sources in the empty matching boxes of a sheet: the selected one, unless a drop names another.
   function placeSources(keys: string[], target = activeSheet?.id ?? '', firstBox?: string, page: PageSide | undefined = target === activeSheet?.id ? activePage : undefined) {
     if (!template || !writable || !summary) return;
@@ -1158,7 +1191,10 @@ export function App() {
       if (artwork?.definition !== state.definition) return false;
       applySourcePlan(artwork, plan, layouts, sheet!);
       keepSets(sheet, page, artwork);
-    }, placementNotice(plan, sources.length, target === coverInstance));
+    }, placementNotice(plan, sources.length, target === coverInstance), undefined, undefined, [
+      ...plan.boxes.map(({ box, source }) => ({ op: 'assign_source', ...addressOf(target, page), box, kind: source.kind, source: source.id })),
+      ...(plan.set ? [{ op: 'add_set_items', ...addressOf(target, page), box: plan.set.id, sources: plan.set.photos }] : []),
+    ]);
   }
   const onSourceCommand = useEffectEvent((request: import('./desktop').SourceCommand) => {
     if (request.action === 'jump') select(request.spread);
@@ -1666,7 +1702,7 @@ export function App() {
     editCanvas(({ project }) => {
       const state = editableSpread(sheetIn(project, spread), page);
       if (state) state.boxes[box] = { ...boxBase(state.boxes[box]), ...(source.kind === 'photo' ? { photo: source.id } : { text: source.id }) };
-    });
+    }, undefined, [{ op: 'assign_source', ...addressOf(spread, page), box, kind: source.kind, source: source.id }]);
   }
 
   // Place kept or replaced content into an explicitly addressed shown box.
@@ -1702,7 +1738,7 @@ export function App() {
         if (project.format !== summary.project.format) return false;
         if (project.cover) project.cover.definition = definition;
         else project.cover = { definition, params: {}, boxes: {}, elements: {} };
-      }, 'Cover layout changed');
+      }, 'Cover layout changed', undefined, undefined, [{ op: 'switch_layout', cover: true, definition }]);
     } else edit(({ project }) => {
       const at = project.spreads.findIndex(item => item.id === id);
       const sheet = project.spreads[at];
@@ -1711,7 +1747,9 @@ export function App() {
       const target = editorLayoutTarget(layouts, definition, template.format, position, side);
       if (definition === undefined ? !target.page : !editorLayoutChoices(layouts, sheet, template.format, position, side).includes(definition)) return false;
       consequence = describeLayoutChange(switchLayout(sheet, target, layouts));
-    }, () => (definition ? layouts[definition].label : 'Blank page') + (consequence ? ' · ' + consequence : ''));
+    }, () => (definition ? layouts[definition].label : 'Blank page') + (consequence ? ' · ' + consequence : ''), undefined, undefined,
+    definition ? [{ op: 'switch_layout', ...addressOf(id, editorLayoutTarget(layouts, definition, template.format,
+      { index: spreads.findIndex((item) => item.id === id), count: spreads.length }, side).page), definition }] : undefined);
     clearCanvasEditors();
     setEditing(undefined);
     setElementEditor(undefined);
@@ -1869,12 +1907,12 @@ export function App() {
   // Flow positions of the last finished render, kept while an edit re-renders so "Flow 1 of 2" does not flicker.
   const readyFlow = render?.state === 'ready' ? render.flow : lastReady?.state === 'ready' ? lastReady.flow : undefined;
   // Edits one spread, if it still exists when the edit applies.
-  function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide) {
+  function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide, operations?: EditOperation[]) {
     return edit(({ project }) => {
       const sheet = sheetIn(project, id);
       const state = editableSpread(sheet, page);
       if (state) { update(state); keepSets(sheet, page, state); }
-    }, notice);
+    }, notice, undefined, undefined, operations);
   }
   // Takes the photo out of a box, which the frames on show do at once (`emptiedBox`). If the book did not change after
   // all, because the save failed or the edit no longer applied, the photo shows again.
@@ -1890,7 +1928,7 @@ export function App() {
       })) : undefined;
     const emptied = { base, spread, box, regions, ...(page ? { page } : {}) };
     setEmptiedBox(emptied);
-    void changeSpreadAt(spread, update, notice, page).then(() => {
+    void changeSpreadAt(spread, update, notice, page, [{ op: 'clear_box', ...addressOf(spread, page), box }]).then(() => {
       setEmptiedBox((now) => now !== emptied ? now : current.current?.id === base ? undefined : { ...emptied, saved: true });
     });
   }
@@ -1930,8 +1968,12 @@ export function App() {
   const cropSize = cropPhoto && summary?.photoSizes[cropPhoto] ? orientedSize(summary.photoSizes[cropPhoto], cropState) : undefined;
   function turnCropped(by: Turn) {
     if (!cropping) return;
-    const { spread, box, page } = cropping;
-    changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page);
+    const { spread, box, page, layout } = cropping;
+    // The crop turns with the photo.
+    const turned = cropState && structuredClone(cropState);
+    if (turned) turn(turned, by);
+    changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page,
+      turned && [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementIn(turned, layout), ...orientationOf(turned) }]);
   }
   // The sheet as printed, which says how sharp the cropped photo prints: the cover has its own size and output.
   const cropPrint = !cropping ? undefined : cropping.spread === coverInstance ? coverGeometry && { width: coverGeometry.geometry.sheet.width, resolution: coverGeometry.geometry.output.resolution }
@@ -2090,6 +2132,7 @@ export function App() {
   }
   // Saves the selected photo's crop; the photo stays selected. The edit compares with the project when it applies,
   // so an unchanged crop saves nothing.
+  const placementOnly = ({ centerX, centerY, zoom }: Placement) => ({ centerX, centerY, zoom });
   function saveCrop(placement: Placement, notice = 'Crop updated') {
     if (!cropping || cropping.settling || !cropFrame || !cropPhoto || !summary || reloading.current ||
         generation !== inputGeneration.current) return Promise.resolve(false);
@@ -2105,7 +2148,7 @@ export function App() {
       // Repeated crop edits can queue while an earlier crop renders. Check that this is still the same photo and layout.
       if (target?.photo !== cropPhoto || state?.definition !== layout) return;
       setPlacement(target, layout, fits ? centered : placement);
-    }, notice);
+    }, notice, undefined, undefined, [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementOnly(fits ? centered : placement) }]);
     setCropping({ ...cropping, saved: summary.id });
     return saving;
   }
@@ -2147,7 +2190,8 @@ export function App() {
   // A placed photo dropped on a photo set's target joins the set (dragContent).
   function moveOntoSet(start: NonNullable<typeof pendingMove.current>, at: NonNullable<BookGeometry['setTargets']>[number]) {
     let full: string | undefined;
-    editCanvas(({ project }) => {
+    const done = () => select(at.spread, false, at.page);
+    const saving = editCanvas(({ project }) => {
       const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, at.spread);
       const from = editableSpread(fromSheet, start.page);
       // One state when the photo stays on its spread or page: a page's view is a copy made anew each time, and two copies
@@ -2158,8 +2202,12 @@ export function App() {
       ({ full } = dragContent(from, start.box, to, { set: at.set }, stateLayout(layouts, to.definition), layouts, toSheet!));
       keepSets(fromSheet, start.page, from);
       if (to !== from) keepSets(toSheet, at.page, to);
-    }, () => full ? setFullNotice(at.spread, at.page, full) : sourceTitle(summary!, 'photo', start.source) + ' moved to ' + setLabel(at.spread, at.page, at.set));
-    select(at.spread, false, at.page);
+    }, () => full ? setFullNotice(at.spread, at.page, full) : sourceTitle(summary!, 'photo', start.source) + ' moved to ' + setLabel(at.spread, at.page, at.set),
+      [{ op: 'drag_content', from: { ...addressOf(start.spread, start.page), box: start.box }, to: { ...addressOf(at.spread, at.page), set: at.set } }],
+      (code) => code === 'SET_FULL' ? setFullNotice(at.spread, at.page, at.set) : undefined);
+    // A host may refuse: the selection follows only a drop that was carried out.
+    if (api?.hostEdits) void saving.then((applied) => { if (applied) done(); });
+    else done();
   }
   const moveDrag = useEffectEvent((event: PointerEvent) => {
     const start = pendingMove.current;
@@ -2192,7 +2240,7 @@ export function App() {
     const toState = scopeSpread(sheetById(target.spread), target.page);
     const label = boxDeclaration(templateOf(target.spread)?.spreads[toState?.definition ?? ''], toState, target.box)?.label ?? target.box;
     let swapped: string | undefined, full: string | undefined;
-    editCanvas(({ project }) => {
+    const saving = editCanvas(({ project }) => {
       const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, target.spread);
       const from = editableSpread(fromSheet, start.page);
       // One state when the content stays on its spread or page (see moveOntoSet).
@@ -2205,9 +2253,17 @@ export function App() {
       keepSets(fromSheet, start.page, from);
       if (to !== from) keepSets(toSheet, target.page, to);
     }, () => full ? setFullNotice(target.spread, target.page, full) : sourceTitle(summary, start.kind, start.source) + (swapped ? ' and ' + sourceTitle(summary, start.kind, swapped) + ' swapped' :
-      ' moved to ' + label));
-    select(target.spread, false, target.page);
-    setFocusBox({ box: target.box, at: Date.now() });
+      ' moved to ' + label), [{ op: start.kind === 'photo' ? 'drag_content' : 'swap_content', from: { ...addressOf(start.spread, start.page), box: start.box },
+      to: { ...addressOf(target.spread, target.page), box: target.box } }], (code) => {
+      const set = code === 'SET_FULL' ? setOf(target.spread, target.page, target.box) : undefined;
+      return set && setFullNotice(set.spread, set.page, set.set);
+    });
+    const done = () => {
+      select(target.spread, false, target.page);
+      setFocusBox({ box: target.box, at: Date.now() });
+    };
+    if (api?.hostEdits) void saving.then((applied) => { if (applied) done(); });
+    else done();
   });
   useEffect(() => {
     const move = (event: PointerEvent) => moveDrag(event);
@@ -2665,7 +2721,7 @@ export function App() {
       const state = editableSpread(sheetOfField(project, target), target.page);
       if (!cropping || state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
       writeFieldIn(state, target, value);
-    }, param.label + ' updated');
+    }, param.label + ' updated', undefined, undefined, [{ op: 'set_parameter', ...target, value }]);
   }
   // The box's own settings, and the parameters marked on it besides them.
   const cropOwn = !!cropBox && Object.keys(cropBox.parameters).length > 0;
@@ -2800,10 +2856,11 @@ export function App() {
     if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
     const book = current.current;
     if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
-    if (book.id !== revision) {
+    if (book.id !== revision && !(!force && api?.hostEdits?.hasShown(revision))) {
       if (!api) throw new EmbeddedEditorError('The editor API is not available.', 'reload-failed', book.id);
       const result = await api.currentProject();
       if ('error' in result) throw new EmbeddedEditorError(result.error, 'reload-failed', current.current?.id);
+      if (!force && api.hostEdits?.isBehind(result.value)) return;
       if (result.value.id !== revision) {
         throw new EmbeddedEditorError('The open book is at revision ' + result.value.id + ', not ' + revision + '.', 'reload-failed', current.current?.id ?? result.value.id);
       }
@@ -3330,7 +3387,7 @@ export function App() {
               {editing && inline && summary && textInline && <InlineTextEditor key={editing.session}
                 projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inlineTextTarget(inline.target, editTarget)}
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread)} blocked={blockedInline || undefined}
-                edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} finishRef={finishRefs.current.inline} />}
+                edit={(change, notice, operations) => edit(change, notice, undefined, undefined, operations)} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} finishRef={finishRefs.current.inline} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
                 docked={!!dock} compact={!dock && editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
                 finishRef={finishRefs.current.popover}
