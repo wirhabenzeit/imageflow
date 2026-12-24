@@ -10,9 +10,9 @@ import { rulesFor, swiftFor } from './mcp-contract-swift.mjs';
 // Bundled into a file of this process, inside the checkout, where the packages are found.
 const outfile = resolve('.build/mcp-contract-' + process.pid + '.mjs');
 await build({ bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile, stdin: { resolveDir: 'src', loader: 'ts',
-  contents: "export * from './mcp-contract'; export { projectOperationSchema } from './project-commands';" } });
+  contents: "export * from './mcp-contract'; export { projectOperationSchema } from './project-commands'; export { contextCapabilities, contextGuide } from './authoring-context'; export { docTopics } from './doc-topics';" } });
 const contract = await import(pathToFileURL(outfile).href).finally(() => rm(outfile, { force: true }));
-const { mcpAnnotations, mcpCatalog, mcpFormerToolNames, mcpInstructions, mcpOutputSchemas, mcpToolSchemas, projectOperationSchema } = contract;
+const { contextCapabilities, contextGuide, docTopics, mcpAnnotations, mcpCatalog, mcpFormerToolNames, mcpInstructions, mcpOutputSchemas, mcpToolSchemas, projectOperationSchema } = contract;
 
 // As the Electron app's MCP server lists them, in the order of its keys (the test compares with the server itself).
 const tools = mcpCatalog().map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: { type: 'object', ...tool.input },
@@ -23,12 +23,14 @@ const folder = 'mac/Sources/Agents/';
 for (const [path, text] of [
   [folder + 'Resources/mcp-catalog.json', JSON.stringify({ instructions: mcpInstructions, tools }, null, 1) + '\n'],
   [folder + 'Resources/mcp-rules.json', rulesFor(ordered(mcpToolSchemas), mcpFormerToolNames)],
+  // What `get_authoring_context` says of ImageFlow itself.
+  [folder + 'Resources/mcp-context.json', JSON.stringify({ guide: contextGuide, capabilities: contextCapabilities, topics: docTopics }, null, 1) + '\n'],
   // The commands of a batch stay JSON: ImageFlowBookCore reads them in that form.
   [folder + 'AgentContract.generated.swift', swiftFor({ inputs: ordered(mcpToolSchemas), outputs: ordered(mcpOutputSchemas), raw: new Set([projectOperationSchema]) })],
 ]) {
   if (process.argv.includes('--check')) {
     if (await readFile(path, 'utf8').catch(() => '') !== text) {
-      console.error(path + ' is out of date with src/mcp-contract.ts or src/mcp-results.ts. Run `npm run generate:mcp-contract` and commit the result.');
+      console.error(path + ' is out of date with src/mcp-contract.ts, src/mcp-results.ts, src/authoring-context.ts or docs/template-api/topics.json. Run `npm run generate:mcp-contract` and commit the result.');
       process.exit(1);
     }
   } else {

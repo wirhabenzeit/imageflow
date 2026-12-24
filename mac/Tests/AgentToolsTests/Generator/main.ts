@@ -1,6 +1,6 @@
 // Runs calls of `apply_book_changes` and `list_book_checkpoints` one after another against the Electron app's service (desktop/authoring-service.ts), on a copy of the
 // starter book. Only the check of the book is made up: it answers with the template's declarations. What differs in every run gets names, by the order in which it
-// first occurs: revisions, fingerprints (h1, …), ids (u1, …) and times. The calls use these names too.
+// first occurs: revisions, fingerprints (h1, …), ids (u1, …) and times. The calls use these names too. The calls that only read are in inspect.ts.
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import { parseMcpArguments } from '../../../../src/mcp-contract';
 import type { McpToolName } from '../../../../src/mcp-contract';
 import { readBook } from '../../BookCoreTests/Generator/shared';
 import type { Json } from '../../BookCoreTests/Generator/shared';
+import { inspectFixtures } from './inspect';
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-agent-cases-')));
 try {
@@ -111,9 +112,11 @@ try {
   ];
   const fingerprints = requests.map((args) => ({ args, fingerprint: requestFingerprint('apply_book_changes', { ...args, project: 'p', idempotencyKey: 'k', dryRun: false }) }));
   const text = JSON.stringify({ project: starter.project, photos: starter.photos, template: starter.template, steps, fingerprints }, null, 1) + '\n';
-  const file = 'mac/Tests/AgentToolsTests/Fixtures/calls.json';
-  if (process.argv.includes('--check')) {
-    if (await readFile(file, 'utf8') !== text) throw new Error(file + ' is out of date. Run `node mac/Tests/AgentToolsTests/Generator/generate.mjs` and commit the result.');
-  } else await writeFile(file, text);
-  console.log(steps.length + ' steps, ' + Buffer.byteLength(text) + ' bytes');
+  for (const [name, content] of Object.entries({ 'calls.json': text, ...await inspectFixtures() })) {
+    const file = 'mac/Tests/AgentToolsTests/Fixtures/' + name;
+    if (process.argv.includes('--check')) {
+      if (await readFile(file, 'utf8').catch(() => '') !== content) throw new Error(file + ' is out of date. Run `node mac/Tests/AgentToolsTests/Generator/generate.mjs` and commit the result.');
+    } else await writeFile(file, content);
+    console.log(name + ': ' + Buffer.byteLength(content) + ' bytes');
+  }
 } finally { await rm(work, { recursive: true, force: true }); }

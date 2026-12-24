@@ -54,7 +54,9 @@ final class BookDocument: NSDocument {
     private var setup: DocumentSetup!
     /// What agents call the book by. A book that is opened again gets another one.
     let agentHandle = UUID().uuidString.lowercased()
-    private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self))
+    private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+    private static let agentReference = AgentReference(skills: resources.appendingPathComponent("skills"), agents: resources.appendingPathComponent("agents"))
+    private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self), Self.agentReference)
     private(set) var editing: BookEditing!
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false

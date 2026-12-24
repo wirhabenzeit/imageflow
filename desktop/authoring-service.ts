@@ -6,7 +6,7 @@ import { DependencyInstallError } from './dependency-install';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { capabilities as templateCapabilities, contract1Capabilities, runtimeExports } from '../src/runtime-exports';
+import { contextCapabilities, contextGuide } from '../src/authoring-context';
 import type { AuthoringCheckRequest, AuthoringCheckResult } from '../src/authoring-check';
 import { checksCover } from '../src/authoring-check';
 import { coverLayoutsFor, resolveCover } from '../src/cover';
@@ -384,10 +384,6 @@ export const offsetGuessOf = (photo: { extra?: Record<string, unknown> } | undef
 /** A photo's size in pixels for the sources view, where it is known. */
 export const pixelsOf = (photo: { width?: number; height?: number } | undefined) =>
   photo?.width && photo.height ? { width: photo.width, height: photo.height } : {};
-
-const contextGuide = 'Start with docs: ["authoring-workflow"]. Use docs for topics, includeExamples for examples and includeSource for files; ' +
-  'such calls return just those, without declarations, unless includeTemplate is true. ' +
-  'Edit template/ in the workspace. Save book edits with apply_book_changes and verify with check_book.';
 
 export function createAuthoringService(hooks: Hooks) {
   // Calls without a connection, such as tests, share one session for this service.
@@ -983,19 +979,7 @@ export function createAuthoringService(hooks: Hooks) {
           ...(args.docs?.length ? { docs: reference.docs } : {}),
           examples,
           ...(sdkState ? { sdk: { snapshot: sdkState, ...(sdkState === 'stale' ? { notice: 'template/.imageflow-sdk is from an earlier ImageFlow version and lacks newer API declarations, so editor tooling may flag code that renders fine. Type checks here use the installed SDK. Call rebuild_dependencies to refresh it.' } : {}) } } : {}),
-          capabilities: { commands: true, dryRun: true, batchReferences: '$alias', sharedUndo: true, preview: ['page', 'spread', 'picker'],
-            maxPreviewEdge: 1600, typescript: true, printPreflight: false, draftPreview: true, contactSheets: true,
-            fixtures: { cases: [...fixtureCases], maxLayouts: fixtureLimits.layouts, maxFormats: fixtureLimits.formats,
-              maxFixturesPerFormat: fixtureLimits.cellsPerFormat, maxPreviewFixtures: fixtureLimits.previewCells },
-            pageAddressing: true, pagePairInsertion: true, elementInspection: true, detailPreviews: true, maxContactSheetSpreads: 12,
-            // The supported features are the baseline and its `extensions`: one list in full repeated the other (#136 budget).
-            templateApi: { contract: 1, baseline: [...contract1Capabilities],
-              extensions: [...templateCapabilities].filter((name) => !(contract1Capabilities as readonly string[]).includes(name)), exports: [...runtimeExports] },
-            diagnostics: 'Codes, locations, measurements and suggested fixes.',
-            // Short: the starter book's context has a size budget (smoke-mcp-context).
-            draftProtection: 'An open editor blocks saves that touch its spread or page, book-wide changes and imports (EDIT_IN_PROGRESS). Dry runs and checks read saved inputs.',
-            imports: 'Copy files to inbox/, then call import_sources. One Undo step.',
-            idempotency: 'Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints.' },
+          capabilities: contextCapabilities,
         };
       } else {
         // Named photos are listed together, up to the 48 a sheet shows; other lists in pages of 30.

@@ -1,0 +1,284 @@
+{
+ "guide": "Start with docs: [\"authoring-workflow\"]. Use docs for topics, includeExamples for examples and includeSource for files; such calls return just those, without declarations, unless includeTemplate is true. Edit template/ in the workspace. Save book edits with apply_book_changes and verify with check_book.",
+ "capabilities": {
+  "commands": true,
+  "dryRun": true,
+  "batchReferences": "$alias",
+  "sharedUndo": true,
+  "preview": [
+   "page",
+   "spread",
+   "picker"
+  ],
+  "maxPreviewEdge": 1600,
+  "typescript": true,
+  "printPreflight": false,
+  "draftPreview": true,
+  "contactSheets": true,
+  "fixtures": {
+   "cases": [
+    "typical",
+    "long-text",
+    "empty",
+    "portrait-photos",
+    "malformed-files",
+    "alternate-files"
+   ],
+   "maxLayouts": 24,
+   "maxFormats": 4,
+   "maxFixturesPerFormat": 48,
+   "maxPreviewFixtures": 12
+  },
+  "pageAddressing": true,
+  "pagePairInsertion": true,
+  "elementInspection": true,
+  "detailPreviews": true,
+  "maxContactSheetSpreads": 12,
+  "templateApi": {
+   "contract": 1,
+   "baseline": [
+    "anchors",
+    "geometry",
+    "box-helpers",
+    "template-issues",
+    "typed-components",
+    "spread-builder",
+    "bound-geometry",
+    "text-component",
+    "format-helper",
+    "box-records",
+    "editor-controls",
+    "editor-native-controls",
+    "layout-families",
+    "editor-spread-parameters",
+    "opening-spreads",
+    "single-pages",
+    "page-layouts",
+    "editor-context",
+    "document-editors",
+    "editor-network",
+    "rendered-images",
+    "rendered-vectors",
+    "font-coverage",
+    "book-credits",
+    "inline-editors",
+    "inline-text",
+    "inline-caption",
+    "list-parameters",
+    "template-preview",
+    "photo-render",
+    "formatted-text",
+    "app-controls",
+    "text-metadata",
+    "text-composition",
+    "template-lineage",
+    "book-language",
+    "text-paragraphs",
+    "physical-covers",
+    "photo-sets",
+    "page-titles",
+    "facing-page",
+    "cover-text"
+   ],
+   "extensions": [
+    "memoize",
+    "layout-family-choices",
+    "picker-components",
+    "panel-editors",
+    "cover-box-bar"
+   ],
+   "exports": [
+    "defineTemplate",
+    "spreadFor",
+    "p",
+    "mm",
+    "pt",
+    "inch",
+    "printFormat",
+    "Spread",
+    "Page",
+    "PhotoBox",
+    "MarkdownBox",
+    "Element",
+    "asset",
+    "file",
+    "geometry",
+    "box",
+    "issue",
+    "capabilities",
+    "RenderedImage",
+    "FormattedText",
+    "plainText",
+    "Choice",
+    "fonts",
+    "memoize"
+   ]
+  },
+  "diagnostics": "Codes, locations, measurements and suggested fixes.",
+  "draftProtection": "An open editor blocks saves that touch its spread or page, book-wide changes and imports (EDIT_IN_PROGRESS). Dry runs and checks read saved inputs.",
+  "imports": "Copy files to inbox/, then call import_sources. One Undo step.",
+  "idempotency": "Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints."
+ },
+ "topics": [
+  {
+   "id": "authoring-workflow",
+   "title": "Authoring workflow",
+   "summary": "MCP tools, revisions and drafts."
+  },
+  {
+   "id": "project-commands",
+   "title": "Project commands and preview targets",
+   "summary": "Batch edits, parameter scopes and previews."
+  },
+  {
+   "id": "package",
+   "title": "Package",
+   "summary": "Imports, examples and contract-1 features."
+  },
+  {
+   "id": "declaration",
+   "title": "Declaration",
+   "summary": "defineTemplate and layout builders."
+  },
+  {
+   "id": "page-layouts",
+   "title": "Page layouts",
+   "summary": "Page roots, geometry and facing pages."
+  },
+  {
+   "id": "parameters",
+   "title": "Parameters",
+   "summary": "p.* types, options and defaults."
+  },
+  {
+   "id": "list-parameters",
+   "title": "List parameters",
+   "summary": "List items, IDs and edit commands."
+  },
+  {
+   "id": "boxes-and-elements",
+   "title": "Boxes and elements",
+   "summary": "Photo boxes, Markdown flow, text.meta and composing a text."
+  },
+  {
+   "id": "print-formats",
+   "title": "Print format",
+   "summary": "Trim, bleed, safe areas and pagination."
+  },
+  {
+   "id": "template-library",
+   "title": "Template library",
+   "summary": "Import, previews and openingSpreads."
+  },
+  {
+   "id": "switching-layouts",
+   "title": "Switching layouts",
+   "summary": "Content, crops and saved layout state."
+  },
+  {
+   "id": "layout-families",
+   "title": "Layout families",
+   "summary": "Variant tags, and family pickers: a built-in choice, several choices, or a component with its choices as fallback."
+  },
+  {
+   "id": "dependencies",
+   "title": "Dependencies",
+   "summary": "npm bundles, licences and allowed sites."
+  },
+  {
+   "id": "render-function",
+   "title": "Render function",
+   "summary": "render(ctx), caching and photo metadata."
+  },
+  {
+   "id": "rendered-images",
+   "title": "Rendered images",
+   "summary": "Async artwork for previews and export."
+  },
+  {
+   "id": "svg-maps",
+   "title": "SVG maps",
+   "summary": "Vector tiles, projection and attribution."
+  },
+  {
+   "id": "click-to-edit",
+   "title": "Click-to-edit",
+   "summary": "Open parameter controls with ctx.edit()."
+  },
+  {
+   "id": "anchors-and-index",
+   "title": "Anchors",
+   "summary": "Cross-references, pages, credits and page titles."
+  },
+  {
+   "id": "editing-ui",
+   "title": "Editing UI",
+   "summary": "Generated controls and custom editors."
+  },
+  {
+   "id": "element-editors",
+   "title": "Element editors",
+   "summary": "React controls and parameter scopes."
+  },
+  {
+   "id": "document-editors",
+   "title": "Document editors",
+   "summary": "Book-wide parameter editors."
+  },
+  {
+   "id": "editing-on-the-page",
+   "title": "Editing on the page",
+   "summary": "Inline editor placement and styling."
+  },
+  {
+   "id": "file-parameters",
+   "title": "File parameters",
+   "summary": "p.file, file() and imported assets."
+  },
+  {
+   "id": "template-findings",
+   "title": "Template findings",
+   "summary": "Report input problems with issue()."
+  },
+  {
+   "id": "geometry",
+   "title": "Geometry helpers",
+   "summary": "Insets, grids and design coordinates."
+  },
+  {
+   "id": "platform-components",
+   "title": "Platform components",
+   "summary": "Spread, boxes, Element, Text and Caption."
+  },
+  {
+   "id": "css-contract",
+   "title": "CSS contract",
+   "summary": "Fonts, CSS variables, language and hyphenation, and print styling."
+  },
+  {
+   "id": "validation",
+   "title": "Validation",
+   "summary": "Template load and render checks."
+  },
+  {
+   "id": "stored-data",
+   "title": "Stored project data",
+   "summary": "Saved layouts, crops and parameters."
+  },
+  {
+   "id": "compatibility",
+   "title": "Authoring and compatibility details",
+   "summary": "SDK types, enum maps and preview limits."
+  },
+  {
+   "id": "inline-text",
+   "title": "Inline plain text (`inline-text`)",
+   "summary": "Edit strings with ctx.Text, and photo captions with ctx.Caption, on the page."
+  },
+  {
+   "id": "formatted-text",
+   "title": "Formatted text (`formatted-text`)",
+   "summary": "Inline Markdown and FormattedText."
+  }
+ ]
+}

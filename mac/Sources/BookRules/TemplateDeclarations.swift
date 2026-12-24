@@ -8,7 +8,7 @@ import ImageFlowBookCore
 /// state of the book without a choice of its own, such as the one Undo returns to, would be judged by the wrong format, and
 /// nothing would tell. So this type is all `SwiftBookRules` takes, and it is made only of an answer that says both.
 public struct DefaultFormatDeclarations: Sendable {
-    let template: Template
+    public let template: Template
 
     /// Reads what a page answered that ran the template (`DeclarationsPage.script`), which code of the template's author can have written:
     /// - `{ "info", "defaultFormatId" }`: the declarations, and which format is the default one by the template itself, **not** copied from the declarations, or it checks nothing.

@@ -1,5 +1,5 @@
 /// `closestIds` of src/closest-ids.ts: the IDs most like one that does not exist, best first.
-func closestIDs(to id: String, among known: [String], limit: Int = 5) -> [String] {
+public func closestIDs(to id: String, among known: [String], limit: Int = 5) -> [String] {
     let wanted = Array(id.lowercased().utf16)
     let close = known.enumerated().compactMap { place, candidate -> (id: String, edits: Int, place: Int)? in
         let other = Array(candidate.lowercased().utf16), edits = distance(wanted, other)

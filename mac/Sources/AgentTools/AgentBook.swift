@@ -19,8 +19,10 @@ public protocol AgentWindow: Sendable {
     func state() async -> WindowState
     /// The sizes and captions of the photos' originals, for `replace_source`.
     func originals(of book: BookSnapshot) async -> RulesContext
-    /// nil when the template loads, or when nobody can say at the moment.
-    func templateFault() async -> TemplateFault?
+    /// What the template declares as it is now. Waits while it is being read.
+    func template() async -> AgentTemplate
+    /// Of all photos of the book, by ID.
+    func pictures() async -> [String: AgentPicture]
 }
 
 /// An open book for the agents: what they change and look up of it. One for as long as the book is open, since it remembers their requests.
@@ -31,11 +33,12 @@ public actor AgentBook {
     private let handle: String
     private let session: BookSession, queue: EditQueue
     private let window: any AgentWindow
+    private let reference: AgentReference
     private let patience: Duration
 
     /// `handle` is what agents call the book by. `patience`: how long a change waits for a window that is busy.
-    public init(_ handle: String, _ session: BookSession, _ queue: EditQueue, _ window: any AgentWindow, patience: Duration = .seconds(30)) {
-        (self.handle, self.session, self.queue, self.window, self.patience) = (handle, session, queue, window, patience)
+    public init(_ handle: String, _ session: BookSession, _ queue: EditQueue, _ window: any AgentWindow, _ reference: AgentReference, patience: Duration = .seconds(30)) {
+        (self.handle, self.session, self.queue, self.window, self.reference, self.patience) = (handle, session, queue, window, reference, patience)
     }
 
     // MARK: Revisions
@@ -66,6 +69,63 @@ public actor AgentBook {
         var details: [(String, AgentValue)] = [("currentRevision", AgentValue(.text(ExactString(current))))]
         if !changed.isEmpty { details.append(("changed", AgentValue(.list(changed.prefix(50).map { .text(ExactString($0)) })))) }
         throw AgentFailure("REVISION_CONFLICT", (changed.isEmpty ? "Inputs changed." : "Changed since that revision: \(named).") + " Inspect or check the book again before editing.", AgentMap(details))
+    }
+
+    // MARK: Reading
+
+    private var reported = ReportedFindings()
+    private static let readingAttempts = 4
+
+    /// What `make` makes of the book as it is now. Nothing waits for it: an edit that is made meanwhile is simply not in it. Only the template's files are not part of the
+    /// session's snapshot, so if they change before the answer is there, it is made again.
+    private func read<Answer: Sendable>(_ make: @Sendable (BookReading) async throws -> Answer) async throws -> Answer {
+        for attempt in 0..<Self.readingAttempts {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(150 * attempt)) }
+            // The agent may have changed the template a moment ago.
+            await session.checkOutside()
+            let state = await session.current, template = await window.template()
+            try Task.checkCancellation()
+            guard await isTemplate(of: state.snapshot) else { continue }
+            let answer = try await make(try await Self.reading(state, revision(of: state.snapshot), template))
+            await session.checkOutside()
+            if await isTemplate(of: state.snapshot) { return answer }
+        }
+        throw AgentFailure("SOURCE_CHANGED", "Template files changed while inspecting. Retry for current context.")
+    }
+    /// Not on the actor, where it would hold up an edit.
+    private nonisolated static func reading(_ state: BookState, _ revision: String, _ template: AgentTemplate) async throws -> BookReading {
+        do { return try BookReading(state, revision: revision, template) } catch let error as DocumentError { throw AgentFailure("AUTHORING_FAILED", error.localizedDescription) }
+    }
+    /// Whether the template still has the files it had in `book`.
+    private func isTemplate(of book: BookSnapshot) async -> Bool {
+        let isTemplate = { (path: String) in path.hasPrefix("template/") }
+        return await session.current.snapshot.resources.filter { isTemplate($0.key) } == book.resources.filter { isTemplate($0.key) }
+    }
+
+    public func inspect(_ asked: InspectBookArguments, by client: AgentCaller) async throws -> InspectBookResult {
+        guard asked.view != .elements else {
+            throw AgentFailure("TOOL_NOT_AVAILABLE", "The elements view of inspect_book is not available in this version of ImageFlow yet. All other views are.")
+        }
+        var result = try await read { [window] reading in
+            let pictures = asked.view == .sources ? await window.pictures() : [:]
+            return try BookInspector(asked: asked, reading: reading, pictures: pictures).result()
+        }
+        if asked.view == .summary, case .editing(let editor) = await window.state() {
+            result.activeEditor = .init(label: editor.label, spread: editor.spread, page: editor.page.flatMap(AgentPageSide.init), field: editor.field)
+        }
+        let findings = result.diagnostics, news = try reported.news(in: findings, for: client.session)
+        result.diagnostics = news.listed
+        if let unchanged = news.unchanged { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("diagnosticsUnchanged", unchanged)]) }
+        try reported.remember(findings, for: client.session)
+        return result
+    }
+
+    public func context(_ asked: GetAuthoringContextArguments, by client: AgentCaller) async throws -> GetAuthoringContextResult {
+        let context = AuthoringContext(asked: asked, reference: reference)
+        if context.isAboutReference { return try context.result(root: await session.current.snapshot.folder.path) }
+        let result = try await read { try context.result($0) }
+        try reported.remember(result.diagnostics ?? [], for: client.session)
+        return result
     }
 
     // MARK: list_book_checkpoints
@@ -230,7 +290,7 @@ public actor AgentBook {
     /// Throws the reason for the agent. A template that is not known to be at fault is still being read.
     private func explain(_ refusal: EditRefusal) async throws -> Never {
         guard refusal.code == EditRefusal.template else { throw AgentFailure(refusal) }
-        if let fault = await window.templateFault() { throw fault.failure }
+        if case .fault(let fault) = await window.template() { throw fault.failure }
         throw Obstacle.busy("reading the template")
     }
     /// Before the next round. Throws when there is no time for one.
