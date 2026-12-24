@@ -1552,7 +1552,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard let sheet = news.sheet, sheet == requested else { return }
         if let layouts = news.layouts { inspector.applyLayouts(layouts, for: sheet) }
         // The sidebar's Book settings section reads the document sections of the same state.
-        if let state = news.inspector {
+        if let state = news.inspector.map({ InspectorForm($0) }) {
             inspector.applyInspector(state, for: sheet)
             sidebar.applyBookSettings(state)
         }

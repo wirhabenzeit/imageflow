@@ -89,6 +89,29 @@ struct PageMenuItem: Codable, Equatable {
     var submenu: [PageMenuItem]? = nil
 }
 
+struct PageMarkOwner: Codable, Equatable {
+    let type: String
+    let id: String
+}
+
+struct PageMark: Codable, Equatable {
+    let edits: [String]
+    let occurrence: Int
+    let order: Int
+    var owner: PageMarkOwner? = nil
+}
+
+struct PageMarkedPlace: Codable, Equatable {
+    var page: String? = nil
+    let layout: String
+    let targets: [PageMark]
+}
+
+struct PageMarks: Codable, Equatable {
+    let spread: String
+    let places: [PageMarkedPlace]
+}
+
 struct PageEditAnswer: Codable, Equatable {
     let outcome: String
     var label: String? = nil
@@ -295,6 +318,11 @@ enum PageEventPending: PageEvent {
 enum PageEventTyping: PageEvent {
     typealias State = PageTyping
     static let operation = "typing"
+}
+
+enum PageEventMarks: PageEvent {
+    typealias State = PageMarks
+    static let operation = "marks"
 }
 
 enum PageEventSaved: PageEvent {

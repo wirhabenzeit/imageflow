@@ -1,17 +1,19 @@
 import AppKit
+import ImageFlowBookCore
 
 /// The sidebar's folding "Book settings" section (the Electron sidebar's `project.settings` PanelSection):
-/// the Format selector when the template offers several formats, then the book's document parameters, drawn with the inspector's own parameter controls (`SectionBox`) so both
+/// the Format selector when the template offers several formats, then the book's document parameters, drawn with the inspector's own parameter controls (`SettingsBox`) so both
 /// panels show and edit them exactly alike, and committed through the inspector's edit path so each change is
 /// one undoable step; then one row per document editor of the template, which opens it in the live editor.
 ///
-/// The section shows only the document-scope sections of the inspector state the app already queries for the
-/// selected sheet; a book setting never depends on which sheet is selected. The fold state persists across
+/// The section shows only the book's settings of the form that the Inspector shows for the selected sheet; a book setting never depends on which sheet is selected. The fold state persists across
 /// launches and starts folded, as Electron's `useSectionOpen('project.settings', false)` does.
 @MainActor
 final class BookSettingsSection: NSView {
-    /// Called with (key, value, what the control showed) when the user commits one book setting.
-    var onChangeParameter: ((String, ParameterValue, ControlBasis?) -> Void)?
+    /// Called with (parameter, value, what the control showed) when the user commits one book setting.
+    var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
+    /// See `ParameterInspectorView`.
+    var onChooseFile: SettingsBox.FileChooser?
     /// Called with the format's ID when the user chooses another print format.
     var onChangeFormat: ((String) -> Void)?
     /// Called when a document editor's row is clicked.
@@ -36,18 +38,16 @@ final class BookSettingsSection: NSView {
     private let formatPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private var formats: FormatChoices?
     private var bodyHeightConstraint: NSLayoutConstraint!
-    private var sectionBoxes: [SectionBox] = []
+    private var settings: SettingsBox?
 
     /// The book setting being typed into, with the text not committed yet.
-    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
-        sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
-    }
-    func commitPending() { for box in sectionBoxes { box.commitPending() } }
+    func uncommittedEdit(in responder: NSResponder?) -> (field: InspectorModel.Field, value: Value)? { settings?.uncommitted(in: responder) }
+    func commitPending() { settings?.commitPending() }
     /// Types into the setting with that key without committing it (for UI checks).
-    func beginTyping(key: String, text: String) -> Bool { sectionBoxes.lazy.compactMap { $0.control(forKey: key) }.first?.beginTyping(text) ?? false }
-    private(set) var state: InspectorState?
+    func beginTyping(key: String, text: String) -> Bool { settings?.control(forKey: key)?.beginTyping(text) ?? false }
+    private(set) var state: InspectorForm?
     private(set) var basis: ControlBasis?
-    private var schema: Schema?
+    private var plan: [SettingsBox.Plan]?
     private(set) var isOpen = PanelPreferences.flag(BookSettingsSection.foldPreference)
 
     override init(frame frameRect: NSRect) {
@@ -61,17 +61,20 @@ final class BookSettingsSection: NSView {
 
     // MARK: - Public API
 
-    /// Applies an inspector state: document sections rebuild when their schema changed, values and `when`
-    /// visibility refresh in place otherwise, so the fold state and any text being typed survive.
-    func apply(_ next: InspectorState, revision: String? = nil) {
-        let nextSchema = Schema(next)
+    /// Whether the controls stay when this is shown, and what is being entered in them.
+    func keepsControls(for next: InspectorForm) -> Bool { next.book.items.map(SettingsBox.Plan.init) == plan }
+
+    /// Applies a form: the controls are made anew when others are to show; otherwise values and visibility refresh
+    /// in place, so the fold state and any text being typed survive.
+    func apply(_ next: InspectorForm, revision: String? = nil) {
+        let nextPlan = next.book.items.map(SettingsBox.Plan.init)
         state = next
         basis = next.basis(revision)
         applyFormats(next.formats, enabled: !next.readOnly)
-        applyEditors(next.documentEditors ?? [], enabled: !next.readOnly)
-        if nextSchema != schema {
+        applyEditors(next.documentEditors, enabled: !next.readOnly)
+        if nextPlan != plan {
             rebuild(for: next)
-            schema = nextSchema
+            plan = nextPlan
         }
         refresh()
         updateBodyHeight()
@@ -83,8 +86,8 @@ final class BookSettingsSection: NSView {
         if let state { apply(state, revision: basis?.revision) }
     }
     /// As `revert`, also where something else is being entered.
-    func revert(_ id: String) {
-        for box in sectionBoxes { box.discard(id) }
+    func revert(_ path: String) {
+        settings?.discard(path)
         revert()
     }
 
@@ -98,18 +101,11 @@ final class BookSettingsSection: NSView {
 
     /// Whether the section currently shows the field named `key`.
     func showsField(_ key: String) -> Bool {
-        visibleFields.contains { $0.key == key }
+        visibleFields.contains { $0.target.key.text == key }
     }
 
-    /// The keys of the fields currently shown, in order (for UI checks).
-    var visibleFields: [ParameterField] {
-        guard let state else { return [] }
-        let values = state.conditionValues(scope: "document")
-        return documentSections(state).flatMap { section in
-            matchesCondition(section.when, values: values)
-                ? section.fields.filter { matchesCondition($0.when, values: values) } : []
-        }
-    }
+    /// The fields currently shown, in order (for UI checks).
+    var visibleFields: [InspectorModel.Field] { settings?.visibleFields ?? [] }
 
     // MARK: - Setup
 
@@ -189,28 +185,19 @@ final class BookSettingsSection: NSView {
 
     // MARK: - Building
 
-    private func documentSections(_ state: InspectorState) -> [ParameterSection] {
-        state.sections.filter { $0.scope == "document" }
-    }
-
-    private func rebuild(for next: InspectorState) {
+    private func rebuild(for next: InspectorForm) {
         let offset = scrollView.contentView.bounds.origin.y
         for view in sectionsStack.arrangedSubviews {
             sectionsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        sectionBoxes = documentSections(next).map { section in
-            let box = SectionBox(section: section)
-            for control in box.controls {
-                control.onCommit = { [weak self, weak control] value in
-                    guard let self, let control else { return }
-                    self.onChangeParameter?(control.field.key, value, control.basis)
-                }
-            }
-            sectionsStack.addArrangedSubview(box.stack)
-            box.stack.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor).isActive = true
-            return box
-        }
+        let box = SettingsBox(next.book.items, showsFilesOnly: next.files == nil)
+        box.onCommit = { [weak self] control, value in self?.onChangeParameter?(control.field.target, value, control.basis) }
+        box.onChooseFile = { [weak self] types in await self?.onChooseFile?(types) }
+        box.onResize = { [weak self] in self?.updateBodyHeight() }
+        sectionsStack.addArrangedSubview(box.stack)
+        box.stack.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor).isActive = true
+        settings = box
         layoutSubtreeIfNeeded()
         let maximum = max(0, documentView.frame.height - scrollView.contentView.bounds.height)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, offset), maximum)))
@@ -220,21 +207,7 @@ final class BookSettingsSection: NSView {
     /// Pushes the current state's values, enabled state and `when` visibility into the existing controls.
     private func refresh() {
         guard let state else { return }
-        let enabled = !state.readOnly
-        let values = state.conditionValues(scope: "document")
-        var anyVisibleField = false
-        for (box, section) in zip(sectionBoxes, documentSections(state)) {
-            let sectionShown = matchesCondition(section.when, values: values)
-            var anyShown = false
-            for (control, field) in zip(box.controls, section.fields) {
-                let shown = sectionShown && matchesCondition(field.when, values: values)
-                control.stack.isHidden = !shown
-                control.show(field, enabled: enabled, basis: basis)
-                anyShown = anyShown || shown
-            }
-            box.stack.isHidden = !anyShown
-            anyVisibleField = anyVisibleField || anyShown
-        }
+        let anyVisibleField = settings?.show(state.book, files: state.files, enabled: !state.readOnly, basis: basis) ?? false
         // A template without document settings keeps the section's header, with nothing below it.
         sectionsStack.isHidden = !anyVisibleField
         bodyStack.isHidden = formatStack.isHidden && sectionsStack.isHidden && editorsStack.isHidden
@@ -327,36 +300,6 @@ final class BookSettingsSection: NSView {
 
     @objc private func toggle(_ sender: NSButton) {
         setOpen(!isOpen)
-    }
-}
-
-// MARK: - Schema
-
-/// Everything about a state that decides which controls exist; values and visibility are deliberately absent so
-/// they refresh in place, exactly as `ParameterInspectorView`'s schema does.
-private struct Schema: Equatable {
-    struct Field: Equatable {
-        var id: String
-        var kind: String
-        var options: [String]
-        var multiline: Bool
-    }
-
-    struct Section: Equatable {
-        var title: String?
-        var fields: [Field]
-    }
-
-    var sections: [Section]
-
-    init(_ state: InspectorState) {
-        sections = state.sections.filter { $0.scope == "document" }.map { section in
-            Section(title: section.title, fields: section.fields.map { field in
-                Field(id: field.id, kind: field.kind,
-                      options: (field.options ?? []).map(\.value),
-                      multiline: field.multiline ?? false)
-            })
-        }
     }
 }
 

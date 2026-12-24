@@ -5,10 +5,10 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// Keeps the document service showing the book the app edits, and answers from it what the window has no Swift for yet. The only place that knows
+/// Keeps the document service showing the book the app edits, and tells of the sheets and the drawings it has then. The only place that knows
 /// that the service follows: `FollowOrder` decides what it is sent, this sends it.
 @MainActor
-final class ServiceFollower: BookPanels {
+final class ServiceFollower {
     var onBook: ((ShownBook) -> Void)?
     private(set) var shown: BookRevision?
     /// Why the service does not show the book as it is, for the user.
@@ -37,7 +37,8 @@ final class ServiceFollower: BookPanels {
     private var service: DocumentService?
     private var order = FollowOrder(opened: 0)
     private var latest: FollowerBook?
-    private var sheets: [String] = []
+    /// The drawing that the service shows, and the address of one of its previews.
+    private var drawing: String?, preview: String?
     private var approvals: Data?
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
@@ -147,7 +148,12 @@ final class ServiceFollower: BookPanels {
         guard !isSending else { return }
         isSending = true
         let service = service
-        defer { if self.service === service { isSending = false } }
+        defer {
+            if self.service === service {
+                isSending = false
+                onTiles?()
+            }
+        }
         while isDue, let service, let book = latest {
             isDue = false
             switch order.next() {
@@ -269,7 +275,7 @@ final class ServiceFollower: BookPanels {
         order.drew(state.revision, send.number)
         if answer.reloaded { loads += 1 }
         shown = book.revision
-        sheets = state.sidebar.ids
+        (drawing, preview) = (state.revision, state.previews.first)
         return ShownBook(number: send.number, drawing: state.revision, previews: state.previews, sheets: state.sidebar)
     }
 
@@ -279,7 +285,8 @@ final class ServiceFollower: BookPanels {
         loads += 1
         if let followed = change.followed, let number = order.number(of: followed) { order.drew(drawing, number) }
         guard order.isCurrent(drawing) else { return false }
-        if let ids = change.sidebar?.ids { sheets = ids }
+        self.drawing = drawing
+        if let first = change.previews?.first { preview = first }
         return true
     }
     /// Whether an answer of the service about this drawing is not older than what the window shows.
@@ -338,6 +345,7 @@ final class ServiceFollower: BookPanels {
         isLinkedOutdated = true
         guard service != nil, hasPictures else { return }
         order.readAgain()
+        isDue = true
         Task { await sendWhatIsDue() }
     }
     private func picturesChanged(_ ids: Set<String>) {
@@ -351,7 +359,12 @@ final class ServiceFollower: BookPanels {
     private func tellPictures() async {
         guard let service, let pictures, hasPictures, !isTellingPictures else { return }
         isTellingPictures = true
-        defer { if self.service === service { isTellingPictures = false } }
+        defer {
+            if self.service === service {
+                isTellingPictures = false
+                onTiles?()
+            }
+        }
         while !changedPictures.isEmpty {
             let next = ContinuousClock.now + Self.pauses[min(tellings, Self.pauses.count - 1)]
             // A moment more: what belongs together comes as several changes. Nothing while the user edits: a sheet drawn again throws a crop away.
@@ -390,22 +403,21 @@ final class ServiceFollower: BookPanels {
     /// Not on the main thread: it reads the whole book.
     nonisolated private static func contents(_ book: BookSnapshot) async -> String { book.contents }
 
-    // MARK: What the panels show
+    // MARK: The tiles of the layout picker
 
-    private func ask<R: ServiceRequest>(_ sheet: String, _ request: (Int) -> R) async throws -> R.Reply? {
-        guard let service, let index = sheets.firstIndex(of: sheet) else { return nil }
-        return try await service.ask(request(index))
+    /// The tiles can be drawn from the book as it is.
+    var onTiles: (() -> Void)?
+    /// Where the service draws the layouts of a sheet, all on one page (`layoutsState` of mac/service/backend.ts); nil unless it shows this very book, with its pictures.
+    func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {
+        guard service != nil, shown == revision, !isSending, !isDue, !isTellingPictures, changedPictures.isEmpty, let drawing, var url = preview.flatMap(URLComponents.init(string:)) else { return nil }
+        url.path = "/render/" + drawing
+        url.queryItems = [("view", "layouts"), ("spread", sheet), ("sentinel", Self.sentinel()), ("page", page)].compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
+        return url.string
     }
-    func layouts(of sheet: String) async throws -> PanelAnswer<LayoutsState>? {
-        guard let reply = try await ask(sheet, { GetLayoutsRequest(sheet: $0) }), isCurrent(reply.revision), reply.layouts.spreadId == sheet,
-              let book = reply.followed else { return nil }
-        return PanelAnswer(state: reply.layouts, revision: BookRevision(id: book))
-    }
-    func inspector(of sheet: String, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorState>? {
-        let reply = try await ask(sheet) { index in
-            photo.map { GetInspectorRequest(sheet: index, page: $0.page, spread: sheet, box: $0.box, attached: $0.attached) } ?? GetInspectorRequest(sheet: index)
-        }
-        guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet, let book = reply.followed else { return nil }
-        return PanelAnswer(state: reply.inspector, revision: BookRevision(id: book))
+    /// The colours that tell the page's picture from an older one (`makeSentinel` of src/capture-sentinel.ts).
+    private static func sentinel() -> String {
+        let first = (0..<3).map { _ in Bool.random() ? Int.random(in: 40...99) : 255 - Int.random(in: 40...99) }
+        let hex = { (color: [Int]) in color.map { String(format: "%02x", $0) }.joined() }
+        return hex(first) + "-" + hex(first.map { 255 - $0 })
     }
 }

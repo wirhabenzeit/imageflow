@@ -15,6 +15,8 @@ final class BookEditing: DocumentHistory {
     let session: BookSession
     let queue: EditQueue
     let panels: BookPanels
+    /// Hears what the live page has marked.
+    private let marked: (PageMarks) -> Void
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
     /// What the asset strip shows.
@@ -58,9 +60,14 @@ final class BookEditing: DocumentHistory {
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         follower = ServiceFollower(session: session, queue: queue, declarations: parts.declarations, template: template, pictures: pictures)
-        panels = follower
+        let panels = SwiftPanels(queue, pictures, declarations, follower)
+        self.panels = panels
+        marked = { [weak panels] in panels?.take($0) }
         assets = StripAssets(queue, pictures)
-        declarations.onTemplate = { [assets] in assets.templateChanged() }
+        declarations.onTemplate = { [assets, weak panels] in
+            assets.templateChanged()
+            panels?.templateChanged()
+        }
         self.isCopy = isCopy
         follower.pageHas = { [weak self] in await self?.pageHas($0) }
         following = Task { [weak self, books = queue.follow()] in
@@ -211,6 +218,7 @@ final class BookEditing: DocumentHistory {
     /// A page of the window asks for its edits here, and gets every change of the book.
     func connect(_ page: PageChannel) {
         self.page = page
+        page.observe(PageEventMarks.self) { [marked] in marked($0) }
         page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", message: "The book is closed.") }
     }
 
@@ -284,16 +292,5 @@ struct BookParts {
     init(_ engine: HiddenPageProviding) {
         declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
-    }
-}
-
-extension ParameterValue {
-    var value: Value {
-        switch self {
-        case .bool(let value): return .bool(value)
-        case .number(let value): return .number(value)
-        case .string(let value): return .text(ExactString(value))
-        case .null: return .null
-        }
     }
 }
