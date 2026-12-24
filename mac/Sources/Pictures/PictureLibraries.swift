@@ -90,8 +90,8 @@ public final class PictureLibraries: @unchecked Sendable {
     // MARK: Books
 
     /// The pictures of a book that is being opened. `facts` is its `assets-meta.json`; what is learned goes to `record`, some at a time, by picture, each as
-    /// its entry in that file. `mirror` hears what was read of the linked texts and parameter files, and which there are, by key.
-    public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
+    /// its entry in that file, and nil for one that has left the book. `mirror` hears what was read of the linked texts and parameter files, and which there are, by key.
+    public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data?]) async -> Void) -> OpenBookPictures {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
         let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
         let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions)
@@ -118,13 +118,15 @@ final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
     private let lock = NSLock()
     private var facts: [String: PictureFact]
     private var digests: [String: Int] = [:]
-    private var due: [String: PictureFact] = [:]
+    private var due: [String: PictureFact?] = [:]
+    /// Those of pictures that have left the book, as Undo may bring them back.
+    private var gone: [String: PictureFact] = [:]
     private var writing: Task<Void, Never>?, handing: Task<Void, Never>?
-    private let hand: @Sendable ([String: Data]) async -> Void
+    private let hand: @Sendable ([String: Data?]) async -> Void
     private let pause: Duration
 
     /// `pause`: many come one after the other, and each time a whole file is written.
-    init(_ facts: [String: PictureFact], pause: Duration = .milliseconds(500), record: @escaping @Sendable ([String: Data]) async -> Void) {
+    init(_ facts: [String: PictureFact], pause: Duration = .milliseconds(500), record: @escaping @Sendable ([String: Data?]) async -> Void) {
         (self.facts, self.pause, hand) = (facts, pause, record)
         for fact in facts.values { digests[fact.digest, default: 0] += 1 }
     }
@@ -141,16 +143,34 @@ final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
     func record(_ fact: PictureFact, for id: String) {
         lock.withLock {
             keep(fact, id)
-            due[id] = fact
-            guard writing == nil else { return }
-            writing = Task { [weak self, pause] in
-                try? await Task.sleep(for: pause)
-                await self?.handOver()
+            note(fact, id)
+        }
+    }
+    /// The book has these pictures now. What was known of the others leaves its file (`prune` in desktop/asset-facts.ts), and is back there with the picture.
+    func keep(only ids: Set<String>) {
+        lock.withLock {
+            for (id, fact) in facts where !ids.contains(id) {
+                gone[id] = fact
+                keep(nil, id)
+                note(nil, id)
+            }
+            for (id, fact) in gone where ids.contains(id) {
+                gone[id] = nil
+                keep(fact, id)
+                note(fact, id)
             }
         }
     }
+    private func note(_ fact: PictureFact?, _ id: String) {
+        due[id] = .some(fact)
+        guard writing == nil else { return }
+        writing = Task { [weak self, pause] in
+            try? await Task.sleep(for: pause)
+            await self?.handOver()
+        }
+    }
     /// Its picture is another one now.
-    func forget(_ id: String) { lock.withLock { keep(nil, id); due[id] = nil } }
+    func forget(_ id: String) { lock.withLock { keep(nil, id); due[id] = nil; gone[id] = nil } }
 
     private func keep(_ fact: PictureFact?, _ id: String) {
         if let old = facts[id]?.digest { digests[old] = digests[old].flatMap { $0 > 1 ? $0 - 1 : nil } }
@@ -161,7 +181,8 @@ final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
     /// One batch after the other: of two facts about a picture the later one counts.
     private func handOver() async {
         await lock.withLock { () -> Task<Void, Never> in
-            let batch = due.compactMapValues { try? $0.json.data() }
+            var batch: [String: Data?] = [:]
+            for (id, fact) in due { if let fact { if let json = try? fact.json.data() { batch[id] = .some(json) } } else { batch[id] = .some(nil) } }
             (due, writing) = ([:], nil)
             let task = Task { [handing, hand] in
                 await handing?.value

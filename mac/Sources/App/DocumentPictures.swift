@@ -137,6 +137,16 @@ final class DocumentPictures {
     func details() async -> [String: PictureDetails] { await own.details() }
     /// The linked texts and parameter files, by key.
     func linked() async -> [String: LinkedDocument] { await own.linked() }
+    /// What these files would be in the book, as it is now (`FileImport`).
+    func looking(at paths: [String], links: Bool, isExplicit: Bool, accept: [String], in book: BookSnapshot) async -> FileImport {
+        await own.looking(at: paths, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, folder: book.folder)
+    }
+    /// The file at `path` for a source, by key. Throws why it cannot be one.
+    func located(_ key: String, at path: String, accept: [String]) async throws -> FoundOriginal { try await own.located(key, at: path, accept: accept, place: Self.place(of: session)) }
+    /// The missing originals that are in a folder, and the names of those with several matches.
+    func originals(in folder: String, of book: BookSnapshot) async -> (found: [FoundOriginal], ambiguous: [String]) {
+        await own.originals(in: folder, mirrored: BookMirror.digests(in: book.folder), project: book.project, photos: book.photos, place: Self.place(of: session))
+    }
     /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
     private(set) var isEditing = false

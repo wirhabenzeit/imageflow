@@ -24,6 +24,8 @@ public struct LiveEdit: Sendable {
     public let references: Record
     /// Photos, texts or files were added to the book's lists or taken out, which Undo has to take back (`LiveSession.record`).
     public let changesSources: Bool
+    /// It only says where sources are now, which is no step of Undo and stays whatever is undone.
+    public let relocates: Bool
     let written: [ParameterAddress]
 }
 
@@ -46,12 +48,14 @@ extension LiveBook {
     }
     func applying(_ commands: [any BookCommand], random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String) throws -> LiveEdit {
         var run = CommandRun(self, random: random, originals: originals)
+        let relocates = commands.contains { $0 is RelocateSources }
+        if relocates && !commands.allSatisfy({ $0 is RelocateSources }) { throw CommandError(invalid: "relocate_sources is no step of Undo and cannot be in a batch with other operations.") }
         for (index, command) in commands.enumerated() {
             do { try command.run(in: &run) } catch var error as CommandError {
                 error.operationIndex = index
                 throw error
             }
         }
-        return try run.finished(makeID: makeID)
+        return try run.finished(relocates: relocates, makeID: makeID)
     }
 }

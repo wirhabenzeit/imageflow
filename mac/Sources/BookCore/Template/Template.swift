@@ -17,8 +17,8 @@ public enum PageSide: String, CaseIterable, Sendable {
 }
 
 /// One parameter a template declares, with what limits its value and what its control needs.
-public struct Parameter: Sendable {
-    public enum Kind: Sendable {
+public struct Parameter: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
         case boolean, color
         case string(maxLength: Int?, isMarkdown: Bool)
         case number(min: Double?, max: Double?, isInteger: Bool)

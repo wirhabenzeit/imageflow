@@ -50,6 +50,22 @@ final class SwiftBookRulesTests: XCTestCase {
     private let count = #"{"op":"set_parameter","scope":"spread","spread":"every","key":"count","value":7}"#
     private let move = #"{"op":"move_spread","spread":"every","after":"pages"}"#
 
+    /// Where a source is on the disk is no matter of Undo: the edit before it is what Undo takes back.
+    func testALocatedSourceIsNoStepOfUndo() async throws {
+        let rules = try makeBook(), session = try await open(rules), start = await session.current
+        _ = try await apply(session, count, label: "Count")
+        let id = try XCTUnwrap(try XCTUnwrap(JSONParser.parse(start.snapshot.photos).object).entries.first?.0)
+        _ = try await apply(session, #"{"op":"relocate_sources","sources":[{"kind":"photo","id":""# + id + #"","path":"/elsewhere/a.jpg"}]}"#, label: "Locate source")
+        var now = await session.current
+        XCTAssertEqual(now.history.undo, "Count")
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        _ = try await session.undo()
+        now = await session.current
+        XCTAssertEqual(now.snapshot.project, start.snapshot.project)
+        XCTAssertTrue(String(decoding: now.snapshot.photos, as: UTF8.self).contains("/elsewhere/a.jpg"))
+        await session.close()
+    }
+
     func testAnEditIsSavedTakenBackAndRepeated() async throws {
         let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot
         let edit = try await apply(session, count, label: "Count")

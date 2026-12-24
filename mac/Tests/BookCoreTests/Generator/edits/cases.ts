@@ -13,8 +13,8 @@ export type Originals = Record<string, { width: number; height: number; caption?
 /** A Swift command that is no operation of the TypeScript rules: the operation as Swift gets it, what the editor does
  * instead, and the answer Swift gives. `carryOut` changes the files it is handed, which are a copy, and does the same each
  * time; it refuses with a `ProjectCommandError`, whose message is compared unless it is empty. It is one step and one batch. */
-/** `changesSources`: Undo and Redo of it change which sources are listed, as `removedSources` of a batch says. */
-export type EditorCommand = { op: Op; changesSources?: true; carryOut: (files: ProjectFiles, template: Json) => void; answer: (before: ProjectFiles, after: ProjectFiles, template: Json) => Answer };
+/** `changesSources`: Undo and Redo of it change which sources are listed, as `removedSources` of a batch says. Not `undoable`: it is no step of Undo. */
+export type EditorCommand = { op: Op; changesSources?: true; undoable?: false; carryOut: (files: ProjectFiles, template: Json) => void; answer: (before: ProjectFiles, after: ProjectFiles, template: Json) => Answer };
 /** `random` is where the bytes for new IDs and item keys count up from. `record`: the app changes the book without a command,
  * by `edit`, which has to do the same each time. */
 export type Step = { apply: unknown; random: number; originals?: Originals } | { command: EditorCommand; random: number } | { record: Recording; edit: (files: ProjectFiles) => void } | 'undo' | 'redo';
@@ -78,7 +78,13 @@ export function run(session: Session, step: Step): { answer?: Answer; written: W
   if ('record' in step) { const files = clone({ project: session.book.project, photoIndex: session.book.photoIndex }); step.edit(files); return { written: session.record(files, step.record) }; }
   countBytes(step.random);
   if ('command' in step) {
-    const { carryOut, answer, changesSources } = step.command, before = session.book, { template } = session;
+    const { carryOut, answer, changesSources, undoable } = step.command, before = session.book, { template } = session;
+    if (undoable === false) {
+      const files = clone({ project: before.project, photoIndex: before.photoIndex });
+      carryOut(files, template);
+      const written = session.record(files, { undoable });
+      return { answer: answer(before, session.book, template), written };
+    }
     const { written } = session.apply(undefined, (book) => {
       const files = clone({ project: book.project, photoIndex: book.photoIndex });
       carryOut(files, template);

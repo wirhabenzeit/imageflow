@@ -14,11 +14,19 @@ public struct PicturesPlace: Equatable, Sendable {
 /// The files the user allowed a book to read outside its folder, as desktop/source-access.ts keeps them.
 struct SourceApprovals: Equatable, Sendable {
     private struct Grant: Equatable, Sendable { let path: String; let accept: [String]? }
-    private let grants: [String: Grant]
+    private var grants: [String: Grant]
 
     init(_ file: Data?) {
         let entries = file.flatMap { try? PictureJSON(parsing: $0) }?.object ?? [:]
         grants = entries.compactMapValues { entry in entry["path"]?.string.map { Grant(path: $0, accept: entry["accept"]?.array?.compactMap(\.string)) } }
+    }
+    /// The types that a parameter file was approved with; nil for one that never was.
+    func accept(_ key: String) -> [String]? { grants[key]?.accept }
+    /// As if the user had chosen this one, too.
+    func adding(_ found: FoundOriginal) -> SourceApprovals {
+        var all = self
+        all.grants[found.key] = Grant(path: found.path, accept: found.accept)
+        return all
     }
     func allows(_ source: FileSource) -> Bool {
         guard source.isLinked else { return true }
@@ -40,7 +48,7 @@ public struct FileSource: Hashable, Sendable {
     public let isLinked: Bool
     public var key: String { kind.rawValue + ":" + id }
     /// With its full stop, in lower case.
-    var fileExtension: String { let own = (path as NSString).pathExtension; return own.isEmpty ? "" : "." + own.lowercased() }
+    var fileExtension: String { FileName.type(path) }
 
     init(_ kind: Kind, _ id: String, path: String, isLinked: Bool) { (self.kind, self.id, self.path, self.isLinked) = (kind, id, path, isLinked) }
     private init?(_ kind: Kind, _ id: String, _ entry: PictureJSON) {
@@ -100,7 +108,7 @@ public struct FileSource: Hashable, Sendable {
         guard let stamp = FileStamp(file) else { return failed() }
         if kind == .markdown, fileExtension != ".md" { return unreadable("Expected a Markdown (.md) file.") }
         // A photo in the book was checked when it was imported.
-        let maximum = kind == .photo ? isLinked ? 50 : nil : kind == .markdown ? 5 : 20
+        let maximum = kind == .photo && !isLinked ? nil : kind.maximumMegabytes
         guard stamp.isFile, maximum.map({ stamp.size <= Int64($0) << 20 }) ?? true else {
             return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
         }
