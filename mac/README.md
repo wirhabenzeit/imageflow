@@ -1282,6 +1282,12 @@ sizes, covers, page sequences, the variant a picker leads to, resolved values. `
 declarations a page reported: it refuses what `infoSchema` of `service/template-reader.ts` refuses. `Template(json:)` checks
 less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model, `TemplateSchema.swift`, `complete` and the test's `Declared`.
 
+`Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. Nothing in the app
+uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
+conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
+writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
+declarations from `Fixtures/template/`, so `main.ts` writes those first.
+
 The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
 `Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
 other families.

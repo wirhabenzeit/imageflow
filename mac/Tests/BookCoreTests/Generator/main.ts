@@ -8,6 +8,7 @@ import { editFixtures } from './edits/cases';
 import type { Amounts } from './edits/cases';
 import { listBook } from './edits/lists';
 import { reserved_keys, reservedBook } from './edits/reserved_keys';
+import { inspectorFixtures } from './inspector';
 import { mergeFamilies } from './merge';
 import { mergeFixtures } from './merge/cases';
 import { mergeRuleFixtures } from './merge-rules';
@@ -56,6 +57,7 @@ if (option('large')) {
   await writeAll(join(fixtures, 'merge-rules'), mergeRuleFixtures());
   await writeMerges(fixtures, starter, 24);
   await writeAll(join(fixtures, 'template'), await templateFixtures(root));
+  await writeAll(join(fixtures, 'inspector'), await inspectorFixtures(root, fixtures, [all, quirks(starter)]));
 }
 console.log('bytes written:', total);
 process.exit(0);

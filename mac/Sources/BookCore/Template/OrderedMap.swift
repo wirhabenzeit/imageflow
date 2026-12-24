@@ -21,3 +21,5 @@ public struct OrderedMap<Value> {
     }
 }
 extension OrderedMap: Sendable where Value: Sendable {}
+/// Equal with the same keys in the same order.
+extension OrderedMap: Equatable where Value: Equatable {}
