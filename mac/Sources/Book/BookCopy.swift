@@ -6,6 +6,8 @@ struct BookCopy {
     let source: String?
     /// The book as the session holds it, unsaved edits included.
     let documents: [String: Data]
+    /// Also the files that a save or a pull has moved aside, of a folder in which one was cut off.
+    var withAsides = false
 
     /// A hidden folder beside its place, in which the copy is made. Electron names its own so, too.
     static let prefix = ".imageflow-create-"
@@ -22,7 +24,10 @@ struct BookCopy {
             let (made, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: approvals, locations)
             defer { withExtendedLifetime(lock) {} }
             state = made
-            if let source { try copy(source, staged) }
+            if let source {
+                try copy(source, staged)
+                if withAsides { for name in try BookFiles.names(in: source) where BookPath.isKept(name) || BookPath.isAside(name) { try copyFile(source + "/" + name, staged + "/" + name) } }
+            }
             let copied = try BookDisk.read(URL(fileURLWithPath: staged, isDirectory: true)).documents
             var wanted = documents
             wanted[BookPath.project] = wanted[BookPath.project].map { BookFormat.with(id: id, $0) }

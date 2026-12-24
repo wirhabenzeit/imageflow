@@ -22,7 +22,7 @@ struct PullSign: Codable, Equatable, Sendable {
     enum Standing: Equatable, Sendable {
         /// The file is not there.
         case unsigned
-        /// The state on this Mac has the plan and no marker: the pull never began, or has ended, and only this file was left.
+        /// The state on this Mac says that the pull never began, or has ended, and that only this file was left (`isLeftOver`).
         case leftOver
         /// Every file is as before the pull, or every one as after it.
         case whole
@@ -35,7 +35,7 @@ struct PullSign: Codable, Equatable, Sendable {
         marker = plan.marker
         // A file that lies where a new one goes was not known to the book, but it is what is there.
         files = try (plan.resources + plan.documents).compactMap { file in
-            let now = try Self.digest(file.path, in: folder)
+            let now = try Self.digest(file.path, in: folder, exactly: file.after == nil)
             // It is another file than the one that was to go, and stays.
             if file.after == nil && now != file.before { return nil }
             return File(path: file.path, was: now, became: file.after)
@@ -51,16 +51,23 @@ struct PullSign: Codable, Equatable, Sendable {
     }
     private init(marker: String, files: [File]) { (self.marker, self.files) = (marker, files) }
 
+    /// Whether the pull of this sign is over, or never began, as `state` knows: no pull is marked there, and it has this one's plan, or its marker among
+    /// those that have ended (`PullPlan.noteEnded`). What the files are now says nothing then: the user may have edited them since.
+    func isLeftOver(in state: StateFolder) throws -> Bool {
+        guard !marker.isEmpty, try PullPlan.marker(in: state) == nil else { return false }
+        return try PullPlan.kept(in: state)?.marker == marker || PullPlan.ended(in: state).contains(marker)
+    }
+
     /// `state`: that of this folder on this Mac, if it has any.
     static func standing(of folder: String, state: StateFolder?) throws -> Standing {
         guard let sign = try read(folder) else { return .unsigned }
-        if let state, let plan = try PullPlan.kept(in: state), plan.marker == sign.marker, try PullPlan.marker(in: state) == nil { return .leftOver }
+        if let state, try sign.isLeftOver(in: state) { return .leftOver }
         guard !sign.files.isEmpty else { return .mixed }
         // Nothing in it is taken on trust: only files of a book are looked at.
         guard sign.files.allSatisfy({ BookPath.manifests.contains($0.path) || PullPlan.isContent($0.path) || PullPlan.isOriginal($0.path) }) else { return .mixed }
         var (isBefore, isAfter) = (true, true)
         for file in sign.files {
-            let now = try digest(file.path, in: folder)
+            let now = try digest(file.path, in: folder, exactly: file.became == nil)
             if now != file.was { isBefore = false }
             if now != file.became { isAfter = false }
             if !isBefore && !isAfter { return .mixed }
@@ -68,10 +75,28 @@ struct PullSign: Codable, Equatable, Sendable {
         return .whole
     }
 
-    /// Throws `unfinishedSync` for a folder that must not be shown as a book: one that this Mac's state, or the file in the folder, says is half done.
-    static func check(_ folder: String, state: StateFolder?) throws {
+    /// Throws for a folder that must not be shown as a book: one that this Mac's state, or the file in the folder, says is half done. `unfinishedSyncElsewhere` where
+    /// the user can say more (`PullRun.Other.doubtful`), else `unfinishedSync`.
+    static func check(_ folder: String, state: StateFolder?, _ locations: BookLocations) throws {
         if try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
-        if try standing(of: folder, state: state) == .mixed { throw BookError.unfinishedSync }
+        guard try standing(of: folder, state: state) == .mixed, let sign = try read(folder) else { return }
+        switch try PullRun.other(than: state, by: sign, locations) {
+        case .over: return
+        case .doubtful(let place): throw BookError.unfinishedSyncElsewhere(place)
+        case .begun, .none: throw BookError.unfinishedSync
+        }
+    }
+
+    /// Takes away a sign that was left over, and then the plan by which it was known. False if it is none, and stays. Only by the writer of the book.
+    @discardableResult
+    static func clear(_ folder: String, _ state: StateFolder) throws -> Bool {
+        guard let sign = try read(folder), try sign.isLeftOver(in: state) else { return false }
+        // It may come back, from a backup or another Mac, when the plan is gone.
+        try PullPlan.noteEnded(sign.marker, in: state)
+        try remove(from: folder)
+        // Not what is staged: that may be the next version's.
+        BookFiles.remove(state.path + "/" + PullPlan.name)
+        return true
     }
 
     /// The disk has it when this returns.
@@ -97,10 +122,11 @@ struct PullSign: Codable, Equatable, Sendable {
         try BookFiles.syncDirectory(folder)
     }
 
-    /// nil where no plain file has just this name.
-    private static func digest(_ path: String, in folder: String) throws -> String? {
+    /// nil where no plain file has just this name. `exactly`: nor one whose accents are written in another way, for a file that goes: the same name spelled
+    /// anew is the file that comes instead of it.
+    private static func digest(_ path: String, in folder: String, exactly: Bool) throws -> String? {
         if BookPath.manifests.contains(path) { return try BookDisk.manifest(path, in: folder).map(BookFiles.digest) }
-        guard try PullRun.isListed(path, in: folder), let info = try BookFiles.infoIfPresent(folder + "/" + path), BookFiles.isRegular(info) else { return nil }
+        guard try PullRun.isListed(path, in: folder, exactly: exactly), let info = try BookFiles.infoIfPresent(folder + "/" + path), BookFiles.isRegular(info) else { return nil }
         return try BookContent.digest(of: folder + "/" + path)
     }
 }

@@ -30,6 +30,7 @@ struct PullPlan: Codable, Sendable {
     let facts: [String: Data?]
     let synced: SyncedRecord
 
+    static let endedName = "sync/pull-ended.json"
     static let name = "sync/pull-plan.json", recordName = "sync/sync.json", marksName = "sync/sync-marks.json", stagedName = "sync/staged"
 
     static func isDigest(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) } }
@@ -65,6 +66,16 @@ struct PullPlan: Codable, Sendable {
     /// SHA-256 of the marker in `sync.json`.
     static func marker(in state: StateFolder) throws -> String? {
         try state.bytes(recordName).flatMap(JSONObject.init)?.values["pull"].map(BookFiles.digest)
+    }
+
+    /// The markers of the last pulls that have ended here, the latest last. A sign in the book folder that names one was left over, or came back.
+    static func ended(in state: StateFolder) throws -> [String] {
+        try state.bytes(endedName).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+    }
+    static func noteEnded(_ marker: String, in state: StateFolder) throws {
+        let known = try ended(in: state)
+        guard known.last != marker else { return }
+        try replaceDurably(state, endedName, with: try JSONEncoder().encode(Array((known.filter { $0 != marker } + [marker]).suffix(32))))
     }
 
     /// Everything the disk must have before the marker may say that the pull goes on.
