@@ -67,7 +67,7 @@ public actor BookTemplate {
         guard following == nil, !isEnded else { return }
         following = Task { [weak self, updates = session.updates] in
             for await update in updates {
-                guard update.steps?.contains(where: { $0.paths.contains(where: Self.isTemplate) }) ?? true else { continue }
+                guard Self.isConcerned(by: update) else { continue }
                 guard let self else { return }
                 await self.look()
             }
@@ -99,6 +99,8 @@ public actor BookTemplate {
         return .failure(.stopped)
     }
 
+    /// Whether the template may be another one than before this update.
+    public static func isConcerned(by update: BookUpdate) -> Bool { update.steps?.contains { $0.paths.contains(where: isTemplate) } ?? true }
     private static func isTemplate(_ path: String) -> Bool { path.hasPrefix("template/") }
 
     /// The compile of the template as the session last saw it, begun if there is none.

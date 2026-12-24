@@ -1,0 +1,217 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookRules
+import ImageFlowBookTemplate
+import ImageFlowTemplateCompiler
+
+/// What the template of an open book declares, read in a hidden page of the app from the bundle that Swift compiled (`DeclarationsPage`). It is read once for each
+/// state of the template: an edit of the book reads nothing. The rules are made before the book is open, so whoever asks before `begin` waits for it.
+@MainActor
+final class TemplatePages: TemplateDeclarationsSource {
+    /// The rules have the declarations of the template as it is now.
+    var onTemplate: (() -> Void)?
+    /// For checks: how many pages were opened.
+    private(set) var opened = 0
+
+    /// The built editor app, which `build.sh` puts into the app.
+    private static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
+    private static let limitSeconds = 30, maximumLength = 8 * 1024 * 1024
+
+    /// The page itself failed: this says nothing about the template, and the next question opens another one.
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// This app cannot compile templates: the document service does it, which nobody asks for the declarations.
+    private struct NoCompiler: LocalizedError {
+        let why: String
+        var errorDescription: String? { why }
+    }
+
+    private struct Reading {
+        /// Also the name of the page.
+        let id: String
+        let bundle: URL
+        /// The template that the book names, which the page compares.
+        let templateID: String
+        let task: Task<DefaultFormatDeclarations, Error>
+        var isToRepeat = false
+    }
+    private let host: HiddenPageHost
+    private var book: (session: BookSession, template: BookTemplate, rules: SwiftBookRules)?
+    private var isEnded = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var following: Task<Void, Never>?
+    private var looking: Task<Void, Never>?
+    private var reading: Reading?
+    /// The bundle whose declarations the rules have, or are about to have, and the one that `onTemplate` was told of.
+    private var given: URL?, told: URL?
+
+    init(_ host: HiddenPageHost) { self.host = host }
+
+    // MARK: The book
+
+    /// The book is open: from here on the rules get the declarations with every change of its template.
+    func begin(_ session: BookSession, _ template: BookTemplate, _ rules: SwiftBookRules) {
+        following?.cancel()
+        (book, isEnded) = ((session, template, rules), false)
+        wake()
+        following = Task { [weak self, updates = session.updates] in
+            for await update in updates where BookTemplate.isConcerned(by: update) { self?.look() }
+        }
+    }
+    /// Nobody shows the book any more. A page that is still loading is closed at once.
+    func end() {
+        (book, isEnded) = (nil, true)
+        following?.cancel()
+        looking?.cancel()
+        stopReading()
+        wake()
+    }
+    private func wake() {
+        for one in waiting { one.resume() }
+        waiting = []
+    }
+
+    /// The template has changed. Until the new declarations are there an edit is judged by those before, as one a moment earlier was; so it is if there never are any.
+    private func look() {
+        looking?.cancel()
+        looking = Task { [weak self] in
+            guard let self, let (bundle, declarations) = try? await read(), !Task.isCancelled else { return }
+            await give(declarations, of: bundle)
+        }
+    }
+    private func give(_ declarations: DefaultFormatDeclarations, of bundle: URL) async {
+        if given != bundle, let rules = book?.rules {
+            given = bundle
+            await rules.use(template: declarations)
+        }
+        // The rules may have asked themselves, which the strip does not hear of.
+        guard told != bundle else { return }
+        told = bundle
+        onTemplate?()
+    }
+
+    nonisolated func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { try await first() }
+    private func first() async throws -> DefaultFormatDeclarations {
+        let (bundle, declarations) = try await read()
+        given = bundle
+        return declarations
+    }
+
+    // MARK: Reading
+
+    /// The declarations of the template as it is now, or what is wrong with it. Whoever asks for a state that was read before, or is being read, gets the result of that.
+    private func read() async throws -> (bundle: URL, declarations: DefaultFormatDeclarations) {
+        while true {
+            guard let book else {
+                if isEnded { throw BookError.closed }
+                await withCheckedContinuation { waiting.append($0) }
+                continue
+            }
+            let templateID = await Self.templateID(of: book.session.current.snapshot), outcome = await book.template.current()
+            guard self.book?.template === book.template else { continue }
+            let bundle: URL
+            switch outcome {
+            case .bundle(let file): bundle = file
+            case .fault(let error): throw error
+            case .failure(let failure): throw failure
+            case .unavailable(let why): throw NoCompiler(why: why)
+            }
+            let reading = reading(bundle, templateID)
+            do { return (bundle, try await reading.task.value) } catch {
+                // The template changed meanwhile, or the window was closed.
+                guard self.reading?.id == reading.id else { continue }
+                if !(error is TemplateDeclarationFault) { self.reading?.isToRepeat = true }
+                throw error
+            }
+        }
+    }
+    private func reading(_ bundle: URL, _ templateID: String) -> Reading {
+        if let reading, reading.bundle == bundle, reading.templateID == templateID, !reading.isToRepeat { return reading }
+        stopReading()
+        opened += 1
+        let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host] in
+            defer { host.close(page) }
+            return try await Self.declarations(of: bundle, templateID, host, page)
+        })
+        reading = next
+        return next
+    }
+    private func stopReading() {
+        guard let reading else { return }
+        self.reading = nil
+        reading.task.cancel()
+        host.close(reading.id)
+    }
+
+    private static func declarations(of bundle: URL, _ templateID: String, _ host: HiddenPageHost, _ page: String) async throws -> DefaultFormatDeclarations {
+        guard FileManager.default.fileExists(atPath: editor.appendingPathComponent("index.html").path) else {
+            throw Failure(message: "ImageFlow is not built completely: it lacks the editor app. Run `npm run build` and then `bash mac/build.sh`.")
+        }
+        let read = Task.detached(priority: .userInitiated) { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID) }
+        guard let served = await read.value else { throw Failure(message: "The compiled template cannot be read.") }
+        let reply = await host.open(OpenHiddenPageRequest(page: page, script: DeclarationsPage.script, timeoutMs: limitSeconds * 1000, maxLength: maximumLength, url: served.url)) { url, _ in
+            guard let answer = served.answer(url) else { throw Failure(message: "The page has no such resource.") }
+            switch answer.body {
+            case .data(let data): return HiddenPageResponse(status: 200, headers: answer.headers, body: data)
+            case .file(let file): return HiddenPageResponse(status: 200, headers: answer.headers, file: file.path)
+            }
+        }
+        // As the document service words them (pages.ts, app-frames.ts).
+        switch reply.failure {
+        case nil: break
+        case "timeout": throw TemplateDeclarationFault(message: "Timed out loading the template: it did not finish within \(limitSeconds) s.")
+        case "too-large": throw TemplateDeclarationFault(message: "The template reported more than the service reads.")
+        default: throw Failure(message: reply.message ?? "The template’s page gave no answer.")
+        }
+        guard let value = reply.value else { throw Failure(message: "The template’s page gave no answer.") }
+        // Not on the main thread: it can be large.
+        return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(value.utf8)) }.value
+    }
+
+    nonisolated private static func templateID(of book: BookSnapshot) async -> String {
+        struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named }
+        return (try? JSONDecoder().decode(Project.self, from: book.project))?.template.id ?? ""
+    }
+
+    // MARK: What is wrong
+
+    /// Why there are no declarations of a template that compiles, for the user; nil when there are. What the compiler says is the affair of whoever asks that.
+    func problem() async -> String? { await failure()?.localizedDescription }
+
+    /// The same for the Book check.
+    func report() async -> CheckReport? {
+        let issues: [CheckFinding]
+        switch await failure() {
+        case nil: return nil
+        case let fault as TemplateDeclarationFault where fault.issues.isEmpty:
+            issues = [.init(code: "template-load-failed", stage: "template", severity: "error", message: fault.message,
+                            suggestion: "Fix the code of template/index.tsx that runs when the template is loaded.")]
+        case let fault as TemplateDeclarationFault:
+            // As the authoring check words them (desktop/check.ts).
+            issues = fault.issues.map { issue in
+                CheckFinding(code: issue.path == "id" ? "template-id-mismatch" : "template-declaration-invalid", stage: "template", severity: "error",
+                             message: (issue.path.isEmpty ? "" : issue.path + ": ") + issue.message,
+                             suggestion: issue.path == "id" ? "Use the template ID that project.json names, or, for a fork with an ID of its own, name that template as basedOn: { id, version }."
+                                : "Change the declaration at \(issue.path.isEmpty ? "the template root" : issue.path) in the default export of template/index.tsx so it satisfies the template API.",
+                             location: .init(path: "template/index.tsx"))
+            }
+        case let error?:
+            issues = [.init(code: "template-page-failed", stage: "template", severity: "error", message: error.localizedDescription,
+                            suggestion: "This says nothing about the template. Check the book again.")]
+        }
+        return CheckReport(state: "error", issues: issues)
+    }
+    private func failure() async -> Error? {
+        do {
+            let (bundle, declarations) = try await read()
+            // After a page that failed this may be the first answer.
+            await give(declarations, of: bundle)
+        } catch {
+            if error is TemplateDeclarationFault || error is TemplateDeclarationsError || error is Failure { return error }
+        }
+        return nil
+    }
+}

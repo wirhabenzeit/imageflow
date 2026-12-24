@@ -23,6 +23,8 @@ final class BookEditing: DocumentHistory {
     let pictures: DocumentPictures?
     /// The template, compiled.
     let template: BookTemplate
+    /// What it declares.
+    let declarations: TemplatePages
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
@@ -51,29 +53,29 @@ final class BookEditing: DocumentHistory {
                                     packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
+        declarations = parts.declarations
         // Before there is a service to show the book.
         Task { await template.follow() }
-        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template, pictures: pictures)
+        declarations.begin(session, template, parts.rules)
+        follower = ServiceFollower(session: session, queue: queue, declarations: parts.declarations, template: template, pictures: pictures)
         panels = follower
         assets = StripAssets(queue, pictures)
-        follower.onTemplate = { [assets] in assets.templateChanged() }
+        declarations.onTemplate = { [assets] in assets.templateChanged() }
         self.isCopy = isCopy
-        close = parts.declarations.close
         follower.pageHas = { [weak self] in await self?.pageHas($0) }
         following = Task { [weak self, books = queue.follow()] in
             for await book in books { await self?.follow(book) }
             self?.settle(all: true)
         }
     }
-    private let close: @MainActor () -> Void
 
     /// The window is closed.
     func end() {
         following?.cancel()
         follower.stop()
         pictures?.close()
+        declarations.end()
         Task { [template] in await template.end() }
-        close()
         settle(all: true)
     }
 
@@ -276,10 +278,11 @@ final class BookEditing: DocumentHistory {
 /// What a session is opened with, and its window needs too.
 struct BookParts {
     let rules: SwiftBookRules
-    let declarations: ServiceDeclarations
+    let declarations: TemplatePages
 
-    init() {
-        declarations = ServiceDeclarations()
+    @MainActor
+    init(_ engine: HiddenPageProviding) {
+        declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
     }
 }

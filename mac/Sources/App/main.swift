@@ -104,9 +104,14 @@ guard let options = LaunchOptions(CommandLine.arguments.filter { $0 != DocumentL
     exit(2)
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }
-// CEF must hook NSApplication before it is first used.
+let documentEngine = engine as? any EditorEngine & HiddenPageProviding
 var startFailure: String?
-do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
+if documentLaunch != nil, documentEngine == nil {
+    startFailure = "\(DocumentLaunch.flag) needs the build with the CEF editor (mac/build.sh without --webkit). The WebKit editor has no hidden pages to read a book’s template in."
+} else {
+    // CEF must hook NSApplication before it is first used.
+    do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
+}
 let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 if let startFailure {
@@ -124,7 +129,7 @@ if let startFailure {
     exit(1)
 }
 let delegate: NSApplicationDelegate = MainActor.assumeIsolated {
-    if let documentLaunch { return DocumentAppDelegate(engine: engine, options: options, launch: documentLaunch) }
+    if let documentLaunch, let documentEngine { return DocumentAppDelegate(engine: documentEngine, options: options, launch: documentLaunch) }
     return AppDelegate(engine: engine, options: options)
 }
 application.delegate = delegate

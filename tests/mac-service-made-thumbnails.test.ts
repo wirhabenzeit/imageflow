@@ -19,7 +19,7 @@ test('the assets are read without waiting for the photo decodes once the thumbna
     const folder = join(work, 'Book.imageflow');
     await copySample(resolve('sample/starter'), folder);
     const backend = await createNodeBackend({ userData: join(work, 'user-data'), book: '', edit: folder, templates: {
-      info: () => Promise.reject(new Error('This test reads no template.')), defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {},
+      info: () => Promise.reject(new Error('This test reads no template.')), titles: async () => ({}), close: async () => {},
     } });
     t.after(() => backend.close());
     const assets = async () => (await backend.call('assets', []) as { value: AssetState }).value;

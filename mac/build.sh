@@ -89,6 +89,14 @@ type_checker() {
   cp authoring/*.d.ts "$types/imageflow"
   for folder in @types/react csstype; do cp "node_modules/$folder"/{LICENSE,package.json,*.d.ts} "$types/${folder##*/}"; done
 }
+# The built editor app, in which the app runs templates (mac/Sources/App/TemplatePages.swift). A copy, so that the app has it wherever it is.
+editor_app() {
+  # $1 Contents folder
+  rm -rf "$1/Resources/editor"
+  if [[ ! -f dist/index.html ]]; then echo "mac/build.sh: the app has no editor (no dist/index.html; run npm run build)" >&2; return; fi
+  mkdir -p "$1/Resources/editor"
+  cp -R dist/index.html dist/assets "$1/Resources/editor"
+}
 # The plugin for Lightroom Classic, which the app installs on request (mac/Sources/Pictures/LightroomApp.swift).
 lightroom_plugin() {
   # $1 Contents folder
@@ -169,6 +177,7 @@ fi
 template_compiler "$contents"
 type_checker "$contents"
 lightroom_plugin "$contents"
+editor_app "$contents"
 plist "$contents" ImageFlow '' "$document_types"
 flags=(-O2 -mmacosx-version-min=13.0 -std=c++20 -fobjc-arc -I"$sdk")
 clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$name" -framework Foundation -o "$out/helper"

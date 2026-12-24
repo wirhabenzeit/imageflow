@@ -55,7 +55,7 @@ test('a picture is fetched from Lightroom once, and again only after an edit of 
 
   /** One launch: Lightroom connects after the book is open. Counts the pictures it was asked for and the reloads. */
   async function launch(name: string, userData: string, change: (lightroom: Catalog) => void = () => {}) {
-    const templates = { info: () => Promise.reject(new Error('No template here.')), defaults: () => Promise.reject(new Error('No template here.')), titles: async () => ({}), close: async () => {} };
+    const templates = { info: () => Promise.reject(new Error('No template here.')), titles: async () => ({}), close: async () => {} };
     const lightroom = new Catalog(join(userData, 'lightroom-bridge.json'), '1.3.1');
     entries.forEach(([id, { lightroom: own }], index) => {
       const fact = original[id];
