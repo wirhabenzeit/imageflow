@@ -316,6 +316,16 @@ test('the check and the export render in the app’s pages, which are served thi
   const report = (await service.request('checkBook')).result;
   assert.equal(report.state, 'ready', JSON.stringify(report.issues));
   assert.equal(served.length, 1);
+  // Without the app's own check of the types nothing is said of them; with it, its findings come first, as the entries of the Node type check are.
+  const isOfTypes = ({ code }: { code: string }) => code.startsWith('typescript-');
+  assert.ok(!report.issues.some(isOfTypes));
+  const types = { total: 70, findings: [{ code: 'typescript-error', message: 'Wrong.', typescriptCode: 2322, path: 'template/index.tsx', line: 3, column: 5 }] };
+  const typed = (await service.request('checkBook', { types })).result;
+  assert.equal(typed.state, 'ready');
+  assert.deepEqual(typed.issues, [{ code: 'typescript-error', stage: 'template', severity: 'error', message: 'Wrong.', details: { typescriptCode: 2322 },
+    location: { path: 'template/index.tsx', line: 3, column: 5 } }, ...report.issues]);
+  assert.deepEqual((await service.request('checkBook', { types: { total: 0, findings: [] } })).result.issues, report.issues);
+  served.splice(1);
 
   const exported = await service.request('exportBook');
   assert.equal(exported.error, undefined);

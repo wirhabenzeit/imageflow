@@ -77,6 +77,20 @@ final class TemplateBundleCacheTests: XCTestCase {
         XCTAssertNil(cache.bundle(templateHash: "a", compiler: "one"))
     }
 
+    func testWhatACheckerSaidIsKeptByTemplateAndChecker() throws {
+        let cache = TemplateBundleCache(folder: folder), report = TemplateTypeReport(problems: [.init(code: 1, message: "ü", path: "template/a.ts", line: 2, column: 3)], total: 60)
+        let file = try cache.store(bundle(), templateHash: "a", compiler: "one")
+        try cache.store(report, templateHash: "a", checker: "one")
+        XCTAssertEqual(TemplateBundleCache(folder: folder).types(templateHash: "a", checker: "one"), report)
+        XCTAssertNil(cache.types(templateHash: "a", checker: "two"))
+        XCTAssertNil(cache.types(templateHash: "b", checker: "one"))
+        XCTAssertEqual(cache.bundle(templateHash: "a", compiler: "one")?.lastPathComponent, file.lastPathComponent)
+        let types = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "templatetypes" })
+        try Data(contentsOf: types).dropLast().write(to: types)
+        XCTAssertNil(cache.types(templateHash: "a", checker: "one"), "one that is not whole")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: types.path))
+    }
+
     func testWithoutAHashABundleHasAFileOfItsOwn() throws {
         let cache = TemplateBundleCache(folder: folder)
         let one = try cache.store(bundle("1"), templateHash: nil, compiler: "one"), two = try cache.store(bundle("2"), templateHash: nil, compiler: "one")

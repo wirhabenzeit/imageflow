@@ -63,8 +63,8 @@ import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
 import { DrawnSources } from './drawn-sources';
-import { followerRefusal, missingFileCame, namesUnreadSource, readFollow, readTemplateBundle } from './follower';
-import type { Follow, FollowRequest, Manifests } from './follower';
+import { followerRefusal, givenTypes, missingFileCame, namesUnreadSource, readFollow, readTemplateBundle } from './follower';
+import type { Follow, FollowRequest, GivenTypes, Manifests } from './follower';
 import { showsOtherwise } from './handed-pictures';
 import type { PictureReport } from './handed-pictures';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
@@ -2432,12 +2432,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // status bar's book-check badge. When to check, and when a check has become useless, is the app's to say: it aborts
   // `signal`, and the check stops loading, or closes the hidden page it renders in. One at a time: the next one waits
   // until the one before has ended, stopped or not.
-  type CheckRequest = { op?: unknown; signal?: AbortSignal };
+  // `types` is what the app found in the types of the template (givenTypes in follower.ts).
+  type CheckRequest = { op?: unknown; signal?: AbortSignal; types?: GivenTypes };
   const closingChecks = new AbortController();
   let lastCheck: Promise<unknown> = Promise.resolve();
   const checkRenditions = new CheckRenditionCache();
 
-  async function runCheck(signal: AbortSignal): Promise<ServiceResult<'checkBook'>> {
+  async function runCheck(signal: AbortSignal, types?: GivenTypes): Promise<ServiceResult<'checkBook'>> {
     try {
       signal.throwIfAborted();
       const book = session.book;
@@ -2456,7 +2457,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           renders.delete(id);
         }
       };
-      const { diagnostics, ...report } = await checkProject(book, cache, {}, render, signal, undefined, checkRenditions);
+      const { diagnostics, ...report } = await checkProject(book, cache, types ? { typescript: true } : {}, render, signal, undefined, checkRenditions,
+        undefined, types && givenTypes(types));
       return { ...report, issues: diagnostics.map((issue) => issue.details?.networkPending ? { ...issue, needsPermission: true } : issue) };
     } catch (error) {
       if (signal.aborted) throw new Error('The Book check was stopped.');
@@ -2465,10 +2467,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
   }
 
-  async function checkCommand({ op, signal }: CheckRequest): Promise<ServiceResult<'checkBook'>> {
+  async function checkCommand({ op, signal, types }: CheckRequest): Promise<ServiceResult<'checkBook'>> {
     if (op !== 'run') throw new Error('Unknown check action.');
     const either = signal ? AbortSignal.any([signal, closingChecks.signal]) : closingChecks.signal;
-    const check = lastCheck.then(() => runCheck(either));
+    const check = lastCheck.then(() => runCheck(either, types));
     lastCheck = check.catch(() => {});
     return await check;
   }

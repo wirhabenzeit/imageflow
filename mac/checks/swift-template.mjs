@@ -1,10 +1,11 @@
 // The part of swift-document.mjs about the template: Swift compiles it, once for each state of it, and everything that draws a sheet draws from that.
 // The document service's own esbuild is a script that only notes that it was started. So what the window, the previews, the Book check and the export show here
-// can only come from the bundle that Swift made.
+// can only come from the bundle that Swift made. The types are checked by the TypeScript in the app; the service has no checker.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { windowOf } from './swift-document-edits.mjs';
 
@@ -40,6 +41,8 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
     return Object.assign(window, {
       counts: async () => { const { compiled, reused } = await app.request({ cmd: 'editing', book }); return [compiled, reused]; },
+      /** How often the types were checked, and how often what was found before was taken. */
+      types: async () => (await app.request({ cmd: 'editing', book })).types,
       status: async () => (await window.tell({ cmd: 'chrome' })).status,
       /** The colour of the paper of a sheet of notes, in the preview that the window shows of it. A picture of the window itself is blank behind a locked screen. */
       paper: async () => {
@@ -114,6 +117,31 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.deepEqual(await window.counts(), [3, 2]);
     assert.deepEqual((await report()).findings.filter(one => one.code.startsWith('template-')), []);
   });
+  await check('template: a type error is in the Book check as the Node type check words it, and goes when it is mended', async () => {
+    const isOfTypes = one => one.code.startsWith('typescript-');
+    assert.deepEqual((await report()).findings.filter(isOfTypes), []);
+    const [before] = await window.types();
+    await writeFile(index, code + "\nexport const wrong: number = 'x';\n");
+    await until('the template is compiled', async () => (await window.counts())[0] === 4, 30);
+    await window.settled();
+    const { state, findings } = await report();
+    // Without the flag no Book check asks for types. This is what the Electron app's agent tool answers of the same book.
+    execFileSync(process.execPath, ['mac/Tests/TemplateCompilerTests/service-types.mjs', join(work, 'types'), folder]);
+    const { diagnostics } = JSON.parse(await readFile(join(work, 'types/0.json'), 'utf8'));
+    assert.equal(diagnostics.length, 1);
+    assert.equal(state, 'ready', 'the book is drawn all the same');
+    assert.deepEqual(findings.filter(isOfTypes).map(({ code, severity, message, file }) => ({ code, severity, message, file })),
+      diagnostics.map(({ code, severity, message, location }) => ({ code, severity, message, file: [location.path, location.line, location.column].join(':') })));
+    assert.deepEqual((await report()).findings.filter(isOfTypes).length, 1);
+    assert.equal((await window.types())[0], before + 1, 'checked once for this state of the template');
+    await writeFile(index, code);
+    await until('the template of before', async () => (await window.counts())[1] === 3, 30);
+    await window.settled();
+    assert.deepEqual((await report()).findings.filter(isOfTypes), []);
+    const [checked, reused] = await window.types();
+    assert.deepEqual([checked, reused > 0], [before + 1, true], 'a template checked before is not checked again');
+    assert.doesNotMatch(await readFile('mac/service/backend.generated.mjs', 'utf8'), /typecheck-worker/, 'the service has no type checker');
+  });
   await check('template: another book with the same template compiles nothing', async () => {
     await app.open(twin);
     await app.page('Twin');
@@ -126,19 +154,23 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
   });
 
   await check('template: without its helper the document service bundles the template, says so, and has the same words for an error', async () => {
-    const away = helper + '.away', other = launch({ IMAGEFLOW_PREVIEW_CACHE: join(work, 'no-helper-cache') });
+    const checker = join(dirname(helper), 'tsc'), away = helper + '.away', other = launch({ IMAGEFLOW_PREVIEW_CACHE: join(work, 'no-helper-cache') });
     await rename(helper, away);
+    await rename(checker, checker + '.away');
     try {
       await other.start(twin);
       await other.page('Twin');
       const window = windowOf(command => other.request({ cmd: 'window', book: 'Twin', command }), until);
       await window.settled();
       assert.match(other.log, /The document service bundles the template: /);
+      const { findings } = await until('the Book check', async () => { const now = await window.tell({ cmd: 'check', op: 'state' }); return now.ready && !now.checking && now; }, 120);
+      assert.deepEqual(findings.filter(one => one.code.startsWith('typescript-')), []);
+      assert.match(other.log, /The Book check leaves out the template's types: /);
       await writeFile(join(twin, 'template/index.tsx'), code + broken);
       const said = await until('the error', async () => { const { status } = await window.tell({ cmd: 'chrome' }); return /index\.tsx/.test(status) && status; }, 60);
       assert.equal(message, said);
       await other.request({ cmd: 'quit' });
       await other.exited();
-    } finally { await rename(away, helper); }
+    } finally { await rename(away, helper); await rename(checker + '.away', checker); }
   });
 }

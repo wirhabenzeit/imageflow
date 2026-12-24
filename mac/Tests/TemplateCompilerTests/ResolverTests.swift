@@ -50,11 +50,11 @@ final class ResolverTests: XCTestCase {
     }
 
     /// An iPad app can take all but the child process: no other file may name what only a Mac has.
-    func testOnlyTheChildProcessIsTiedToTheMac() throws {
+    func testOnlyWhatRunsAChildProcessIsTiedToTheMac() throws {
         let sources = repository.appendingPathComponent("mac/Sources/TemplateCompiler")
         for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name.hasSuffix(".swift") {
             let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
-            if name == "EsbuildTemplateCompiler.swift" { XCTAssertTrue(text.hasPrefix("#if os(macOS)\n") && text.hasSuffix("#endif\n")); continue }
+            if ["ChildProcess.swift", "EsbuildTemplateCompiler.swift", "NativeTypeChecker.swift"].contains(name) { XCTAssertTrue(text.hasPrefix("#if os(macOS)\n") && text.hasSuffix("#endif\n")); continue }
             for line in text.split(separator: "\n") where line.hasPrefix("import ") { XCTAssertTrue(["import Foundation", "import CryptoKit"].contains(line), "\(name): \(line)") }
             XCTAssertFalse(text.contains("Process()"), name)
         }

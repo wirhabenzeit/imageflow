@@ -18,6 +18,11 @@ extension FindingPlace {
 extension CheckFinding {
     /// What it counts for in the badge: one per place.
     var count: Int { max(occurrences?.count ?? 0, 1) }
+    /// Where in the template a type error is, whose message does not say it: "template/index.tsx:12:5".
+    var fileText: String? {
+        guard code == "typescript-error", let location, let path = location.path else { return nil }
+        return ([path] + [location.line, location.column].compactMap { $0 }.map(String.init)).joined(separator: ":")
+    }
     var places: [FindingPlace] { occurrences ?? location.map { [$0] } ?? [] }
 }
 
@@ -266,9 +271,10 @@ final class BookJobs {
             // What was still being typed is in the book now.
             if checks.isKnown(run, await checkedState()) { return }
         }
+        let types = checks.isRunning(run) ? await book.editing?.follower.templateTypes() : nil
         guard checks.isRunning(run) else { return }
         guard book.serviceAvailable else { return checkEnded(run, nil) }
-        checkRequest = (run, book.ask(CheckBookRequest()) { [weak self] result in self?.checkEnded(run, try? result.get()) })
+        checkRequest = (run, book.ask(CheckBookRequest(types: types)) { [weak self] result in self?.checkEnded(run, try? result.get()) })
     }
     /// A book of the document service has a new revision with each change, and none twice.
     private func checkedState() async -> String? { await book.editing?.follower.checkedState() ?? latestRevision }

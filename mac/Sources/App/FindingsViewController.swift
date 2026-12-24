@@ -122,8 +122,8 @@ final class FindingsViewController: NSViewController {
             head.addArrangedSubview(icon)
             head.addArrangedSubview(label(finding.message, size: 12, weight: .medium, width: inner - 22))
             group.addArrangedSubview(head)
-            if let suggestion = finding.suggestion, !suggestion.isEmpty {
-                let note = label(suggestion, size: 11, color: .secondaryLabelColor, width: inner - 22)
+            for text in [finding.fileText, finding.suggestion].compactMap({ $0 }) where !text.isEmpty {
+                let note = label(text, size: 11, color: .secondaryLabelColor, width: inner - 22)
                 let row = NSStackView(views: [note])
                 row.edgeInsets = NSEdgeInsets(top: 0, left: 22, bottom: 0, right: 0)
                 group.addArrangedSubview(row)

@@ -574,10 +574,10 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       await ask<{ saved: string }>('export', { ...request, op: 'commit' })),
     discardExport: onBook(async (request: { token: string }) =>
       await ask<{ discarded: boolean }>('export', { ...request, op: 'discard' })),
-    async checkBook(params, context) {
+    async checkBook({ types, ...params }, context) {
       // In turn only until the check starts: it then runs beside the other commands, until it has a report or is cancelled.
       await onBook(async () => {})(params, context);
-      return await ask<ServiceResult<'checkBook'>>('check', { op: 'run', signal: context.signal });
+      return await ask<ServiceResult<'checkBook'>>('check', { op: 'run', signal: context.signal, ...(types ? { types } : {}) });
     },
     // Not in turn: the revision a preview shows is in its URL, so a command under way does not hold it up.
     async preparePreview({ page, url }, context) {

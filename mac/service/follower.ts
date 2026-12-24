@@ -10,6 +10,8 @@ import { parseProjectDocument } from '../../desktop/project';
 import type { CompiledTemplate, OpenProject } from '../../desktop/project';
 import { fileSourceOf, sourceEntries } from '../../src/source-locations';
 import type { ProjectFiles } from '../../src/project';
+import type { ServiceParams } from '../../src/service-protocol';
+import type { Typecheck } from '../../desktop/typecheck';
 import type { HandedPictures } from './handed-pictures';
 
 /** What `openBook` opens such a book with. */
@@ -59,6 +61,17 @@ export async function readTemplateBundle(path: string): Promise<CompiledTemplate
   const contents = new Map(files.map(({ name, size }) => [name, bytes.subarray(at, at += size)]));
   if (at !== bytes.length) throw new Error('The compiled template cannot be read.');
   return { assets: { files: contents, urls, pictureScopes, ...(warnings.length ? { warnings } : {}) }, ...(templateHash ? { templateHash } : {}) };
+}
+
+export type GivenTypes = NonNullable<ServiceParams<'checkBook'>['types']>;
+
+/** What the app found in the types of the template, as the type check of `checkProject` (desktop/typecheck.ts) answers it. */
+export function givenTypes({ findings, total }: GivenTypes): Typecheck {
+  const diagnostics = findings.map(({ code, message, typescriptCode, path, line, column }) => ({
+    code, stage: 'template' as const, severity: 'error' as const, message, ...(typescriptCode === undefined ? {} : { details: { typescriptCode } }),
+    ...(path === undefined ? {} : { location: { path, ...(line === undefined ? {} : { line, column }) } }),
+  }));
+  return async () => ({ diagnostics, files: [], totalDiagnostics: total, truncated: total > findings.length, elapsedMs: 0 });
 }
 
 /**

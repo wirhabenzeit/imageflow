@@ -28,7 +28,7 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
     }
 
     public func compile(_ template: any TemplateFiles) async throws -> TemplateBundle {
-        let child = Child()
+        let child = ChildProcess()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // It waits for the child, which the threads of Swift's tasks must not.
@@ -39,7 +39,7 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
         } onCancel: { child.end(.cancelled) }
     }
 
-    private func run(_ template: any TemplateFiles, in child: Child) throws -> TemplateBundle {
+    private func run(_ template: any TemplateFiles, in child: ChildProcess) throws -> TemplateBundle {
         let build = try EsbuildBuild(template)
         let limit = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         limit.schedule(deadline: .now() + timeLimit)
@@ -62,61 +62,13 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
             switch child.ending {
             case .timedOut: throw TemplateCompilerFailure.timedOut(seconds: timeLimit)
             case .cancelled: throw CancellationError()
-            case .done, nil: throw failure
+            case .outOfMemory, .done, nil: throw failure
             }
         }
     }
 }
 
-/// The child process and its two pipes. `end` may be called from any thread, the rest from one.
-private final class Child: @unchecked Sendable {
-    enum Ending { case done, timedOut, cancelled }
-    private let lock = NSLock()
-    private let process = Process(), input = Pipe(), output = Pipe()
-    private var isStarted = false
-    private var first: Ending?
-
-    var pid: pid_t { process.processIdentifier }
-    /// Why it was ended from here, if it was.
-    var ending: Ending? { lock.withLock { first } }
-
-    func start(_ executable: URL, _ arguments: [String]) throws {
-        process.executableURL = executable
-        process.arguments = arguments
-        process.environment = [:]
-        process.currentDirectoryURL = URL(fileURLWithPath: "/")
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        // Writing to a child that is gone is an error of the write, not the end of this process.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try lock.withLock {
-            guard first == nil else { throw TemplateCompilerFailure.stopped }
-            do { try process.run() } catch { throw TemplateCompilerFailure.unavailable(error.localizedDescription) }
-            isStarted = true
-        }
-    }
-
-    /// Kills it, which ends any wait for it with an end of file. The first reason stays.
-    func end(_ reason: Ending) {
-        lock.withLock {
-            if first == nil { first = reason }
-            // Not `terminate`, which a child that hangs may not notice.
-            if isStarted, process.isRunning { kill(process.processIdentifier, SIGKILL) }
-        }
-    }
-
-    func send(_ packet: EsbuildPacket) throws {
-        let descriptor = input.fileHandleForWriting.fileDescriptor
-        try packet.encoded.withUnsafeBytes { bytes in
-            var sent = 0
-            while sent < bytes.count {
-                let count = write(descriptor, bytes.baseAddress! + sent, bytes.count - sent)
-                if count > 0 { sent += count } else if errno != EINTR { throw TemplateCompilerFailure.stopped }
-            }
-        }
-    }
-
+private extension ChildProcess {
     /// The next packet without its length.
     func packet() throws -> [UInt8] {
         let count = try read(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
@@ -124,15 +76,6 @@ private final class Child: @unchecked Sendable {
         guard count < 1 << 30 else { throw TemplateCompilerFailure.unavailable("It does not answer as esbuild does.") }
         return try read(count)
     }
-
-    private func read(_ count: Int) throws -> [UInt8] {
-        let descriptor = output.fileHandleForReading.fileDescriptor
-        return try [UInt8](unsafeUninitializedCapacity: count) { buffer, filled in
-            while filled < count {
-                let got = Darwin.read(descriptor, buffer.baseAddress! + filled, count - filled)
-                if got > 0 { filled += got } else if got == 0 || errno != EINTR { throw TemplateCompilerFailure.stopped }
-            }
-        }
-    }
+    func send(_ packet: EsbuildPacket) throws { try send(packet.encoded) }
 }
 #endif
