@@ -49,8 +49,9 @@ export function onlyMacScriptsDiffer(before, after) {
 
 // The native app's Swift package (`swift test --package-path mac`): its libraries hold a user's book, so every change
 // to them is tested before it merges. Outside `mac/` its tests read the document service's template bundling and the
-// installed esbuild, which the Swift template compiler must match. ci.yml defines the job and this file decides it.
-const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,
+// installed esbuild, which the Swift template compiler must match. The same job tests the helper that agents start
+// (`mac/AgentHelper`, a package of its own that builds on this one). ci.yml defines the job and this file decides it.
+const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,
   /^\.github\/workflows\/ci\.yml$/, /^scripts\/ci-changes\.mjs$/];
 
 export function swiftRelevant(files) {
