@@ -76,7 +76,7 @@ import type { ProjectWorkspace } from './workspace';
 import { parseOrientation, upright } from '../../src/spread';
 import { hasFacingPages, hasSingleEnds, pageLabel, pageSequence, resolveFormat, spanRequiredAt } from '../../src/format';
 import { describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, familyLayouts, layoutFootprint, pickerAxes, pickerFamily, planLayoutChange, resolveVariant, sheetLayoutLabel, swapPages, switchLayout } from '../../src/layouts';
-import { captionSwitch, isParameterValue, resolveParams } from '../../src/parameters';
+import { isParameterValue, resolveParams } from '../../src/parameters';
 import type { Parameter, Parameters as ParameterSet } from '../../src/parameters';
 import type { Condition, ControlItem } from '../../src/controls';
 import { editorOwnedDocument } from '../../src/editor-session';
@@ -99,8 +99,8 @@ import { coverLayoutsFor, resolveCover } from '../../src/cover';
 import { coverTemplate } from '../../src/cover-sheet';
 import { textDialect } from '../../src/dialects';
 import type { SourcePlace } from '../../src/editing';
-import { excerpt, sourceList, sourceTitle, words } from '../../src/source-items';
-import { boxDeclaration, setItemKeys } from '../../src/photo-sets';
+import { excerpt, sourceList, words } from '../../src/source-items';
+import { boxDeclaration } from '../../src/photo-sets';
 import type { FileSourceEntry, SourceEntry } from '../../src/source-locations';
 import { photoSourceName, sourceEntries, sourceFileName, sourceLinked, sourcePath } from '../../src/source-locations';
 import type { PhotoSourceEntry } from '../../src/source-locations';
@@ -108,10 +108,11 @@ import type { TextReference } from '../../src/source-locations';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from '../../src/default-cover';
 import type { ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
 // The shapes of what this service answers are the protocol's: written there, and checked against what is built here.
+import { formatChoices, inspectorContents, inspectorTitles, photoInBox } from './inspector-parts';
 import type { AssetPlace, AssetState, BookHistory, BookInfo, FamilyChoiceGroup, FileAsset, InspectorState, LayoutChoice,
   LayoutsState, LightroomConnection, LightroomSelection, ParameterField, ParameterSection, ParameterValue, PhotoAsset, SelectedPhotoState, SidebarBookInfo, SidebarSheetActions,
   SidebarSheetLabel, SidebarSheetLayouts,
-  ServiceResult, SidebarState, SpreadContentItem, TextAsset } from '../../src/service-protocol';
+  ServiceResult, SidebarState, TextAsset } from '../../src/service-protocol';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Same production render-frame CSP desktop/main.ts installs (non-dev value).
@@ -1499,68 +1500,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // each with the value it shows — a photo's title, a text's file, an element's editor — and enough to select it on
   // the live sheet (its ID, its page on a split sheet, and a photo set's item boxes). A click in the host replays a
   // click on the page (window.__imageflowSelect), which opens the same editor a click on the box itself would.
-  // What one box shows, as the editor's `contentState` words it, is folded into `inspectorContents` below.
-
-  // The contents of one sheet: every box the layout declares (a photo set as one entry of its own, with its items)
-  // and every element, in the editor's declaration order.
-  function inspectorContents(definition: TemplateInfo['spreads'][string] | undefined, state: SpreadState | undefined,
-    page: PageSide | null): SpreadContentItem[] {
-    if (!definition) return [];
-    const current = summary();
-    const photoValue = (photo: string | undefined) => {
-      if (!photo) return 'Empty';
-      const title = sourceTitle(current, 'photo', photo);
-      return title || (current.sources?.['photo:' + photo]?.pending ? 'Loading photo…' : 'Missing photo');
-    };
-    const textValue = (text: string | undefined) => {
-      if (!text) return 'No text';
-      const reference = current.project.texts[text];
-      if (!reference) return 'Missing text';
-      return sourceFileName(reference);
-    };
-    const items: SpreadContentItem[] = [];
-    for (const [id, box] of Object.entries(definition.boxes)) {
-      if (box.type === 'photoSet') {
-        // One row for the set, like the editor's SetRow: its count, then each item as a photo box of its own.
-        const keys = setItemKeys(definition, state, id, { beyondMax: true });
-        const max = (box as { max?: number }).max;
-        items.push({
-          id, kind: 'photoSet', label: box.label, page,
-          value: keys.length ? String(keys.length) : 'Drop photos on the set to add them',
-          items: keys.map((key, index) => ({
-            id: key, kind: 'photo' as const, label: boxDeclaration(definition, state, key, { beyondMax: true })?.label ?? key,
-            value: photoValue(state?.boxes?.[key]?.photo), page,
-            ...(state?.boxes?.[key]?.photo ? { source: state.boxes[key].photo } : {}),
-            ...(max !== undefined && index >= max ? { overLimit: true } : {}),
-          })),
-        });
-      } else if (box.type === 'photo') {
-        items.push({ id, kind: 'photo', label: box.label, value: photoValue(state?.boxes?.[id]?.photo), page,
-          ...(state?.boxes?.[id]?.photo ? { source: state.boxes[id].photo } : {}) });
-      } else if (box.type === 'markdown') {
-        items.push({ id, kind: 'markdown', label: box.label, value: textValue(state?.boxes?.[id]?.text), page,
-          ...(state?.boxes?.[id]?.text ? { source: state.boxes[id].text } : {}) });
-      }
-    }
-    for (const [id, element] of Object.entries(definition.elements)) {
-      items.push({ id, kind: 'element', label: element.label, page,
-        value: element.editor ? element.editor.label ?? 'Custom editor' : 'Settings' });
-    }
-    return items;
-  }
-
-  // Book settings' Format selector (App.tsx: shown for more than one format, or for a saved one the template lacks).
-  function formatChoices(info: TemplateInfo, saved: string | undefined): InspectorState['formats'] {
-    const options = Object.entries(info.formats).map(([id, label]) => ({ id, label }));
-    const missing = options.length > 0 && !!saved && !Object.hasOwn(info.formats, saved) ? saved : null;
-    return options.length > 1 || missing ? { current: missing ?? info.formatId, missing, options } : null;
-  }
-
-  // Whether the template declares caption switches on any of its photo boxes (CaptionField.declaresCaptionBoxes).
-  function declaresCaptionSwitches(info: TemplateInfo) {
-    return [...Object.values(info.spreads), ...Object.values(info.coverLayouts ?? {})]
-      .some((layout) => Object.values(layout.boxes).some((box) => box.type !== 'markdown' && captionSwitch(box.parameters) !== undefined));
-  }
+  // What one box shows, as the editor's `contentState` words it, is folded into `inspectorContents` (inspector-parts.ts).
 
   // The selected photo's inspector state: the photo in the box, its caption, the box's own parameters (with the
   // shared controls arrangement and `when` clauses) and the marked fields attached to the box node (resolved through
@@ -1589,16 +1529,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       attachedFields.push(inspectorField('attached', target.key, target.param, undefined, undefined, value, null, path));
     }
     const attachedSections = attachedFields.length ? [{ title: null, description: null, when: null, fields: attachedFields }] : [];
-    const current = summary();
-    const photoId = boxState?.photo;
-    const photo = photoId ? { id: photoId, name: current.photoIndex[photoId]?.title || photoId } : null;
-    let caption: SelectedPhotoState['caption'] | null = null;
-    if (photoId && Object.hasOwn(current.photoIndex, photoId)) {
-      const entry = current.photoIndex[photoId];
-      const text = Object.hasOwn(entry, 'caption') ? (entry.caption ?? '') : (current.photoProvided?.[photoId]?.caption ?? '');
-      const printed = declaresCaptionSwitches(info) ? captionSwitch(declared.parameters) !== undefined : true;
-      caption = { text, printed };
-    }
+    const { photo, caption } = photoInBox(summary(), info, declared, boxState?.photo);
     return {
       spreadId: found.id, page: page ?? null, box, ...(state?.definition ? { layout: state.definition } : {}), label: declared.label ?? box,
       readOnly: editingRefused(), photo, caption,
@@ -1645,18 +1576,19 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       ...(definition ? inspectorSections('spread', definition.parameters, definition.controls, layoutValues, [], null) : []),
       ...inspectorSections('document', info.parameters, info.controls, documentValues, editorOwnedDocument(info), 'Book settings'),
     ];
+    const { title, contentsTitle } = inspectorTitles(isCover, page);
     const selectedPhoto = selection ? selectedPhotoState(found, info, page, state, definition, layouts, selection, documentValues) : undefined;
     return {
       spreadId, page: page ?? null, ...(state?.definition ? { layout: state.definition } : {}),
-      title: isCover ? 'Cover settings' : page ? 'Page settings' : 'Spread settings',
+      title,
       readOnly: editingRefused(),
       familyChoices, sections,
       documentEditors: inspectorModel(info, session.book.project, { sheet: spreadId, ...(page ? { page } : {}) }).sections
         .flatMap(({ editor, title }) => editor?.kind === 'document' ? [{ id: editor.id, label: title }] : []),
       values: scalarValues(layoutValues), documentValues: scalarValues(documentValues),
-      contents: inspectorContents(definition, state, page ?? null),
+      contents: inspectorContents(summary(), definition, state, page ?? null),
       formats: formatChoices(info, session.book.project.format),
-      contentsTitle: isCover ? 'On the cover' : page ? 'On this page' : 'On this spread',
+      contentsTitle,
       ...(selectedPhoto ? { selectedPhoto } : {}),
     };
   }
