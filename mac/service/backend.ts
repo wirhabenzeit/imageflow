@@ -54,6 +54,7 @@ import { AssetFacts } from '../../desktop/asset-facts';
 import type { AssetFact } from '../../src/asset-facts';
 import { readTemplatePreview } from '../../desktop/template-preview-file';
 import { checkProject } from '../../desktop/check';
+import { captureProjectInputs } from '../../desktop/revisions';
 import { CheckRenditionCache } from '../../desktop/check-cache';
 import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
@@ -498,7 +499,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     void (async () => {
       const watched = sourceEntries(book).filter((source) => book.sources?.[source.key]?.state !== 'unapproved');
       const photos = watched.filter((source): source is PhotoSourceEntry => source.kind === 'photo');
-      const linked = watched.filter((source): source is FileSourceEntry => source.kind !== 'photo' && source.linked);
+      // The app watches them, and has the book loaded again.
+      const linked = host.pictures ? [] : watched.filter((source): source is FileSourceEntry => source.kind !== 'photo' && source.linked);
       const store = linked.length || photos.some(({ locator }) => locator.provider === 'linked') ? await SourceStore.forBook(book.folder, cache) : undefined;
       const provided = photos.some(({ locator }) => !isFileLocator(locator)) ? await factsOf(book) : undefined;
       // What was last read of each source, so a change between that and the watch starting is seen too.
@@ -716,7 +718,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
     const allowed = request.approvals !== undefined && request.approvals !== approvals;
     // Undo of a removal is a load too: what had been read of the source went with it.
-    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before);
+    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before, !!host.pictures);
     if (again && !reloaded) {
       followedOrder = order ?? followedOrder;
       return { revision: activeId, ...templateOf(before), reloaded, sheets: await sheetIds(before) };
@@ -747,7 +749,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return { revision: activeId, ...templateOf(next), reloaded, sheets: await sheetIds(next) };
   }
 
-  /** Shows photos of the libraries as the app has them now. The book is not loaded again: what is read is their previews. */
+  /** Shows photos as the app has them now. The book is not loaded again: what is read is their previews. */
   async function picturesCommand({ reports }: { reports: Record<string, PictureReport> }) {
     if (!host.pictures) throw new Error('The app does not hand over the photos of this book.');
     const before = session.book, taken = host.pictures.take(reports);
@@ -2457,7 +2459,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           renders.delete(id);
         }
       };
-      const { diagnostics, ...report } = await checkProject(book, cache, types ? { typescript: true } : {}, render, signal, undefined, checkRenditions,
+      // The app says what the photos it hands over hold: their files, which can be gigabytes, are not read to compare them.
+      const { pictures } = host, inputs = pictures && { capture: (options: { signal?: AbortSignal } = {}) => captureProjectInputs(book.folder, { ...options, photoToken: (id) => pictures.content(id) }) };
+      const { diagnostics, ...report } = await checkProject(book, cache, types ? { typescript: true } : {}, render, signal, inputs, checkRenditions,
         undefined, types && givenTypes(types));
       return { ...report, issues: diagnostics.map((issue) => issue.details?.networkPending ? { ...issue, needsPermission: true } : issue) };
     } catch (error) {

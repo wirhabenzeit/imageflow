@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +11,7 @@ import { providePhotosLibrary } from '../desktop/photos-library';
 import { copySample } from '../desktop/sample-book.mjs';
 import { LightroomOffline } from '../desktop/lightroom/bridge';
 import { loadProject } from '../desktop/project';
+import { captureProjectInputs } from '../desktop/revisions';
 import type { OpenProject } from '../desktop/project';
 import { createNodeBackend } from '../mac/service/backend';
 import type { JobEvent } from '../mac/service/backend';
@@ -165,4 +166,86 @@ test('only a followed book is read again in part', async (t) => {
   await AssetFacts.forBook(folder);
   const loaded = { ...await loadProject(folder, join(userData, 'cache'), true), readOnly: false };
   await assert.rejects(withPhotosReadAgain(loaded, new Set(['lr0'])), /loaded as a whole/);
+});
+
+test('photos that are files are drawn from what the app hands over, and opened by an export alone', async (t) => {
+  const { folder, userData, open, sheets, stored, events } = await book(t);
+  const outside = join(folder, '..', 'linked.jpg'), own = join(folder, 'photos/own.jpg');
+  const photos = JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
+  photos.lr0 = { path: 'photos/own.jpg' };
+  photos.lr1 = { path: outside, linked: true };
+  photos.lr2 = { path: 'photos/away.jpg' };
+  await writeFile(join(folder, 'photos.json'), JSON.stringify(photos));
+  await mkdir(join(folder, 'photos'), { recursive: true });
+  // Nobody can open them.
+  for (const file of [own, outside]) { await writeFile(file, 'no picture'); await chmod(file, 0); }
+  const report = async (color: string, more: Partial<PictureReport> = {}) => {
+    const { fact, ...rest } = await stored(color, 'x', more);
+    const { revisions: _, ...plain } = JSON.parse(fact!);
+    return { ...rest, fact: JSON.stringify(plain) } as PictureReport;
+  };
+  const backend = await open({ lr0: await report('#111111', { modified: '2026-02-03T04:05:06.000Z' }), lr1: await report('#222222'),
+    lr2: { ...await report('#333333'), state: 'missing', problem: 'Missing book file: photos/away.jpg' } });
+  await backend.follow();
+  let sources = await backend.sources();
+  assert.deepEqual(['lr0', 'lr1', 'lr2'].map((id) => [sources[id].state, !!sources[id].cached, sources[id].repairs]),
+    [['available', false, undefined], ['available', false, undefined], ['missing', true, ['locate', 'locate-folder']]]);
+  assert.deepEqual((await backend.call('currentProject')).photoDates.lr0, { captured: '2026-02-03T04:05:06.000Z', capturedEstimated: true });
+  // One that comes while an edit is on its way is told by the app, and loads nothing.
+  await writeFile(join(folder, 'photos/away.jpg'), 'no picture');
+  assert.equal((await backend.follow()).reloaded, false);
+  await backend.call('pictures', { reports: { lr2: await report('#333333') } });
+  // The same picture is there again: the page draws nothing.
+  const last = () => (changes(events) as any[]).at(-1).redraw;
+  assert.deepEqual(last(), []);
+  assert.equal((await backend.sources()).lr2.state, 'available');
+  await backend.call('pictures', { reports: { lr2: await report('#777777') } });
+  assert.deepEqual(last(), [sheets[2]]);
+  // Neither approved nor readable: whatever is wrong, the last preview shows it.
+  for (const state of ['unapproved', 'denied', 'unreadable'] as const) {
+    await backend.call('pictures', { reports: { lr1: { ...await report('#222222'), state, problem: 'Because.' } } });
+    ({ lr1: sources.lr1 } = await backend.sources());
+    assert.deepEqual([sources.lr1.state, sources.lr1.cached, sources.lr1.problem], [state, true, 'Because.']);
+  }
+  // An export reads the files.
+  await chmod(own, 0o600);
+  await writeFile(own, await sharp({ create: { width: 640, height: 480, channels: 3, background: '#445566' } }).jpeg().toBuffer());
+  const printed = await loadProject(folder, join(userData, 'cache'), true, true);
+  assert.equal(printed.photos.get('lr0')!.width, 640);
+  assert.match(printed.photos.get('lr0')!.original, /pinned-sources/);
+});
+
+test('the service watches no linked text of a book whose files the app follows', async (t) => {
+  const { folder, open, events } = await book(t);
+  const linked = join(folder, '..', 'linked.md');
+  await writeFile(linked, 'First');
+  const project = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
+  project.texts.linked = { path: linked, linked: true };
+  await writeFile(join(folder, 'project.json'), JSON.stringify(project));
+  const backend = await open({});
+  await backend.follow({ approvals: JSON.stringify({ 'markdown:linked': { path: linked } }) });
+  const text = async () => (await backend.call('currentProject')).texts.linked;
+  assert.equal(await text(), 'First');
+  await writeFile(linked, 'Second one');
+  // Longer than the desktop's look at each file.
+  await new Promise((done) => setTimeout(done, 2200));
+  assert.deepEqual(changes(events), []);
+  await backend.follow({ reload: true });
+  assert.equal(await text(), 'Second one');
+});
+
+test('a comparison of the inputs of a Book check opens no picture whose content the app told', async (t) => {
+  const { folder, stored } = await book(t);
+  const { fact } = await stored('#111111', 'one'), files = Object.entries(JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'))).flatMap(([id, photo]: any) => photo.path ? [[id, join(folder, photo.path)]] : []);
+  assert.ok(files.length);
+  for (const [, file] of files) await chmod(file, 0);
+  const pictures = new HandedPictures(Object.fromEntries(files.map(([id]) => [id, { state: 'available', fact } as PictureReport])), nobody);
+  const capture = () => captureProjectInputs(folder, { photoToken: (id) => pictures.content(id) });
+  const before = await capture();
+  assert.deepEqual(await capture(), before);
+  pictures.take({ [files[0][0]]: { state: 'missing', problem: 'Gone.', fact } });
+  const after = await capture();
+  assert.notEqual(after.revision, before.revision);
+  // As of a photo in a library: the book was drawn as it was loaded, so the check stands and says that there is a newer revision.
+  assert.equal(after.files, before.files);
 });

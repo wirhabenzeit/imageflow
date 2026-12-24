@@ -1,4 +1,4 @@
-import type { Locator } from '../../src/source-locator';
+import type { LinkedLocator, Locator, PackageLocator } from '../../src/source-locator';
 import type { SourceProvider } from '../source-provider';
 import { linkedProvider, packageProvider } from './files';
 
@@ -12,6 +12,17 @@ export function providerOf(locator: Locator): SourceProvider<Locator> {
   const provider = providers.get(locator.provider);
   if (!provider) throw new Error('This photo names no source this version of ImageFlow can read.');
   return provider;
+}
+
+/**
+ * Puts a provider in the place of the one for files in the book or linked files, for a process that is told how they are
+ * instead of reading them, and returns a function that puts that one back.
+ */
+export function replaceFileProvider<L extends PackageLocator | LinkedLocator>(replacement: (files: SourceProvider<L>) => SourceProvider<L>, name: L['provider']): () => void {
+  const files = providers.get(name)!;
+  const own = replacement(files as unknown as SourceProvider<L>) as unknown as SourceProvider<Locator>;
+  providers.set(name, own);
+  return () => { if (providers.get(name) === own) providers.set(name, files); };
 }
 
 /**

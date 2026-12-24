@@ -8,6 +8,8 @@ public struct PictureReport: Equatable, Sendable {
         case pending
         /// Why it cannot be read now. The last preview shows it, where there is one.
         case missing, unreadable, denied, offline
+        /// A file outside the book that the user has not chosen on this Mac.
+        case unapproved
     }
     public var state: State
     /// Its entry of `assets-meta.json`, whose `digest` names its preview in the store. Of a picture that is `pending` it only lays the picture out.
@@ -15,6 +17,8 @@ public struct PictureReport: Equatable, Sendable {
     public var problem: String?
     /// The preview is from before the picture's latest edit.
     public var isOutOfDate = false
+    /// When the file was last changed, of a photo that is one: its date where it does not say when it was taken.
+    public var modified: Date?
 
     init(_ state: PictureState) {
         fact = state.fact.flatMap { try? $0.json.data() }
@@ -35,21 +39,29 @@ public enum OpenBookEvent: Equatable, Sendable {
     case changed(Set<String>)
     /// The previews on their way; nil once there are none.
     case progress(PictureProgress?)
+    /// Linked texts and parameter files that are others now, or cannot be read any more, or can again (`OpenBookPictures.linked`).
+    case linked(Set<String>)
 }
 
-/// The pictures of one open book that are in a library: `BookPictures` with the facts of the book, for the app.
+/// The pictures of one open book, with the facts of the book, for the app: those in a library (`BookPictures`) and those that are files (`BookFileSources`), with
+/// the texts and parameter files that are linked.
 public final class OpenBookPictures: Sendable {
     private let pictures: BookPictures
+    private let files: BookFileSources
     private let facts: PictureFactJournal
     private let store: PicturePreviewStore
     private let references = References()
 
-    init(_ pictures: BookPictures, _ facts: PictureFactJournal, _ store: PicturePreviewStore) { (self.pictures, self.facts, self.store) = (pictures, facts, store) }
+    init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore) {
+        (self.pictures, self.files, self.facts, self.store) = (pictures, files, facts, store)
+    }
 
     private final class References: @unchecked Sendable {
         let lock = NSLock()
         var all: [PictureReference] = []
-        var file: Data?
+        var files: [FileSource] = []
+        var seen: Seen?
+        struct Seen: Equatable { var photos: Data, project: Data?, place: PicturesPlace? }
     }
 
     /// The library pictures of a `photos.json`, by ID in order.
@@ -58,17 +70,23 @@ public final class OpenBookPictures: Sendable {
         return entries.compactMap { id, entry in PictureLocator(entry: entry).map { PictureReference(id: id, locator: $0) } }.sorted { $0.id < $1.id }
     }
 
-    /// The book has these photos now (`photos.json`): called at its opening and after every change, one call after the other. Returns when the libraries have
-    /// answered, with the pictures that are others than before.
+    /// The book has these sources now (`photos.json` and `project.json`), and is there: called at its opening and after every change, one call after the other.
+    /// Without a place, nothing is known of the files. Returns when the libraries have answered and the files were looked for, with the pictures that are others than before.
     @discardableResult
-    public func follow(photos: Data) async -> Set<String> {
-        let before: [PictureReference]? = references.lock.withLock {
-            guard references.file != photos else { return nil }
-            references.file = photos
-            return references.all
+    public func follow(photos: Data, project: Data? = nil, at place: PicturesPlace? = nil) async -> Set<String> {
+        let now = References.Seen(photos: photos, project: project, place: place)
+        let before: (all: [PictureReference], files: [FileSource], seen: References.Seen?)? = references.lock.withLock {
+            guard references.seen != now else { return nil }
+            defer { references.seen = now }
+            return (references.all, references.files, references.seen)
         }
         guard let before else { return [] }
-        let now = Self.references(in: photos)
+        let all = photos == before.seen?.photos ? before.all : Self.references(in: photos), files = place == nil ? [] : FileSource.all(project: project, photos: photos)
+        async let ofLibraries = libraries(have: all, before: before.all)
+        async let ofFiles = self.files(are: files, at: place, isSame: files == before.files && place == before.seen?.place)
+        return await ofLibraries.union(ofFiles)
+    }
+    private func libraries(have now: [PictureReference], before: [PictureReference]) async -> Set<String> {
         guard now != before else { return [] }
         references.lock.withLock { references.all = now }
         let places = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0.locator) })
@@ -76,11 +94,28 @@ public final class OpenBookPictures: Sendable {
         let shown = await pictures.states.mapValues(PictureReport.init)
         return Set(await pictures.open(now).filter { shown[$0.key] != PictureReport($0.value) }.keys)
     }
+    private func files(are now: [FileSource], at place: PicturesPlace?, isSame: Bool) async -> Set<String> {
+        guard !isSame, let place else { return [] }
+        references.lock.withLock { references.files = now }
+        let photos = now.filter { $0.kind == .photo }.map(\.id)
+        let shown = await fileReports(photos)
+        await files.open(now, at: place)
+        return Set(await fileReports(photos).filter { shown[$0.key] != $0.value }.keys)
+    }
+    private func fileReports(_ ids: [String]) async -> [String: PictureReport] {
+        var reports: [String: PictureReport] = [:]
+        for id in ids { reports[id] = await files.report(id) }
+        return reports
+    }
 
-    /// Every picture of a library, or of those asked for the ones the book still has.
+    /// The linked texts and parameter files, by key.
+    public func linked() async -> [String: LinkedDocument] { await files.documents }
+
+    /// Every picture, or of those asked for the ones the book still has.
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] {
         let states = await pictures.states, all = references.lock.withLock { references.all }
-        return all.reduce(into: [:]) { reports, picture in
+        let photos = references.lock.withLock { references.files }.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
+        return await all.reduce(into: fileReports(photos)) { reports, picture in
             guard ids?.contains(picture.id) ?? true else { return }
             reports[picture.id] = states[picture.id].map(PictureReport.init)
                 ?? facts.fact(picture.id).map { PictureReport(recorded: $0, isStored: store.path($0.digest) != nil) }
@@ -95,6 +130,7 @@ public final class OpenBookPictures: Sendable {
                 switch event {
                 case .changed(let changes): return .changed(changes.pictures)
                 case .progress(let progress): return .progress(progress)
+                case .linked(let keys): return .linked(keys)
                 case .status: continue
                 }
             }
@@ -102,13 +138,24 @@ public final class OpenBookPictures: Sendable {
         }
     }
 
-    public func retry() async { await pictures.retry() }
+    public func retry() async {
+        async let libraries: Void = pictures.retry()
+        async let own: Void = files.retry()
+        _ = await (libraries, own)
+    }
     /// While the user drags or types, the pages stay as they are.
-    public func setEditing(_ editing: Bool) async { await pictures.setEditing(editing) }
+    public func setEditing(_ editing: Bool) async {
+        await pictures.setEditing(editing)
+        await files.setEditing(editing)
+    }
     /// Returns when all that was learned is with the book.
-    public func flush() async { await facts.flush() }
+    public func flush() async {
+        await files.flush()
+        await facts.flush()
+    }
     public func close() async {
         await pictures.close()
+        await files.close()
         await facts.flush()
     }
 

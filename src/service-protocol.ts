@@ -412,16 +412,18 @@ const defaultDeclarations = named('DefaultDeclarations', z.object({
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
 
-/** How a photo of a library (Apple Photos, Lightroom Classic) of a followed book is now, as the app has it. */
-const pictureReport = named('LibraryPicture', z.strictObject({
+/** How a photo of a followed book is now, in a library (Apple Photos, Lightroom Classic) or in a file, as the app has it. */
+const pictureReport = named('HandedPicture', z.strictObject({
   /** `pending`: its preview is on its way. The others but `available` say why the photo cannot be read now; its last preview shows it. */
-  state: z.enum(['available', 'pending', 'missing', 'unreadable', 'denied', 'offline']),
+  state: z.enum(['available', 'pending', 'missing', 'unreadable', 'denied', 'offline', 'unapproved']),
   /** The JSON text of its entry in `assets-meta.json`, whose `digest` names its preview in the shared store; the app stores the preview before
    * it says so here. Of a `pending` photo it only lays the photo out. */
   fact: string.optional(),
   problem: string.optional(),
   /** The preview is from before the photo's latest edit. */
   outOfDate: boolean.optional(),
+  /** When its file was last changed, as an ISO instant: the date of a photo that does not say when it was taken. */
+  modified: string.optional(),
 }));
 /** By photo ID. */
 const pictureReports = z.record(string, pictureReport);
@@ -505,9 +507,10 @@ export const serviceOperations = {
    * template in; without it the service bundles `template/` itself. Without `follow` the service opens the book
    * its environment names, or a copy of the starter.
    *
-   * `pictures`: the app owns the photo libraries of this book, and this is how their photos are now, by ID. The service then connects to none, asks
-   * for no preview and evicts none: it shows what it is handed here and by `showPictures`. Only the originals of an export, and what the user does
-   * with Lightroom by a command, it asks of the app (`lightroomJob`, `photosImage`). */
+   * `pictures`: the app reads the photos of this book, in libraries and in files, and this is how they are now, by ID. The service then connects to no
+   * library, opens and watches no photo that is a file, asks for no preview and evicts none: it shows what it is handed here and by `showPictures`. It
+   * watches no linked text or parameter file either: the app has it read them again (`reload`). Only for an export it reads the files, and asks the app
+   * for the originals in libraries (`lightroomJob`, `photosImage`); the first also for what the user does with Lightroom by a command. */
   openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional(),
     pictures: z.strictObject({ reports: pictureReports, lightroom: lightroomPlugin }).optional(), templateBundle: string.optional() }).optional() }, openedBook),
   /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
@@ -530,7 +533,7 @@ export const serviceOperations = {
    * unless it repeats that revision. */
   followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional(),
     templateBundle: string.optional() }, followedBook),
-  /** Hands over how photos of the libraries are now, of a book opened with `pictures`: those named, the others stay. The book is not read again: only
+  /** Hands over how photos are now, of a book opened with `pictures`: those named, the others stay. The book is not read again: only
    * the sheets that show these photos are drawn anew (`bookChanged`, which comes before the answer). */
   showPictures: onBook({ reports: pictureReports }, picturesTaken),
   /** Mounts the sheet in the embedded editor. Of a followed book `spread` names it, and is required: `sheet` is then not

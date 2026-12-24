@@ -26,7 +26,14 @@ enum PictureFactsFile {
         return JSONObject.indented(object(members)) + Data("\n".utf8)
     }
 
-    private static func object(_ members: [String: Data]) -> Data {
+    /// As JavaScript's `toISOString`.
+    static func instant(_ date: Date) -> String {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return format.string(from: date)
+    }
+
+    static func object(_ members: [String: Data]) -> Data {
         var out = Data("{".utf8)
         // JavaScript's order of strings.
         for (index, member) in members.sorted(by: { $0.key.utf16.lexicographicallyPrecedes($1.key.utf16) }).enumerated() {

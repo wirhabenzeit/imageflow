@@ -368,16 +368,16 @@ answer from it; the Book check is of the last save.
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
 
-**Pictures.** With `pictures` in `follow` the app owns the photo libraries, and says there how each picture of Apple Photos and Lightroom
-Classic is: its state, its entry of `assets-meta.json`, whose digest names its preview in the shared store, and what is wrong with it. The service then has no
-bridge to Lightroom, tracks nothing in Photos, and fetches and evicts no preview. `showPictures` hands over the pictures that are others now:
+**Pictures.** With `pictures` in `follow` the app owns the photo libraries and follows the files, and says there how each picture of the book is,
+those that are files included: its state, its entry of `assets-meta.json`, whose digest names its preview in the shared store, and what is wrong with it. The service then has no
+bridge to Lightroom, tracks nothing in Photos, fetches, makes and evicts no preview, opens no picture that is a file, and watches no linked file. `showPictures` hands over the pictures that are others now:
 the service reads those alone again (`withPhotosReadAgain`), not the book or its template, and its `bookChanged` names the sheets that show them.
-`mac/service/handed-pictures.ts` answers the desktop modules in the place of the two providers. For the originals of an export it asks the
-app (`photosImage`, and `lightroomJob` for a job of the plugin). Without `pictures`, as in tests, the service has the libraries
+`mac/service/handed-pictures.ts` answers the desktop modules in the place of the providers. For the originals of an export it asks the
+app (`photosImage`, and `lightroomJob` for a job of the plugin), and reads those that are files itself. Linked texts and parameter files are still read by the service when it loads
+the book; the app tells it with `reload` when one changed. Without `pictures`, as in tests, the service has the libraries
 itself and hands over what it learns in `photoFacts` events.
 
-Known gaps: facts of photos that are files, and `mirror/`, are not updated in this mode, so those and copies of linked texts
-are not recorded for other Macs, and nobody drops the facts of photos that left the book. The Mac's sync record is
+Known gaps: nobody drops the facts of photos that left the book. The Mac's sync record is
 not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
 
 `getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
@@ -388,7 +388,7 @@ compares a followed book's answers with those of a full load after edits of each
 Another editor saving a text, a sync or an agent editing the template or `project.json` loads the book again, in place
 and in a disposable copy alike. The service uses the desktop app's folder watcher (`desktop/project-watch.ts`), which
 holds the book while it loads, so a command sent meanwhile runs against the reloaded book. Linked originals outside the
-book are watched where they are. Photos of Apple Photos and Lightroom Classic are watched through their providers: they
+book are watched where they are (with `--swift-document` by the app, see [Pictures that are files](#pictures-that-are-files)). Photos of Apple Photos and Lightroom Classic are watched through their providers: they
 load again when the provider becomes available or reports a change (see [Photos and Lightroom pictures](#photos-and-lightroom-pictures)).
 
 - The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
@@ -451,8 +451,7 @@ With `--swift-document` the app reads the libraries itself, one set for all its 
 
 ## Pictures in Swift
 
-`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for pictures that are
-not files, and makes the editor's renditions, which the app does not use yet. It knows neither AppKit nor the canvas,
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for the pictures of a book, and makes the editor's renditions, which the app does not use yet. It knows neither AppKit nor the canvas,
 so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
 
@@ -473,6 +472,8 @@ Electron, evict previews at their start without knowing which books are open her
 | `PictureProvider`: `PhotosProvider` (over `PhotosSource`, which a library is handed over as), `LightroomProvider` (over `LightroomListener`) | `desktop/source-provider.ts`, `desktop/providers/`, `desktop/lightroom/bridge.ts` and `protocol.ts`, `desktop/place-zones.ts` |
 | `PicturePreviewStore`, `PicturePreview` | `desktop/proxy-store.ts`, `compactPreview` |
 | `PictureFetch`, `BookPictures` | `desktop/provided-photos.ts`, `desktop/preview-requests.ts`, the reloads of `mac/service/backend.ts` |
+| `BookFileSources`, `FileSource`, `PhotoFile` | `desktop/providers/files.ts`, the digests and previews of `desktop/project.ts` |
+| `BookMirror` (`Sources/Book`) | `desktop/mirror.ts` |
 | `PictureRenditions` | `desktop/photos.ts` (thumbnails and screen previews), `desktop/rendition-cache.ts` |
 
 **What stays as it is**, because users' books and Lightroom's plugin have it: the locators in `photos.json`; the entries of
@@ -492,6 +493,19 @@ digest it had: ask `PictureRenditions` for it again.
 Nothing waits for ever: a picture from Photos is given up after 60 s without progress and asked for with the next look; a
 place's time zone has 15 s, in the background, and arrives as a change; a connection without a request is closed after
 10 s; and a listener that fails starts again with a new port and token.
+
+### Pictures that are files
+
+`BookFileSources` follows the photos in the book's `photos/` and the linked photos, texts and parameter files outside it, one actor for each open book.
+
+- **Where a file is** comes from the book (`photos.json`, `project.json`) and, for a linked one, from this Mac's `approvals.json`. A linked file that is not approved there is not opened, looked at or watched: it
+  is `unapproved`, and shown from the preview the store still has.
+- **What is made of it** is what Electron makes: the SHA-256 of its bytes as digest, the preview under that digest in the shared store, and its fact (size, date, camera, rating …), without `revisions`.
+- **Nothing is read twice.** `pictures.json` in the book's [state folder](#state-of-this-mac) holds the stamp each file had and its digest. A file with the same stamp, whose fact and preview are there, is not opened.
+  A lost `pictures.json` costs reading the files again, no more.
+- **Watching** is by folder, with FSEvents. A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
+- **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts.
+- A linked text or parameter file that changed is an event of its own (`linked`): the service loads the book again. A photo is not: its new report goes over in `showPictures`, and only its sheets are drawn again.
 
 ### What a digest means (#587)
 
@@ -551,7 +565,7 @@ enough.
 
 ### What is left
 
-With `--swift-document` the service still does: pictures that are files, the asset strip with its thumbnails and states, imports and repairs (refused so
+With `--swift-document` the service still does: the asset strip with its thumbnails and states, imports and repairs (refused so
 far), serving pictures to the page, and copies of originals for an export (`desktop/materialized-photos.ts`). For the strip, hand it
 `PictureRenditions.thumbnails` and prune that cache too. Take `sameContent` into sync first.
 

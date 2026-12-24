@@ -19,7 +19,7 @@ export type Follow = {
   folder: string;
   /** What the user allowed the book on this Mac, as the app keeps it (`approvals.json`). Without it, nothing. */
   approvals?: string;
-  /** The photos of the libraries, where the app owns the libraries and hands them over. */
+  /** The photos, where the app reads them and hands them over. */
   pictures?: HandedPictures;
   /** The template as the app compiled it (`readTemplateBundle`). Without it the service bundles the one in the folder. */
   templateBundle?: string;
@@ -86,10 +86,10 @@ export function namesUnreadSource(loaded: ProjectFiles, next: ProjectFiles) {
 
 /** Whether a file inside the book that the load found missing is there now: the app may hand over a new source before the
  *  save that brings its file. One that stays missing, or that is there and cannot be read, does not load the book at
- *  every edit. */
-export async function missingFileCame(loaded: Pick<OpenProject, 'folder' | 'project' | 'photoIndex' | 'sources'>) {
+ *  every edit. `handed`: the app says how the photos are, also when one comes. */
+export async function missingFileCame(loaded: Pick<OpenProject, 'folder' | 'project' | 'photoIndex' | 'sources'>, handed = false) {
   const missing = sourceEntries(loaded).flatMap((entry) => {
-    const file = fileSourceOf(entry);
+    const file = handed && entry.kind === 'photo' ? undefined : fileSourceOf(entry);
     return file && !file.linked && loaded.sources?.[entry.key]?.state === 'missing' ? [join(loaded.folder, file.path)] : [];
   });
   return (await Promise.all(missing.map((path) => stat(path).then((found) => found.isFile(), () => false)))).includes(true);

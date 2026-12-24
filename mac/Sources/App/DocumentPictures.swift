@@ -18,7 +18,8 @@ extension PictureLibraries {
     }
 }
 
-/// The pictures of an open book that are in a library. They follow the book as it is edited, and what is learned of them is written into it.
+/// The pictures of an open book, in a library or in files, and its linked texts and parameter files. They follow the book as it is edited, and what is learned of
+/// them is written into it.
 @MainActor
 final class DocumentPictures {
     static let factsFile = "assets-meta.json"
@@ -26,6 +27,8 @@ final class DocumentPictures {
     let libraries: PictureLibraries
     /// These are others than they were, or shown differently.
     var onChange: ((Set<String>) -> Void)?
+    /// These linked texts and parameter files hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
+    var onLinkedChange: ((Set<String>) -> Void)?
     /// How many of the previews on their way are here; nil once there are none.
     var onProgress: ((PictureProgress?) -> Void)? { didSet { onProgress?(progress) } }
     private(set) var progress: PictureProgress?
@@ -37,21 +40,24 @@ final class DocumentPictures {
     /// `facts`: the book's `assets-meta.json` as it is now.
     init(_ session: BookSession, _ queue: EditQueue, facts: Data?, libraries: PictureLibraries) {
         self.libraries = libraries
-        let own = libraries.open(facts: facts) { [weak session] in await session?.record(pictureFacts: $0) }
+        self.session = session
+        let own = libraries.open(facts: facts, mirror: { [weak session] readings, linked in
+            await session?.record(mirror: readings.map { MirrorReading(key: $0.key, path: $0.path, contents: $0.contents) }, linked: linked)
+        }) { [weak session] in await session?.record(pictureFacts: $0) }
         self.own = own
         session.waitBeforeClosing { [weak own] in await own?.flush() }
         let books = queue.follow()
         following = [
             Task { [weak self] in
                 for await book in books {
-                    let changed = await own.follow(photos: book.photos)
                     guard let self, !Task.isCancelled else { return }
+                    latest = book
+                    await follow()
                     if !haveAnswered {
                         haveAnswered = true
                         // Its previews are known to be in use now.
                         Task.detached(priority: .background) { libraries.prune() }
                     }
-                    if !changed.isEmpty { onChange?(changed) }
                 }
             },
             Task { [weak self, events = own.events] in
@@ -59,22 +65,65 @@ final class DocumentPictures {
                     guard let self, !Task.isCancelled else { return }
                     switch event {
                     case .changed(let changed): onChange?(changed)
+                    case .linked(let keys): onLinkedChange?(keys)
                     case .progress(let next):
                         progress = next
                         onProgress?(next)
                     }
                 }
             },
+            // The book is elsewhere, or other files are allowed to it.
+            Task { [weak self] in
+                for await _ in session.durability {
+                    let place = await Self.place(of: session)
+                    guard let self, !Task.isCancelled else { return }
+                    if self.place != nil, place != self.place { await follow() }
+                }
+            },
+            Task { [weak self] in
+                for await event in session.events {
+                    guard let self, !Task.isCancelled else { return }
+                    switch event {
+                    case .moved, .found: await follow()
+                    default: break
+                    }
+                }
+            },
         ]
     }
+    /// One at a time, each with the latest book.
+    private func follow() async {
+        let before = turn
+        let task = Task { [weak self, own, session] in
+            await before?.value
+            let place = await Self.place(of: session)
+            guard let self, let latest, !following.isEmpty else { return }
+            self.place = place
+            let changed = await own.follow(photos: latest.photos, project: latest.project, at: place)
+            if !changed.isEmpty { onChange?(changed) }
+        }
+        turn = task
+        await task.value
+    }
+    private var turn: Task<Void, Never>?
+    private let session: BookSession
+    private var latest: FollowerBook?
+    private var place: PicturesPlace?
+    private static func place(of session: BookSession) async -> PicturesPlace {
+        // One that is open read-only has no id, and keeps nothing.
+        let state = await session.bookID == nil ? nil : session.stateFolder
+        return await PicturesPlace(folder: session.current.snapshot.folder, approvals: session.approvals, state: state)
+    }
 
-    /// Returns when the libraries have answered for the first time, or after `limit`: until then the pictures are as the book has them.
+    /// Returns when the libraries have answered and the files were looked for the first time, or after `limit`: until then the pictures are as the book has them.
     func firstAnswer(within limit: Duration = .seconds(2)) async {
         let end = ContinuousClock.now + limit
         while !haveAnswered, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
     }
     func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] { await own.reports(ids) }
-    /// Looks again, and asks again for the previews that could not be had.
+    /// The linked texts and parameter files, by key.
+    func linked() async -> [String: LinkedDocument] { await own.linked() }
+    /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
     private(set) var isEditing = false
     /// While the user edits in the page, no change is told.
@@ -91,7 +140,7 @@ final class DocumentPictures {
     /// The book is closed.
     func close() {
         for task in following { task.cancel() }
-        (following, onChange, onProgress) = ([], nil, nil)
+        (following, onChange, onLinkedChange, onProgress) = ([], nil, nil, nil)
         Task { [own] in await own.close() }
     }
 }

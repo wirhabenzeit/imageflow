@@ -10,7 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { registerProvider } from '../../desktop/providers';
+import { registerProvider, replaceFileProvider } from '../../desktop/providers';
+import type { LinkedLocator, PackageLocator } from '../../src/source-locator';
 import { lightroomProvider } from '../../desktop/providers/lightroom';
 import { photosProvider } from '../../desktop/providers/photos';
 import type { PhotosPort } from '../../desktop/providers/photos';
@@ -53,13 +54,14 @@ function canonicalFolder(path: string): string {
 // (BookWindowController). Without an app that does (the headless checks), the photos show as unreadable. When the app says (`hello`) that it reads the library for the service (photos-remote.ts),
 // `photos` is that library, and the pictures are read there.
 //
-// With `pictures` the app owns both libraries: nothing here connects to them, and the providers answer with what the app hands over
+// With `pictures` the app owns both libraries and reads the photos that are files: nothing here connects to a library or reads such a file, and the providers answer with what the app hands over
 // (handed-pictures.ts).
 let unregisterProviders: (() => void)[] = [];
 function registerSourceProviders(userData: string, photos: PhotosPort | undefined, pictures: HandedPictures | undefined) {
   for (const unregister of unregisterProviders) unregister();
   if (pictures) {
-    unregisterProviders = [registerProvider(pictures.provider(lightroomProvider(pictures.lightroom))), registerProvider(pictures.provider(photosProvider(photos ?? photosLibrary())))];
+    unregisterProviders = [registerProvider(pictures.provider(lightroomProvider(pictures.lightroom))), registerProvider(pictures.provider(photosProvider(photos ?? photosLibrary()))),
+      replaceFileProvider<PackageLocator>((files) => pictures.fileProvider(files), 'package'), replaceFileProvider<LinkedLocator>((files) => pictures.fileProvider(files), 'linked')];
     return undefined;
   }
   // The bridge file the plugin reads (resources/ImageFlow.lrplugin/Bridge.lua): the fixed place the Electron app writes.

@@ -45,6 +45,11 @@ struct FollowOrder: Equatable {
         approvalsDue = true
         refused = nil
     }
+    /// What the service reads besides the two files is another one: a linked text or parameter file.
+    mutating func readAgain() {
+        reloadDue = true
+        refused = nil
+    }
     /// What the last one was refused for is gone.
     mutating func tryAgain() { refused = nil }
     /// The disk has the book up to `number`.

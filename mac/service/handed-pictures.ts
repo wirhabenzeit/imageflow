@@ -1,9 +1,9 @@
-// The photos of the libraries (Apple Photos, Lightroom Classic) of a book whose app owns the libraries (docs/decisions/0018): the app connects to
-// them, stores the previews in the shared store and hands over how each photo is (`openBook`, `showPictures`). Nothing here observes a library or
-// fetches a preview for the editor.
+// The photos of a book whose app reads them (docs/decisions/0018), in a library (Apple Photos, Lightroom Classic) or in a file: the app connects to the
+// libraries, finds and watches the files, stores the previews in the shared store and hands over how each photo is (`openBook`, `showPictures`). Nothing
+// here observes a library, opens a photo or fetches a preview for the editor.
 //
 // `provider` stands in for a library's provider wherever the desktop modules ask one: a load of the book, a Book check, an export. It answers with what
-// was handed over. Only the pixels an export prints come from the library itself, by way of the app: `lightroomJob`, and the Photos requests of
+// was handed over. Only the pixels an export prints come from the file, or from the library itself by way of the app: `lightroomJob`, and the Photos requests of
 // photos-remote.ts.
 import { assetFactSchema } from '../../src/asset-facts';
 import type { AssetFact } from '../../src/asset-facts';
@@ -17,9 +17,13 @@ import type { Observed, SourceProvider } from '../../desktop/source-provider';
 import type { ServiceParams } from '../../src/service-protocol';
 import type { AskApp } from './photos-remote';
 
+// A file's fact has no revision of its own: its digest is of its bytes, and tells its contents.
+type Fact = AssetFact & Required<Pick<AssetFact, 'revisions'>>;
+const withRevision = (fact: AssetFact | undefined): Fact | undefined => fact && { ...fact, revisions: fact.revisions ?? { revision: fact.digest } };
+
 export type PictureReport = ServiceParams<'showPictures'>['reports'][string];
 type LightroomPluginState = ServiceParams<'lightroomChanged'>['lightroom'];
-type Handed = { report: PictureReport; fact?: AssetFact };
+type Handed = { report: PictureReport; fact?: Fact };
 
 /** The plugin that is connected to the app. */
 export type AppLightroom = LightroomPort & { connected(plugin: LightroomPluginState): void };
@@ -57,11 +61,17 @@ export class HandedPictures {
   /** Takes what the app hands over, and returns the IDs. */
   take(reports: Record<string, PictureReport>): string[] {
     for (const [id, report] of Object.entries(reports)) {
-      const fact = report.fact === undefined ? undefined : assetFactSchema.safeParse(JSON.parse(report.fact)).data;
+      const fact = report.fact === undefined ? undefined : withRevision(assetFactSchema.safeParse(JSON.parse(report.fact)).data);
       this.handed.set(id, { report, ...(fact ? { fact } : {}) });
       this.moved.delete(id);
     }
     return Object.keys(reports);
+  }
+
+  /** What stands for the content of a photo, for comparisons: another one means that it looks or is otherwise. */
+  content(id: string) {
+    const { report, fact } = this.handed.get(id) ?? {};
+    return report && [report.state, fact?.digest, fact?.revisions.revision].join(':');
   }
 
   /** Has the open book know these facts, by which the photos are laid out and drawn. */
@@ -73,15 +83,35 @@ export class HandedPictures {
     }
   }
 
+  /** `files`: the provider that reads the files, which an export still does. */
+  fileProvider<L extends Locator>(files: SourceProvider<L>): SourceProvider<L> {
+    const { handed } = this;
+    const handedOver = this.provider(files);
+    return {
+      provider: files.provider,
+      async observe(book, refs, options) {
+        if (options?.originals) return files.observe(book, refs, options);
+        return (await handedOver.observe(book, refs, options)).map((answer, index) => {
+          if (answer.state !== 'available') return { ...answer, lastPreview: true };
+          const modified = handed.get(refs[index].id)?.report.modified;
+          return modified ? { ...answer, modified } : answer;
+        });
+      },
+      materialize: (...args) => files.materialize(...args),
+      watch: () => () => {},
+      repairs: (state) => files.repairs(state),
+    };
+  }
+
   /** `library`: the provider that would read the photos here, which is asked for originals only. */
   provider<L extends Locator>(library: SourceProvider<L>): SourceProvider<L> {
     const { handed, moved } = this;
     const observed = (id: string): Observed => {
       const { report, fact } = handed.get(id) ?? {};
-      if (!report) return { state: 'unreadable', problem: 'The photo’s library has not answered yet.' };
+      if (!report) return { state: 'unreadable', problem: 'The app has not said yet how this photo is.' };
       if (report.state !== 'available' && report.state !== 'pending') return { state: report.state, problem: report.problem ?? 'Original unavailable.' };
       if (!fact) return { state: 'unreadable', problem: 'Original unavailable: ' + (report.problem ?? 'The app told nothing of this photo.') };
-      const { width, height, captured, location, camera, provided, extra, revisions = { revision: fact.digest } } = fact;
+      const { width, height, captured, location, camera, provided, extra, revisions } = fact;
       return { state: 'available', facts: { width, height, captured, location, camera, provided, extra },
         // A preview from before the latest edit: the photo has a content that no preview is stored of.
         revisions: report.outOfDate ? { revision: revisions.revision, contentRevision: 'newer than ' + fact.digest } : revisions };
@@ -112,8 +142,8 @@ export class HandedPictures {
 /** Whether a photo looks or is described otherwise in `next` than in `before`. */
 export function showsOtherwise(before: OpenProject, next: OpenProject, id: string) {
   const told = (book: OpenProject) => {
-    const { key, width, height, captured, location, camera, provided, extra, problem } = book.photos.get(id) ?? {};
-    return JSON.stringify([key, width, height, captured, location, camera, provided, extra, problem, book.sources?.['photo:' + id], book.unavailablePhotos?.[id]]);
+    const { key, width, height, captured, location, camera, provided, extra, problem, estimatedCapture } = book.photos.get(id) ?? {};
+    return JSON.stringify([key, width, height, captured, location, camera, provided, extra, problem, estimatedCapture, book.sources?.['photo:' + id], book.unavailablePhotos?.[id]]);
   };
   return told(before) !== told(next);
 }

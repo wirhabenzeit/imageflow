@@ -51,6 +51,8 @@ final class ServiceFollower: BookPanels {
     /// The pictures that are others now than the service was told, and what tells it; nil for a service that has not opened the book.
     private var changedPictures: Set<String> = []
     private var isTellingPictures = false, hasPictures = false
+    /// A linked text or parameter file changed while the service opened the book: it may have read the one before.
+    private var isLinkedOutdated = false
     private var plugin: PictureWatch?
     /// Why the service does not show the newest book.
     var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
@@ -58,6 +60,7 @@ final class ServiceFollower: BookPanels {
     init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations, template: BookTemplate, pictures: DocumentPictures?) {
         (self.session, self.queue, self.rules, self.declarations, self.template, self.pictures) = (session, queue, rules, declarations, template, pictures)
         pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
+        pictures?.onLinkedChange = { [weak self] _ in self?.linkedChanged() }
     }
 
     // MARK: Opening
@@ -89,8 +92,10 @@ final class ServiceFollower: BookPanels {
         (order, latest) = (FollowOrder(opened: first.number), first)
         guard case .send(let send) = order.next() else { throw CancellationError() }
         let shown = try await self.send(send, first, to: service)
-        listen(to: books)
         hasPictures = true
+        if isLinkedOutdated { order.readAgain() }
+        listen(to: books)
+        Task { await sendWhatIsDue() }
         Task { await tellPictures() }
         return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
                           revision: shown.drawing, history: opened.history, assets: opened.assets, info: opened.info)
@@ -316,10 +321,17 @@ final class ServiceFollower: BookPanels {
             }
         }
         await pictures.firstAnswer()
-        changedPictures = []
+        (changedPictures, isLinkedOutdated) = ([], false)
         return .init(reports: await pictures.reports().mapValues(Self.report), lightroom: Self.state(libraries.plugin))
     }
 
+    /// The service reads the linked texts and parameter files itself, but does not watch them.
+    private func linkedChanged() {
+        isLinkedOutdated = true
+        guard service != nil, hasPictures else { return }
+        order.readAgain()
+        Task { await sendWhatIsDue() }
+    }
     private func picturesChanged(_ ids: Set<String>) {
         changedPictures.formUnion(ids)
         Task { await tellPictures() }
@@ -352,8 +364,9 @@ final class ServiceFollower: BookPanels {
         }
     }
 
-    private static func report(_ picture: PictureReport) -> LibraryPicture {
-        LibraryPicture(state: picture.state.rawValue, fact: picture.fact.map { String(decoding: $0, as: UTF8.self) }, problem: picture.problem, outOfDate: picture.isOutOfDate ? true : nil)
+    private static func report(_ picture: PictureReport) -> HandedPicture {
+        HandedPicture(state: picture.state.rawValue, fact: picture.fact.map { String(decoding: $0, as: UTF8.self) }, problem: picture.problem, outOfDate: picture.isOutOfDate ? true : nil,
+                       modified: picture.modified.map { $0.formatted(.iso8601.time(includingFractionalSeconds: true)) })
     }
     private static func state(_ plugin: LightroomPlugin?) -> LightroomPluginState {
         plugin.map { .init(catalog: .init(id: $0.catalog, name: $0.catalogName), version: $0.version) } ?? .init()

@@ -23,6 +23,8 @@ public final class PictureLibraries: @unchecked Sendable {
     private let lightroom: LightroomProvider
     private let listener: LightroomListener
     private let staging: URL
+    /// Tests do not wait as long.
+    var filePace = BookFileSources.Pace()
     private let lock = NSLock()
     private var books: [ObjectIdentifier: WeakBook] = [:]
     private struct WeakBook { weak var book: OpenBookPictures? }
@@ -68,10 +70,11 @@ public final class PictureLibraries: @unchecked Sendable {
     // MARK: Books
 
     /// The pictures of a book that is being opened. `facts` is its `assets-meta.json`; what is learned goes to `record`, some at a time, by picture, each as
-    /// its entry in that file.
-    public func open(facts: Data?, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
+    /// its entry in that file. `mirror` hears what was read of the linked texts and parameter files, and which there are, by key.
+    public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
-        let book = OpenBookPictures(BookPictures(providers: providers, store: store, facts: own, staging: staging), own, store)
+        let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
+        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store)
         lock.withLock {
             books = books.filter { $0.value.book != nil }
             books[ObjectIdentifier(book)] = WeakBook(book: book)

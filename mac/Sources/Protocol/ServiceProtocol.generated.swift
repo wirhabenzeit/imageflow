@@ -476,11 +476,12 @@ struct PingResult: Codable, Equatable {
     let message: String
 }
 
-struct LibraryPicture: Codable, Equatable {
+struct HandedPicture: Codable, Equatable {
     let state: String
     var fact: String? = nil
     var problem: String? = nil
     var outOfDate: Bool? = nil
+    var modified: String? = nil
 }
 
 struct LightroomPluginState: Codable, Equatable {
@@ -623,7 +624,7 @@ struct OpenBookRequest: ServiceRequest {
     static let concernsBook = false
     struct Follow: Codable, Equatable {
         struct Pictures: Codable, Equatable {
-            let reports: [String: LibraryPicture]
+            let reports: [String: HandedPicture]
             let lightroom: LightroomPluginState
         }
         let folder: String
@@ -651,7 +652,7 @@ struct ShowPicturesRequest: ServiceRequest {
     typealias Reply = PicturesTaken
     static let operation = "showPictures"
     static let concernsBook = true
-    let reports: [String: LibraryPicture]
+    let reports: [String: HandedPicture]
 }
 
 struct OpenSheetRequest: ServiceRequest {

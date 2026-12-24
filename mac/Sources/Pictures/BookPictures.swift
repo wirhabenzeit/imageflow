@@ -4,8 +4,10 @@ import Foundation
 enum PictureEvent: Equatable, Sendable {
     case status(PictureProviderKind, PictureProviderStatus)
     case changed(PictureChanges)
-    /// The previews on their way, over all libraries; nil once there are none.
+    /// The previews on their way, over all libraries and files; nil once there are none.
     case progress(PictureProgress?)
+    /// Linked texts and parameter files that hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
+    case linked(Set<String>)
 }
 public struct PictureProgress: Equatable, Sendable { public var done: Int; public var total: Int }
 
@@ -42,17 +44,24 @@ final class PictureMailbox: @unchecked Sendable {
     private let lock = NSLock()
     private var statuses: [(PictureProviderKind, PictureProviderStatus)] = []
     private var changes = PictureChanges()
+    private var linked: Set<String> = []
     private var progress: PictureProgress??
+    /// Of the libraries and of the files.
+    private var parts: [Source: PictureProgress] = [:]
     private var isClosed = false
+    enum Source { case libraries, files }
     private var waiter: CheckedContinuation<PictureEvent?, Never>?
 
-    func put(_ event: PictureEvent) {
+    func put(_ event: PictureEvent, from source: Source = .libraries) {
         lock.withLock { () -> (() -> Void)? in
             guard !isClosed else { return nil }
             switch event {
             case .status(let kind, let status): statuses.removeAll { $0.0 == kind }; statuses.append((kind, status))
             case .changed(let more): changes.add(more)
-            case .progress(let now): progress = .some(now)
+            case .linked(let more): linked.formUnion(more)
+            case .progress(let now):
+                parts[source] = now
+                progress = .some(parts.isEmpty ? nil : parts.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) })
             }
             return give()
         }?()
@@ -82,6 +91,7 @@ final class PictureMailbox: @unchecked Sendable {
         let event: PictureEvent
         if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
         else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
+        else if !linked.isEmpty { event = .linked(linked); linked = [] }
         else if let now = progress { event = .progress(now); progress = nil }
         else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }
         else { return nil }
@@ -135,7 +145,7 @@ actor BookPictures {
     private let fetch: PictureFetch
     private let pace: Pace
     private let clock: PictureClock
-    private let mailbox = PictureMailbox()
+    nonisolated let mailbox = PictureMailbox()
 
     private var pictures: [String: PictureReference] = [:]
     private(set) var states: [String: PictureState] = [:]
