@@ -358,7 +358,7 @@ answer from it; the Book check is of the last save.
 - **Only reads are answered**, from a list (`followerRefusal`): saves, undo, imports, source repairs and reloads are
   refused, whether the app or the page asks. `history`, `canUndo` and `canRedo` say nothing about such a book, no answer
   calls it read-only, and `getBookInfo` leaves out `editsInPlace`.
-- **`followBook` does not wait** for a sheet that is opening, nor for Lightroom Classic. Any other request answers for the
+- **`followBook` does not wait** for a sheet that is opening, nor for Lightroom Classic, and `getSidebar` of such a book not for the sheet either. Any other request answers for the
   follows sent before it, and perhaps for a later one: an answer names the one revision that all of it is of. Assets or
   book info of a revision that is no longer kept (24 are) are left out of it.
 - **A sheet is opened by its spread**: `openSheet {sheet, spread}`, where `sheet` is not looked at, because an edit can move
@@ -834,14 +834,14 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | | |
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
-| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, and with `onBook` the sidebar and the previews. `onNews` says that a panel must be asked for again although the book did not change. |
-| `SwiftPanels` | Implements `BookPanels`. The [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; the sheets and the previews still from `ServiceFollower`. |
+| `BookPanels` | What the window asks for the panels, by spread: the sheets with the facts of the book (`ShownSheets`), layouts, Inspector. `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
+| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; the previews, and what the template itself calls a sheet, still from `ServiceFollower`. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
-| `ServiceFollower` | Has the sheets, the previews and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `ServiceFollower` | Has the previews, the names a template gives its sheets and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
-layout picker and the Inspector are made again at once, the sidebar follows when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
+sidebar, the layout picker and the Inspector are made again at once, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
 
@@ -863,6 +863,19 @@ not after a parameter that names no source, nor after a crop.
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
   (`DocumentCoordinator.hasSheets`). The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+
+### The sidebar
+
+With `--swift-document` the rows, their labels, what may be done to each, the choices of *Change Layout*, the format, the cover and the counts come from the newest book (`EditQueue.sheets()`: `LiveBook.sheetList` and
+`LiveBook.facts`) as soon as an edit is in it. Windows without the flag still get all of that from the service. With a template that cannot be read the sidebar shows what the book and the last valid declarations give.
+
+- **Drawings come later, by spread.** A sheet that is new shows a placeholder until the service has drawn it, one that is gone goes at once, one that moved takes its picture along, and one that did not change keeps it.
+  A sheet that the service does not know yet can be selected; it opens once the service has the book (`DocumentCoordinator.undrawn`).
+- **Names.** What a template calls a sheet by its `title` function is known only to a page that runs the template, which is the service's until the app reads it in a page of its own. `SheetNames` (tested without the app) keeps the last
+  name of a sheet as long as its layout is the same, also when its text changes, and otherwise shows the label of the layout until the service has named it.
+- **The service answers `getSidebar` of a followed book out of turn**, like `followBook`: the sheet that is opening holds the turn until its page has drawn it, and that page may wait for the very next book, which the app sends after this answer.
+
+`node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo with the document service stopped, and compares the list with the one after the service has followed.
 
 ### The layout picker and the Inspector
 

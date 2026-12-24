@@ -364,6 +364,13 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     });
   }
 
+  async function stateOfSheets({ sheet, assets }: { sheet: number; assets?: boolean }) {
+    // A followed book can have no sheets, and still a state.
+    if (!following || sheet || sheets.length) requireSheet(sheet);
+    return await committed(await ask<BookMutation>('sidebar', { op: 'state', sheet }), { assets });
+  }
+  const sidebarState = onBook(stateOfSheets);
+
   const handlers: ServiceHandlers = {
     async hello({ protocolVersion: theirs, hiddenPages, photos: access }) {
       greeted = theirs === protocolVersion;
@@ -489,11 +496,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         info: await bookInfoForReply(revision),
       };
     }),
-    getSidebar: onBook(async ({ sheet, assets }: { sheet: number; assets?: boolean }) => {
-      // A followed book can have no sheets, and still a state.
-      if (!following || sheet || sheets.length) requireSheet(sheet);
-      return await committed(await ask<BookMutation>('sidebar', { op: 'state', sheet }), { assets });
-    }),
+    async getSidebar(params, context) {
+      if (!following) return await sidebarState(params, context);
+      // Not in turn, as `followBook`: the app sends the next book after this answer, and the page of a sheet that is being
+      // opened, which holds the turn, may wait for that very book.
+      requireBook(context);
+      await follows;
+      return await stateOfSheets(params);
+    },
     moveSpread: sidebarEdit('move'),
     swapSpreadPages: sidebarEdit('swap'),
     undo: sidebarEdit('undo'),

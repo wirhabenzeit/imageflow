@@ -5,12 +5,15 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// Keeps the document service showing the book the app edits, and tells of the sheets and the drawings it has then. The only place that knows
+/// Keeps the document service showing the book the app edits, and tells of the drawings it has then. The only place that knows
 /// that the service follows: `FollowOrder` decides what it is sent, this sends it.
 @MainActor
 final class ServiceFollower {
-    var onBook: ((ShownBook) -> Void)?
-    private(set) var shown: BookRevision?
+    var onDrawing: ((ShownDrawing) -> Void)?
+    /// The newest drawing.
+    private(set) var drawing: ShownDrawing?
+    /// The book that the service shows.
+    private var shown: BookRevision?
     /// Why the service does not show the book as it is, for the user.
     var onProblem: ((String) -> Void)?
     /// The book is shown again after `onProblem` had this to say of it: a broken template that is mended.
@@ -37,8 +40,6 @@ final class ServiceFollower {
     private var service: DocumentService?
     private var order = FollowOrder(opened: 0)
     private var latest: FollowerBook?
-    /// The drawing that the service shows, and the address of one of its previews.
-    private var drawing: String?, preview: String?
     private var approvals: Data?
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
@@ -88,15 +89,15 @@ final class ServiceFollower {
         guard self.service === service else { throw CancellationError() }
         (order, latest) = (FollowOrder(opened: first.number), first)
         guard case .send(let send) = order.next() else { throw CancellationError() }
-        let shown = try await self.send(send, first, to: service)
+        let sheets = try await self.send(send, first, to: service)
         hasPictures = true
         if isLinkedOutdated { order.readAgain() }
         listen(to: books)
         Task { await sendWhatIsDue() }
         Task { await tellPictures() }
         lookAtTemplate()
-        return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
-                          revision: shown.drawing, history: opened.history, info: opened.info)
+        return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: sheets.previews, sidebar: sheets.sidebar,
+                          revision: sheets.revision, history: opened.history, info: opened.info)
     }
 
     /// The service has ended, or the window is closed.
@@ -173,9 +174,9 @@ final class ServiceFollower {
                 await pageHas?(book.number)
                 guard self.service === service else { return }
                 do {
-                    let shown = try await self.send(send, book, to: service)
+                    _ = try await self.send(send, book, to: service)
                     guard self.service === service else { return }
-                    onBook?(shown)
+                    if let drawing { onDrawing?(drawing) }
                     if let words = refused { refused = nil; onMended?(words) }
                     if send.reload { lookAtTemplate() }
                     settle()
@@ -262,7 +263,7 @@ final class ServiceFollower {
         }
     }
 
-    private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> ShownBook {
+    private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> (previews: [String], sidebar: SidebarState, revision: String) {
         let bundle = send.reload ? try await templateBundle() : nil
         guard self.service === service else { throw CancellationError() }
         if send.approvals { approvals = await session.approvals }
@@ -275,19 +276,30 @@ final class ServiceFollower {
         order.drew(state.revision, send.number)
         if answer.reloaded { loads += 1 }
         shown = book.revision
-        (drawing, preview) = (state.revision, state.previews.first)
-        return ShownBook(number: send.number, drawing: state.revision, previews: state.previews, sheets: state.sidebar)
+        drawing = Self.drawing(send.number, state.revision, state.previews, state.sidebar, followsEdit: true, redraw: [])
+        return (state.previews, state.sidebar, state.revision)
+    }
+    private static func drawing(_ number: Int, _ id: String, _ previews: [String], _ sheets: SidebarState, followsEdit: Bool, redraw: Set<String>?) -> ShownDrawing {
+        func byID(_ values: [String]) -> [String: String] { Dictionary(zip(sheets.ids, values), uniquingKeysWith: { first, _ in first }) }
+        return ShownDrawing(number: number, id: id, previews: byID(previews), names: byID((sheets.labels ?? []).map(\.name)), followsEdit: followsEdit, redraw: redraw)
     }
 
-    /// The service tells of a change by itself: a picture it has now, a template it read again. False when that is of an older book.
-    func isNews(_ change: BookChanged) -> Bool {
-        guard let drawing = change.revision else { return true }
+    /// The service tells of a change by itself: a picture it has now, a template it read again.
+    func hear(_ change: BookChanged) {
+        guard let id = change.revision else { return }
         loads += 1
-        if let followed = change.followed, let number = order.number(of: followed) { order.drew(drawing, number) }
-        guard order.isCurrent(drawing) else { return false }
-        self.drawing = drawing
-        if let first = change.previews?.first { preview = first }
-        return true
+        let number = change.followed.flatMap { order.number(of: $0) }
+        if let number { order.drew(id, number) }
+        guard let previews = change.previews, let sheets = change.sidebar else { return }
+        let redraw = change.redraw.map(Set.init)
+        if order.isCurrent(id) {
+            drawing = Self.drawing(number ?? drawing?.number ?? 0, id, previews, sheets, followsEdit: false, redraw: redraw)
+        } else {
+            // The window has the drawing of a later book, whose previews lack what this one brought.
+            drawing?.followsEdit = false
+            drawing?.redraw = redraw
+        }
+        if let drawing { onDrawing?(drawing) }
     }
     /// Whether an answer of the service about this drawing is not older than what the window shows.
     func isCurrent(_ drawing: String?) -> Bool { drawing.map(order.isCurrent) ?? true }
@@ -409,8 +421,8 @@ final class ServiceFollower {
     var onTiles: (() -> Void)?
     /// Where the service draws the layouts of a sheet, all on one page (`layoutsState` of mac/service/backend.ts); nil unless it shows this very book, with its pictures.
     func tiles(of sheet: String, page: String?, in revision: BookRevision) -> String? {
-        guard service != nil, shown == revision, !isSending, !isDue, !isTellingPictures, changedPictures.isEmpty, let drawing, var url = preview.flatMap(URLComponents.init(string:)) else { return nil }
-        url.path = "/render/" + drawing
+        guard service != nil, shown == revision, !isSending, !isDue, !isTellingPictures, changedPictures.isEmpty, let drawing, var url = drawing.previews.first.flatMap({ URLComponents(string: $0.value) }) else { return nil }
+        url.path = "/render/" + drawing.id
         url.queryItems = [("view", "layouts"), ("spread", sheet), ("sentinel", Self.sentinel()), ("page", page)].compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         return url.string
     }

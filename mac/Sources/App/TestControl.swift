@@ -793,7 +793,7 @@ final class TestControl {
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
                    && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
-               "items": document.sheets.map(\.id.uuidString), "status": book.status.stringValue,
+               "items": document.sheets.map(\.id.uuidString), "placeholders": zip(state.ids, document.sheets).filter { !$1.isReadable }.map(\.0), "status": book.status.stringValue,
                "placeholderDraws": document.placeholderDraws,
                "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
     }
@@ -1283,7 +1283,7 @@ final class TestControl {
     private func submitMeanwhile(_ command: [String: Any], _ book: BookWindowController) -> String? {
         guard let editing = book.editing, let others = command["meanwhile"] as? [[String: Any]] else { return nil }
         guard let data = try? JSONSerialization.data(withJSONObject: others), let list = try? JSONParser.parse(data).array else { return "meanwhile needs operations" }
-        editing.queue.submit(EditRequest(basedOn: editing.panels.shown ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
+        editing.queue.submit(EditRequest(basedOn: book.shownSheets?.revision ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
         return nil
     }
 

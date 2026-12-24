@@ -5,7 +5,7 @@ import ImageFlowEditing
 import UniformTypeIdentifiers
 
 /// A window whose book the app edits itself (`BookEditing`). An edit does not take the live sheet out of the editor, as one of the document service does:
-/// the page shows what changed where it is, and the panels follow a moment later.
+/// the page shows what changed where it is, and the panels show it at once. Only the pictures of the sheets follow a moment later.
 extension BookWindowController {
     func connectEditing() {
         guard let editing else { return }
@@ -16,11 +16,12 @@ extension BookWindowController {
             NSSound.beep()
         }
         editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
-        editing.panels.onBook = { [weak self] in self?.show($0) }
+        editing.panels.onDrawing = { [weak self] in self?.show($0) }
         editing.panels.onNews = { [weak self] news in
             guard let self, !self.coordinator.isClosing else { return }
-            if news != .marks { self.refreshLayouts() }
-            if news != .tiles { self.refreshInspector() }
+            if news == .template || news == .names { self.refreshSheets() }
+            if news == .template || news == .tiles { self.refreshLayouts() }
+            if news == .template || news == .marks { self.refreshInspector() }
         }
         assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
@@ -115,31 +116,110 @@ extension BookWindowController {
     /// The previews of these sheets are out of date (nil: all). They are drawn again once whoever draws them has the book, by its number.
     private func sheetsChange(_ number: Int, _ sheets: Set<String>?, concernsSources: Bool) {
         jobs.bookOutdated()
-        changesToShow.append((number, sheets, concernsSources))
+        changesToShow.append((number, sheets))
         sidebar.markDirty(sheets ?? Set(sidebar.state?.ids ?? []))
         refreshChrome()
         guard !coordinator.isClosing else { return }
+        refreshSheets()
         refreshLayouts()
         refreshInspector()
+        if concernsSources { refreshAssetsSoon() }
     }
 
-    private func show(_ book: ShownBook) {
-        guard !coordinator.isClosing else { return }
-        var dirty: Set<String>? = []
-        for change in changesToShow where change.number <= book.number {
-            dirty = change.sheets.flatMap { dirty?.union($0) }
-            if change.concernsSources { assetsOutdated = true }
+    /// Shows the sheets of the book as it is now. Their pictures follow with a drawing.
+    func refreshSheets() {
+        guard let panels = editing?.panels else { return }
+        Task { [weak self] in
+            guard let sheets = try? await panels.sheets() else { return }
+            self?.show(sheets)
         }
-        changesToShow.removeAll { $0.number <= book.number }
-        if let id = editing?.sheetToSelect(from: sidebar.state?.ids ?? [], to: book.sheets.ids, number: book.number) { sheetToSelect = id }
-        bookChanged(BookChanged(revision: book.drawing, previews: book.previews, sidebar: book.sheets), dirty: dirty ?? Set(book.sheets.ids), isEdit: true)
-        jobs.note(revision: book.drawing, info: nil, isEdit: true)
-        if let id = sheetToSelect, let index = book.sheets.ids.firstIndex(of: id) {
+    }
+    private func show(_ sheets: ShownSheets) {
+        // Before the window has the book, and after it had a later one.
+        guard !coordinator.isClosing, let editing, let before = sidebar.state, sheets.number >= shownSheets?.number ?? 0 else { return }
+        shownSheets = sheets
+        jobs.note(revision: nil, info: sheets.info)
+        showSheetWidth()
+        let ids = sheets.state.ids, isOther = ids != before.ids
+        if let id = editing.sheetToSelect(from: before.ids, to: ids, number: sheets.number) { sheetToSelect = id }
+        if sheets.state != before {
+            // The pass that draws the first preview has the sheets there were.
+            if isOther, canvas.document.sheets.isEmpty || ids.isEmpty { previewTask?.cancel() }
+            arrange(sheets.state, dirty: [], placeholder: isOther ? placeholderSize : nil, animated: true)
+        }
+        findPreviews()
+        if let drawing = editing.panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { refreshPreviewsSoon() }
+        if isOther {
+            refreshLayouts()
+            refreshInspector()
+        }
+        advance()
+        if let id = sheetToSelect, let index = ids.firstIndex(of: id) {
             sheetToSelect = nil
             sidebar.navigate(index, animated: true)
         }
-        if assetsOutdated { refreshAssetsSoon() }
         showEmptyBook()
+    }
+    /// A sheet that has no preview yet stands in the canvas with the size of the book's sheets.
+    private var placeholderSize: CGSize {
+        guard let info = shownSheets?.info, let width = info.sheetWidthMM, let height = info.sheetHeightMM, width > 0 else { return CGSize(width: PreviewCache.width, height: 1600) }
+        return CGSize(width: Double(PreviewCache.width), height: Double(PreviewCache.width) * height / width)
+    }
+
+    /// The document service has drawn the book, with everything up to the changes it knows of.
+    func show(_ drawing: ShownDrawing) {
+        guard !coordinator.isClosing, let ids = sidebar.state?.ids else { return }
+        var dirty = drawing.redraw
+        for change in changesToShow where change.number <= drawing.number { dirty = change.sheets.flatMap { dirty?.union($0) } }
+        changesToShow.removeAll { $0.number <= drawing.number }
+        // Of a book whose sheets are not listed yet some may be new. Those that are gone go when they are.
+        let isListed = drawing.number <= shownSheets?.number ?? 0
+        sidebar.markDirty(dirty.map { isListed ? $0.intersection(ids) : $0 } ?? Set(ids))
+        currentRevision = drawing.id
+        findPreviews()
+        jobs.note(revision: drawing.id, info: nil, isEdit: drawing.followsEdit)
+        coordinator.bookLoading = false
+        coordinator.bookLoaded()
+        if canvas.document.sheets.isEmpty {
+            // The pass that draws the first preview is not begun again: pictures that come a moment after the book opened leave it mostly as it was.
+            if previewTask != nil { changedBeforeShown = true } else if !ids.isEmpty { drawFirstPreviews() }
+        } else if drawing.followsEdit { refreshPreviewsSoon() } else { drawOutdatedPreviews() }
+        if !drawing.followsEdit {
+            refreshLayouts()
+            refreshInspector()
+        }
+        advance()
+    }
+    /// Which of the sheets on show the newest drawing has, and where. The others keep the preview or the placeholder they have.
+    func findPreviews() {
+        let previews = editing?.panels.drawing?.previews ?? [:], ids = sidebar.state?.ids ?? []
+        previewURLs = ids.map { previews[$0] ?? "" }
+        coordinator.undrawn = Set(ids.indices.filter { previewURLs[$0].isEmpty })
+    }
+
+    /// The document service has the book open: the first one of this window. `sheets`: nil while nothing is known of what the template declares. Then the service's own list has to do.
+    func showFirst(_ sheets: ShownSheets?, _ book: OpenedBook) {
+        shownSheets = sheets
+        sidebar.accept(sheets?.state ?? book.sidebar)
+        findPreviews()
+        currentRevision = editing?.panels.drawing?.id
+        // The book may have changed since these were asked for.
+        refreshSheets()
+    }
+    /// The first preview gives the canvas its sheets. A book that has just got a sheet more waits for the drawing with that one.
+    func drawFirstPreviews() {
+        guard coordinator.undrawn.isEmpty else {
+            arrange(sidebar.state!, dirty: nil, placeholder: placeholderSize)
+            return select(requested)
+        }
+        beginPreviewPass(previewURLs, first: requested)
+    }
+    /// Another service has opened the book: every sheet is drawn again.
+    func showAgain(_ sheets: ShownSheets?) {
+        if let sheets { show(sheets) }
+        guard var drawing = editing?.panels.drawing else { return }
+        (drawing.followsEdit, drawing.redraw) = (false, nil)
+        show(drawing)
     }
 
     /// Draws the sheets that are out of date once edits pause: a slider makes many.
@@ -152,7 +232,7 @@ extension BookWindowController {
     /// Draws the sheets that are out of date or have no preview, from the book as it is now.
     func drawOutdatedPreviews() {
         guard !coordinator.isClosing, let ids = sidebar.state?.ids, ids.count == previewURLs.count, ids.count == canvas.document.sheets.count else { return }
-        let dirty = Set(ids.indices.filter { sidebar.dirtyIDs.contains(ids[$0]) || !canvas.document.sheets[$0].isReadable })
+        let dirty = Set(ids.indices.filter { !previewURLs[$0].isEmpty && (sidebar.dirtyIDs.contains(ids[$0]) || !canvas.document.sheets[$0].isReadable) })
         if !dirty.isEmpty { beginPreviewPass(previewURLs, first: min(requested, ids.count - 1), refreshing: dirty) }
     }
     private func refreshAssetsSoon() {
@@ -271,7 +351,7 @@ extension BookWindowController {
         }
     }
     private func startBook(_ editing: BookEditing, _ choose: @escaping (FirstSpreads) -> ([EditOperation], String)?) {
-        let shown = editing.panels.shown
+        let shown = shownSheets?.revision
         editing.begin {
             guard let first = try? await editing.queue.firstSpreads(), let (operations, label) = choose(first), !operations.isEmpty else {
                 return editing.refuse("This template has no layout that can start a book.")
@@ -283,7 +363,7 @@ extension BookWindowController {
     /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
     private func change(_ op: String, _ id: String, _ editing: BookEditing) {
         guard id != coverID.text else { return NSSound.beep() }
-        let spread = ExactString(id), shown = editing.panels.shown
+        let spread = ExactString(id), shown = shownSheets?.revision
         // What is typed for the spread goes with its copy.
         inspector.commitPending()
         editing.begin {
@@ -305,7 +385,7 @@ extension BookWindowController {
         let previous = target > 0 ? others[target - 1] : nil
         guard id != coverID.text, !(target == 0 && state.ids.first == coverID.text) else { return refuseUnsupported() }
         sheetToSelect = id
-        let shown = editing.panels.shown
+        let shown = shownSheets?.revision
         editing.begin { [self] in
             // It names both spreads by their ids.
             if await editing.edit([.moveSpread(ExactString(id), after: previous.flatMap { $0 == coverID.text ? nil : ExactString($0) })], label: "Spread moved",
