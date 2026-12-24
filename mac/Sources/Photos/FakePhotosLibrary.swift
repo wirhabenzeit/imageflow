@@ -15,7 +15,8 @@ import UniformTypeIdentifiers
 ///       "imageDelayMs": 0,             // how long each picture takes, cancellable
 ///       "assets": [ { "local": "L1", "cloud": "C1", "width": 1600, "height": 1200, "color": "#c0562f",
 ///                     "created": 1.7e12, "offsetMinutes": 60, "caption": "…", "keywords": ["…"], "filename": "…",
-///                     "favorite": true, "adjusted": 1.7e12, "missing": false } ] }
+///                     "favorite": true, "adjusted": 1.7e12, "missing": false } ],
+///       "dragged": [ { "local": "L1", "file": "/…/Some.photoslibrary/…/x.jpeg", "isImage": true } ] }   // the last drag
 ///
 /// A picture is the asset's colour with a lighter frame, 1400 px on its long edge or at full size.
 final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
@@ -49,6 +50,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         var onRequest: String?
         var imageDelayMs: Int?
         var assets: [Asset]
+        var dragged: [DraggedPhoto]?
     }
 
     private let lock = NSLock()
@@ -61,6 +63,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     private var _status: String
     private var onRequest: String
     private var assets: [Asset]
+    private let drag: [DraggedPhoto]
     private var _imageDelay: Duration
     private let subscribers = PhotosSubscribers()
     private var _requests = 0
@@ -68,17 +71,18 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     private var _cancelled = 0
     private var _tracked: [[String]] = []
 
-    init(status: String = "authorized", onRequest: String = "authorized", imageDelayMs: Int = 0, assets: [Asset]) {
+    init(status: String = "authorized", onRequest: String = "authorized", imageDelayMs: Int = 0, assets: [Asset], dragged: [DraggedPhoto] = []) {
         _status = status
         self.onRequest = onRequest
         self.assets = assets
+        drag = dragged
         _imageDelay = .milliseconds(imageDelayMs)
     }
 
     convenience init(fixture url: URL) throws {
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
         self.init(status: fixture.status ?? "authorized", onRequest: fixture.onRequest ?? "authorized",
-                  imageDelayMs: fixture.imageDelayMs ?? 0, assets: fixture.assets)
+                  imageDelayMs: fixture.imageDelayMs ?? 0, assets: fixture.assets, dragged: fixture.dragged ?? [])
     }
 
     // MARK: What a test sees and sets
@@ -119,6 +123,8 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         setStatus(answer)
         return answer
     }
+
+    func dragged() -> [DraggedPhoto] { drag }
 
     func subscribe(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription { subscribers.add(listener) }
 

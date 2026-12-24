@@ -44,3 +44,24 @@ extension BookWindowController {
         }
     }
 }
+
+/// Files, and originals that were moved, of a book that the app edits (`BookEditing+Sources`) or of one that the service has.
+extension BookWindowController {
+    /// Runs such a change and tells the user what came of it.
+    func changeSources(_ work: @escaping @MainActor (BookEditing) async throws -> String) {
+        guard let editing else { return }
+        editing.begin { [weak self] in
+            do { editing.sourceWords = try await work(editing); self?.report(editing.sourceWords) } catch { self?.editing?.refuse(error.localizedDescription) }
+        }
+    }
+    func locateAsset(_ key: String, at path: String) {
+        report("Looking for the original…")
+        if editing != nil { return changeSources { try await $0.locate(key, at: path) } }
+        runBookChange(.source) { LocateSourceRequest(sheet: $0, key: key, path: path) }
+    }
+    func locateMissing(in folder: String) {
+        report("Looking for the originals…")
+        if editing != nil { return changeSources { try await $0.locate(in: folder) } }
+        runBookChange(.source) { LocateSourcesInFolderRequest(sheet: $0, folder: folder) }
+    }
+}

@@ -803,7 +803,6 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
       }
       const { file, kind, info } = entry;
       const folder = kind === 'photo' ? 'photos' : kind === 'file' ? 'files' : 'texts';
-      const registry = kind === 'file' ? project.files : project.texts;
       const previous = await alreadyHeld(kind, file, await realpath(file), info.size);
       if (previous) {
         counts.existing = (counts.existing ?? 0) + 1;
@@ -828,13 +827,10 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
         moves.push({ from: stagedName, to: relativePath });
         copied.push(path);
       }
-      if (kind === 'photo') photoIndex[id] = { path: linked ? original : relativePath, ...(linked ? { linked: true } : {}), title: basename(file, extname(file)) };
-      else {
-        // A text from an app with a syntax of its own is stored with that dialect, linked or copied (ADR 0015). A file
-        // already in the book, as an agent's in inbox/, is no app's, wherever the book itself is kept.
-        const dialect = kind === 'markdown' && !isInside(book.folder, original) ? (await fileAppFor(original))?.dialect : undefined;
-        registry[id] = linked ? { path: original, linked: true, ...(dialect ? { dialect } : {}) } : dialect ? { path: relativePath, dialect } : relativePath;
-      }
+      // A text from an app with a syntax of its own is stored with that dialect, linked or copied (ADR 0015). A file
+      // already in the book, as an agent's in inbox/, is no app's, wherever the book itself is kept.
+      const dialect = kind === 'markdown' && !isInside(book.folder, original) ? (await fileAppFor(original))?.dialect : undefined;
+      addFile({ project, photoIndex }, { kind, id, path: linked ? original : relativePath, linked, title: basename(file, extname(file)), dialect });
       if (kind === 'photo') counts.photos++; else if (kind === 'markdown') counts.texts++; else counts.files++;
       imported.push(id);
       held.push({ kind, id, linked, path: linked ? original : staged });
@@ -857,6 +853,13 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     }
     throw error;
   }
+}
+
+/** Adds an imported file to `files`: `path` is relative to the book, or with `linked` where the original is. A text or a file has no title. */
+export function addFile({ project, photoIndex }: ProjectFiles, { kind, id, path, linked, title, dialect }:
+  { kind: 'photo' | 'markdown' | 'file'; id: string; path: string; linked: boolean; title: string; dialect?: string }) {
+  if (kind === 'photo') photoIndex[id] = { path, ...(linked ? { linked: true } : {}), title };
+  else (kind === 'file' ? project.files : project.texts)[id] = linked ? { path, linked: true, ...(dialect ? { dialect } : {}) } : dialect ? { path, dialect } : path;
 }
 
 /**

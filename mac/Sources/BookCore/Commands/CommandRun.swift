@@ -243,7 +243,7 @@ struct CommandRun {
         for (position, sheet) in book.spreads.enumerated() where former[sheet.id] !== sheet { try check(sheet.record, at: "spreads", String(position)) }
         if start.cover == nil { try checkCover() }
     }
-    mutating func finished(makeID: () -> String) throws -> LiveEdit {
+    mutating func finished(relocates: Bool = false, makeID: () -> String) throws -> LiveEdit {
         settleCover()
         try checkReservedKeys()
         try settle()
@@ -253,7 +253,7 @@ struct CommandRun {
         return LiveEdit(book: change.isEmpty ? start : book, change: change, messages: messages, unchanged: unchanged,
                         affectedSpreads: inBookOrder(unique(affected.filter { $0 != coverID })),
                         affectsCover: spreads.contains(coverID), reflow: reflow, renumbered: renumbered(except: spreads),
-                        created: created.filter { book.position(of: $0) != nil }, references: references, changesSources: changesSources, written: written)
+                        created: created.filter { book.position(of: $0) != nil }, references: references, changesSources: changesSources, relocates: relocates, written: written)
     }
 
     /// `inBookOrder`: a spread that was removed follows the nearest one before it that is still in the book, and removed
