@@ -37,8 +37,11 @@ public actor SyncEngine {
     var isMovingOriginals = false, fetching = 0
     /// What the latest version names and the remote lacks, while this Mac has others in their place: previews, by the digest of the picture, and the cover. The next sync names those.
     var lostPreviews: [String: String] = [:], lostCover: String?
-    /// Originals that arrived, by photo, and that `sync.json` does not have yet.
-    var unnoted: [String: String] = [:]
+    /// The commit after which previews that are stored may be others than the version names (`checkPreviews`): the one last synced when that was looked at last. Previews that this Mac
+    /// sent or took since are right, as are those stored at the times in `checkedPreviews`.
+    var previewsCheckedAt: String?, rightPreviews: Set<BlobKey> = [], checkedPreviews: [BlobKey: Date] = [:]
+    /// What `sync.json` is still to say of this Mac's originals, by photo.
+    var unnoted: [String: OriginalNote] = [:]
     /// The originals that versions of the book name, as far as these snapshots say.
     var namedOriginals: Set<String> = [], searched: Set<String> = []
     let originalTurns = Turns()
@@ -188,6 +191,7 @@ public actor SyncEngine {
 
         let local = try await localBook()
         let synced = record.lastSynced
+        if previewsCheckedAt == nil { previewsCheckedAt = synced?.commitId }
         if let bookID = synced?.bookId, bookID.lowercased() != local.id { return .done(.off(.otherRemote)) }
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
         // Commits go first when a book is deleted, so without any the marker says whether it was.

@@ -84,7 +84,9 @@ extension SyncedRecord {
         for (id, file) in local.pictures.files where photos.has(id) && !ahead.originals.contains(ExactString(id)) {
             // A file that the facts of the book do not know yet may be one the user has just put there. Recorded, it would count as synced, and give way to the version's.
             let isKnown = local.facts.object(id)?.string("digest") == file.digest || before?.localDigests[id] == file.digest
-            guard isKnown || photoDigests[id] == file.digest else { continue }
+            // What the version last synced had is none of the user's either, also when another file was here in between.
+            let wasSynced = before?.photoDigests[id] == file.digest || photoDigests[id] == file.digest
+            guard isKnown || wasSynced else { continue }
             localDigests[id] = file.digest
         }
         func kept(_ old: [String: String]?, _ new: [String: String], _ ahead: Set<ExactString>) -> [String: String] {

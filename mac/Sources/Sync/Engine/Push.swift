@@ -187,6 +187,7 @@ extension SyncEngine {
             if try await remote.put(key, .bytes(preview.bytes), sha256: sha256) == .existed, let theirs = try await remote.store.get(key.key) { sha256 = SyncDigest.of(theirs) }
             // Somebody has put back the very one.
             if sha256 == known?.sha256 { lostPreviews[digest] = nil }
+            rightPreviews.insert(key)
             previews[digest] = PreviewBlob(sha256: sha256, type: preview.type)
         }
         return previews
@@ -234,10 +235,13 @@ extension SyncEngine {
     private func previewsElsewhere(_ local: LocalBook, _ blob: StateBlob) -> Set<String> {
         Set(PushedFacts.digests(blob.facts).values).filter { blob.previews.has($0) }.subtracting(local.pictures.files.values.map(\.digest))
     }
-    /// False when the remote does not have it.
+    /// False when the remote does not have it, or has another in its place. A Mac that has the picture sees to that (`checkPreviews`).
     private func keep(_ preview: PreviewBlob, of digest: String, _ local: LocalBook, _ pictures: any SyncPictures) async throws -> Bool {
         let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
-        guard let bytes = try await remote.blob(key, sha256: preview.sha256) else { return false }
+        let stored: Data?
+        do { stored = try await remote.blob(key, sha256: preview.sha256) } catch SyncRemoteError.damaged { return false }
+        guard let bytes = stored else { return false }
+        rightPreviews.insert(key)
         await pictures.keep(SyncPreview(bytes: bytes, type: preview.type), of: digest)
         return true
     }

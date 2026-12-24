@@ -349,6 +349,160 @@ final class SyncOriginalsTests: EngineTestCase {
         XCTAssertEqual(outcome.pushed.count, 1)
     }
 
+    /// The user tries another file and takes it back before it was ever synced. Meanwhile the other Mac has a newer one.
+    func testAnExportThatWasTakenBackIsNoEdit() async throws {
+        let (one, other, first) = try await pair(having: "first")
+        try Data("a try".utf8).write(to: other.original("segla"))
+        try await other.look()
+        // An edit that has nothing to do with it goes up before the app has written down what the file is.
+        try await other.title("Unrelated")
+        try await inSync(other.engine.sync())
+        _ = try await other.export("segla", "a try")
+        try Data("first".utf8).write(to: other.original("segla"))
+        try await other.look()
+        clock.wait(60)
+        try await inSync(one.engine.sync())
+        _ = try await one.export("segla", "second")
+        try await inSync(one.engine.sync())
+        clock.wait(60)
+        try await inSync(other.engine.sync())
+        if try other.originalText("segla") == "first" {
+            let again = try await other.export("segla", "first")
+            XCTAssertEqual(again, first)
+        }
+        let outcome = try await inSync(other.engine.sync())
+        XCTAssertEqual(outcome.pushed, [])
+        try await inSync(one.engine.sync())
+        XCTAssertEqual([try one.originalText("segla"), try other.originalText("segla")], ["second", "second"])
+    }
+
+    /// A record that takes the user's own file for a synced one, as an older app may have left it, does not keep it from going up. While a version cannot be read nobody can tell.
+    func testAFileThatWasWronglyRecordedGoesUp() async throws {
+        for isDamaged in [false, true] {
+            try await begin()
+            let (_, other, _) = try await pair(having: "first")
+            var record = try await XCTUnwrapped(other.record.lastSynced)
+            record.localDigests["segla"] = SyncDigest.of(Data("in no version".utf8))
+            try await other.session.change(syncRecord: .synced(record))
+            let own = try await other.export("segla", "in no version")
+            let oldest = try await XCTUnwrapped(commits().min { $0.createdAt < $1.createdAt }), snapshot = "books/\(Self.bookID)/content/" + oldest.stateDigest
+            let bytes = try await XCTUnwrapped(store.get(snapshot))
+            if isDamaged {
+                try await store.delete([snapshot])
+                try await other.open()
+                for _ in 0..<2 {
+                    clock.wait(60)
+                    let outcome = try await inSync(other.engine.sync())
+                    XCTAssertEqual(outcome.pushed, [])
+                }
+                try await store.putIfAbsent(snapshot, .bytes(bytes))
+            }
+            var pushed = 0
+            for _ in 0..<3 {
+                clock.wait(60)
+                pushed += try await inSync(other.engine.sync()).pushed.count
+            }
+            let isThere = try await isOnRemote(own)
+            XCTAssertTrue(isThere, "damaged: \(isDamaged)")
+            XCTAssertEqual(pushed, 1, "damaged: \(isDamaged)")
+            XCTAssertEqual(try other.originalText("segla"), "in no version")
+        }
+    }
+
+    /// While others are still being downloaded, the user exports one that has just arrived, and that syncs.
+    func testANoteThatIsLateChangesNothing() async throws {
+        let (one, other, _) = try await pair(having: "first"), second = SyncDigest.of(Data("second".utf8))
+        // They are fetched in the order of their digests.
+        let last = try XCTUnwrap((0...).lazy.map { "shore \($0)" }.first { SyncDigest.of(Data($0.utf8)) > second }), shore = SyncDigest.of(Data(last.utf8))
+        _ = try await one.export("segla", "second")
+        _ = try await one.export("shore", last)
+        try await inSync(one.engine.sync())
+        clock.wait(60)
+        other.store.step = { _, request in if request.hasPrefix("download"), request.contains("/originals/") { throw SyncStoreError(.failed(code: "x")) } }
+        try await inSync(other.engine.sync())
+        let isDone = Locked(false)
+        other.store.step = { now, request in
+            guard now == .before, request.hasPrefix("download"), request.contains(shore), !isDone.value else { return }
+            isDone.change { $0 = true }
+            _ = try await other.export("segla", "third")
+            try await self.inSync(other.engine.sync())
+        }
+        let fetched = try await other.engine.fetchOriginals()
+        XCTAssertEqual(fetched.placed, ["segla", "shore"])
+        let synced = try await XCTUnwrapped(other.record.lastSynced)
+        XCTAssertEqual(synced.localDigests["segla"], SyncDigest.of(Data("third".utf8)))
+        XCTAssertEqual(synced.localDigests["shore"], shore)
+        // So going back to the second is an edit.
+        clock.wait(60)
+        _ = try await other.export("segla", "second")
+        let outcome = try await inSync(other.engine.sync())
+        XCTAssertEqual(outcome.pushed.count, 1)
+        XCTAssertEqual(try other.originalText("segla"), "second")
+    }
+
+    /// Two older originals are looked for in the versions at once, and one of them has to wait for the list.
+    func testManyAreLookedForAtOnce() async throws {
+        let one = try await first(), ids = ["segla", "shore", "light"]
+        for id in ids { _ = try await one.export(id, "old " + id) }
+        try await inSync(one.engine.start())
+        let other = try await second("Laptop", of: one)
+        try await other.look()
+        clock.wait(60)
+        func digest(_ text: String) -> String { SyncDigest.of(Data(text.utf8)) }
+        // The first is fetched alone. It is named by the latest of the older versions, so the others still have to be looked for.
+        let rest = min(digest("new shore"), digest("new light")), new = try XCTUnwrap((0...).lazy.map { "new segla \($0)" }.first { digest($0) < rest })
+        other.store.step = { _, request in if request.hasPrefix("download"), request.contains("/originals/") { throw SyncStoreError(.failed(code: "x")) } }
+        _ = try await one.export("shore", "new shore")
+        _ = try await one.export("light", "new light")
+        try await inSync(one.engine.sync())
+        clock.wait(60)
+        _ = try await one.export("segla", new)
+        try await inSync(one.engine.sync())
+        clock.wait(60)
+        try await inSync(other.engine.sync())
+        try await other.open()
+        // The second of the two gets the list only when the first has read all versions.
+        let isFirstDone = Locked(false), asked = Locked(0)
+        other.store.step = { now, request in
+            if now == .after, request.hasPrefix("download"), request.contains("/originals/") { isFirstDone.change { $0 = true } }
+            guard now == .before, isFirstDone.value, request == "changes" || request == "all" || (request.hasPrefix("list") && request.hasSuffix("/snapshots/")) else { return }
+            if asked.change({ $0 += 1; return $0 }) == 2 { try await Task.sleep(for: .milliseconds(300)) }
+        }
+        let fetched = try await other.engine.fetchOriginals()
+        XCTAssertEqual(fetched.keptOther, [])
+        XCTAssertEqual(fetched.placed, ids.sorted())
+    }
+
+    /// A push stores a preview anew in place of one that was gone, and is cut off before its commit: the latest version names other bytes than there are.
+    func testAPreviewThatIsNotTheOneNamedIsNamedAnew() async throws {
+        let one = try await first(), digest = try await one.export("segla", "photo")
+        try await inSync(one.engine.start())
+        let preview = "books/\(Self.bookID)/proxies/\(digest)-preview-v1.jpg"
+        try await store.delete([preview])
+        await one.pictures.set("segla", .init(digest: digest, url: one.original("segla")), preview: Data("drawn again".utf8))
+        try await inSync(one.engine.sync())
+        _ = cut(one, .after, "/proxies/")
+        await assertFails(one)
+        // Another Mac without the picture gets on with it, and sends a version before the first is back.
+        let other = try await second("Laptop", of: one), without = try await inSync(other.engine.sync())
+        XCTAssertEqual(without.previewsLeft, 1)
+        XCTAssertNil(without.leftBecause)
+        clock.wait(60)
+        try await other.title("Edited")
+        try await inSync(other.engine.sync())
+        clock.wait(60)
+        try await one.open()
+        for _ in 0..<2 {
+            try await inSync(one.engine.sync())
+            clock.wait(60)
+        }
+        let healed = try await inSync(other.engine.sync()), arrived = await other.pictures.preview(of: digest)
+        XCTAssertEqual(healed.previewsLeft, 0)
+        XCTAssertEqual(arrived?.bytes, Data("drawn again".utf8))
+        let quiet = try await inSync(one.engine.sync())
+        XCTAssertEqual(quiet.pushed, [])
+    }
+
     // MARK: - Sending many
 
     func testAFullStoreIsAskedOnce() async throws {

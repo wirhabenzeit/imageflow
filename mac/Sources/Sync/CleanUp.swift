@@ -122,10 +122,9 @@ extension SyncRemote {
         if entries.contains(where: { now.timeIntervalSince($0.lastModified) < Self.cleanUpQuiet }) { throw LeftAlone(why: .inUse) }
         let commits: [CommitHeader]
         do { commits = try await self.commits(bookID) } catch SyncRemoteError.newerFormat { throw LeftAlone(why: .newerFormat) }
-        let ids = Set(commits.map(\.commitID)), snapshots = try RemoteKey.snapshots(bookID), content = try RemoteKey.book(bookID) + BookFolder.content.rawValue + "/"
-        // `commits` leaves out what it cannot read. Here that may be a version that names something.
-        let areAllRead = entries.filter { StoreKey.has($0.key, prefix: snapshots) }.allSatisfy { ids.contains(String($0.key.dropFirst(snapshots.count).prefix(36))) }
-        guard !commits.isEmpty, areAllRead, commits.allSatisfy({ ids.isSuperset(of: $0.parents) }) else { throw LeftAlone(why: .incomplete) }
+        let content = try RemoteKey.book(bookID) + BookFolder.content.rawValue + "/"
+        // What is lacking may be a version that names something.
+        guard try Self.isWhole(commits, entries, bookID) else { throw LeftAlone(why: .incomplete) }
 
         var left: [(entry: StoreEntry, blob: BlobKey)] = entries.compactMap { entry in
             guard now.timeIntervalSince(entry.lastModified) >= Self.cleanUpGrace, let blob = BlobKey(entry.key), blob.isSweepable else { return nil }

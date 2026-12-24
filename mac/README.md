@@ -1700,6 +1700,10 @@ the outcome names the photos (`missingInCopies`). The Mac that sent the version 
 *Sending* (after each sync): the first original alone, then six at a time, each compared with its digest by the store. An error about one goes on with the others; a full store, a lost network or a deleted book ends it, and the outcome counts what is left.
 An older version than the one named is not sent. The listing is made anew each time, so what a clean-up removed goes up again; so do the previews and the cover that the latest version names, if this Mac has the very same. If it has others in their place, as pictures drawn again have other bytes, it notes that in memory, and the next sync sends a version that names its own. While one sync sends, another only counts what is left: whoever sees `originalsLeft` syncs again.
 
+*If that sync is cut off* after it has stored its preview and before its commit, the latest version names other bytes than there are. A Mac that needs this preview goes without, counts it in `previewsLeft` and syncs on; *keep both* makes its copy without it.
+A Mac that has the picture finds it: it reads the previews that were stored after the version it had when it looked last, and its next version names what is there. **What remains:** until such a Mac syncs, the others lack the preview. One that gets the original only later, or that ends in the moment
+between taking in a version and looking, does not look back; if no other does, it stays so. The original is not affected, and `fetchOriginals` gets it.
+
 *Fetching*
 
 | | Written | If it ends here |
@@ -1709,9 +1713,10 @@ An older version than the one named is not sent. The listing is made anew each t
 | 3 | A copy in the book's folder, `.imageflow-write-….tmp`, compared and flushed | The next opening removes it. |
 | 4 | With an older version there: that is renamed to `.imageflow-write-kept-….tmp`, and compared under that name | There is no file at the place, and the next fetch puts the new one there. The old one stays hidden in the folder, and is never removed by itself. |
 | 5 | The copy gets its name, which is never taken from another file; the folder is flushed; the old one goes | The photo has the new version. |
-| 6 | `localDigests` in `sync.json`; if that fails, right at the start of the next sync | The file is the one last synced, so it counts as no edit, and the next sync that finds nothing else to do writes it down. If the user puts the older file back before that sync, it counts as the older version and is replaced once more; it is on the remote. |
+| 6 | `localDigests` in `sync.json`, unless it was changed for the photo since the fetch began, as by an export that has synced; if it cannot be written, right at the start of the next sync | The file is the one last synced, so it counts as no edit, and the next sync that finds nothing else to do writes it down. **What remains:** if the user puts the older file back before that sync, it counts as the older version and is replaced once more; it is on the remote. |
 
-A file is replaced only if it has exactly the digest this Mac last synced for the photo, a version of the book names that digest, and the snapshot last synced names another. A pull or a merge records the digest of a file only if the facts of the book, the record before or the version have it, so one that the app has not looked at yet is not taken for a synced one. Any other file is this Mac's own, stays, and goes up with the next sync. If it changes between the look and the rename, step 4 sees it and puts it back.
+A file is replaced only if it has exactly the digest this Mac last synced for the photo, a version of the book names that digest, and the snapshot last synced names another. A pull or a merge records the digest of a file only if the facts of the book, the record before, the version last synced or the new one have it, so one that the app has not looked at yet is not taken for a synced one.
+If the record has a digest that no version names, it is wrong: the entry is removed, and the file counts as an edit and goes up. While any version of the book cannot be read, that one may name it; then the file only stays. Any other file is this Mac's own, stays, and goes up with the next sync. If it changes between the look and the rename, step 4 sees it and puts it back.
 If both Macs exported one, the later sync goes on with its own, and the other's stays on the remote as part of the history. Every sync replaces older versions; originals that are not here at all are fetched only when asked for.
 
 **Downloading a book**
