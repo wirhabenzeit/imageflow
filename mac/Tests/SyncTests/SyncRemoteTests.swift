@@ -428,9 +428,22 @@ final class SyncRemoteTests: XCTestCase {
 
     func testTheTargetIsFreeOfTheMacAndOfCloudKit() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Sync").standardizedFileURL
-        for file in try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil) {
-            let imports = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").filter { $0.contains("import ") && !$0.hasPrefix("//") && !$0.hasPrefix(" ") }
-            XCTAssertTrue(imports.allSatisfy { ["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains($0) }, "\(file.lastPathComponent): \(imports)")
+        /// What each file of a folder imports.
+        func imports(in folder: URL) throws -> [String: [String]] {
+            var found: [String: [String]] = [:]
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+                let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
+                found[file.lastPathComponent] = lines.filter { $0.contains("import ") && !$0.hasPrefix("//") && !$0.hasPrefix(" ") }
+            }
+            return found
         }
+        let sync = try imports(in: sources)
+        XCTAssertGreaterThan(sync.count, 5)
+        for (file, imports) in sync {
+            XCTAssertTrue(imports.allSatisfy { ["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains($0) }, "\(file): \(imports)")
+        }
+        // The iCloud store is a target of its own, in which one file meets CloudKit.
+        let cloudKit = try imports(in: sources.appendingPathComponent("CloudKit")).filter { $0.value.contains { $0.contains("CloudKit") } }
+        XCTAssertEqual(cloudKit.map(\.key), ["SystemCloudKitDatabase.swift"])
     }
 }

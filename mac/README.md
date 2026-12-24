@@ -1399,7 +1399,8 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 
 `Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: the first part of sync without Node
 ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
-does not use or link it yet**, and there is no CloudKit store, no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`.
+does not use or link it yet**, and there is no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`. The iCloud store is a library of its own
+beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one builds without CloudKit; a build that takes all of `Sources/Sync` as one module has to leave that folder out.
 
 | | |
 | --- | --- |
@@ -1415,7 +1416,27 @@ Differences from TypeScript:
 - A sync over a store without a change feed (a folder) lists what it needs each time; there is no one listing kept for the whole sync (`prepareSync`).
 - Half an emoji at the end of a title that TypeScript cut is read as U+FFFD.
 
-**Tests:** `swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
+### iCloud
+
+`CloudKitSyncStore` is `desktop/sync-store-cloudkit.ts` in Swift, over plain CloudKit operations. Zones, record names and fields are the same, so each app reads what the other wrote.
+
+| | |
+| --- | --- |
+| `CloudKitDatabase` | The calls the store needs, answered as CloudKit answers them. `FakeCloudKit` in the tests is one in memory. |
+| `SystemCloudKitDatabase` | The real one, and the only file that imports CloudKit. |
+| `CloudKitEntitlements` | Whether this process may use CloudKit, from its own entitlements. **A `CKContainer` in a process without them ends the process**, so `CloudKitSyncStore.iCloud()` and `SystemCloudKitDatabase.open()` look first and throw `unavailable`. |
+
+- *Account.* `SyncRemote(store, beforeCommit: store.accountCheck(for: user))` with the `userRecordID` that the sync began with. After `accountChanges`, compare `userRecordID`: CloudKit also says so when nothing changed.
+- *Retries.* `requestRateLimited`, `zoneBusy`, `serviceUnavailable` and `networkFailure` are sent again, five times in all, after the time CloudKit names. A wait of more than a minute is left to the caller (`retryAfter`).
+- *Lost replies.* If a put is retried and finds the object there with the SHA-256 it sent, it answers `created`. The Electron app answers that it existed.
+- *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
+- *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
+
+`Fixtures/cloudkit.json` holds the records that the Electron app's store writes (`node mac/Tests/SyncTests/Fixtures/make-cloudkit.mjs`). No test reaches the real CloudKit.
+
+### Tests of the storage
+
+`swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
 Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
 the repository's `node_modules` and is skipped without them.
 
