@@ -27,7 +27,8 @@ import { approveSource, approvedExtensions, chosenFolders, forgetChosenFolder, r
 import { carrySyncChoice, recordCopySource } from './sync-pull';
 
 const filesOf = (book: OpenProject): ProjectFiles => structuredClone({ project: book.project, photoIndex: book.photoIndex });
-function reference(files: ProjectFiles, source: SourceEntry, path: string, linked: boolean) {
+/** Has `files` say that a source is somewhere else; what else they say of it stays. */
+export function reference(files: ProjectFiles, source: Pick<SourceEntry, 'kind' | 'id'>, path: string, linked: boolean) {
   if (source.kind === 'photo') {
     files.photoIndex[source.id] = relocatedEntry(files.photoIndex[source.id], { provider: linked ? 'linked' : 'package', path } as FileLocator);
   } else {

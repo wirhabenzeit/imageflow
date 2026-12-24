@@ -18,6 +18,27 @@ public struct ParameterAddress: Hashable, Sendable {
         case .element(let id): return state + ["elements", id, "params", key]
         }
     }
+
+    /// What a template calls a parameter it marks (`resolveEditPath` of src/editing.ts): `key` of the layout, `document.key`, `boxes.box.key`, where the box may be
+    /// an item of a photo set, or `elements.element.key`. nil for anything else.
+    public init?(path: String, sheet: ExactString, page: PageSide?) {
+        let parts = path.split(separator: ".", omittingEmptySubsequences: false).map { ExactString(String($0)) }
+        switch (parts.count, parts[0]) {
+        case (1, _) where !path.isEmpty: self.init(sheet: sheet, page: page, key: parts[0])
+        case (2, "document"): self.init(sheet: nil, key: parts[1])
+        case (3, "boxes"): self.init(sheet: sheet, page: page, owner: .box(parts[1]), key: parts[2])
+        case (3, "elements"): self.init(sheet: sheet, page: page, owner: .element(parts[1]), key: parts[2])
+        default: return nil
+        }
+    }
+    /// `fieldPath`, the way back: unique among the parameters of one sheet and page and those of the document.
+    public var editPath: String {
+        switch owner {
+        case .layout: return sheet == nil ? "document." + key.text : key.text
+        case .box(let id): return "boxes." + id.text + "." + key.text
+        case .element(let id): return "elements." + id.text + "." + key.text
+        }
+    }
 }
 
 /// What lies between two states of a book, small enough to send for every step of a slider: which spreads to draw again,

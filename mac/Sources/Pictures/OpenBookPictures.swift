@@ -51,7 +51,7 @@ public final class OpenBookPictures: Sendable {
     private let pictures: BookPictures
     private let files: BookFileSources
     private let facts: PictureFactJournal
-    private let store: PicturePreviewStore
+    let store: PicturePreviewStore
     private let thumbnails: BookThumbnails
     private let references = References()
 
@@ -85,6 +85,7 @@ public final class OpenBookPictures: Sendable {
             return (references.all, references.files, references.seen)
         }
         guard let before else { return [] }
+        if photos != before.seen?.photos, let entries = (try? PictureJSON(parsing: photos))?.object { facts.keep(only: Set(entries.keys)) }
         let all = photos == before.seen?.photos ? before.all : Self.references(in: photos), files = place == nil ? [] : FileSource.all(project: project, photos: photos)
         async let ofLibraries = libraries(have: all, before: before.all)
         async let ofFiles = self.files(are: files, at: place, isSame: files == before.files && place == before.seen?.place)
@@ -186,6 +187,8 @@ public final class OpenBookPictures: Sendable {
         await facts.flush()
     }
 
+    /// The digest of what a picture held last.
+    func known(_ id: String) -> String? { facts.fact(id)?.digest }
     /// Whether the book is drawn from this preview.
     func shows(_ digest: String) -> Bool { facts.has(digest) }
 }

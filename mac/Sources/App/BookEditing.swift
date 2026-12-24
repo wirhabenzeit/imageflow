@@ -176,6 +176,8 @@ final class BookEditing: DocumentHistory {
     }
     /// The last edit of the app's controls that is not in the book, and how many there were.
     private(set) var refusals: (count: Int, words: String) = (0, "")
+    /// What the last import or relinking came to, for the checks: the status line may say something else by then.
+    var sourceWords = ""
 
     @discardableResult
     private func heard(_ outcome: EditOutcome) -> Bool {
@@ -183,7 +185,7 @@ final class BookEditing: DocumentHistory {
         refuse(Self.words(refusal))
         return false
     }
-    private static func words(_ refusal: EditRefusal) -> String {
+    static func words(_ refusal: EditRefusal) -> String {
         if let detail = refusal.detail { fputs("Edit refused (\(refusal.code)): \(detail)\n", stderr) }
         return [refusal.message, refusal.suggestion].compactMap { $0 }.joined(separator: " ")
     }

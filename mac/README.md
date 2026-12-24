@@ -148,6 +148,7 @@ After `npm run build`, run from the repository root on an unlocked Mac.
 node mac/run.mjs
 node mac/checks/assets.mjs
 node mac/checks/import.mjs
+node mac/checks/import-files.mjs
 node mac/checks/sidebar.mjs
 node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
@@ -377,7 +378,7 @@ app (`photosImage`, and `lightroomJob` for a job of the plugin), and reads those
 the book; the app tells it with `reload` when one changed. Without `pictures`, as in tests, the service has the libraries
 itself and hands over what it learns in `photoFacts` events.
 
-Known gaps: nobody drops the facts of photos that left the book. The Mac's sync record is
+The facts of a photo that leaves the book go from `assets-meta.json`, and come back if Undo brings it back. Known gap: the Mac's sync record is
 not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
 
 `getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
@@ -503,6 +504,23 @@ A photo that the book has is not added again. Everything else follows from the c
 folder again for a new photo, but no sheet is drawn again, since none shows it. `checks/import-library.mjs` drives it with the stand-ins. It cannot open the system's picker, and hands over what that would.
 **Not there:** what the plugin's own *Send to ImageFlow* sends (`LightroomEvent.sent`) reaches the app, but nothing takes it yet.
 
+### Files, and originals that were moved
+
+With `--swift-document` files come into a book by the app (`BookEditing+Sources.swift`), from *Import…*, a drop, or a drag out of Photos.
+
+- **Looking comes first** (`FileImport`, after `importIntoProject` of `desktop/project.ts`): photos, Markdown texts and the types the template's file parameters accept; folders with all that is in them, in Finder's
+  order. A photo with the bytes of one that the book has is the same; a text or parameter file only as the book's own copy of a file of that name. Every file is read whole before the book changes.
+- **Copied or linked** is the book's setting; Option in a drop, or the panel's choice, is the other for these files. A linked one is approved on this Mac before the book refers to it (`BookSession.approve`).
+- **Copies** (`BookSession.copyIn`, `BookImport`) are made in a folder of their own in the book and then renamed. A record in the state folder names them until the book on disk lists them, so the next opening after a crash takes away
+  what no list names. If the edit is refused they are taken out at once.
+- **One command**, `add_sources`, puts all on the lists: one step of Undo. **Undo leaves the copies in the folder**, as the Electron app does, since Redo needs them.
+- **Photos dragged out of Photos** arrive as files inside its library, small copies that Photos keeps for itself. The system's drag pasteboard names the photos, and those are linked (`PhotosDrop`). A file from there that the last drag does not name is refused.
+- **Locate…** takes the chosen file for the source, whatever its bytes are. **Locate Folder…** looks for everything that is missing: a file at its own path only needs to be approved; any other is found by name and bytes, which are known of photos from their
+  facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
+
+`checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
+**Not there:** Electron also looks by itself in the folders that were chosen for Locate Folder… earlier; here they are remembered in `approvals.json`, and only looked in when chosen again.
+
 ### Pictures that are files
 
 `BookFileSources` follows the photos in the book's `photos/` and the linked photos, texts and parameter files outside it, one actor for each open book.
@@ -526,7 +544,7 @@ With `--swift-document` the strip is made in the app, and the service is asked n
 
 `AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`assetStateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
-Lightroom Classic. **Locate and Locate Folder are not offered**: they come with the repairs.
+Lightroom Classic, and a file Locate… and Locate Folder….
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
@@ -588,7 +606,7 @@ enough.
 
 ### What is left
 
-With `--swift-document` the service still does: imports of files and repairs (refused so far), serving pictures to the page and scaling them for it, and reading and scaling the originals
+With `--swift-document` the service still does: serving pictures to the page and scaling them for it, and reading and scaling the originals
 for an export (`desktop/materialized-photos.ts`). It also says what the template declares, which the strip needs for the pages and for what is set aside. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
@@ -789,7 +807,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
-- **Not there yet:** imports of files and source repairs (below), a choice between the two versions of a conflict (closing the book offers what there is),
+- **Not there yet:** a choice between the two versions of a conflict (closing the book offers what there is),
   Open Recent, and Ctrl-C as a quit.
 
 `build.sh` compiles the book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
@@ -814,7 +832,7 @@ not after a parameter that names no source, nor after a crop.
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
-- **Every edit of the book goes this way**, except imports of files (photos dragged out of Photos are files too) and source repairs, which are refused with a message and change nothing. Which text a box holds is an edit like any other.
+- **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
   rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
@@ -1170,6 +1188,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
@@ -1281,6 +1300,14 @@ in the repository and of `complete`, made up there, which declares everything th
 sizes, covers, page sequences, the variant a picker leads to, resolved values. `Template(reported:)` is the way in for
 declarations a page reported: it refuses what `infoSchema` of `service/template-reader.ts` refuses. `Template(json:)` checks
 less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model, `TemplateSchema.swift`, `complete` and the test's `Declared`.
+
+`Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. Nothing in the app
+uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
+conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
+writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
+declarations from `Fixtures/template/`, so `main.ts` writes those first.
+What the panels show is compared with what the document service itself answers: `Generator/sheet-list.ts` lets `service/backend.ts` follow each book through
+many states, and tells it what the template declares, so no template runs and no browser starts. `Fixtures/sheet-list/<book>.json` holds the states and the answers.
 
 The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
 `Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
