@@ -86,6 +86,8 @@ struct DocumentCoordinator {
     var bookLoading = false
     /// Whether the book has a sheet to open. Without one the editor finishes and stays empty.
     var hasSheets = true
+    /// The sheets that the service does not know yet, in a book that the app edits. None of them opens before it does.
+    var undrawn: Set<Int> = []
     /// The live editor must finish and the requested sheet open again, although `active` may already name it: the
     /// book changed outside the app and what it shows is not known to be that sheet (`sheetsChanged`).
     private var reopen = false
@@ -151,7 +153,7 @@ struct DocumentCoordinator {
         guard active != requested else { return [] }
         if let active { return [.finishSheet(active)] }
         reopen = false
-        guard hasSheets else { return [] }
+        guard hasSheets, !undrawn.contains(requested) else { return [] }
         active = requested
         return [.openSheet(requested)]
     }

@@ -148,6 +148,13 @@ public final class EditQueue: @unchecked Sendable {
         return (try await rules.loaded(now), now)
     }
 
+    /// What the list of sheets shows of the book as it is now, and which book that is.
+    public func sheets() async throws -> (list: SheetList, facts: BookFacts, number: Int, revision: BookRevision) {
+        let now = await session.current
+        let book = try await rules.loaded(now.snapshot)
+        return (book.sheetList, book.facts, now.number, now.snapshot.revision)
+    }
+
     /// The photos, texts and files of the book as it is now, and where it uses them.
     public func sources() async throws -> (sources: BookSources, book: BookSnapshot) {
         let now = await session.current.snapshot

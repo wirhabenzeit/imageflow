@@ -5,14 +5,11 @@ import ImageFlowEditing
 import ImageFlowPictures
 
 /// The panels of a book that the app edits itself, from the book and the declarations of its template: they show an edit as soon as the book has it. Only the pictures
-/// of the layout picker's tiles come from the document service still, which `ServiceFollower` has the address of.
+/// of the sheets and of the layout picker's tiles come from the document service still, which `ServiceFollower` has the addresses of, and the names that a template gives its sheets.
 @MainActor
 final class SwiftPanels: BookPanels {
-    var onBook: ((ShownBook) -> Void)? {
-        get { follower.onBook }
-        set { follower.onBook = newValue }
-    }
-    var shown: BookRevision? { follower.shown }
+    var onDrawing: ((ShownDrawing) -> Void)?
+    var drawing: ShownDrawing? { follower.drawing }
     var onNews: ((PanelNews) -> Void)?
 
     private let queue: EditQueue
@@ -22,6 +19,7 @@ final class SwiftPanels: BookPanels {
     /// Tells the tiles of this open book from those of another: which sites its template may reach is asked for each.
     private let id = UUID().uuidString
 
+    private var names = SheetNames()
     private var marks = PageMarkMemory()
     /// The settings of the sheet as they were shown last.
     private var last: (place: PageMarkMemory.Place, layout: String?, settings: InspectorForm.Settings)?
@@ -33,6 +31,12 @@ final class SwiftPanels: BookPanels {
     init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ follower: ServiceFollower) {
         (self.queue, self.pictures, self.declarations, self.follower) = (queue, pictures, declarations, follower)
         follower.onTiles = { [weak self] in self?.onNews?(.tiles) }
+        follower.onDrawing = { [weak self] drawing in
+            guard let self else { return }
+            let isOther = names.take(drawing.names, number: drawing.number)
+            onDrawing?(drawing)
+            if isOther { onNews?(.names) }
+        }
     }
 
     private var template: String { declarations.bundle?.lastPathComponent ?? "" }
@@ -40,6 +44,16 @@ final class SwiftPanels: BookPanels {
     func templateChanged() { onNews?(.template) }
     /// What the live page has marked, now that it shows a sheet as it is.
     func take(_ marks: PageMarks) { if self.marks.take(marks, template: template) { onNews?(.marks) } }
+
+    // MARK: The sheets
+
+    func sheets() async throws -> ShownSheets {
+        let (list, facts, number, revision) = try await queue.sheets()
+        // The first drawing is there before anyone is told of one.
+        if let drawing { _ = names.take(drawing.names, number: drawing.number) }
+        let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
+        return ShownSheets(number: number, revision: revision, state: SidebarState(list, names: names.names(of: rows, number: number)), info: BookInfo(facts))
+    }
 
     // MARK: The layout picker
 

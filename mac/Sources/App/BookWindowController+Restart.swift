@@ -368,7 +368,7 @@ extension BookWindowController {
 
     /// The new service opened the book: the window is rebuilt from what it says, what the dead service may have lost is
     /// looked for in it, and the selected sheet opens again.
-    func reopened(_ book: OpenedBook) {
+    func reopened(_ book: OpenedBook, _ sheets: ShownSheets? = nil) {
         guard supervisor.isReconnecting else { return }
         let generation = serviceGeneration
         base = URL(string: book.url)
@@ -376,8 +376,10 @@ extension BookWindowController {
         bookDraftKey = book.info?.draftKey ?? bookDraftKey
         coordinator.serviceReady()
         // The sheets, as after a change from outside: the book may hold a save the dead service had begun.
-        bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
-                                history: book.history, assets: book.assets, info: book.info))
+        if editing != nil { showAgain(sheets) } else {
+            bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
+                                    history: book.history, assets: book.assets, info: book.info))
+        }
         if !isFollowingMove { banner.show(.reconnecting("Reconnected. Checking what the last moments changed…")) }
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in await self?.settleAfterRestart(generation) }

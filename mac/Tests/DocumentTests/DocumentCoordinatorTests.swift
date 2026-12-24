@@ -429,6 +429,23 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.openSheet(0)])
     }
 
+    func testASheetThatTheServiceDoesNotKnowOpensOnceItDoes() throws {
+        var coordinator = try openedCoordinator(0)
+        coordinator.sheetsChanged(selected: 0, place: { $0 == 0 ? 0 : $0 + 1 })
+        coordinator.undrawn = [1]
+        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
+        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [])
+        // Nothing is in flight: another sheet opens meanwhile, and the window closes.
+        XCTAssertNil(coordinator.blockingID)
+        var other = coordinator, closing = coordinator
+        XCTAssertEqual(other.select(2, sidebarBusy: false), [.openSheet(2)])
+        XCTAssertEqual(closing.beginClosing(sidebarBusy: false), [.stopService])
+        coordinator.undrawn = []
+        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.openSheet(1)])
+    }
+
     func testAnOpenInFlightWhenSheetsMoveOpensAgain() throws {
         var coordinator = readyCoordinator()
         let first = try open(1, in: &coordinator)

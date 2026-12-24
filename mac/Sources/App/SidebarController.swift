@@ -327,7 +327,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         sync()
     }
 
-    /// The book changed outside the app: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
+    /// The sheets are others: every sheet's preview is out of date. `dirty`: only those, besides the ones that were.
     func bookChanged(_ next: SidebarState, dirty: Set<String>? = nil) {
         dirtyIDs = dirty.map { dirtyIDs.union($0).intersection(next.ids) } ?? Set(next.ids)
         accept(next)

@@ -109,6 +109,22 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// The list of sheets is of the book that an edit has just made, before anybody has saved or drawn it.
+    func testTheSheetsAreOfTheNewestBook() async throws {
+        let book = try await open(EditGolden("starter"))
+        let before = try await book.queue.sheets()
+        let gone = try XCTUnwrap(before.list.rows.last { $0.id != ".cover" }?.id)
+        let removed = await book.ask(.operations([.removeSpread(gone)]), label: "Gone").edit
+        let edit = try XCTUnwrap(removed)
+        let after = try await book.queue.sheets()
+        let ids = before.list.rows.map(\.id)
+        XCTAssertEqual(after.list.rows.map(\.id), ids.filter { $0 != gone })
+        XCTAssertEqual(after.revision, edit.revision)
+        XCTAssertGreaterThan(after.number, before.number)
+        XCTAssertEqual(after.list.spreadCount, before.list.spreadCount - 1)
+        await book.session.abandon()
+    }
+
     /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
     /// Electron's editor writes the file itself; here it is an edit like the others.
     func testTheContentsOfAText() async throws {

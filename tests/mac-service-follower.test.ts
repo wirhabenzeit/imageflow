@@ -264,11 +264,15 @@ test('the app opens a book to follow, and an edit does not wait for a sheet that
   const { sent, templateHash, ...answer } = await follow(next);
   assert.match(templateHash, /./);
   assert.deepEqual(answer, { revision: sent, reloaded: false, previews: ['last', 'first'].map((id) => 'http://render/render/' + sent + '?view=sheet&spread=' + id) });
+  // Nor does what the app asks before it sends the next edit, for which the page may be waiting.
+  assert.deepEqual((await ask('getSidebar', { sheet: 0, assets: false }, 5_000)).sidebar.ids, ['last', 'first']);
+  assert.equal((await follow(stored)).previews.length, 2);
+  const again = await follow(next);
   drawn.open();
   // The edit moved that sheet, which is the one now open, and finishing it says where it is.
   assert.deepEqual(await opening, { sheet: 1, spread: 'first' });
   const finished = await ask('finishSheet', { sheet: 0 });
-  assert.deepEqual([finished.sheet, finished.preview, finished.revision], [1, 'http://render/render/' + sent + '?view=sheet&spread=first', sent]);
+  assert.deepEqual([finished.sheet, finished.preview, finished.revision], [1, 'http://render/render/' + again.sent + '?view=sheet&spread=first', again.sent]);
   await assert.rejects(ask('followBook', { revision: 'R1', project: '{}', photos: '{}' }), /lower-case UUID/);
 });
 
