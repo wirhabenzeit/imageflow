@@ -58,9 +58,9 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
 test('nothing the desktop job runs reads the native app, which is why it is skipped for it', async () => {
   const read = async (folder: string): Promise<string[]> => (await Promise.all((await readdir(folder, { withFileTypes: true })).map((entry) =>
     entry.isDirectory() ? read(folder + '/' + entry.name) : /\.(?:m?[jt]sx?|json)$/.test(entry.name) ? [folder + '/' + entry.name] : []))).flat();
-  // Two scripts name the folder without the job depending on it: this decision itself, and the generator of the
-  // Swift protocol file, whose `--check` in `npm run build` also runs in the `check` job.
-  const apart = ['scripts/ci-changes.mjs', 'scripts/service-protocol-swift.mjs'];
+  // Three scripts name the folder without the job depending on it: this decision itself, and the generators of the Swift
+  // protocol and of the Swift agent contract, whose `--check` in `npm run build` also runs in the `check` job.
+  const apart = ['scripts/ci-changes.mjs', 'scripts/service-protocol-swift.mjs', 'scripts/generate-mcp-contract.mjs'];
   const files = [...await read('src'), ...await read('desktop'), ...(await read('scripts')).filter((file) => !apart.includes(file))];
   for (const file of files) assert.doesNotMatch(await readFile(file, 'utf8'), /['"`](?:\.\.?\/)*mac\//, file);
 });

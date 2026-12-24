@@ -1,0 +1,38 @@
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { rulesFor, swiftFor } from './mcp-contract-swift.mjs';
+
+// The agent interface (src/mcp-contract.ts, src/mcp-results.ts) for the native app: what `tools/list` and `initialize`
+// answer, the rules arguments are checked by, and the Swift types of arguments and results. The files are checked in;
+// `npm run build`, mac/build.sh and tests/mac-agent-contract.test.ts fail while one is out of date (`--check`).
+// Bundled into a file of this process, inside the checkout, where the packages are found.
+const outfile = resolve('.build/mcp-contract-' + process.pid + '.mjs');
+await build({ bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile, stdin: { resolveDir: 'src', loader: 'ts',
+  contents: "export * from './mcp-contract'; export { projectOperationSchema } from './project-commands';" } });
+const contract = await import(pathToFileURL(outfile).href).finally(() => rm(outfile, { force: true }));
+const { mcpAnnotations, mcpCatalog, mcpFormerToolNames, mcpInstructions, mcpOutputSchemas, mcpToolSchemas, projectOperationSchema } = contract;
+
+// As the Electron app's MCP server lists them, in the order of its keys (the test compares with the server itself).
+const tools = mcpCatalog().map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: { type: 'object', ...tool.input },
+  annotations: mcpAnnotations(tool), outputSchema: tool.output }));
+const ordered = (schemas) => Object.fromEntries(tools.map(({ name }) => [name, schemas[name]]));
+
+const folder = 'mac/Sources/Agents/';
+for (const [path, text] of [
+  [folder + 'Resources/mcp-catalog.json', JSON.stringify({ instructions: mcpInstructions, tools }, null, 1) + '\n'],
+  [folder + 'Resources/mcp-rules.json', rulesFor(ordered(mcpToolSchemas), mcpFormerToolNames)],
+  // The commands of a batch stay JSON: ImageFlowBookCore reads them in that form.
+  [folder + 'AgentContract.generated.swift', swiftFor({ inputs: ordered(mcpToolSchemas), outputs: ordered(mcpOutputSchemas), raw: new Set([projectOperationSchema]) })],
+]) {
+  if (process.argv.includes('--check')) {
+    if (await readFile(path, 'utf8').catch(() => '') !== text) {
+      console.error(path + ' is out of date with src/mcp-contract.ts or src/mcp-results.ts. Run `npm run generate:mcp-contract` and commit the result.');
+      process.exit(1);
+    }
+  } else {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
+  }
+}

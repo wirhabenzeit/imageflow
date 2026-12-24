@@ -1,0 +1,23 @@
+{
+"cases": [
+{"called":"list_books","name":"list_books"},
+{"called":"get_authoring_context","error":"project: Invalid input: expected string, received undefined"},
+{"called":"inspect_book","error":"project: Invalid input: expected string, received undefined\nview: Invalid option: expected one of \"summary\"|\"spreads\"|\"cover\"|\"sources\"|\"parameters\"|\"elements\""},
+{"called":"check_book","error":"project: Invalid input: expected string, received undefined"},
+{"called":"apply_book_changes","error":"project: Invalid input: expected string, received undefined\nexpectedRevision: Invalid input: expected string, received undefined\nidempotencyKey: Invalid input: expected string, received undefined\nlabel: Invalid input: expected string, received undefined\n1 more validation issues."},
+{"called":"list_book_checkpoints","error":"project: Invalid input: expected string, received undefined"},
+{"called":"rebuild_dependencies","error":"project: Invalid input: expected string, received undefined"},
+{"called":"list_library_templates","name":"list_library_templates"},
+{"called":"read_library_template","error":"template: Invalid input: expected string, received undefined"},
+{"called":"save_template_to_library","error":"project: Invalid input: expected string, received undefined"},
+{"called":"import_sources","error":"project: Invalid input: expected string, received undefined\nexpectedRevision: Invalid input: expected string, received undefined\nidempotencyKey: Invalid input: expected string, received undefined\npaths: Invalid input: expected array, received undefined\n1 more validation issues."},
+{"called":"rename_source","error":"project: Invalid input: expected string, received undefined\nexpectedRevision: Invalid input: expected string, received undefined\nidempotencyKey: Invalid input: expected string, received undefined\nsource: Invalid input: expected string, received undefined\n1 more validation issues."},
+{"called":"resolve_sync_conflicts","error":"project: Invalid input: expected string, received undefined"},
+{"called":"list_projects","name":"list_books"},
+{"called":"apply_project_changes","error":"project: Invalid input: expected string, received undefined\nexpectedRevision: Invalid input: expected string, received undefined\nidempotencyKey: Invalid input: expected string, received undefined\nlabel: Invalid input: expected string, received undefined\n1 more validation issues."},
+{"called":"open_book","error":"Unknown ImageFlow tool open_book."},
+{"called":"","error":"Unknown ImageFlow tool ."},
+{"called":"constructor","error":"Unknown ImageFlow tool constructor."},
+{"called":"List_books","error":"Unknown ImageFlow tool List_books."}
+]
+}
