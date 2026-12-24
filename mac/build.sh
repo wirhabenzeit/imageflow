@@ -12,7 +12,7 @@ canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Side
 # The book store, the document rules, the picture libraries and the template compiler are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
 modules=.build/mac-modules
-module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
+module_flags=(-O -whole-module-optimization -target arm64-apple-macosx15.0 -parse-as-library)
 compiler="$(swiftc --version 2>/dev/null)"
 module() {
   # $1 name, $2 folder of its sources, $3… the modules it imports
@@ -40,12 +40,14 @@ wait $book; wait $core
 module ImageFlowTemplateCompiler mac/Sources/TemplateCompiler ImageFlowBookCore & compiling=$!
 module ImageFlowBookRules mac/Sources/BookRules ImageFlowBook ImageFlowBookCore & rules=$!
 module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook & document=$!
-wait $rules; wait $document; wait $pictures; wait $compiling
+module ImageFlowAgents mac/Sources/Agents ImageFlowBookCore & agents=$!
+wait $rules; wait $document; wait $pictures; wait $compiling; wait $agents
 module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules & editing=$!
 module ImageFlowBookTemplate mac/Sources/BookTemplate ImageFlowBook ImageFlowBookCore ImageFlowTemplateCompiler & template=$!
-wait $editing; wait $template
+module ImageFlowAgentLink mac/Sources/AgentLink ImageFlowAgents ImageFlowBookCore & link=$!
+wait $editing; wait $template; wait $link
 imports=()
-for name in ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 # Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.
@@ -104,6 +106,28 @@ lightroom_plugin() {
   rm -rf "$1/Resources/ImageFlow.lrplugin"
   cp -R resources/ImageFlow.lrplugin "$1/Resources/"
 }
+# The program agents start (mac/AgentHelper), what it and the app offer them, and the skills it serves.
+agent_helper() {
+  # $1 Contents folder
+  local package=mac/AgentHelper built=.build/mac-agent-helper name
+  # Exactly the versions in its Package.resolved. The first build fetches them.
+  swift build -c release --package-path "$package" --scratch-path "$built" --product imageflow-mcp --force-resolved-versions
+  mkdir -p "$1/Helpers" "$1/Resources"
+  # A new file, as for esbuild.
+  rm -rf "$1/Helpers/imageflow-mcp" "$1/Resources"/{agents,skills,licenses}
+  strip -x -o "$1/Helpers/imageflow-mcp" "$built/release/imageflow-mcp"
+  codesign -fs - "$1/Helpers/imageflow-mcp"
+  cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
+  cp -R skills "$1/Resources/skills"
+  # Of the packages the MCP target of the SDK names.
+  for name in swift-sdk swift-log swift-crypto swift-system Yams; do
+    mkdir -p "$1/Resources/licenses/$name"
+    find "$built/checkouts/$name" -maxdepth 1 \( -iname 'license*' -o -iname 'notice*' \) -exec cp {} "$1/Resources/licenses/$name" \;
+  done
+  # Built into Yams, which does not have its licence.
+  cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
+}
+app_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 plist() {
   # $1 Contents folder, $2 executable, $3 bundle id suffix, $4 extra keys
   cat > "$1/Info.plist" <<PLIST
@@ -112,7 +136,9 @@ plist() {
 <key>CFBundleIdentifier</key><string>ch.wirhabenzeit.imageflow.native$3</string>
 <key>CFBundleExecutable</key><string>$2</string>
 <key>CFBundleName</key><string>$2</string>
+<key>CFBundleShortVersionString</key><string>$app_version</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <!-- The same description the packaged Electron app carries (scripts/package-mac.mjs): the app process asks
@@ -130,7 +156,7 @@ if [[ "${1:-}" == "--webkit" ]]; then
   type_checker "$contents"
   lightroom_plugin "$contents"
   plist "$contents" ImageFlow '' "$document_types<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
-  swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx14.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift "${imports[@]}" \
+  swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx15.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift "${imports[@]}" \
     -o "$contents/MacOS/ImageFlow"
   exit
 fi
@@ -178,8 +204,9 @@ template_compiler "$contents"
 type_checker "$contents"
 lightroom_plugin "$contents"
 editor_app "$contents"
+agent_helper "$contents"
 plist "$contents" ImageFlow '' "$document_types"
-flags=(-O2 -mmacosx-version-min=13.0 -std=c++20 -fobjc-arc -I"$sdk")
+flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
 clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$name" -framework Foundation -o "$out/helper"
 install_name_tool -change "@executable_path/../Frameworks/$name.framework/$name" "@executable_path/../../../$name.framework/$name" "$out/helper"
 for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
@@ -191,6 +218,6 @@ for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
   codesign -fs - "$sub/MacOS/$helper"
 done
 clang++ "${flags[@]}" -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
-swiftc -O -D IMAGEFLOW_CEF -target arm64-apple-macosx13.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
+swiftc -O -D IMAGEFLOW_CEF -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
   "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \
   -F "$frameworks" -framework "$name" -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++ -o "$contents/MacOS/ImageFlow"

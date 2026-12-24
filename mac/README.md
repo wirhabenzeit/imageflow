@@ -24,7 +24,7 @@ npm run test:mac:headless  # the part that needs no window; it also runs nightly
 `swift test --package-path mac`, which each pull request runs, takes a little over a minute: it replays the golden cases of each kind once and skips disk images and long timeouts.
 `IMAGEFLOW_FULL_TESTS=1` runs everything, as `test:mac:headless` does each night. Set it after a change of the rules, their fixtures or how a book is saved.
 
-The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
+The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
 
 The CEF build needs no browser outside the app: template code runs in the app's own (see [Template code](#template-code)).
 The WebKit build has none to offer, so it needs Playwright's Chromium (`npx playwright-core install chromium`) to read a
@@ -305,6 +305,9 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through, in Swift. Nothing uses it yet (see [The sync storage](#the-sync-storage)). |
+| `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](#the-agent-contract)). |
+| `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
+| `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](#agent-access)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -1460,8 +1463,7 @@ IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStre
 
 ## The agent contract
 
-`Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP, for the time when this app serves it. **Nothing uses it yet**: there is no
-server, no helper and no tool behind it. It needs Foundation and the document core only.
+`Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP. [Agent access](#agent-access) serves it. It needs Foundation and the document core only.
 
 `src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
 
@@ -1486,7 +1488,40 @@ node mac/Tests/AgentsTests/Generator/generate.mjs
 swift test --package-path mac --filter AgentsTests
 ```
 
-The app that `mac/build.sh` builds has neither the library nor its two files yet.
+## Agent access
+
+With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. Only `list_books` is there yet; every other tool answers
+`TOOL_NOT_AVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+
+```
+agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
+```
+
+- `AgentHelper` is the helper, a SwiftPM package of its own, so that the MCP Swift SDK and what it depends on stay out of the app. `Package.swift` names the
+  SDK's exact version, `Package.resolved` those of the others; `mac/build.sh` builds with these, and puts the licences into `Resources/licenses`. It answers `initialize`,
+  `tools/list` and the skills by itself, also while the app is closed, and connects for each call.
+- `Sources/AgentLink` (`ImageFlowAgentLink`) is both ends of the connection, without AppKit. The connection file and the messages are those of `desktop/mcp-connection.ts`:
+  bridges of the Electron app reach this app too, and the helper that one. Once connected, the helper serves the tools as the app describes them, and
+  tells its agent when they differ from its own.
+- `AgentAccess` in the app has the switch and answers the tools. The switch is kept in `native-settings.json`, apart from the Electron app's, in the folder that `--user-data`
+  names. `mcp-connection.json` is there while the app listens; the app that listens first has it.
+
+The SDK reads arguments into dictionaries, without the order of their keys, and refuses half characters and deep nesting without a word an agent can use.
+So `ArgumentReader` takes the arguments out of each `tools/call` before the SDK sees it, and the document core reads them.
+
+**Who may connect.** Whoever can read the connection file, which is for the user only (0600), as is the folder of the socket (0700, in the user's own temporary folder,
+under a new name each time). Both ends check that the other runs as the same user, and the app compares the token in constant time before it takes any call.
+The app never replaces the file while the app it names still answers; what a crashed app left it removes. A client has 5 s and 4 KiB to say who it is, then 1 MiB per
+message, 4 calls at a time and 180 s for each. These limits hold before a message is parsed.
+
+**Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
+exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.
+
+```sh
+swift test --package-path mac --filter AgentLinkTests
+swift test --package-path mac/AgentHelper    # fetches the SDK; CI does not run it
+node mac/checks/agents.mjs                   # the built app, its helper and a real MCP client
+```
 
 ## How the pieces work together
 

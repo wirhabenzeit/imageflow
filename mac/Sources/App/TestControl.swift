@@ -556,9 +556,7 @@ final class TestControl {
         } else {
             bounds = .null
         }
-        guard let image = CGWindowListCreateImage(bounds, [.optionIncludingWindow],
-                                                  CGWindowID(window.windowNumber),
-                                                  [.bestResolution, .boundsIgnoreFraming]) else { return nil }
+        guard let image = WindowPicture.of(window, bounds: bounds, [.bestResolution, .boundsIgnoreFraming]) else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
     #endif
