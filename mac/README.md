@@ -647,6 +647,25 @@ Differences from the service, all in what a template hardly does:
 - The source map of a script that itself names a `.map` file leads to that script, not to what it was made from.
 - `vendor/manifest.json` that is no JSON is reported as an invalid manifest, without the parser's message.
 
+### Rebuilding packages
+
+A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../docs/decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** (windows with
+`--swift-document`; the native app had no such command before, and its document service never ran npm) makes it anew. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
+the other two interfaces; a platform without packages passes none. `NpmTemplatePackages` (macOS) does what `rebuildTemplateDependencies` in `desktop/dependency-install.ts` does, and its files are the same bytes:
+
+- **npm** is the user's own: the first `npm` on the app's `PATH`, else on the one the user's shell has (`$SHELL -ilc`, 8 s), else in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.volta/bin`, `~/.local/bin` or `/usr/bin`.
+  It runs `npm install --ignore-scripts --no-audit --no-fund --loglevel=error` with the app's environment, that `PATH`, and `npm_config_update_notifier`, `_fund` and `_audit` off. The registry and credentials are those of the user's npm
+  configuration; an `.npmrc` in the template is not read. After 15 minutes it gets SIGTERM. No script of a package runs.
+- **Where:** `~/Library/Caches/<bundle id>/template-dependencies/<hash of package.json and lockfile>` (in checks `$IMAGEFLOW_PREVIEW_CACHE/template-dependencies`), never in the book. The same packages again need no npm; the last four installations stay. One that
+  runs goes on when the book is closed, and its result is there for the next rebuild.
+- **The bundle** is esbuild's, reading the installed packages from the disk. TypeScript's command line says which declarations each import reaches (`PackageTypes`), and `tsconfig.json` is written for code editors.
+- **Into the book:** `BookSession.replaceResources` exchanges `vendor/` and writes `package-lock.json` and `tsconfig.json` in one turn of the session, so all of it is one change: the template is compiled once and the page loads once. The same bundle again
+  changes nothing. The template hash covers `vendor/`, and with it the key of the bundle cache.
+
+Left out: Electron's rebuild also refreshes `.imageflow-sdk` and the agent skill in the book. The agent tool `rebuild_dependencies` stays with the Electron app until the agent interface moves; this app has none.
+
+`PackagesTests` compares with the Electron app's code (`service-packages.mjs`). The npm of all tests and checks is a script; none asks a registry.
+
 ### The template of an open book
 
 `BookTemplate` (`Sources/BookTemplate/`), one per open book, follows the book's session. When something under `template/` changed it takes a `TemplateSnapshot` and compiles it;

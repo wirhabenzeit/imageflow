@@ -988,6 +988,22 @@ public actor BookSession {
         }
         noteOwnWrite(written)
     }
+    /// Puts files into `template/`, `photos/` or `files/`, which are no edit and have no undo. The session looks at the folder only when `write` is done, so whoever
+    /// follows the book hears of one change. `write` is given the book's folder; it should only rename what was prepared before, since a save waits for it.
+    public func replaceResources(_ write: @escaping @Sendable (URL) throws -> Void) async throws {
+        guard access == .edit else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
+        await files.enter(self)
+        defer { files.leave() }
+        guard !closed else { throw BookError.closed }
+        let folder = try await locate(), coordination = self.coordination
+        do { try await offMain { try coordination.write(folder) { url in try write(url) } } } catch {
+            // It may have done a part.
+            await look()
+            throw error
+        }
+        await look()
+    }
+
     /// So that AppKit takes it for no other program's.
     private func noteOwnWrite(_ written: (isChanged: Bool, modified: Date?)?) {
         guard let written, written.isChanged, !closed else { return }

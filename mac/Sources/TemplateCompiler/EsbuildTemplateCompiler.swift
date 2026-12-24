@@ -41,6 +41,15 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
 
     private func run(_ template: any TemplateFiles, in child: ChildProcess) throws -> TemplateBundle {
         let build = try EsbuildBuild(template)
+        return try build.bundle(ask(build.request, in: child, answer: build.answer))
+    }
+
+    /// One build. The request may name folders that exist: esbuild then reads those.
+    func build(_ request: EsbuildValue, answer: @escaping @Sendable (EsbuildValue) -> EsbuildValue? = { _ in nil }) async throws -> EsbuildValue {
+        try await inBackground { try ask(request, in: ChildProcess(), answer: answer) }
+    }
+
+    private func ask(_ request: EsbuildValue, in child: ChildProcess, answer: (EsbuildValue) -> EsbuildValue?) throws -> EsbuildValue {
         let limit = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         limit.schedule(deadline: .now() + timeLimit)
         limit.setEventHandler { child.end(.timedOut) }
@@ -50,12 +59,11 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
             try child.start(executable, ["--service=" + Self.version, "--ping"])
             started?(child.pid)
             guard String(decoding: try child.packet(), as: UTF8.self) == Self.version else { throw TemplateCompilerFailure.unavailable("It is not esbuild " + Self.version + ".") }
-            try child.send(EsbuildPacket(id: 0, isRequest: true, value: build.request))
+            try child.send(EsbuildPacket(id: 0, isRequest: true, value: request))
             while true {
                 guard let packet = EsbuildPacket(try child.packet()) else { throw TemplateCompilerFailure.stopped }
-                if !packet.isRequest { return try build.bundle(packet.value) }
-                let answer = build.answer(packet.value) ?? .object(["errors": .array([])])
-                try child.send(EsbuildPacket(id: packet.id, isRequest: false, value: answer))
+                if !packet.isRequest { return packet.value }
+                try child.send(EsbuildPacket(id: packet.id, isRequest: false, value: answer(packet.value) ?? .object(["errors": .array([])])))
             }
         } catch let failure as TemplateCompilerFailure {
             // Ended from here, the child looks as if it had stopped by itself.
