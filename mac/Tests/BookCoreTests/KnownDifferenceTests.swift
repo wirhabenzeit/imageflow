@@ -92,4 +92,47 @@ final class KnownDifferenceTests: XCTestCase {
         var result: Result<Void, any Error>?
         init(body: @escaping () throws -> Void) { self.body = body }
     }
+
+    // MARK: Snapshots
+
+    private let digest = String(repeating: "a", count: 64), id = "11111111-2222-4333-8444-555555555555"
+    private func header(_ title: String, extra: String = "") -> [UInt8] {
+        Array((#"{"version":2,"commitId":""# + id + #"","bookId":""# + id + #"","parents":[],"bookStateRevision":""# + digest + #"","createdAt":"2026-12-01T10:20:30Z","title":""# + title + #"","stateDigest":""# + digest + #"""# + extra + "}").utf8)
+    }
+    private func assertNotRead(_ text: String, _ error: SyncFormatError, line: UInt = #line) {
+        let bytes = Array(text.utf8)
+        XCTAssertThrowsError(try StateBlob.read(bytes, digest: ContentDigest.of(bytes)), line: line) { XCTAssertEqual($0 as? SyncFormatError, error, line: line) }
+    }
+    /// The Electron app cuts a title at 400 UTF-16 units, through an emoji if need be, and a Swift string holds no half of one.
+    /// Its commit is still seen, as this Mac would push a fork without it; a new title loses the whole emoji.
+    func testATitleCutThroughACharacter() throws {
+        XCTAssertEqual(try CommitHeader.read(header(#"T\ud83d"#))?.title.text, "T\u{FFFD}")
+        XCTAssertEqual(try CommitHeader.read(header(#"\ud83dA\ud83d\ude00\ude00"#))?.title.text, "\u{FFFD}A\u{1F600}\u{FFFD}")
+        func title(_ text: String) throws -> String { try CommitHeader(commitID: id, bookID: id, parents: [], bookStateRevision: digest, createdAt: "2026-12-01T10:20:30Z", title: text, stateDigest: digest).title.text }
+        let most = String(repeating: "x", count: 399)
+        XCTAssertEqual(try title(most + "\u{1F600}"), most)
+        XCTAssertEqual(try title(String(most.dropLast()) + "\u{1F600}y"), most.dropLast() + "\u{1F600}")
+        XCTAssertEqual(try title(most + "yz"), most + "y")
+    }
+    /// A snapshot with half a character is refused whole: read with another one in its place, it would be another book.
+    func testASnapshotWithHalfACharacterIsNotRead() {
+        assertNotRead(#"{"version":1,"project":{"title":"\ud83d"}}"#, .unreadable)
+        assertNotRead(#"{"version":1,"#, .incomplete)
+    }
+    /// The parser stops at 256 levels. Only what a newer version adds could be nested so deeply in a commit.
+    func testValuesNestedVeryDeeplyAreNotRead() {
+        let deep = String(repeating: "[", count: 300) + String(repeating: "]", count: 300)
+        assertNotRead(#"{"version":1,"project":"# + deep + "}", .unreadable)
+        XCTAssertThrowsError(try CommitHeader.read(header("T", extra: #","later":"# + deep))) { XCTAssertEqual($0 as? SyncFormatError, .newer) }
+    }
+    /// A file named like something every JavaScript object has counts there as present in a snapshot that lacks it.
+    func testAFileNamedLikeAMemberOfAnObjectIsMissing() throws {
+        let project = try XCTUnwrap(JSONParser.parse(#"{"texts":{"a":"toString"},"files":{}}"#).object)
+        XCTAssertEqual(StateBlob.missingContent(of: project, in: JObject()), ["toString"])
+    }
+    /// `Date.parse` takes other spellings of a date as well. The app writes one form only; any other counts as unknown.
+    func testADateInAnotherSpellingIsUnknown() {
+        XCTAssertNotNil(CaptureTime.instant("2026-12-01T10:20:30+02:00"))
+        for text in ["2026-12-01", "Tue, 01 Dec 2026 10:20:30 GMT", "2026-12-01 10:20:30Z"] { XCTAssertNil(CaptureTime.instant(text), text) }
+    }
 }

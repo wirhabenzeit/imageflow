@@ -31,11 +31,13 @@ public struct JSONParser {
 
     private let bytes: UnsafeBufferPointer<UInt8>
     private var at = 0
-    private init(_ bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
+    private let replacesHalfCharacters: Bool
+    private init(_ bytes: UnsafeBufferPointer<UInt8>, _ replacesHalfCharacters: Bool) { self.bytes = bytes; self.replacesHalfCharacters = replacesHalfCharacters }
 
-    public static func parse(_ bytes: [UInt8]) throws -> JSON {
+    /// `replacingHalfCharacters`: for a text that is shown and never written again, with U+FFFD for what a string cannot hold.
+    public static func parse(_ bytes: [UInt8], replacingHalfCharacters: Bool = false) throws -> JSON {
         try bytes.withUnsafeBufferPointer { buffer in
-            var parser = JSONParser(buffer)
+            var parser = JSONParser(buffer, replacingHalfCharacters)
             parser.skipSpace()
             let value = try parser.value(depth: 0)
             parser.skipSpace()
@@ -155,11 +157,16 @@ public struct JSONParser {
         case UInt8(ascii: "t"): return [0x09]
         case UInt8(ascii: "u"):
             var code = try hexUnit()
+            let end = at
             if (0xD800...0xDBFF).contains(code), take("\\"), take("u") {
                 let low = try hexUnit()
                 if (0xDC00...0xDFFF).contains(low) { code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00) }
             }
-            guard let scalar = Unicode.Scalar(code) else { throw JSONError(reason: .halfCharacter, position: at) }
+            guard let scalar = Unicode.Scalar(code) else {
+                // What follows the half is read on its own.
+                if replacesHalfCharacters { at = end; return Array("\u{FFFD}".utf8) }
+                throw JSONError(reason: .halfCharacter, position: at)
+            }
             return Array(String(scalar).utf8)
         default: throw invalid("Bad escaped character")
         }

@@ -1231,6 +1231,29 @@ key, a field named `__proto__`, a value with half a character, nesting beyond ab
 hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
 `yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
 
+### Snapshots for sync
+
+`Sources/BookCore/Sync/` makes and reads what a remote holds of a book, as `src/sync-snapshot.ts` does. Nothing in the app uses it yet. It has no disk and no network:
+the caller says what reading each file gave.
+
+- `SyncState` is the book as it is on this Mac. A file that could not be read, or that nobody read, throws: without it the book would
+  look as if the user had removed it. `snapshot(following:)` also refuses a file that is missing here while a snapshot before has it, and reads its own bytes back.
+- `StateBlob` is a snapshot, `CommitHeader` a commit, `RemoteRecords.swift` the other records and the keys. `StateBlob.book` and `SyncState.portable` are the `BookVersion` that `mergeBooks` takes.
+- `StateRevision` and `ContentDigest` name them. A snapshot is stored under the digest of its bytes (`CanonicalJSON`), so **the same book has to give the same bytes** as in
+  every other version of the app that writes the format.
+- `SyncSchema` refuses what a newer version wrote (`SyncFormatError.newer`): a higher version, or a field it does not know. Such a commit is never skipped.
+- `SyncDecision` says what a sync has to do, `ObservedPhotos` and `CaptureTime` what changed about the photos.
+
+`SnapshotTests` compares it with `Fixtures/sync/` (`Generator/sync/`): bytes, digests and revisions of 1,298 states of the sample books and of merges of them, each also taken by
+another Mac and sent again; and changed or damaged records.
+
+It differs from TypeScript where a Swift string or the parser holds less, or a refusal is safer (`KnownDifferenceTests`):
+
+- Half a character: a snapshot with one is refused. In the title of a commit, which the Electron app may cut through an emoji, it is read as U+FFFD, and a new title loses the whole emoji.
+- Values nested beyond 256 levels are refused, in a commit as those of a newer version.
+- A date of a photo in another spelling than the app writes counts as unknown.
+- A template file that disappears while the book is read stops the snapshot; TypeScript leaves it out.
+
 ### The rules are written twice
 
 The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
@@ -1240,7 +1263,7 @@ book folder; `tests/book-core-session.test.ts` fails when the two part:
 
 ```sh
 npm ci
-node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 5 s
+node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 20 s
 IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
 ```
 
