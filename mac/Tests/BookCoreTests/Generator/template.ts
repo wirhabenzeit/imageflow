@@ -17,7 +17,7 @@ import { byLine, clone, inFormat, Random, readTemplate, seedOf } from './shared'
 import type { Fixture, Json } from './shared';
 
 /** A template that declares everything there is, which no sample does. */
-function complete(): Json {
+export function complete(): Json {
   const all = (length: Json) => ({ top: length, right: length, bottom: length, left: length });
   const output = { container: 'pdf', colorSpace: 'sRGB', transparency: 'forbid', resolution: { min: 150, target: 300, max: 600 }, minTextSize: pt(6), maxFileSize: 250_000_000 } as const;
   const render = () => null, component = () => null;
@@ -88,7 +88,7 @@ function complete(): Json {
 }
 
 /** The declarations of a template made here, as JSON. */
-const declarationsOf = (template: Json): Json => {
+export const declarationsOf = (template: Json): Json => {
   const { spreads, ...rest } = template, declared = templateSchema.parse({ ...rest, spreads });
   return JSON.parse(JSON.stringify(templateInfo(chooseFormat(declared))));
 };
