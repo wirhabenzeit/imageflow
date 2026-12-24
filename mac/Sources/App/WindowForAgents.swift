@@ -13,6 +13,8 @@ final class WindowForAgents: AgentWindow {
 
     func state() async -> WindowState {
         guard let document, let book = document.book else { return .free }
+        // First: the user's edits on their way were chosen in the book as it is, also those of an editor that is still open.
+        if book.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
         if let open = book.pageEditing {
             guard let label = open.label else { return .busy("a drag") }
             return .editing(OpenEditor(label: label, spread: open.spread, page: open.page, field: open.field))
@@ -22,8 +24,6 @@ final class WindowForAgents: AgentWindow {
             if case .parameter(_, _, let key, _, _, _, _, _, let label) = typed { return .editing(OpenEditor(label: "Inspector", field: label ?? key)) }
             return .editing(OpenEditor(label: "Inspector"))
         }
-        // The user's edits on their way were chosen in the book as it is, and would be refused after the agent's.
-        if book.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
         return .free
     }
 

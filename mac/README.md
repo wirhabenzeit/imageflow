@@ -913,7 +913,7 @@ an export, which stops its load or closes its hidden page.
 `src/host-edits.ts` is the page's side. The editor makes an edit as it does in Electron, and names the same change as operations of `src/project-commands.ts`. With the document service it saves the
 project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. Edits queue in the page, so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
-refused as well (`ifStale: .refuse`): it may mean another box than there is now.
+carried out only if everything it changes is still as the page showed it (`ifStale: .applyBeside`): an agent may have changed another sheet a moment ago. Otherwise it is refused, as it may mean another box than there is now.
 
 ### Menus of the page
 
@@ -931,7 +931,7 @@ The service names the revision (`followed`) and the layout in its answers for th
 | --- | --- |
 | Undo, Redo | `.apply`: they mean whatever came last. |
 | Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout or a blank page | `.apply`: they name the spreads, or the sheet and the layout, by id. |
-| The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.refuse`, as every edit from the page: the box may hold something else by now. |
+| The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.applyBeside`, as every edit from the page: refused if that sheet has changed, as the box may hold something else by now. |
 | New Spread, Duplicate, Delete, Move and Swap Pages in the page's menu | `.apply`: the window's own commands, by the spread's id. |
 | The first spreads of an empty book | `.applyIfEmpty`: pressed twice, they are added once. An unrelated newer book does not matter. |
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
@@ -939,8 +939,8 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
 | Placing what a layout set aside | `.applyIf` the page still has that layout and the box what the menu said: nothing, or the photo or text to exchange. |
 | Discarding it | `.apply`: it names the photo or text and where it is stored. |
-| The contents of a text | `.refuse`: the whole text is replaced, and with it what the newer book has there. |
-| Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
+| The contents of a text | `.applyBeside`, refused if the text has changed: the whole of it is replaced, and with it what the newer book has there. |
+| Settings of another box, marked on a photo | `.applyBeside`, refused if the page has changed: the control does not know which photo that box had. |
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
@@ -1622,7 +1622,9 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
 - *Older books.* `basedOn` is the `BookRevision` the sender saw. Unless the sender says otherwise, an edit of an older book is refused as
   `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIfEmpty` it is applied if the book has no spread. With `.applyIf(expectation)` it is applied if the sheet's page
   still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can
-  come between the check and the edit: if the book has changed by then, it checks again. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
+  come between the check and the edit: if the book has changed by then, it checks again. With `.applyBeside` the queue carries the edit out on the book the sender saw, compares what it changes with what has
+  changed since (`ChangedParts`: sheets by page, the order, each setting, each photo or text), and applies it to the current book if the two have nothing in common, or came to the same value. It keeps the last 16 books for
+  that; an edit of an older one is refused. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
 - *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the service makes a new one when a linked
   picture arrives, which is no edit. They are different types, and edits only take the first.
 - *The follower.* The service is fed from `EditQueue.follow()` and from nothing else, not from the answers. It tells of every change, whoever made it: edits, Undo, another program,
@@ -1712,14 +1714,19 @@ and one that takes nothing of what the app writes for 30 s is closed.
 - *The user goes first.* The window is asked before the edit is sent and again when the rules have answered (`EditTerms.origin`), right before the commit. An editor open in the page keeps
   its spread, or its page of a split one; a crop, and a value typed into a field of the window but not entered, keep the whole book (`EDIT_IN_PROGRESS`). The page says where its editor is with
   `editing`. A drag, and edits of the user that are under way, are waited for, up to 30 s. That is done outside the queue, where those edits may wait themselves.
+  They come before the question about an open editor, so what the user has just changed in one is saved first. An edit that the window hears of only after the agent's commit is an edit of an older book: see
+  `.applyBeside` in [The edit queue](#the-edit-queue).
 - *Cancelling* counts until `EditTerms.mayCommit`, which nothing separates from the commit. After it the change is saved, recorded and its answer kept, whether or not anybody waits.
 - *The answer comes when the change is on disk.* One that cannot be saved stays in the open book and is answered with `SAVE_RECOVERY_REQUIRED`; the same request again tries to save, and changes nothing.
-- *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor.
+  If the user has meanwhile taken the version from disk, the change was never made: the request counts as new, and as it names the revision from before, it is normally answered with `REVISION_CONFLICT`.
+- *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor. It is bounded as a change is:
+  the rules wait 20 s for a template that does not answer, and the call tries again until its 30 s are over, so after about 40 s at most it is answered with `EDIT_IN_PROGRESS`.
 
 **The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
 Several edits that one save puts on disk have a line each; Electron saves each edit by itself. Lines are written after the save. A crash in between loses the line but not the
-edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save; its lines wait for the next one. Synced versions have no line yet, so they count as changes from outside.
+edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save and no closing; its lines wait
+for the next save and are tried once more when the book closes. At most 1000 wait, as digests; beyond that the oldest are given up. An edit that the user discarded has no line, and a line that is in the file already is not written again. Synced versions have no line yet, so they count as changes from outside.
 
 `Tests/AgentToolsTests/Generator` makes the same calls to the Electron app's service and writes down its answers, which the Swift tests expect from `AgentBook`; `tests/mac-agent-contract.test.ts` fails when they are out of date:
 

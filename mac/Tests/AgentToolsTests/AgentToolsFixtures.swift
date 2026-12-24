@@ -58,6 +58,13 @@ struct NoTemplate: TemplateDeclarationsSource {
     func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { throw TemplateDeclarationFault(message: "Unexpected \"}\"") }
 }
 
+/// Declarations that never come.
+struct SilentTemplate: TemplateDeclarationsSource {
+    func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations {
+        while true { try await Task.sleep(nanoseconds: 1_000_000_000) }
+    }
+}
+
 class AgentToolsTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/")
     private var sessions: [BookSession] = []
@@ -107,8 +114,8 @@ class AgentToolsTestCase: XCTestCase {
     }
 
     /// Nothing is saved but what is asked for.
-    func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, patience: Duration = .seconds(30)) async throws -> Open {
-        let rules = SwiftBookRules(template: template)
+    func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, patience: Duration = .seconds(30), rulesPatience: TimeInterval = 20) async throws -> Open {
+        let rules = SwiftBookRules(template: template, patience: rulesPatience)
         var saving = BookSaving.onRequest
         saving.watches = false
         let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)

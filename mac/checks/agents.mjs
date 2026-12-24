@@ -26,6 +26,23 @@ const book = join(copies, 'books/Agents.imageflow');
 await mkdir(userData, { recursive: true });
 await cp('sample/starter', book, { recursive: true });
 await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
+// The starter's own editor of an element is a map, which needs the internet. This one saves a turn with each click.
+const template = join(book, 'template/index.tsx'), code0 = await readFile(template, 'utf8');
+const code1 = code0.replace('    panorama: spread({', `    dial: spread({
+      label: 'Dial',
+      elements: { dial: {
+        label: 'Dial', parameters: { turns: p.number({ label: 'Turns', default: 0 }) },
+        editor: { label: 'Edit dial', parameters: ['turns'], presentation: 'inline',
+          component: ({ values, set }) => <button style={{ width: '100%', height: '100%' }} onClick={() => set({ turns: values.turns + 1 })}>{values.turns}</button> },
+      } },
+      render: (ctx) => <Paper context={ctx}><ctx.Element id="dial" rect={ctx.geometry.spread('bleed')}><span>{ctx.elements.dial.params.turns}</span></ctx.Element></Paper>,
+    }),
+$&`);
+assert.notEqual(code1, code0);
+await writeFile(template, code1);
+const manifest = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
+manifest.spreads.splice(-1, 0, { id: 'dial', definition: 'dial', params: {}, boxes: {}, elements: { dial: { params: {} } } });
+await writeFile(join(book, 'project.json'), JSON.stringify(manifest, null, 2) + '\n');
 
 let failed = 0, apps = 0;
 async function check(name, body) {
@@ -70,8 +87,12 @@ class App {
     });
   }
   agents(on) { return this.request({ cmd: 'agents', ...(on === undefined ? {} : { on }) }); }
-  /** The first start after a build takes long. */
-  opened() { return until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.find(one => one.book === 'Agents'), 40); }
+  /** The first start after a build takes long. The template is not the starter's own any more, so the app asks about it each time, and does not quit before it has an answer. */
+  async opened() {
+    const asks = one => one.book === 'Agents' && one.sheets.some(({ buttons }) => buttons.includes('Not Now'));
+    await until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.some(asks), 40);
+    await this.request({ cmd: 'press', title: 'Not Now' });
+  }
   async quit() { await this.request({ cmd: 'quit' }); await this.ended; }
 }
 
@@ -244,6 +265,46 @@ try {
     const { result } = await apply([heading('title', 'After the typing')]);
     assert.equal(result.structuredContent.committed, true);
   });
+  await check('what the user changes in an open editor is saved, whatever an agent does beside it', async () => {
+    const { ids } = await window.settled(), before = await shown();
+    await window.select(ids.indexOf('dial'));
+    const editing = () => window.evaluate('JSON.stringify(window.__imageflowEditing ?? "")');
+    await window.evaluate(`(void window.__imageflowOpenEditor({ element: 'dial' }), 'true')`);
+    await until('the editor is open', async () => await editing() === 'element editor', 30);
+    const turns = async () => spread(await saved('project'), 'dial').elements.dial.params?.turns ?? 0;
+    const click = async () => { const last = await turns(); await window.click(0.5, 0.5); return last; };
+    await until('it takes clicks', async () => { await click(); await sleep(500); return await turns() > 0; }, 30);
+    await sleep(1000);
+    // The page sends its edits late, and the second time does not even say that it has one: then the agent is faster.
+    const hold = says => window.evaluate(`(() => {
+      const channel = window.__imageflowChannel, request = window.__heldRequest ??= channel.request, event = window.__heldEvent ??= channel.event;
+      channel.request = (type, ...rest) => type === 'requestEdit' ? new Promise(done => setTimeout(done, 3000)).then(() => request.call(channel, type, ...rest)) : request.call(channel, type, ...rest);
+      channel.event = (type, ...rest) => type === 'pending' && !${says} ? undefined : event.call(channel, type, ...rest);
+      return 'true';
+    })()`);
+    try {
+      for (const says of [true, false]) {
+        await hold(says);
+        const last = await click();
+        await sleep(400);
+        const { result } = await apply([heading('coast', 'Beside the editor ' + says)]);
+        // An edit under way comes first, and makes a newer book than the agent knows.
+        if (says) assert.equal(code(result), 'REVISION_CONFLICT');
+        else {
+          assert.equal(result.structuredContent.committed, true, JSON.stringify(result.structuredContent));
+          assert.equal(await turns(), last, 'the agent was first');
+        }
+        await until('the change of the editor is saved', async () => await turns() === last + 1, 15);
+        assert.equal(await editing(), 'element editor');
+      }
+    } finally { await window.evaluate(`(() => { const channel = window.__imageflowChannel; channel.request = window.__heldRequest; channel.event = window.__heldEvent; return 'true'; })()`); }
+    assert.equal(spread(await saved('project'), 'coast').params.heading, 'Beside the editor false');
+    assert.equal((await shown()).refused.count, before.refused.count);
+    // It goes on, too.
+    const last = await click();
+    await until('the next click is saved', async () => await turns() === last + 1, 15);
+    await window.select(ids.indexOf('coast'));
+  });
   await check('a value in a field of the window that is not entered yet keeps an agent out, too', async () => {
     const { id, value } = await window.typeInInspector();
     const { result } = await apply([heading('weather', 'Not now')]);
@@ -276,7 +337,7 @@ try {
     assert.deepEqual(all.changedOutsideSinceLatest, []);
     assert.deepEqual(all.checkpoints.flatMap(one => one.changedOutsideBefore ?? []), []);
     const agents = all.checkpoints.filter(one => one.origin === 'mcp');
-    assert.equal(agents.length, 4, labels.join('|'));
+    assert.equal(agents.length, 5, labels.join('|'));
     assert.ok(labels.includes('Undo ' + change.args.label), labels.join('|'));
     const { checkpoints: [one] } = await list({ idempotencyKey: change.args.idempotencyKey });
     assert.equal(one.checkpointId, change.result.structuredContent.checkpointId);

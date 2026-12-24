@@ -186,8 +186,20 @@ public actor BookSession {
     private var searching = false
     private var lastFailure: BookError?
     private var lookPending = false
-    /// Edits whose line in the history of saves is not written yet, in order: those that are not on disk, and those a full disk had no room for.
+    /// Edits whose line in the history of saves is not written yet, in order: those a full disk had no room for, then those that are not on disk. The oldest go where the
+    /// history can never be written.
     private var unrecorded: [BookCheckpoint] = []
+    static let maximumUnrecorded = 1000
+    /// Those the user dropped for the version on disk, which never were in it.
+    private var discarded: Set<String> = []
+    /// The digests of the last manifests: what one edit left is what the next begins with.
+    private var digests: [(bytes: Data, digest: String)] = []
+    private func digest(_ bytes: Data) -> String {
+        if let known = digests.last(where: { $0.bytes == bytes }) { return known.digest }
+        digests.append((bytes, BookFiles.digest(bytes)))
+        if digests.count > 4 { digests.removeFirst() }
+        return digests.last!.digest
+    }
     /// What was learned of pictures and is not in `assets-meta.json` yet; nil for one that the book has no more.
     private var pictureFacts: [String: Data?] = [:]
     /// Files that were copied into the book and that the book on disk does not list yet.
@@ -498,8 +510,9 @@ public actor BookSession {
         }
         var checkpoint: BookCheckpoint?
         if !BookPath.manifests.isDisjoint(with: Self.differing(before.documents, snapshot.documents)) {
-            checkpoint = BookCheckpoint(name ?? change.label, origin, before: before, after: snapshot)
+            checkpoint = BookCheckpoint(name ?? change.label, origin, before: before, after: snapshot, digest: digest)
             unrecorded.append(checkpoint!)
+            if unrecorded.count > Self.maximumUnrecorded { unrecorded.removeFirst() }
         }
         // The edit may have ended a conflict.
         if !redo.isEmpty, let outside { reconcile(outside.found, outside.change.problem) }
@@ -795,9 +808,9 @@ public actor BookSession {
             guard !closed else { throw BookError.closed }
             // From here to its end the save is of this snapshot, whatever is edited meanwhile.
             let target = snapshot
-            let changes = unsaved, edits = unrecorded.count
+            let changes = unsaved, edits = unrecorded.last?.id
             guard !changes.isEmpty else {
-                await writeHistory(edits)
+                await writeHistory(upTo: edits)
                 return target.revision
             }
             await clearSign()
@@ -826,7 +839,7 @@ public actor BookSession {
                 }
                 durable = target.revision
                 changed()
-                await writeHistory(edits)
+                await writeHistory(upTo: edits)
                 await noteHome()
                 await writePictureFacts()
                 try? await offMain { try probe(.noted) }
@@ -866,18 +879,30 @@ public actor BookSession {
 
     // MARK: - The history of saves
 
-    /// Writes down the first `count` edits, which are on disk now or were taken back there. Needs a turn in `files`. **Only after the save**: an edit in the history
+    /// Writes down the edits up to `last`, which are on disk now or were taken back there. Needs a turn in `files`. **Only after the save**: an edit in the history
     /// counts as made, so an agent that asks for it again is told so. A crash in between leaves an edit without its line; asked for again, it is refused as chosen
     /// against an older book. What cannot be written is tried again with the next save; the book is safe all the same.
-    private func writeHistory(_ count: Int) async {
-        guard count > 0, let state else { return }
-        let edits = Array(unrecorded.prefix(count)), folder = snapshot.folder.path
+    private func writeHistory(upTo last: String?) async {
+        guard let last, let end = unrecorded.lastIndex(where: { $0.id == last }), let state else { return }
+        for index in 0...end { unrecorded[index].isSaved = true }
+        let edits = Array(unrecorded[0...end]), folder = snapshot.folder.path
         guard (try? await offMain { try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(BookCheckpoint.lines(edits)) }) != nil else { return }
-        unrecorded.removeFirst(count)
+        // Edits made meanwhile may have pushed out the first of them.
+        unrecorded.removeAll { one in edits.contains { $0.id == one.id } }
     }
 
-    /// Whether the history on disk has this edit, or has had it.
-    public func isRecorded(_ checkpoint: String) -> Bool { !unrecorded.contains { $0.id == checkpoint } }
+    /// What became of an edit that `BookCommit.checkpoint` names.
+    public enum EditFate: Sendable {
+        /// The history on disk has it, or has had it.
+        case recorded
+        case waiting
+        /// The user took the version on disk instead (`resolve`) before it was saved.
+        case discarded
+    }
+    public func fate(of checkpoint: String) -> EditFate {
+        if discarded.contains(checkpoint) { return .discarded }
+        return unrecorded.contains { $0.id == checkpoint } ? .waiting : .recorded
+    }
 
     /// The saves of this book that the history on this Mac still holds. Throws when it cannot be read; none is no error.
     public func savedHistory() async throws -> SavedHistory {
@@ -996,8 +1021,6 @@ public actor BookSession {
             return try await withFiles { if shown.hasUnsavedEdits { _ = try await write() } }
         }
         guard access == .edit else { return }
-        // Edits that were taken back before they were saved left nothing to save, but are in the history.
-        if !unrecorded.isEmpty { await files.enter(self); await writeHistory(unrecorded.count); files.leave() }
         // The system may not have told yet that the folder was deleted.
         let (handle, identity, last) = (self.handle, self.identity, snapshot.folder.path)
         let isGone = await isGone(handle, identity, last)
@@ -1049,6 +1072,9 @@ public actor BookSession {
         defer { files.leave() }
         // A save that was under way may have written everything.
         if dropped { dropped = hasUnsavedEdits || lost || outside != nil }
+        // Edits that were taken back before they were saved left nothing to save, but are in the history. Those that are dropped are not.
+        let isWhole = !hasUnsavedEdits && !lost && outside == nil
+        await writeHistory(upTo: isWhole ? unrecorded.last?.id : unrecorded.last(where: \.isSaved)?.id)
         await clearSign()
         await noteHome()
         watcher = nil
@@ -1326,6 +1352,10 @@ public actor BookSession {
             guard side == .outside else {
                 changed(edited: true)
                 return committed(before, [])
+            }
+            if !BookPath.manifests.isDisjoint(with: change.paths) {
+                discarded.formUnion(unrecorded.filter { !$0.isSaved }.map(\.id))
+                unrecorded.removeAll { !$0.isSaved }
             }
             var documents = snapshot.documents
             let undo = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }

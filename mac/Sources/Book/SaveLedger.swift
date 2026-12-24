@@ -10,32 +10,28 @@ public struct BookCheckpoint: Sendable {
     }
     /// A UUID.
     let id = UUID().uuidString.lowercased()
+    /// Whether the edit is on disk.
+    var isSaved = false
     private let time = Date()
     private let label: String, origin: Origin
-    private let before: [Data], after: [Data]
+    private let before: [String], after: [String]
 
     /// `label` is cut to the 160 characters the format has room for, as JavaScript counts them.
-    init(_ label: String, _ origin: Origin, before: BookSnapshot, after: BookSnapshot) {
+    /// `digest` is of a file: only that is kept of the book, so that lines may wait.
+    init(_ label: String, _ origin: Origin, before: BookSnapshot, after: BookSnapshot, digest: (Data) -> String) {
         var label = String(label.prefix(160))
         while label.utf16.count > 160 { label.removeLast() }
         (self.label, self.origin) = (label, origin)
-        (self.before, self.after) = ([before.project, before.photos], [after.project, after.photos])
+        (self.before, self.after) = ([before.project, before.photos].map(digest), [after.project, after.photos].map(digest))
     }
 
-    /// As `checkpointRecordSchema` of desktop/persistence.ts has them. For edits that follow one another: what one left is mostly what the next began with.
+    /// As `checkpointRecordSchema` of desktop/persistence.ts has them.
     static func lines(_ checkpoints: [BookCheckpoint]) throws -> [String] {
-        var known: [Data: String] = [:]
-        func digest(_ bytes: Data) -> String {
-            if let digest = known[bytes] { return digest }
-            let digest = BookFiles.digest(bytes)
-            known[bytes] = digest
-            return digest
-        }
         let clock = ISO8601DateFormatter()
         clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return try checkpoints.map { one in
-            let manifests = zip([BookPath.project, BookPath.photos], zip(one.before, one.after)).map { name, bytes in
-                "\"\(name)\":{\"before\":\"\(digest(bytes.0))\",\"after\":\"\(digest(bytes.1))\"}"
+            let manifests = zip([BookPath.project, BookPath.photos], zip(one.before, one.after)).map { name, digests in
+                "\"\(name)\":{\"before\":\"\(digests.0)\",\"after\":\"\(digests.1)\"}"
             }
             let label = String(decoding: try JSONSerialization.data(withJSONObject: one.label, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
             var line = "{\"version\":1,\"checkpoint\":\"\(one.id)\",\"time\":\"\(clock.string(from: one.time))\",\"origin\":"
@@ -67,8 +63,9 @@ struct SaveLedger {
         JSONObject(line)?.string("checkpoint")
     }
 
-    /// Adds lines, all or none. A single one that is the last already, because a save was finished twice, is not added again.
+    /// Adds lines, all or none. Those up to the one that is the last already, because an earlier attempt was not known to have succeeded, are not added again.
     func append(_ lines: [String]) throws {
+        var lines = lines
         let folder = state.path + "/history", path = state.path + "/" + Self.name
         try BookFiles.makeFolder(folder, mode: 0o700)
         guard BookFiles.isDirectory(try BookFiles.info(folder)) else { throw BookFiles.failure("Opening", folder, ENOTDIR) }
@@ -77,24 +74,25 @@ struct SaveLedger {
         let info = try BookFiles.info(of: file, path)
         guard BookFiles.isRegular(info) else { throw BookFiles.failure("Reading", path, EFTYPE) }
 
-        let record = Data(lines.map { $0 + "\n" }.joined().utf8)
-        var addition = record
+        func bytes() -> Data { Data(lines.map { $0 + "\n" }.joined().utf8) }
+        var addition = bytes()
         var end = info.st_size
         if end == 0 {
             // The first line here would hide the history an older release kept inside the book.
-            if let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: Self.maximumSize) }), legacy.last == 0x0a { addition = legacy + record }
+            if let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: Self.maximumSize) }), legacy.last == 0x0a { addition = legacy + addition }
         } else {
             var tail = Data(count: Int(min(end, 256 << 10)))
             let start = end - off_t(tail.count)
             guard try BookFiles.fill(&tail, from: file, at: start, path) == tail.count else { throw BookFiles.failure("Reading", path, EAGAIN) }
-            if tail.last == 0x0a {
-                let last = tail.dropLast().split(separator: 0x0a).last.map { Data($0) }
-                if lines.count == 1, let last, let id = Self.checkpoint(of: last), id == Self.checkpoint(of: Data(lines[0].utf8)) { return }
-            } else {
-                // The save died while adding this very line, or some other line was cut, which is closed as unreadable.
-                let fragment = Data(tail[(tail.lastIndex(of: 0x0a).map { $0 + 1 } ?? 0)...])
-                if record.starts(with: fragment) { end -= off_t(fragment.count) } else { addition = Data("\n".utf8) + record }
+            let fragment = Data(tail[(tail.lastIndex(of: 0x0a).map { $0 + 1 } ?? 0)...])
+            let last = tail.dropLast(fragment.count + 1).split(separator: 0x0a).last.map { Data($0) }
+            if let last, let id = Self.checkpoint(of: last), let known = lines.lastIndex(where: { Self.checkpoint(of: Data($0.utf8)) == id }) {
+                lines.removeFirst(known + 1)
+                if lines.isEmpty && fragment.isEmpty { return }
+                addition = bytes()
             }
+            // The save died while adding this very line, or some other line was cut, which is closed as unreadable.
+            if addition.starts(with: fragment) { end -= off_t(fragment.count) } else { addition = Data("\n".utf8) + addition }
         }
         if Int(end) + addition.count > Self.maximumSize { return try rewrite(file, path, end, addition) }
         do {
@@ -106,7 +104,8 @@ struct SaveLedger {
             _ = ftruncate(file, end)
             throw error
         }
-        try BookFiles.syncDirectory(folder)
+        // The lines are there. At worst a crash takes a file that was new with it, as one between the save and its line does.
+        try? BookFiles.syncDirectory(folder)
     }
 
     /// Puts a new file with the newest lines in the place of the old one, so that a crash leaves one or the other.

@@ -103,6 +103,29 @@ final class AgentBookTests: AgentToolsTestCase {
         XCTAssertNotEqual(history.undo, "Agent’s late")
     }
 
+    /// The user has an editor open and saves what it changed before the page shows the agent's change.
+    func testAnAgentBesideAnOpenEditorCostsTheUserNothing() async throws {
+        let open = try await open(), seen = await open.book.revision
+        open.window.say(.editing(OpenEditor(label: "element editor", spread: "weather")))
+        let answer = try await open.apply(open.request("beside", #"[{"op":"clear_box","spread":"coast","box":"hero"}]"#)).answer
+        XCTAssertEqual(answer?.committed, .bool(true))
+        let agents = await open.book
+        func heading(_ spread: ExactString) -> EditRequest.Edit { .operations([.setParameter(ParameterAddress(sheet: spread, key: "heading"), to: .text("By the user"))]) }
+        let user = await open.queue.request(EditRequest(basedOn: seen, edit: heading("weather"), ifStale: .applyBeside))
+        guard case .applied = user else { return XCTFail("\(user)") }
+        let both = await open.session.current
+        XCTAssertTrue(String(decoding: both.snapshot.project, as: UTF8.self).contains("By the user"))
+        _ = await open.queue.request(EditRequest(basedOn: both.snapshot.revision, edit: .undo))
+        let undone = await open.book
+        XCTAssertEqual(undone.project, agents.project, "the agent's change is still there")
+        // What the agent changed itself is another matter, and so is a book nobody remembers.
+        for (revision, spread) in [(seen, "coast"), (BookRevision(id: "long ago"), "weather")] as [(BookRevision, ExactString)] {
+            let refused = await open.queue.request(EditRequest(basedOn: revision, edit: heading(spread), ifStale: .applyBeside))
+            guard case .refused(let refusal) = refused else { return XCTFail("\(refused)") }
+            XCTAssertEqual(refusal.code, EditRefusal.stale)
+        }
+    }
+
     // MARK: Cancelling
 
     func testACallCancelledBeforeTheCommitChangesNothing() async throws {
@@ -178,6 +201,31 @@ final class AgentBookTests: AgentToolsTestCase {
         XCTAssertEqual(list.checkpoints.count, 1)
     }
 
+    /// Another program has changed the book when the agent's change is to be saved, and the user takes that version.
+    func testAChangeTheUserDiscardedWasNeverMade() async throws {
+        let calls = try AgentCalls(), theirs = String(decoding: calls.project, as: UTF8.self).replacingOccurrences(of: "\"title\":", with: "\"title\" :")
+        XCTAssertNotEqual(Data(theirs.utf8), calls.project)
+        let open = try await open(), file = open.folder.appendingPathComponent("project.json")
+        open.window.say(.free) { question in if question == 2 { try? Data(theirs.utf8).write(to: file) } }
+        let request = try await open.request("lost", title), pending = try await open.apply(request).answer
+        XCTAssertEqual(pending?.committed, .pending)
+        // An edit of the user's goes with it.
+        let user = await open.queue.request(EditRequest(basedOn: await open.book.revision, edit: .operations([.duplicateSpread("coast")])))
+        guard case .applied = user else { return XCTFail("\(user)") }
+        let found = await open.session.current.outsideChange
+        _ = try await open.session.resolve(try XCTUnwrap(found).id, keeping: .outside)
+        let again = try await open.apply(request).refusal
+        XCTAssertEqual(again?.code, "REVISION_CONFLICT")
+        try await open.queue.saveNow()
+        let list = try await open.agent.checkpoints(ListBookCheckpointsArguments(project: open.handle, limit: 10))
+        XCTAssertEqual(list.checkpoints.map(\.label), [])
+        // The key is free for what the agent wants now.
+        let new = try await open.apply(open.request("lost", title)).answer
+        XCTAssertEqual(new?.committed, .bool(true))
+        XCTAssertEqual(new?.replayed, false)
+        XCTAssertTrue(String(decoding: try open.file("project.json"), as: UTF8.self).contains("By an agent"))
+    }
+
     func testWithoutTheHistoryNothingIsChanged() async throws {
         let open = try await open(), number = await open.session.current.number
         let ledger = try await ledger(open)
@@ -201,6 +249,14 @@ final class AgentBookTests: AgentToolsTestCase {
         await open.session.close()
         let refusal = try await open.apply(request).refusal
         XCTAssertEqual(refusal?.code, "PROJECT_CLOSED")
+    }
+
+    /// The rules wait for it only so long (`SwiftBookRules`), and the call only until its patience is over.
+    func testADryRunDoesNotWaitForeverForATemplate() async throws {
+        let open = try await open(try makeBook(AgentCalls()), SilentTemplate(), patience: .milliseconds(200), rulesPatience: 0.2)
+        let late = try await open.apply(open.request("plan", title, dryRun: true)).refusal
+        XCTAssertEqual(late?.code, "EDIT_IN_PROGRESS")
+        XCTAssertEqual(late?.details["busy"]?.text, "\"reading the template\"")
     }
 
     func testATemplateThatDoesNotLoad() async throws {
