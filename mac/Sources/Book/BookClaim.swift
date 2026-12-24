@@ -427,6 +427,8 @@ struct BookClaim: Sendable {
     /// The state of a book whose disk is not connected, and that was never open in this app.
     private func importState(_ id: String, _ electron: ElectronState) throws {
         guard try !electron.isTaken, let identity = FolderIdentity(electronKey: electron.key) else { throw BookError.nothingToAnswer }
+        // Electron finishes a pull only in the folder it was begun in.
+        if try electron.state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
         if case .at(let path) = try identity.place(lastSeen: nil) { throw BookError.stillThere(URL(fileURLWithPath: path, isDirectory: true)) }
         try build(id) { staged in
             var home = BookHome(path: folder, folder: try FolderIdentity(folder))

@@ -10,8 +10,8 @@ public enum BookError: Error, Equatable {
     case unreadable(file: String, reason: String)
     /// A save was left unfinished that cannot be finished safely, or the book is opened read-only.
     case interruptedSave(String)
-    /// A sync was left half done: some files are of one version and some of another. It was begun by Electron, on another Mac or in another folder, or cannot
-    /// be finished now. The book is not shown.
+    /// A sync was left half done: some files are of one version and some of another. It was begun on another Mac or in another folder, or cannot
+    /// be finished now, or the book is opened read-only. The book is not shown.
     case unfinishedSync
     /// Such a book, of which this Mac has all it takes to finish it, but for one thing: it was begun in the folder at the URL, and it cannot be told whether that
     /// is gone, as its disk is not connected or cannot say (exFAT, FAT). The app asks the user whether they moved the book here, and then opens it with
@@ -116,7 +116,7 @@ extension BookError {
         case .newerFormat: return "Choose ImageFlow > Check for Updates."
         case .unreadable: return "Bring the file back from a backup or an older version, or repair it, then try again."
         case .interruptedSave: return "Open the book for editing on the Mac that saved it last. If that does not help, keep the files it names and contact support."
-        case .unfinishedSync: return "Open the book on the Mac and in the version of ImageFlow that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."
+        case .unfinishedSync: return "Open the book for editing on the Mac that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."
         case .unfinishedSyncElsewhere: return "If you moved the book here, finish the sync here. If the book is still on the other disk, connect that and open the book there."
         case .syncStuck(let cause):
             let hint: String?

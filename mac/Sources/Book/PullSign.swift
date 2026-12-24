@@ -14,6 +14,8 @@ struct PullSign: Codable, Equatable, Sendable {
     /// `PullPlan.marker`.
     let marker: String
     let files: [File]
+    /// The folder was a mixture already when the sign was written, as Electron had begun the pull: only as it is afterwards is it whole.
+    var startsMixed: Bool?
 
     /// Not a `.tmp`, which iCloud Drive would leave out. Electron does not look at files it does not know beside the manifests.
     static let name = ".imageflow-sync-unfinished.json"
@@ -31,8 +33,8 @@ struct PullSign: Codable, Equatable, Sendable {
     }
 
     /// For a plan whose files are still as they were.
-    init(_ plan: PullPlan, in folder: String) throws {
-        marker = plan.marker
+    init(_ plan: PullPlan, in folder: String, startsMixed: Bool = false) throws {
+        (marker, self.startsMixed) = (plan.marker, startsMixed ? true : nil)
         // A file that lies where a new one goes was not known to the book, but it is what is there.
         files = try (plan.resources + plan.documents).compactMap { file in
             let now = try Self.digest(file.path, in: folder, exactly: file.after == nil)
@@ -65,7 +67,7 @@ struct PullSign: Codable, Equatable, Sendable {
         guard !sign.files.isEmpty else { return .mixed }
         // Nothing in it is taken on trust: only files of a book are looked at.
         guard sign.files.allSatisfy({ BookPath.manifests.contains($0.path) || PullPlan.isContent($0.path) || PullPlan.isOriginal($0.path) }) else { return .mixed }
-        var (isBefore, isAfter) = (true, true)
+        var (isBefore, isAfter) = (sign.startsMixed != true, true)
         for file in sign.files {
             let now = try digest(file.path, in: folder, exactly: file.became == nil)
             if now != file.was { isBefore = false }

@@ -214,7 +214,7 @@ public actor BookSession {
     /// `rulesPatience` is how long a call of the rules may take before it is given up. `saving` is when edits are saved.
     public static func open(_ folder: URL, locations: BookLocations, rules: any BookRules, access: BookAccess = .edit, finishingSyncHere: Bool = false,
                             rulesPatience: TimeInterval = 30, saving: BookSaving = BookSaving()) async throws -> BookSession {
-        let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere) }
+        let opened = try await offMain { try Opened(folder, locations, access, finishingSyncHere, rules.stagedStates) }
         let snapshot = BookSnapshot(revision: .next(), folder: opened.folder, bookID: opened.bookID, documents: opened.disk.documents,
                                     resources: opened.disk.resources)
         try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
@@ -222,7 +222,10 @@ public actor BookSession {
         if access == .edit {
             LiveSessions.shared.add(session)
             // `openNotices` has them.
-            if let state = opened.state { KeptFiles.forget(state) }
+            if let state = opened.state {
+                KeptFiles.forget(state)
+                try? await offMain { try ElectronPull.forget(opened.folder.path, locations, into: state) }
+            }
         }
         await session.watch()
         return session
@@ -240,7 +243,7 @@ public actor BookSession {
         let notices: [BookNotice]
         var bookID: String? { home == nil ? nil : state?.name }
 
-        init(_ given: URL, _ locations: BookLocations, _ access: BookAccess, _ here: Bool) throws {
+        init(_ given: URL, _ locations: BookLocations, _ access: BookAccess, _ here: Bool, _ reader: (any StagedStateReader)?) throws {
             guard let path = try BookFiles.answer({ try BookFiles.realPath(given.path) }), let info = try BookFiles.answer({ try BookFiles.info(path) }) else {
                 throw BookError.notABook("There is nothing at \(given.path).")
             }
@@ -258,7 +261,7 @@ public actor BookSession {
                     }
                     try Self.checkIsBook(url.path)
                     // First, since the claim refuses a book that is half of one version and half of another.
-                    let pulled = try PullRun.resume(url.path, locations, here: here)
+                    let pulled = try PullRun.resume(url.path, locations, here: here, reader: reader)
                     claim.restored.removeAll(where: pulled.finished.contains)
                     return (try claim.settle(), pulled.notices)
                 }

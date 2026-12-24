@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// What ImageFlow 1.0 (Electron) and the native app's document service keep of one book folder outside it. It is only
-/// read, except that a save they left unfinished is finished.
+/// read, except that a save (`PendingSave.finishElectron`) and a pull (`ElectronPull`) they left unfinished are ended.
 struct ElectronState: Sendable {
     let key: String
     let locations: BookLocations

@@ -394,7 +394,7 @@ struct BookSaver: Sendable {
         /// The digests of what need not be kept.
         var known: [String?] = []
     }
-    private static let doubtPrefix = "doubt-"
+    static let doubtPrefix = "doubt-"
 
     /// Those of which not even a note could be written, for as long as this process runs. Staging names are never the same.
     private final class Unnoted: @unchecked Sendable {

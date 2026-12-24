@@ -49,9 +49,9 @@ struct PullPlan: Codable, Sendable {
 
     // MARK: - On disk
 
-    /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours.
-    static func marked(in state: StateFolder) throws -> PullPlan? {
-        guard let marker = try marker(in: state), let plan = try kept(in: state), plan.marker == marker else { return nil }
+    /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours. `record`: where `sync.json` is, if that is Electron's.
+    static func marked(in state: StateFolder, record: StateFolder? = nil) throws -> PullPlan? {
+        guard let marker = try marker(in: record ?? state), let plan = try kept(in: state), plan.marker == marker else { return nil }
         // It says which files are replaced, so nothing in it is taken on trust.
         let isSound = plan.resources.allSatisfy { (isContent($0.path) && !BookPath.isDocument($0.path)) || (isOriginal($0.path) && $0.after == nil) }
             && plan.documents.allSatisfy { BookPath.isDocument($0.path) && ($0.after != nil || !BookPath.manifests.contains($0.path)) }
@@ -115,6 +115,13 @@ struct PullPlan: Codable, Sendable {
         }
         try Self.replaceDurably(state, Self.recordName, with: record)
         if marks.isEmpty { BookFiles.remove(state.path + "/" + Self.marksName) }
+    }
+
+    /// Gives the pull up, in one step: the record has no `pull` and no `lastSynced` any more, and `trace` says why. The rest stays.
+    static func abandon(_ trace: Data, in state: StateFolder) throws {
+        try replaceDurably(state, recordName, with: try changing(state.bytes(recordName), setting: ("abandoned", trace), removing: ["pull", "lastSynced"]))
+        // It names the record before, so it counts for nothing.
+        BookFiles.remove(state.path + "/" + marksName)
     }
 
     private static let encoder: JSONEncoder = {

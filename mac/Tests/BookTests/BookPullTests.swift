@@ -94,6 +94,9 @@ class BookPullCase: BookTestCase {
         return StagedVersion(version, basedOn: try self.revision(folder), record: record)
     }
 
+    /// The session does not try again by itself, which on a slow disk could come before the test has closed it.
+    var stillClock: BookSaving { ManualClock().timed(.onRequest) }
+
     func take(_ session: BookSession, _ version: StagedVersion) async throws -> SyncTaken {
         try await RulesCall<SyncTaken>.answer(within: 60) { try await session.takeIn(version) }
     }
@@ -867,7 +870,7 @@ final class BookPullCrashTests: BookPullCase {
     /// A program changed files of the version while the book was closed half-way. The version is finished, and theirs is kept.
     func testAFileChangedAfterTheCrash() async throws {
         for path in ["texts/intro.md", "template/index.tsx", "project.json"] {
-            let folder = try syncedBook("\(UUID()).imageflow"), session = try await open(folder), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
+            let folder = try syncedBook("\(UUID()).imageflow"), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
             await session.setProbe { if $0 == .pullPlaced("template/index.tsx") { throw Injected() } }
             let taken = try await take(session, version)
             XCTAssertNotNil(taken.unfinished, "\(taken)")
@@ -884,7 +887,7 @@ final class BookPullCrashTests: BookPullCase {
 
     /// A plan without its marker, left by a process that ended just before it, says nothing. Nor does it beside a marker of Electron's.
     func testAMarkerThatIsNotOursIsNotFinished() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), files = try contents(folder)
+        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), files = try contents(folder)
         await session.setProbe { if $0 == .pullMarked { throw Injected() } }
         let taken = try await take(session, version)
         XCTAssertNotNil(taken.unfinished)
@@ -906,7 +909,7 @@ final class BookPullCrashTests: BookPullCase {
 
     /// The staged file is gone or damaged after the marker. The book is not shown as if it were whole.
     func testAStagedFileLostAfterTheMarker() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything)
+        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything)
         await session.setProbe { if $0 == .pullMarked { throw Injected() } }
         _ = try await take(session, version)
         await session.close()
@@ -1019,7 +1022,7 @@ final class BookPullCrashTests: BookPullCase {
     func testABookThatGotItsIDWhileItWasOpen() async throws {
         let folder = try syncedBook(), id = Self.id
         try write(Self.project("Before", id: nil), folder, "project.json")
-        let session = try await open(folder)
+        let session = try await open(folder, saving: stillClock)
         try write(Self.project("Before", id: id), folder, "project.json")
         await session.checkOutside()
         let taken = await session.bookID
@@ -1320,7 +1323,7 @@ final class BookPullCrashTests: BookPullCase {
         let folder = try syncedBook()
         try write("css", folder, "template/Style.css")
         let changes: [String: String?] = ["template/Style.css": nil, "template/style.css": "css"]
-        let session = try await open(folder), version = try await staged(session, folder, changes)
+        let session = try await open(folder, saving: stillClock), version = try await staged(session, folder, changes)
         await session.setProbe { if $0 == .pullMarked { throw Injected() } }
         _ = try await take(session, version)
         await session.close()
@@ -1413,7 +1416,7 @@ final class BookPullCrashTests: BookPullCase {
 
     /// When a later try of the session ends the pull, whoever begins to type finds the new text.
     func testTypingBeginsOnTheNewText() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), seen = Box<[String]>([])
+        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), seen = Box<[String]>([])
         await session.setProbe { if $0 == .pullSaved { throw Injected() } }
         let unfinished = try await take(session, version).unfinished
         XCTAssertNotNil(unfinished)

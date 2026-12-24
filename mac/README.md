@@ -1094,16 +1094,16 @@ state. The app then opens it read-only. Read-only writes nothing anywhere; `sess
 (`found`). `rescue(to:)` writes the manifests and texts, with unsaved edits, elsewhere as a book of its own; template and
 pictures are not in memory, and it returns which are lacking.
 
-**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read. The first opening for editing takes over,
+**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read, but for a save and a pull that were cut off. The first opening for editing takes over,
 once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when state is lost here.
 
 | 1.0 | |
 |---|---|
-| `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed (the one thing changed there) |
+| `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed |
 | `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
 | `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
-| `…/sync/sync.json` with an unfinished pull | the book is refused: the store finishes only its own ([Taking in a synced version](#taking-in-a-synced-version)) |
+| `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
 | the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
@@ -1133,7 +1133,7 @@ copy stays in the folder. A photo of Lightroom or Apple Photos has no copy there
 ### Taking in a synced version
 
 `BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
-puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/Editing`), the state revision of the book
+puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/BookRules`), the state revision of the book
 it was made from (`basedOn`), and what is then "last synced". The answers:
 
 | `SyncTaken` | the book | the marker |
@@ -1194,7 +1194,7 @@ may itself be cut off anywhere.
 
 - *Whether it can be finished is decided before the marker.* The plan and all bytes are on the disk by then, so that finishing needs neither the document core nor the remote.
 - *When every file of the plan has its digest, the book has the version's state revision.* Step 3 computed it from just these digests and the files that stay.
-- *The plan belongs to one marker,* by the SHA-256 of the bytes of `pull`. A plan left alone means nothing, and a marker without its plan is Electron's: `unfinishedSync`, as before.
+- *The plan belongs to one marker,* by the SHA-256 of the bytes of `pull`. A plan left alone means nothing, and a marker in this store's own state without its plan is never guessed at: `unfinishedSync`.
 - *What is in the way is never replaced after a look.* It is moved aside under a name nobody sweeps and then looked at. Only what the pull began with, or its own file, is deleted; what another program wrote is kept in the
   book folder and reported (`BookNotice.kept`), also when it was written after a crash.
   Its name is written down in the state (`sync/pull-kept.json`) before it gets it, until an opening that succeeded has reported it.
@@ -1212,6 +1212,42 @@ may itself be cut off anywhere.
 
 **Limits.** A version is refused if a folder of texts only changes the case of its name, if a text is over 5 MB or a file in `files/` over 20 MB, or if a name is one that a book ignores. If a staged file is lost after the marker, the book opens
 only when it is staged again. Behind a save that hangs, being cancelled takes effect only when that ends.
+
+### A pull that Electron left unfinished
+
+A marker without a plan, in Electron's own state folder of the book (`persistence/<key>`), is a pull that 1.0 was cut off in. `ElectronPull` ends it when the book is opened for editing, before `BookClaim` takes the record over: forward, with the
+same `PullRun`, or by giving it up as `abandonPull` does. Either way the book opens. The rules of the book read the staged snapshot (`BookRules.stagedStates`); with rules that do not, the book is refused as before.
+
+| What 1.0 left | What happens |
+| --- | --- |
+| staged files and no marker | nothing: the pull never began. The files stay in Electron's folder |
+| the marker, whatever of the pull is done: template partly pruned, files partly placed, stale originals gone or not, its save journal there and half applied, manifests saved, facts written | finished: the plan has what is still missing. `sync.json` gets `lastSynced` and loses `pull` and `abandoned`; everything else in it stays byte for byte (`remoteId`, `enabled`, `startWith`, `copiedFrom`) |
+| the marker without `sync-marks.json`, or with one that names another record | the same, and the marks count as not synced, as in Electron |
+| no marker any more, marks and staged files not cleaned up; or `abandoned` written | it had ended. The record is taken over |
+| the staged snapshot or a file still needed is missing or damaged; the version does not give its state revision; a folder or link is where one of its files goes | given up: `pull` and `lastSynced` go, `abandoned` says why, with `atOpen` and the state revision of the book as it was left. The next sync takes the book for this Mac's own version and keeps both |
+
+**Stricter than Electron,** which gives the pull up on any error:
+
+- What may be better tomorrow keeps the marker, and the book is refused with the reason (`syncStuck`): a locked file, by name; a full disk or one that fails; a snapshot or a marker of a newer version of the app; `project.json` or `photos.json` here damaged (Electron
+  does not open the book then either, and has given the pull up).
+- A file somebody wrote after the marker, by its change time against that of `sync.json` (on HFS+, exFAT and FAT also within the two seconds before, which they cannot tell), is kept beside the book and reported. So is a link in the template that goes. Electron replaces and deletes them.
+- What cannot be finished is known before a file is touched, where Electron writes until it fails.
+
+Different too: the history has no line for the pull, a folder of the template that is empty now may stay, and a version that changes only the case of a folder of texts is given up.
+
+**What is written,** each on the disk before the next. The marker, the record and `sync/staged/` stay in Electron's folder, so that until the end 1.0 could finish it, too. The store's own files are in `<books>/electron-pull-<key>/`,
+since the lock and the journal would have the names of Electron's.
+
+1. Electron's unfinished save is finished. 2. The version's manifests, by digest, into Electron's `sync/staged/`. *A crash up to here: planned anew.*
+3. `sync/pull-plan.json`. 4. The sign, which says that the folder is a mixture already (`startsMixed`). 5. Files, read-back, flush, facts, as steps 6 and 7 above. *A crash in these: plan and marker lead the next opening on.*
+6. Electron's `sync.json`, in one rename; its marker's digest into `pull-ended.json`; then the sign, the plan and `sync/staged/` go. *A crash after the rename: the pull has ended, and the next opening tidies up.*
+7. When the book is open, the digest is noted in its own state, and the folder of step 3 goes.
+
+Giving up: files that a run had moved aside go back or are kept; if the book was taken over before, `abandoned` goes into the store's own `sync.json` *first*, and then into Electron's, each in one rename. *A crash between the two:* Electron's marker is still there and it is given up again.
+The other way round the store's `lastSynced` would make the mixture look like edits of that version. A book that was taken over before and whose pull is finished keeps the store's older `lastSynced`: a merge from there finds the same changes on both sides.
+
+`Tests/SyncTests/Fixtures/electron-pulls.json` has every state that 1.0's code leaves when it stops at any of its writes, and what it makes of each when it opens the book (`node mac/Tests/SyncTests/Fixtures/make-electron-pulls.mjs`, about 3 s; each run draws other ids).
+`ElectronPullTests` opens each, and compares; without `IMAGEFLOW_FULL_TESTS=1` one of three of the stops.
 
 ### What is known of the pictures
 

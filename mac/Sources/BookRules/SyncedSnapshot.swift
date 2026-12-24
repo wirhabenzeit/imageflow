@@ -26,11 +26,15 @@ public struct SyncedSnapshot: SyncedBook, @unchecked Sendable {
         return (try bytes(new.project, old.project, here), try bytes(new.photos, old.photos, herePhotos))
     }
 
-    public func ownedFiles(_ project: Data) throws -> [String] {
+    public func ownedFiles(_ project: Data) throws -> [String] { try Self.ownedFiles(project) }
+    static func ownedFiles(_ project: Data) throws -> [String] {
         SyncState.ownedFiles(of: try BookSchema.parseProject(JSONParser.parse(Array(project))))
     }
 
     public func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
+        try Self.stateRevision(project: project, photos: photos, files: files, template: template)
+    }
+    static func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String {
         func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
             Dictionary(files.map { (ExactString($0.key), $0.value.reading) }) { one, _ in one }
         }

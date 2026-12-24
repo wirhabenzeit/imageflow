@@ -24,6 +24,7 @@ struct PendingSave: Sendable {
     var checkpoint: String?
 
     static let name = "pending-save.json"
+    static let asidePrefix = "set-aside-save-"
     private static let maximumBytes = 256 << 20
 
     // MARK: - Writing
@@ -73,7 +74,7 @@ struct PendingSave: Sendable {
 
     /// Keeps a record that no longer applies, for whoever wants to look. Returns where it is once its folder is at `place`.
     func setAside(for place: String? = nil) throws -> URL {
-        let folder = (path as NSString).deletingLastPathComponent, name = "/set-aside-save-\(transaction).json"
+        let folder = (path as NSString).deletingLastPathComponent, name = "/" + Self.asidePrefix + "\(transaction).json"
         let code = try BookFiles.move(path, folder + name)
         guard code == 0 else { throw BookFiles.failure("Setting aside", path, code) }
         return URL(fileURLWithPath: (place ?? folder) + name)

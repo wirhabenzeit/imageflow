@@ -48,7 +48,7 @@ struct PullPreparation: Sendable {
         }
 
         let differences = try Differences(version, content, folder: folder, known: known, manifests: manifests, owned: owned)
-        try differences.checkPlaces(folder: folder, version: book.content.keys)
+        try checkPlaces(differences.resources + differences.documents, folder: folder, version: book.content.keys)
 
         // Every byte that is to be written, checked and on the disk.
         let staged = state.path + "/" + PullPlan.stagedName
@@ -198,48 +198,50 @@ struct PullPreparation: Sendable {
             guard path.hasPrefix("template/"), !path.utf8.allSatisfy({ $0 < 0x80 }), let key = files.index(forKey: path).map({ files[$0].key }) else { return true }
             return key.utf8.elementsEqual(path.utf8)
         }
+    }
 
-        /// Refuses what could not be put in place, as long as nothing has been changed.
-        func checkPlaces(folder: String, version: some Collection<String>) throws {
-            var bad: Set<String> = []
-            // Two names that this volume takes for one, and a file where another needs a folder.
-            let ignoresCase = pathconf(folder, _PC_CASE_SENSITIVE) != 1
-            func name(_ path: String) -> String { ignoresCase ? BookPath.folded(path) : path }
-            var names: [String: String] = [:]
-            for path in version {
-                for one in BookPath.folders(of: path) + [path] {
-                    // A folder is told from a file of the same name by the stroke.
-                    let spelled = one == path ? one : one + "/"
-                    if let other = names[name(one)], other != spelled { bad.insert(path) }
-                    names[name(one)] = spelled
-                }
+    /// Refuses what could not be put in place, as long as nothing has been changed.
+    /// `movesLinks`: a link where the version has no file is moved away and kept, and does not stop it.
+    static func checkPlaces(_ files: [PullPlan.File], folder: String, version: some Collection<String>, movesLinks: Bool = false) throws {
+        var bad: Set<String> = []
+        // Two names that this volume takes for one, and a file where another needs a folder.
+        let ignoresCase = pathconf(folder, _PC_CASE_SENSITIVE) != 1
+        func name(_ path: String) -> String { ignoresCase ? BookPath.folded(path) : path }
+        var names: [String: String] = [:]
+        for path in version {
+            for one in BookPath.folders(of: path) + [path] {
+                // A folder is told from a file of the same name by the stroke.
+                let spelled = one == path ? one : one + "/"
+                if let other = names[name(one)], other != spelled { bad.insert(path) }
+                names[name(one)] = spelled
             }
-            let going = Set((resources + documents).filter { $0.after == nil }.map(\.path))
-            for file in resources + documents {
-                let parents = BookPath.folders(of: file.path)
-                for parent in parents {
-                    guard let info = try BookFiles.infoIfPresent(folder + "/" + parent) else { break }
-                    // A file there may be one that goes.
-                    if !BookFiles.isDirectory(info) && !(file.after != nil && going.contains(parent)) { bad.insert(file.path) }
-                    // The folder of a text is not renamed: the save would look for its files under the old name.
-                    if file.after != nil, BookPath.isDocument(file.path), try !PullRun.isListed(parent, in: folder) { bad.insert(file.path) }
-                }
-                guard let info = try BookFiles.infoIfPresent(folder + "/" + file.path), !BookFiles.isRegular(info) else { continue }
-                // A manifest may be a link inside the book.
-                if BookPath.manifests.contains(file.path) { continue }
-                let isEmptied = try BookFiles.isDirectory(info) && file.after != nil && Self.files(in: file.path, folder).allSatisfy(going.contains)
-                if !isEmptied { bad.insert(file.path) }
-            }
-            if !bad.isEmpty { throw SyncRefusal.cannotHold(bad.sorted()) }
-            // What is locked now would stop the pull half-way, and then until the user finds the file. The manifests are looked at with the book folder.
-            for file in resources + documents where !BookPath.manifests.contains(file.path) { try BookFiles.checkReplaceable(file.path, in: folder) }
         }
-
-        private static func files(in path: String, _ folder: String) throws -> [String] {
-            try BookFiles.entries(of: folder + "/" + path).flatMap { name -> [String] in
-                let inner = path + "/" + name
-                return BookFiles.isDirectory(try BookFiles.info(folder + "/" + inner)) ? try files(in: inner, folder) : [inner]
+        let going = Set(files.filter { $0.after == nil }.map(\.path))
+        for file in files {
+            let parents = BookPath.folders(of: file.path)
+            for parent in parents {
+                guard let info = try BookFiles.infoIfPresent(folder + "/" + parent) else { break }
+                // A file there may be one that goes.
+                if !BookFiles.isDirectory(info) && !(file.after != nil && going.contains(parent)) { bad.insert(file.path) }
+                // The folder of a text is not renamed: the save would look for its files under the old name.
+                if file.after != nil, BookPath.isDocument(file.path), try !PullRun.isListed(parent, in: folder) { bad.insert(file.path) }
             }
+            guard let info = try BookFiles.infoIfPresent(folder + "/" + file.path), !BookFiles.isRegular(info) else { continue }
+            if movesLinks && file.after == nil && info.st_mode & S_IFMT == S_IFLNK { continue }
+            // A manifest may be a link inside the book.
+            if BookPath.manifests.contains(file.path) { continue }
+            let isEmptied = try BookFiles.isDirectory(info) && file.after != nil && entries(in: file.path, folder).allSatisfy(going.contains)
+            if !isEmptied { bad.insert(file.path) }
+        }
+        if !bad.isEmpty { throw SyncRefusal.cannotHold(bad.sorted()) }
+        // What is locked now would stop the pull half-way, and then until the user finds the file. The manifests are looked at with the book folder.
+        for file in files where !BookPath.manifests.contains(file.path) { try BookFiles.checkReplaceable(file.path, in: folder) }
+    }
+
+    private static func entries(in path: String, _ folder: String) throws -> [String] {
+        try BookFiles.entries(of: folder + "/" + path).flatMap { name -> [String] in
+            let inner = path + "/" + name
+            return BookFiles.isDirectory(try BookFiles.info(folder + "/" + inner)) ? try entries(in: inner, folder) : [inner]
         }
     }
 }
@@ -254,7 +256,10 @@ struct PullPreparation: Sendable {
 /// Only by the writer of the book, in its turn for the folder.
 struct PullRun {
     let folder: String
+    /// Where the store writes what it needs for this: the plan, the journal of its save, what it kept.
     let state: StateFolder
+    /// Where the marker and the staged files are. The same folder, but for a pull of Electron's.
+    let record: StateFolder
     let plan: PullPlan
     /// The marker itself, when the session that made it goes on. An opening found it on the disk.
     var marker: Data?
@@ -265,14 +270,14 @@ struct PullRun {
     var slots: [String: String] = [:]
     private var saver: BookSaver { BookSaver(folder: folder, state: state, way: way, probe: probe, found: found) }
 
-    init(folder: String, state: StateFolder, plan: PullPlan, marker: Data? = nil, way: BookSaver.Way? = nil, probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in },
+    init(folder: String, state: StateFolder, record: StateFolder? = nil, plan: PullPlan, marker: Data? = nil, way: BookSaver.Way? = nil, probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in },
          found: BookSaver.Found = .init(), slots: [String: String] = [:]) {
-        self.marker = marker
+        (self.marker, self.record) = (marker, record ?? state)
         (self.folder, self.state, self.plan, self.way, self.probe, self.found, self.slots) = (folder, state, plan, way, probe, found, slots)
     }
 
     private func at(_ path: String) -> String { folder + "/" + path }
-    private var staged: String { state.path + "/" + PullPlan.stagedName }
+    private var staged: String { record.path + "/" + PullPlan.stagedName }
 
     /// Throws with the marker in place, or with the pull concluded and only not known to be on the disk: either way it can be run again. Returns the resources as they are after it.
     /// `settled` runs when every file is in place and flushed, right before the marker goes: the last moment at which a crash leads back here.
@@ -306,7 +311,7 @@ struct PullRun {
         let resources = try BookDisk.read(URL(fileURLWithPath: folder, isDirectory: true)).resources
         try probe(.pullSettled)
         try settled()
-        try plan.conclude(in: state)
+        try plan.conclude(in: record)
         try? probe(.pullRecorded)
         for slot in slots.values { BookFiles.remove(slot) }
         slots = [:]
@@ -330,11 +335,11 @@ struct PullRun {
     /// No file is touched before the disk has the marker. It can be missing when neither writing it nor looking for it came through. Of a pull that was
     /// concluded, and only not known to be, it is written once more: every file is in place then, and it is concluded again.
     private func assertMarked() throws {
-        let found = try PullPlan.marker(in: state)
-        if found == nil, let marker { return try PullPlan.mark(marker, in: state) }
+        let found = try PullPlan.marker(in: record)
+        if found == nil, let marker { return try PullPlan.mark(marker, in: record) }
         guard found == plan.marker else { throw BookError.unfinishedSync }
         // It may be there without the disk having it, if the flush after it failed.
-        try BookFiles.syncDirectory(state.path + "/sync")
+        try BookFiles.syncDirectory(record.path + "/sync")
     }
 
     /// Whether every file that is still to come can be had. Otherwise nothing is moved: the old one may be the only one.
@@ -399,6 +404,16 @@ struct PullRun {
             }
         } else if BookFiles.isDirectory(info), rmdir(aside) == 0 { return }
         try keep(aside, of: file.path)
+    }
+
+    /// For a pull that is given up: what a run had moved away goes back where nothing is, and else is kept, but for what the version has too.
+    func putBack() throws {
+        for file in plan.resources + plan.documents {
+            let aside = at(file.aside)
+            guard let info = try BookFiles.infoIfPresent(aside), try !saver.exclusiveRename(aside, at(file.path)) else { continue }
+            if try BookFiles.isRegular(info) && BookContent.digest(of: aside) == file.after { BookFiles.remove(aside) } else { try keep(aside, of: file.path) }
+        }
+        try BookFiles.syncDirectory(folder)
     }
 
     private func keep(_ place: String, of path: String) throws {
@@ -555,8 +570,10 @@ struct PullRun {
     ///
     /// `here`: the user says that the book was moved to this folder, where that cannot be told (`Other.doubtful`).
     ///
+    /// `reader` reads what Electron staged: with it a pull of Electron's is ended here, too (`ElectronPull`).
+    ///
     /// `notices` has what earlier runs kept, too: `KeptFiles.forget` once the user has them.
-    static func resume(_ folder: String, _ locations: BookLocations, here: Bool = false,
+    static func resume(_ folder: String, _ locations: BookLocations, here: Bool = false, reader: (any StagedStateReader)? = nil,
                        probe: @escaping @Sendable (SaveStep) throws -> Void = { _ in }) throws -> (notices: [BookNotice], finished: Set<String>) {
         let sign = try PullSign.read(folder), own = try BookClaim.existing(folder, locations)
         var result: (notices: [BookNotice], finished: Set<String>) = ([], []), elsewhere = Other.none
@@ -570,6 +587,9 @@ struct PullRun {
             elsewhere = try other(than: own?.0, by: sign, locations, here: here)
             if case .begun(let state, let home) = elsewhere { result = try finish(folder, state, locations, probe, moved: home) }
         }
+        // Later than one of the store's own: the store opens no book whose pull in Electron is unfinished. And before the sign is judged, which may be of this one.
+        let electron = try ElectronPull.resume(folder, locations, reader: reader, probe: probe)
+        result = (result.notices + electron.notices, result.finished.union(electron.finished))
         // Looked for again: the state may have become this folder's just now.
         let state = try BookClaim.existing(folder, locations)?.0
         var standing = try PullSign.standing(of: folder, state: state)

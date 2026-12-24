@@ -103,6 +103,8 @@ public actor SwiftBookRules: BookRules {
 
     // MARK: BookRules
 
+    public nonisolated var stagedStates: (any StagedStateReader)? { StagedSnapshots() }
+
     /// Whether a book can be shown does not depend on its template: nothing here waits for that.
     public func validate(_ book: BookSnapshot) async throws {
         _ = read(for: book)
