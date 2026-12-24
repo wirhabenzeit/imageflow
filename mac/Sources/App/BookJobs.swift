@@ -249,10 +249,14 @@ final class BookJobs {
     func checkIfQuiet() {
         // Asked first: whatever sets `checks` has the bars read again, which comes back here.
         let now = ProcessInfo.processInfo.systemUptime
+        if isHeldBack { return }
         guard checks.isDue(at: now), book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
               !StatusBarView.workInProgress(book), let run = checks.beginDue(at: now) else { return }
         Task { await check(run) }
     }
+
+    /// A check of a book that the app edits first ends what is being typed. One that nobody asked for waits until the user is done.
+    private var isHeldBack: Bool { book.editing != nil && book.reportedEditing?.active == true }
 
     /// The check the user asks for.
     func runCheck() {
@@ -267,6 +271,8 @@ final class BookJobs {
         if let editing = book.editing {
             if let report = await editing.follower.templateReport() { return checkEnded(run, report) }
             guard checks.isRunning(run) else { return }
+            // The user has begun to edit since.
+            if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
             if await book.bringServiceUpToDate() != nil { return checkEnded(run, nil) }
             // What was still being typed is in the book now.
             if checks.isKnown(run, await checkedState()) { return }

@@ -398,6 +398,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard active != before else { return }
         reportedEditing = (id, active)
         editing?.pictures?.setEditing(active)
+        if !active { jobs.checkIfQuiet() }
         _ = service.send(EditingRequest(active: active)) { _ in }
     }
 

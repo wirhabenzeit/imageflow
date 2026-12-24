@@ -250,18 +250,19 @@ try {
     const form = await app.tell({ cmd: 'inspector', op: 'state' });
     return form.sheet === sheets.indexOf('coast') && !form.busy && form.contents?.find(item => item.kind === 'text' && item.label === 'Heading');
   });
-  // Not while the page still changes to that sheet, which would end the editing.
-  await until('the page to be done with the change of sheet', async () => await app.evaluate(`JSON.stringify([...document.querySelectorAll('iframe')].map(frame => frame.dataset.spread).join() === 'coast')`));
-  await sleep(500);
-  await app.tell({ cmd: 'inspector', op: 'selectContent', id: heading.id });
+  // The Book check that the changes above bring comes due meanwhile. It waits as well.
   const isEditing = async () => (await app.tell({ cmd: 'photos' })).editingReported;
-  await until('the app to know of the editing', isEditing);
+  await until('the app to know of the editing', async () => {
+    await app.tell({ cmd: 'inspector', op: 'selectContent', id: heading.id });
+    await sleep(700);
+    return isEditing();
+  });
   const changed = async () => (await app.changes()).filter(one => one.length).length, heard = await changed();
   lightroom.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#20c040' });
   await lightroom.changes([uuid(1)]);
   await until('the second picture to be fetched', () => fetched(lightroom) === 2);
   await sleep(2500);
-  assert.equal(await changed(), heard, 'nothing was told while the user edits');
+  assert.deepEqual([await changed(), await isEditing()], [heard, true], 'nothing was told while the user edits, and nothing ended it');
   await until('the editing to end', async () => {
     await app.tell({ cmd: 'eval', script: 'JSON.stringify(window.__imageflowEditBar && window.__imageflowEditBar.action("discard"))' });
     await sleep(400);

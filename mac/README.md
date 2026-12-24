@@ -802,7 +802,7 @@ not after a parameter that names no source, nor after a crop.
 
 ### The automatic Book check
 
-It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change). `CheckOrder` (tested without the app) decides when a check begins, which one a change
+It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page: it would end the typing. `CheckOrder` (tested without the app) decides when a check begins, which one a change
 makes useless and which need not run; `BookJobs` carries that out. The service only runs a check: `checkBook` is a request that stays in flight, answers with the report, and is cancelled like
 an export, which stops its load or closes its hidden page.
 
