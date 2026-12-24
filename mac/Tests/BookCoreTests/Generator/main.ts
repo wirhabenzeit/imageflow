@@ -16,6 +16,7 @@ import { readBook } from './shared';
 import { syncFixtures } from './sync';
 import { sheetListFixtures } from './sheet-list';
 import { templateFixtures } from './template';
+import { layoutPickerFixtures } from './layout-picker';
 import type { Book, Fixture } from './shared';
 
 const args = process.argv.slice(2), option = (name: string) => { const at = args.indexOf('--' + name); return at < 0 ? undefined : args[at + 1]; };
@@ -60,6 +61,7 @@ if (option('large')) {
   await writeMerges(fixtures, starter, 24);
   await writeAll(join(fixtures, 'template'), await templateFixtures(root));
   await writeAll(join(fixtures, 'sync'), await syncFixtures(root, [starter, quirks(starter), all]));
+  await writeAll(join(fixtures, 'layout-picker'), await layoutPickerFixtures(root));
   await writeAll(join(fixtures, 'inspector'), await inspectorFixtures(root, fixtures, [all, quirks(starter)]));
   await writeAll(join(fixtures, 'sheet-list'), await sheetListFixtures(root));
 }

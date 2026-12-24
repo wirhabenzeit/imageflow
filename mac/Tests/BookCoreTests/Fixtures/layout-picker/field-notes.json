@@ -1,0 +1,52 @@
+{
+"project": "{\n  \"schemaVersion\": 1,\n  \"title\": \"Senja · Field Notes\",\n  \"bookId\": \"11111111-2222-4333-8444-555555555555\",\n  \"template\": {\n    \"id\": \"field-notes\",\n    \"version\": \"0.1.0\"\n  },\n  \"params\": {\n    \"showCaption\": true\n  },\n  \"texts\": {\n    \"arrival\": \"texts/arrival.md\"\n  },\n  \"files\": {},\n  \"spreads\": [\n    {\n      \"id\": \"arrival\",\n      \"definition\": \"story\",\n      \"params\": {\n        \"eyebrow\": \"FIELD NOTES / 01\",\n        \"heading\": \"At the edge\\nof Senja\"\n      },\n      \"boxes\": {\n        \"landscape\": {\n          \"photo\": \"segla\",\n          \"params\": {},\n          \"crop\": {\n            \"centerX\": 0.48,\n            \"centerY\": 0.5,\n            \"zoom\": 1\n          }\n        },\n        \"story\": {\n          \"text\": \"arrival\",\n          \"params\": {}\n        }\n      },\n      \"elements\": {}\n    }\n  ]\n}\n",
+"photos": "{\n  \"segla\": {\n    \"path\": \"photos/segla.jpg\",\n    \"caption\": \"Segla, Senja · Northern Norway\",\n    \"title\": \"Segla\",\n    \"altText\": \"A steep peak on the coast of Senja rises above a quiet fjord.\"\n  }\n}\n",
+"template": {"format":{"label":"Square · 29 × 29 cm","trim":{"width":{"value":290,"unit":"mm"},"height":{"value":290,"unit":"mm"}},"output":{"container":"pdf","colorSpace":"sRGB","transparency":"allow"},"bleed":{"top":{"value":3,"unit":"mm"},"bottom":{"value":3,"unit":"mm"},"outside":{"value":3,"unit":"mm"},"binding":{"value":0,"unit":"mm"}},"safe":{"top":{"value":5,"unit":"mm"},"bottom":{"value":5,"unit":"mm"},"outside":{"value":5,"unit":"mm"},"binding":{"value":5,"unit":"mm"}},"structure":{"delivery":"pages","ends":"single-pages","pageCount":{"min":28,"max":112,"step":4}}},"formatId":"default","formats":{},"structures":{"default":{"delivery":"pages","ends":"single-pages","pageCount":{"min":28,"max":112,"step":4}}},"printFormats":{"default":{"label":"Square · 29 × 29 cm","trim":{"width":{"value":290,"unit":"mm"},"height":{"value":290,"unit":"mm"}},"output":{"container":"pdf","colorSpace":"sRGB","transparency":"allow"},"bleed":{"top":{"value":3,"unit":"mm"},"bottom":{"value":3,"unit":"mm"},"outside":{"value":3,"unit":"mm"},"binding":{"value":0,"unit":"mm"}},"safe":{"top":{"value":5,"unit":"mm"},"bottom":{"value":5,"unit":"mm"},"outside":{"value":5,"unit":"mm"},"binding":{"value":5,"unit":"mm"}},"structure":{"delivery":"pages","ends":"single-pages","pageCount":{"min":28,"max":112,"step":4}}}},"id":"field-notes","version":"0.1.0","parameters":{"showCaption":{"label":"Show caption","type":"boolean","default":true}},"openingSpreads":[],"layoutFamilies":{},"spreads":{"story":{"label":"Photo and story","span":"spread","parameters":{"heading":{"label":"Heading","type":"string","default":""},"eyebrow":{"label":"Chapter label","type":"string","default":""}},"boxes":{"landscape":{"type":"photo","label":"Landscape","parameters":{}},"story":{"type":"markdown","label":"Story","parameters":{},"flowOrder":1}},"declaresAnchors":false,"declaresCredits":false,"elements":{}}}},
+"files": {"folder":"field-notes.imageflow","templateHash":"68adf9f87a1f4f9a34a04a1fb7e988942a581f0239df83882c355d0e53bd926e","network":[],"texts":{"arrival":"We reached the coast in the long light of evening. Across the water, the ridge seemed to rise straight from the fjord. Cloud shadows moved across its face while the village below stayed bright.\n\nOn the path above Fjordgård, each turn opened a different view of the same water. We stopped where the birches gave way to bare stone and watched the light move across the far shore.\n\n*By the time we turned back, the fjord had gone almost still.*\n"},"photos":{"segla":{"isReadable":true,"size":{"width":768,"height":512},"revision":"revision of segla","state":"available"}},"files":{}},
+"pieces": [
+"[]",
+"\"field-notes.imageflow\"",
+"\"68adf9f87a1f4f9a34a04a1fb7e988942a581f0239df83882c355d0e53bd926e\"",
+"{\"label\":\"Square · 29 × 29 cm\",\"trim\":{\"width\":{\"value\":290,\"unit\":\"mm\"},\"height\":{\"value\":290,\"unit\":\"mm\"}},\"output\":{\"container\":\"pdf\",\"colorSpace\":\"sRGB\",\"transparency\":\"allow\"},\"bleed\":{\"top\":{\"value\":3,\"unit\":\"mm\"},\"bottom\":{\"value\":3,\"unit\":\"mm\"},\"outside\":{\"value\":3,\"unit\":\"mm\"},\"binding\":{\"value\":0,\"unit\":\"mm\"}},\"safe\":{\"top\":{\"value\":5,\"unit\":\"mm\"},\"bottom\":{\"value\":5,\"unit\":\"mm\"},\"outside\":{\"value\":5,\"unit\":\"mm\"},\"binding\":{\"value\":5,\"unit\":\"mm\"}},\"structure\":{\"delivery\":\"pages\",\"ends\":\"single-pages\",\"pageCount\":{\"min\":28,\"max\":112,\"step\":4}}}",
+"{\"id\":\"arrival\",\"definition\":\"story\",\"params\":{\"eyebrow\":\"FIELD NOTES / 01\",\"heading\":\"At the edge\\nof Senja\"},\"boxes\":{\"landscape\":{\"photo\":\"segla\",\"params\":{},\"crop\":{\"centerX\":0.48,\"centerY\":0.5,\"zoom\":1}},\"story\":{\"text\":\"arrival\",\"params\":{}}},\"elements\":{}}",
+"{\"showCaption\":true}",
+"[[\"arrival\",false,{\"span\":\"spread\"},[[null,\"story\",\"spread\",null,null]],[[null,\"landscape\",\"segla\",null,null]],[[null,\"story\",\"arrival\"]]]]",
+"[[\"segla\",true,{\"width\":768,\"height\":512},\"Segla\",\"Segla, Senja · Northern Norway\",null,\"A steep peak on the coast of Senja rises above a quiet fjord.\",\"revision of segla\",\"available\"]]",
+"[[\"arrival\",\"We reached the coast in the long light of evening. Across the water, the ridge seemed to rise straight from the fjord. Cloud shadows moved across its face while the village below stayed bright.\\n\\nOn the path above Fjordgård, each turn opened a different view of the same water. We stopped where the birches gave way to bare stone and watched the light move across the far shore.\\n\\n*By the time we turned back, the fjord had gone almost still.*\\n\"]]",
+"[[\"arrival\",null]]",
+"{\"id\":\"arrival\",\"definition\":\"story\",\"params\":{\"eyebrow\":\"FIELD NOTES / 01\",\"heading\":\"At the edge\\nof Senja\"},\"boxes\":{\"landscape\":{\"photo\":\"segla\",\"mirror\":true,\"params\":{},\"crop\":{\"centerX\":0.48,\"centerY\":0.5,\"zoom\":1}},\"story\":{\"text\":\"arrival\",\"params\":{}}},\"elements\":{}}",
+"[[\"arrival\",false,{\"span\":\"spread\"},[[null,\"story\",\"spread\",null,null]],[[null,\"landscape\",\"segla\",null,true]],[[null,\"story\",\"arrival\"]]]]",
+"{\"id\":\"arrival\",\"definition\":\"story\",\"params\":{\"eyebrow\":\"Step 7\",\"heading\":\"At the edge\\nof Senja\"},\"boxes\":{\"landscape\":{\"photo\":\"segla\",\"mirror\":true,\"params\":{},\"crop\":{\"centerX\":0.48,\"centerY\":0.5,\"zoom\":1}},\"story\":{\"text\":\"arrival\",\"params\":{}}},\"elements\":{}}",
+"{\"id\":\"arrival\",\"definition\":\"story\",\"params\":{\"eyebrow\":\"Step 7\",\"heading\":\"Step 11\"},\"boxes\":{\"landscape\":{\"photo\":\"segla\",\"rotation\":90,\"mirror\":true,\"params\":{},\"crop\":{\"centerX\":0.48,\"centerY\":0.5,\"zoom\":1}},\"story\":{\"text\":\"arrival\",\"params\":{}}},\"elements\":{}}",
+"[[\"arrival\",false,{\"span\":\"spread\"},[[null,\"story\",\"spread\",null,null]],[[null,\"landscape\",\"segla\",90,true]],[[null,\"story\",\"arrival\"]]]]"
+],
+"states": [
+{"name":"as it is","project":null,"sheets":["arrival"]},
+{"name":"edit of arrival","project":[[0,1],"  \"schemaVersion\": 5,",[2,24],"          \"mirror\": true,",[26,17]],"sheets":["arrival"]},
+{"name":"edit of arrival","project":[[0,1],"  \"schemaVersion\": 5,",[2,18],"        \"eyebrow\": \"Step 7\",",[21,5],"          \"mirror\": true,",[26,17]],"sheets":["arrival"]},
+{"name":"edit of arrival","project":[[0,1],"  \"schemaVersion\": 5,",[2,18],"        \"eyebrow\": \"Step 7\",","        \"heading\": \"Step 11\"",[22,4],"          \"rotation\": 90,","          \"mirror\": true,",[26,17]],"sheets":["arrival"]}
+],
+"cases": [
+{"state":0,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":0,"sheet":"arrival","asked":"left","page":"left","current":"story","choices":0},
+{"state":0,"sheet":"arrival","asked":"right","page":"right","current":"story","choices":0},
+{"state":1,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":1,"sheet":"arrival","asked":"left","page":"left","current":"story","choices":0},
+{"state":1,"sheet":"arrival","asked":"right","page":"right","current":"story","choices":0},
+{"state":1,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":2,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":2,"sheet":"arrival","asked":"left","page":"left","current":"story","choices":0},
+{"state":2,"sheet":"arrival","asked":"right","page":"right","current":"story","choices":0},
+{"state":2,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":3,"sheet":"arrival","page":null,"current":"story","choices":0},
+{"state":3,"sheet":"arrival","asked":"left","page":"left","current":"story","choices":0},
+{"state":3,"sheet":"arrival","asked":"right","page":"right","current":"story","choices":0},
+{"state":3,"sheet":"arrival","page":null,"current":"story","choices":0}
+],
+"keys": [
+{"state":0,"sheet":"arrival","key":[1,2,0,3,4,5,6,7,8,9,0]},
+{"state":1,"sheet":"arrival","key":[1,2,0,3,10,5,11,7,8,9,0]},
+{"state":2,"sheet":"arrival","key":[1,2,0,3,12,5,11,7,8,9,0]},
+{"state":3,"sheet":"arrival","key":[1,2,0,3,13,5,14,7,8,9,0]}
+]
+}

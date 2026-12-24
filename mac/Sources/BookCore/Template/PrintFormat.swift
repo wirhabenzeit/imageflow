@@ -62,6 +62,8 @@ public struct PrintFormat: Sendable {
     /// The page and its insets; nil only in declarations that `Template(reported:)` would refuse.
     public let measures: Measures?
     public let output: PrintOutput?
+    /// The whole format as the template reported it, which names the drawings made in it (`LayoutTileKey`).
+    let declared: Record
     /// Whether two pages face each other in a sheet.
     public var hasFacingPages: Bool { structure.hasFacingPages }
     /// The book opens on a single right page and closes on a single left one.
@@ -84,6 +86,8 @@ public struct PrintFormat: Sendable {
         public let delivery: Delivery?, ends: Ends?
         /// nil only in declarations that `Template(reported:)` would refuse.
         public let pageCount: PageCount?
+        /// As the template reported it.
+        let declared: Value
         public var hasSingleEnds: Bool { hasFacingPages && delivery == .pages && ends == .singlePages }
 
         init(_ json: JSON?) throws {
@@ -92,6 +96,7 @@ public struct PrintFormat: Sendable {
             delivery = structure.string("delivery").flatMap(Delivery.init)
             ends = structure.string("ends").flatMap(Ends.init)
             pageCount = PageCount(structure["pageCount"])
+            declared = Value(.object(structure))
         }
     }
     public struct Measures: Equatable, Sendable {
@@ -113,10 +118,12 @@ public struct PrintFormat: Sendable {
         label = json?.object?.string("label") ?? ""
         measures = json?.object.flatMap { [structure] in Measures($0, hasFacingPages: structure.hasFacingPages) }
         output = PrintOutput(json?.object?["output"])
+        declared = json?.object.map(Record.init) ?? Record()
     }
     /// This format under another label and with another structure.
     init(_ format: PrintFormat, label: String, structure: Structure) {
         self.label = label; self.structure = structure; measures = format.measures; output = format.output
+        declared = format.declared.setting(["structure"], structure.declared)
     }
 }
 
