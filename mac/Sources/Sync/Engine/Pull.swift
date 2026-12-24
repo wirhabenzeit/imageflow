@@ -21,7 +21,7 @@ extension SyncEngine {
     /// The photos of which this Mac's own view goes before the version's, until it was sent.
     func changedHere(_ local: LocalBook, _ synced: SyncedRecord?, photos: JObject) -> (originals: Set<ExactString>, marks: Set<ExactString>) {
         let observed = local.observed
-        return (observed.changedOriginals(since: synced?.synced).filter { photos.has($0.text) }, observed.changedMarks(since: synced?.synced).filter { photos.has($0.text) })
+        return (local.changedOriginals(since: synced).filter { photos.has($0.text) }, observed.changedMarks(since: synced?.synced).filter { photos.has($0.text) })
     }
     func addFacts(_ facts: JObject, photos: JObject, _ local: LocalBook, _ changedHere: Set<ExactString>, to version: inout StagedVersion) throws {
         version.keepLocal = changedHere.map(\.text).sorted()

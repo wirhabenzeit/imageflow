@@ -23,22 +23,23 @@ public struct SavedBook: Sendable {
     /// A copy of a book (`BookSession.copy`) as its files are, before the original is written over: the disk has them when this returns. `project` has the `id` of
     /// the original in place of the copy's own, so both have one state revision if they are the same.
     public static func ofCopy(_ folder: URL, as id: String, ownedFiles: @escaping @Sendable (Data) throws -> [String]) async throws -> SavedBook {
-        try await offMain {
-            var documents = try BookDisk.read(folder).documents
-            documents[BookPath.project] = documents[BookPath.project].map { BookFormat.with(id: id, $0) }
-            let book = try SavedBook(folder, documents, owned: ownedFiles)
-            // All of it, the originals too: it may be the only copy.
-            func flush(_ folder: String) throws {
-                for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
-                    let path = folder + "/" + name, info = try BookFiles.info(path)
-                    if BookFiles.isDirectory(info) { try flush(path) } else if BookFiles.isRegular(info) { try BookFiles.syncFile(path) }
-                }
-                try BookFiles.syncDirectory(folder)
+        try await offMain { try flushed(folder, as: id, ownedFiles) }
+    }
+    static func flushed(_ folder: URL, as id: String, _ ownedFiles: (Data) throws -> [String]) throws -> SavedBook {
+        var documents = try BookDisk.read(folder).documents
+        documents[BookPath.project] = documents[BookPath.project].map { BookFormat.with(id: id, $0) }
+        let book = try SavedBook(folder, documents, owned: ownedFiles)
+        // All of it, the originals too: it may be the only copy.
+        func flush(_ folder: String) throws {
+            for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
+                let path = folder + "/" + name, info = try BookFiles.info(path)
+                if BookFiles.isDirectory(info) { try flush(path) } else if BookFiles.isRegular(info) { try BookFiles.syncFile(path) }
             }
-            try flush(folder.path)
-            try BookFiles.syncDirectory(folder.deletingLastPathComponent().path)
-            return book
+            try BookFiles.syncDirectory(folder)
         }
+        try flush(folder.path)
+        try BookFiles.syncDirectory(folder.deletingLastPathComponent().path)
+        return book
     }
 }
 

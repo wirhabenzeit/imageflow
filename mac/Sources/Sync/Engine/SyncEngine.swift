@@ -24,16 +24,29 @@ public actor SyncEngine {
     }
     let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
 
-    private let turns = Turns()
-    public private(set) var status = SyncStatus()
+    let turns = Turns()
+    public internal(set) var status = SyncStatus()
     private var listeners: [UUID: AsyncStream<SyncStatus>.Continuation] = [:]
 
     /// Snapshots that were read or sent, by digest: the last few.
     private var snapshots: [(digest: String, blob: StateBlob)] = []
     /// Copies of this Mac's version, checked, by its state revision.
     var copies: [String: URL] = [:]
-    /// Originals known to be on the remote, by key.
-    var uploaded: Set<String> = []
+    /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
+    var originalsDue: (local: LocalBook, blob: StateBlob, tip: CommitHeader)?
+    var isMovingOriginals = false, fetching = 0
+    /// What the latest version names and the remote lacks, while this Mac has others in their place: previews, by the digest of the picture, and the cover. The next sync names those.
+    var lostPreviews: [String: String] = [:], lostCover: String?
+    /// The commit after which previews that are stored may be others than the version names (`checkPreviews`): the one last synced when that was looked at last. Previews that this Mac
+    /// sent or took since are right, as are those stored at the times in `checkedPreviews`.
+    var previewsCheckedAt: String?, rightPreviews: Set<BlobKey> = [], checkedPreviews: [BlobKey: Date] = [:]
+    /// What `sync.json` is still to say of this Mac's originals, by photo.
+    var unnoted: [String: OriginalNote] = [:]
+    /// The originals that versions of the book name, as far as these snapshots say.
+    var namedOriginals: Set<String> = [], searched: Set<String> = []
+    let originalTurns = Turns()
+    /// How often a long upload makes sure that the book still syncs with this remote.
+    var looksEvery = Duration.seconds(30)
     /// During one sync: what versions have in common that are the past of both sides of a merge, by their IDs; and texts that merges have joined, by digest.
     var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
     /// Take every file of a version from the remote, also one that seems to be here.
@@ -59,6 +72,21 @@ public actor SyncEngine {
     }
     /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
     public func stop() async throws { try await session.change(syncRecord: .stop) }
+    /// Deletes the book from the remote, for every Mac, and stops its sync here. The books on the Macs stay, each with the originals it has: what is only on the remote is gone, so the
+    /// app asks before, and offers `fetchOriginals`. After `deletionFailed(started: true)` it is called again to finish; when nothing was deleted, the book syncs as before.
+    @discardableResult
+    public func deleteFromRemote() async throws -> BookTombstone {
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        let record = try await session.syncRecord()
+        guard let remoteID = record.remoteID, record.hasHistory, let bookID = await session.bookID, try await remote.identity() == remoteID else { throw SyncEngineError.notSynced }
+        // First, so that no sync after a crash takes what is left on the remote for a version to go on with.
+        try await session.change(syncRecord: .stop)
+        do { return try await remote.deleteBook(bookID, now: options.now()) } catch SyncRemoteError.deletionFailed(started: false, let reason) {
+            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID)) }
+            throw SyncRemoteError.deletionFailed(started: false, reason: reason)
+        }
+    }
 
     /// Joins the versions of a divergence with the user's choices. `keepingCopy`: this Mac's version is kept beside the book first. If the book or the remote has
     /// changed since, or a conflict has no choice, nothing is done and the outcome has the divergence as it is now.
@@ -86,7 +114,7 @@ public actor SyncEngine {
         return stream
     }
     private func forget(_ id: UUID) { listeners[id] = nil }
-    private func tell() { for listener in listeners.values { listener.yield(status) } }
+    func tell() { for listener in listeners.values { listener.yield(status) } }
 
     // MARK: - Steps
 
@@ -105,6 +133,14 @@ public actor SyncEngine {
     enum Step { case again, done(SyncOutcome.Result) }
 
     private func run(_ request: Request) async throws -> SyncOutcome {
+        var (outcome, due) = try await runInTurn(request)
+        guard let due else { return outcome }
+        await moveOriginals(due.local, due.blob, due.tip, &outcome)
+        status.outcome = outcome
+        tell()
+        return outcome
+    }
+    private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob, tip: CommitHeader)?) {
         // One at a time: two would each send what the other sends.
         try await turns.wait(for: "")
         defer { turns.end("") }
@@ -114,10 +150,11 @@ public actor SyncEngine {
             status.isRunning = false
             tell()
         }
+        originalsDue = nil
         do {
             let outcome = try await steps(request)
             (status.outcome, status.error) = (outcome, nil)
-            return outcome
+            return (outcome, originalsDue)
         } catch {
             if !(error is CancellationError) { status.error = error }
             throw error
@@ -145,6 +182,7 @@ public actor SyncEngine {
     }
 
     private func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
+        try await writeNotes()
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
@@ -153,6 +191,7 @@ public actor SyncEngine {
 
         let local = try await localBook()
         let synced = record.lastSynced
+        if previewsCheckedAt == nil { previewsCheckedAt = synced?.commitId }
         if let bookID = synced?.bookId, bookID.lowercased() != local.id { return .done(.off(.otherRemote)) }
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
         // Commits go first when a book is deleted, so without any the marker says whether it was.
@@ -187,8 +226,12 @@ public actor SyncEngine {
             return try await push(local, following: [tip], remoteID, synced, &outcome)
         case .inSync(let tip):
             let blob = try await snapshot(tip).blob
+            let cover = Self.cover(of: local)?.digest, isLost = lostCover != nil && lostCover == tip.coverDigest
+            let coverIsAhead = cover != nil && cover != tip.coverDigest && (isLost || Self.lacksCover(tip, commits))
+            if coverIsAhead { return try await push(local, following: [tip], remoteID, synced, &outcome) }
             if await isAhead(local, of: blob) { return try await push(local, following: [tip], remoteID, synced, &outcome) }
-            return await finished(local, blob, &outcome)
+            try await noteArrived(local, synced)
+            return await finished(local, blob, tip, &outcome)
         case .diverged(let tips):
             try await checkTemplate(local, synced)
             if try await putBackMissing(local, synced, &outcome) { return .again }

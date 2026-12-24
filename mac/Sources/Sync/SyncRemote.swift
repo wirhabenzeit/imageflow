@@ -21,6 +21,8 @@ public actor SyncRemote {
     private var deleted: Set<String> = []
     /// Commits this remote stored, by key, until a listing takes them: the next one need not read back what this Mac just sent.
     private var written: [String: Data] = [:]
+    /// When the store got the commits that were listed, by their IDs.
+    private(set) var commitTimes: [String: Date] = [:]
 
     // Over a store with a change feed:
     /// The key index of each book, and when it was last brought up to date.
@@ -115,6 +117,7 @@ public actor SyncRemote {
         var bodies: [String: Data] = [:], missing: [String] = [], isNew = cached.count != listed.count
         for entry in listed {
             let own = written.removeValue(forKey: entry.key)
+            commitTimes[String(entry.key.dropFirst(prefix.count).dropLast(5))] = entry.lastModified
             if let hit = cached[entry.key], hit.object == StoreObject(size: entry.size, lastModified: entry.lastModified) { bodies[entry.key] = hit.bytes }
             else if let own { bodies[entry.key] = own; isNew = true }
             else { missing.append(entry.key) }
@@ -143,6 +146,13 @@ public actor SyncRemote {
         if let remote, isNew || !missing.isEmpty { await cache.keep(kept, remote: remote, book: bookID) }
         if isNewer { throw SyncRemoteError.newerFormat }
         return commits
+    }
+
+    /// Whether these are all commits that there are, by a listing of the store. `commits` leaves out what it cannot read, and a parent may not have arrived.
+    static func isWhole(_ commits: [CommitHeader], _ entries: [StoreEntry], _ bookID: String) throws -> Bool {
+        let ids = Set(commits.map(\.commitID)), prefix = try RemoteKey.snapshots(bookID)
+        let areAllRead = entries.filter { StoreKey.has($0.key, prefix: prefix) }.allSatisfy { ids.contains(String($0.key.dropFirst(prefix.count).prefix(36))) }
+        return !commits.isEmpty && areAllRead && commits.allSatisfy { ids.isSuperset(of: $0.parents) }
     }
 
     /// The commits of a book that no other names as a parent, oldest first.
@@ -229,7 +239,8 @@ public actor SyncRemote {
     }
     /// Whether the key index has a blob, without a request. False says only that it does not: a push then stores the blob, which costs no more than to
     /// ask. In iCloud a question about what is not there counts as a failed operation, for which CloudKit slows the app down.
-    public func lists(_ blob: BlobKey) -> Bool { indexes[blob.bookID]?.entries[blob.key] != nil }
+    public func lists(_ blob: BlobKey) -> Bool { listed(blob) != nil }
+    func listed(_ blob: BlobKey) -> StoreObject? { indexes[blob.bookID]?.entries[blob.key] }
 
     /// Copies a blob to another book inside the remote (the originals of a duplicated book); one that is there is kept. False when the remote does not
     /// have it or cannot copy: the caller then uploads it.
