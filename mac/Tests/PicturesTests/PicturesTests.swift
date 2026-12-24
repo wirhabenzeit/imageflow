@@ -39,6 +39,8 @@ final class ManualClock: @unchecked Sendable {
     private var sleepers: [UUID: (until: ContinuousClock.Instant, wake: CheckedContinuation<Void, Never>)] = [:]
     var clock: PictureClock { PictureClock(now: { self.now }, sleep: { try await self.sleep($0) }) }
     var now: ContinuousClock.Instant { lock.withLock { time } }
+    /// Whether somebody waits for a later time: what it does next depends on the time alone.
+    var isAwaited: Bool { lock.withLock { !sleepers.isEmpty } }
     /// The same time for what counts in dates.
     var date: Date { Date(timeIntervalSinceReferenceDate: Double(start.duration(to: now).components.seconds)) }
 
