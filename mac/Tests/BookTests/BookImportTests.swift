@@ -85,6 +85,31 @@ final class BookImportTests: BookTestCase {
         await session.close()
     }
 
+    /// The old name is to go, but has to wait for its turn, and meanwhile the book lists it again, as Redo may.
+    func testANameThatIsListedAgainBeforeItGoes() async throws {
+        let folder = try makeBook()
+        func project(_ path: String) -> String { Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"files\": { \"walk\": \"\(path)\" },\n  \"spreads\":") }
+        try write(project("files/walk.gpx"), folder, "project.json")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
+        try write("a walk", folder, "files/walk.gpx")
+        let session = try await open(folder), made = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx"), copy = try XCTUnwrap(made)
+        try await edit(session, ["project.json": project("files/ridge.gpx")])
+        try await session.save()
+
+        let (within, begun) = AsyncStream<Void>.makeStream(), letting = DispatchSemaphore(value: 0)
+        let holding = Task { try await session.replaceResources { _ in begun.finish(); letting.wait() } }
+        for await _ in within {}
+        let dropping = Task { await session.drop(.old, of: copy) }
+        while await session.waiting.files == 0 { await Task.yield() }
+        try await edit(session, ["project.json": project("files/walk.gpx")])
+        letting.signal()
+        try await holding.value
+        await dropping.value
+        XCTAssertEqual(text(folder, "files/walk.gpx"), "a walk")
+        try await session.save()
+        await session.close()
+    }
+
     func testAllOrNone() async throws {
         let folder = try makeBook(), good = FileToCopy(original: try original(), path: path), session = try await open(folder), before = try contents(folder)
         for bad in [FileToCopy(original: work.path + "/none.jpg", path: "photos/ph-0123abcd-999-b.jpg"), FileToCopy(original: good.original, path: "../ph-0123abcd-999-b.jpg"),

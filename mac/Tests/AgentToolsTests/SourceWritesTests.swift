@@ -270,6 +270,22 @@ final class SourceWritesTests: AgentToolsTestCase {
         XCTAssertEqual(try open.file("files/Other.gpx"), Data("One.\n".utf8))
     }
 
+    /// Somebody takes the second file for a duplicate and deletes it: that of the new name, and that of the old one when the new name is refused.
+    func testTheLastCopyOfARenamedFileIsNeverRemoved() async throws {
+        let open = try await open(), folder = open.folder, contents = Data("A file.\n".utf8)
+        open.window.say(.free) { if $0 == 2 { try? FileManager.default.removeItem(at: folder.appendingPathComponent("files/Other.gpx")) } }
+        let answer = try await rename(open, "name", "kvaenan", "Other").answer
+        XCTAssertEqual(answer?.committed, .bool(true))
+        XCTAssertEqual(try names(open, "files"), ["Other.gpx"])
+        XCTAssertEqual(try? open.file("files/Other.gpx"), contents)
+
+        open.window.say(.free, .editing(OpenEditor(label: "crop editor"))) { if $0 == 2 { try? FileManager.default.removeItem(at: folder.appendingPathComponent("files/Other.gpx")) } }
+        let refused = try await rename(open, "third", "kvaenan", "Third").refusal
+        XCTAssertEqual(refused?.code, "EDIT_IN_PROGRESS")
+        XCTAssertEqual(try names(open, "files"), ["Other.gpx"])
+        XCTAssertEqual(try? open.file("files/Other.gpx"), contents)
+    }
+
     /// The same for a text, which the session holds: the user is asked, and the version on disk goes where the book lists the text.
     func testATextThatWasChangedUnderItsOldNameMeanwhile() async throws {
         let open = try await open(), old = open.folder.appendingPathComponent("texts/arrival.md")

@@ -1998,7 +1998,7 @@ whole book, so any open editor refuses them.
 - *A new name* (`FileRename`) is for texts and parameter files in the book's folder. It keeps the id in front, the folder and the extension. Everything that uses a source names its id, so only the book's list changes, with
   `relocate_sources`. **It is no step of Undo**, as in Electron. A text is a document of the session, so the rules move it in the same save. A parameter file has both names until the book is saved
   (`BookSession.duplicate(resource:as:)`, then `drop`), so the book on disk always finds it. After a crash in between an unlisted copy may stay in `files/`.
-  If another program saves the file under its old name meanwhile, that version becomes the book's; if it changed both files, both stay.
+  If another program saves the file under its old name meanwhile, that version becomes the book's; if it changed the copy, both stay. If one of the two is deleted meanwhile, the other gets the name that the book lists.
 
 **What an agent sees** (`inspect_book`, `get_authoring_context`) is one state of the open book, whose revision the answer names:
 

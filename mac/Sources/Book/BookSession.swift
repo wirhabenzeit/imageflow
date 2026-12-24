@@ -423,7 +423,7 @@ public actor BookSession {
             let left = step.edits(direction == .undo ? .redo : .undo)
             let target = Self.applying(step.edits(direction), to: snapshot.documents)
             step.moved = places.moves(in: target, from: Self.applying(left, to: snapshot.documents)) { path in
-                path.hasPrefix("/") || target[path] != nil || snapshot.resources[path] != nil
+                path.hasPrefix("/") || target[path] != nil || snapshot.resources[path] != nil && !leaving.contains(path)
             }
             // The step may be from before the book had its id, which stays.
             let untouched = left.allSatisfy { path, edit in
@@ -1144,14 +1144,21 @@ public actor BookSession {
     }
     /// Puts files into `template/`, `photos/` or `files/`, which are no edit and have no undo. The session looks at the folder only when `write` is done, so whoever
     /// follows the book hears of one change. `write` is given the book's folder; it should only rename what was prepared before, since a save waits for it.
-    public func replaceResources(_ write: @escaping @Sendable (URL) throws -> Void) async throws {
+    public func replaceResources(_ write: @escaping @Sendable (URL) throws -> Void) async throws { try await replaceResources(if: nil, write) }
+    /// `isWanted` is asked when nothing else changes the folder or the book any more, until `write` is done.
+    private func replaceResources(if isWanted: (() -> Bool)?, _ write: @escaping @Sendable (URL) throws -> Void) async throws {
         guard access == .edit else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
         await files.enter(self)
         defer { files.leave() }
         guard !closed else { throw BookError.closed }
         if let pull { throw pull.problem }
         let folder = try await locate(), coordination = self.coordination
-        do { try await offMain { try coordination.write(folder) { url in try write(url) } } } catch {
+        do {
+            if isWanted != nil { await edits.enter(self) }
+            defer { if isWanted != nil { edits.leave() } }
+            if let isWanted { guard !closed, isWanted() else { return } }
+            try await offMain { try coordination.write(folder) { url in try write(url) } }
+        } catch {
             // It may have done a part.
             await look()
             throw error
@@ -1214,18 +1221,28 @@ public actor BookSession {
     private static func digest(of file: String) throws -> String { BookFiles.digest(try BookFiles.read(file, maximum: .max)) }
 
     public enum Name: Sendable { case old, new }
-    /// Takes one of the two names away, unless this book or the one on disk lists it, or one that a volume may take for the same. Only a file that still has the contents that were
-    /// copied is removed. If another program has saved it since, its version takes the place of the copy, which is where the book looks for the file; if the copy was changed as well,
-    /// both stay.
+    /// Takes one of the two names away, unless this book or the one on disk lists it, or one that a volume may take for the same. A file is removed only while the other has the
+    /// contents that were copied, too. If the other is gone, this one gets its name; so it does if another program has saved this one since and the other is still the copy. Else both stay.
     public func drop(_ name: Name, of file: SecondName) async {
         let (path, other) = name == .old ? (file.old, file.new) : (file.new, file.old), digest = file.digest
-        let listed = [snapshot.documents, disk.documents].contains { BookFormat.files($0[BookPath.project]).map(BookPath.folded).contains(BookPath.folded(path)) }
-        guard !listed else { return }
-        try? await replaceResources { url in
+        defer { leaving.remove(path) }
+        try? await replaceResources(if: { [self] in
+            let listed = [snapshot.documents, disk.documents].flatMap { BookFormat.files($0[BookPath.project]) }
+            guard !listed.map(BookPath.folded).contains(BookPath.folded(path)) else { return false }
+            leaving.insert(path)
+            return true
+        }) { url in
             let (gone, kept) = (url.path + "/" + path, url.path + "/" + other)
-            if try Self.digest(of: gone) == digest { BookFiles.remove(gone) } else if try Self.digest(of: kept) == digest { _ = try BookFiles.move(gone, kept) }
+            guard try BookFiles.infoIfPresent(kept) != nil else {
+                _ = try BookFiles.move(gone, kept, UInt32(RENAME_EXCL))
+                return
+            }
+            guard try Self.digest(of: kept) == digest else { return }
+            if try Self.digest(of: gone) == digest { BookFiles.remove(gone) } else { _ = try BookFiles.move(gone, kept) }
         }
     }
+    /// Names that `drop` takes away, until the session has looked at the folder: a step of Undo or Redo that comes before that is not to count on them.
+    private var leaving: Set<String> = []
 
     /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
     /// It is no edit. `approvals` has them, and `durability` says the same as before once more.
