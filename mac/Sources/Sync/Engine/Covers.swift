@@ -30,4 +30,14 @@ extension SyncEngine {
             return digest
         } catch let error as CancellationError { throw error } catch SyncRemoteError.bookDeleted { throw SyncRemoteError.bookDeleted } catch { return nil }
     }
+
+    /// The cover that the latest version names, when the remote lacks it, as a clean-up took it from under the push. If this Mac has drawn another by now, the next sync sends a version that names that.
+    func sendLostCover(_ local: LocalBook, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async {
+        guard let named = tip.coverDigest, let (bytes, digest) = Self.cover(of: local) else { return }
+        do {
+            let key = try BlobKey.cover(local.id, digest: named)
+            guard try await !there([key], local.id, .covers).contains(key.key) else { return }
+            if digest == named { try await remote.put(key, .bytes(bytes)) } else { lostCover = named }
+        } catch { outcome.leftBecause = error.localizedDescription }
+    }
 }

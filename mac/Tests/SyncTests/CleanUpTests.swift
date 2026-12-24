@@ -92,7 +92,7 @@ final class CleanUpTests: EngineTestCase {
         let second = try await cleaner.planCleanUp()
         XCTAssertEqual(second.books.flatMap(\.objects).map(\.key), [key])
         watched.step = { now, request in
-            guard now == .before, request.hasPrefix("delete") else { return }
+            guard now == .before, request.hasPrefix("delete"), !request.contains("probes/") else { return }
             _ = try await one.export("shore", "late")
             let sent = try await one.engine.sync()
             XCTAssertEqual([sent.pushed.count, sent.originalsLeft], [1, 0])
@@ -104,6 +104,112 @@ final class CleanUpTests: EngineTestCase {
         try await inSync(one.engine.sync())
         isThere = try await store.head(key) != nil
         XCTAssertTrue(isThere)
+    }
+
+    /// All that a push has to store is there, so nothing says that it is under way; and right before its commit the clean-up takes it.
+    func testAPushThatFindsEverythingThere() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        let digest = SyncDigest.of(Data("photo".utf8)), picture = jpeg("cover")
+        let cover = book + "covers/\(SyncDigest.of(picture)).jpg", preview = book + "proxies/\(digest)-preview-v1.jpg"
+        try await store.putIfAbsent(cover, .bytes(picture))
+        try await store.putIfAbsent(preview, .bytes(Data("made by another Mac".utf8)))
+        try await age(8)
+        let cleaner = SyncRemote(store), plan = try await cleaner.planCleanUp()
+        _ = try await one.export("segla", "photo")
+        await one.pictures.set(cover: picture)
+        try await at(one, .after, "/covers/") { _ = try await cleaner.cleanUp(plan) }
+        try await inSync(one.engine.sync())
+        let gone = try await store.head(preview)
+        XCTAssertNil(gone)
+        for _ in 0..<3 { try await inSync(one.engine.sync()) }
+        let there = try await [store.head(cover) != nil, store.head(preview) != nil]
+        XCTAssertEqual(there, [true, true])
+        // The preview is what the latest version says it is, so another Mac can take it.
+        let tip = try await XCTUnwrapped(tips().last), bytes = try await XCTUnwrapped(store.get(book + "content/" + tip.stateDigest)), stored = try await XCTUnwrapped(store.get(preview))
+        XCTAssertEqual(try StateBlob.read(Array(bytes), digest: tip.stateDigest).previews[digest]?.sha256, SyncDigest.of(stored))
+        let quiet = try await inSync(one.engine.sync())
+        XCTAssertEqual(quiet.pushed, [])
+    }
+
+    /// The Mac that sees it has drawn the cover a little differently.
+    func testACoverThatIsGoneIsReplaced() async throws {
+        let one = try await first()
+        await one.pictures.set(cover: jpeg("a cover"))
+        try await inSync(one.engine.start())
+        try await store.delete([book + "covers/\(SyncDigest.of(jpeg("a cover"))).jpg"])
+        await one.pictures.set(cover: jpeg("drawn again"))
+        for _ in 0..<3 {
+            clock.wait(60)
+            try await inSync(one.engine.sync())
+        }
+        let remote = SyncRemote(store), shown = try await remote.cover(of: XCTUnwrapped(remote.library().first)), count = try await commits().count
+        XCTAssertEqual(shown, jpeg("drawn again"))
+        XCTAssertEqual(count, 2)
+    }
+
+    /// A commit that was written down and not sent is sent weeks later, when the cover it names was cleaned up and the book has another.
+    func testALateCommitNamesNoCoverThatIsGone() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        try await one.title("Edited")
+        await one.pictures.set(cover: jpeg("a cover"))
+        _ = cut(one, .before, "/snapshots/")
+        await assertFails(one)
+        try await age(8)
+        let plan = try await plan()
+        XCTAssertEqual(plan.objects, 1)
+        try await SyncRemote(store).cleanUp(plan)
+        await one.pictures.set(cover: nil)
+        try await one.open()
+        clock.wait(60)
+        try await inSync(one.engine.sync())
+        let latest = try await tips(), tip = try XCTUnwrap(latest.last)
+        XCTAssertEqual([latest.count, tip.title.text == "Edited" ? 1 : 0], [1, 1])
+        if let digest = tip.coverDigest {
+            let there = try await store.head(book + "covers/\(digest).jpg")
+            XCTAssertNotNil(there, "it names a cover that is gone")
+        }
+    }
+
+    /// Only the clock of the store counts.
+    func testAMacWhoseClockIsWrong() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        try await addOrphans()
+        // As a Mac sees it that is eight days ahead.
+        let watched = WatchedStore(store), remote = SyncRemote(watched), all = try await keys()
+        watched.clock = -8 * 86_400
+        let found = try await remote.planCleanUp()
+        XCTAssertEqual(found.objects, 0)
+        XCTAssertEqual(found.skipped, [Self.bookID: .inUse])
+        let after = try await keys()
+        XCTAssertEqual(after, all, "nothing stays of asking for the time")
+    }
+
+    /// Without the time of the store no book is cleaned up, and what a clean-up that was cut off has left of asking goes later.
+    func testWithoutTheTimeNothingIsCleanedUp() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        try await addOrphans()
+        try await age(8)
+        let watched = WatchedStore(store), remote = SyncRemote(watched), found = try await remote.planCleanUp(), all = try await keys()
+        XCTAssertEqual(found.objects, 3)
+        watched.step = { now, request in if now == .before, request.hasPrefix("put"), request.contains("probes/") { throw SyncStoreError(.full) } }
+        let full = try await remote.planCleanUp(), freed = try await remote.cleanUp(found)
+        XCTAssertEqual(full.skipped, [Self.bookID: .full])
+        XCTAssertEqual([full.objects, freed.objects], [0, 0])
+        watched.step = { _, request in if request.hasPrefix("head"), request.contains("probes/") { throw SyncStoreError(.unavailable) } }
+        await assertThrows(.unavailable) { _ = try await remote.cleanUp(found) }
+        let after = try await keys()
+        XCTAssertEqual(after, all)
+        watched.step = { _, _ in }
+        let left = "probes/00000000-0000-4000-8000-000000000001"
+        try await store.putIfAbsent(left, .bytes(Data("?".utf8)))
+        try await age(8, [left])
+        _ = try await remote.planCleanUp()
+        let isThere = try await store.head(left) != nil
+        XCTAssertFalse(isThere)
     }
 
     /// Of a push that is cut off or under way before its commit: only its snapshot is there.
@@ -168,7 +274,7 @@ final class CleanUpTests: EngineTestCase {
         try await age(8)
         for moment in [WatchedStore.Moment.before, .after] {
             let watched = WatchedStore(store), cleaner = SyncRemote(watched), found = try await cleaner.planCleanUp()
-            watched.step = { now, request in if now == moment, request.hasPrefix("delete") { throw SyncStoreError(.offline) } }
+            watched.step = { now, request in if now == moment, request.hasPrefix("delete"), !request.contains("probes/") { throw SyncStoreError(.offline) } }
             await assertThrows(.offline) { try await cleaner.cleanUp(found) }
             let left = try await keys()
             XCTAssertEqual(left.subtracting(used).count, moment == .before ? 3 : 0)

@@ -17,6 +17,8 @@ public struct CleanUpPlan: Sendable {
         case incomplete
         /// A newer ImageFlow syncs it.
         case newerFormat
+        /// The remote is full, so not even the object can be stored that asks for its time. What is left of deleted books can go all the same, and makes room.
+        case full
     }
     public internal(set) var books: [Book] = []
     /// Books that were left alone.
@@ -34,16 +36,20 @@ public struct CleanUpPlan: Sendable {
 ///
 /// A book is left alone in which anything was stored within the last hour, or of which anything cannot be read. All of that is looked at once more right before it deletes.
 ///
-/// What remains is a push that begins in just that moment and names something old that no version names yet. The Mac that sends it has the bytes, and its next sync
-/// sees that they are gone and sends them again (`SyncEngine.moveOriginals`).
+/// No clock of a Mac counts: what time it is the store says, by an object that is written for that (`probes/<uuid>`) and removed again.
+///
+/// What remains is a push that names something old that no version names yet, and that this does not see. It stores nothing for what it finds on the remote, nor does a push that is
+/// tried again and finds everything there. So on the Mac that pushes the gap is open from the first such find to the commit, which can take minutes, and here from the listing in
+/// `unused` to the deletion. What is lost then, the Mac that pushed has. Its next sync sends the same bytes again, or, if it would draw a preview or the cover differently
+/// by now, a version that names what it has (`SyncEngine.moveOriginals`).
 extension SyncRemote {
     static let cleanUpGrace: TimeInterval = 7 * 24 * 60 * 60, cleanUpQuiet: TimeInterval = 60 * 60
     /// The largest object that is read to see whether it is a snapshot. A manifest has at most 16 MB.
     private static let maximumSnapshotSize = 48 << 20
 
     /// Deletes nothing.
-    public func planCleanUp(now: Date = Date()) async throws -> CleanUpPlan {
-        var plan = CleanUpPlan()
+    public func planCleanUp() async throws -> CleanUpPlan {
+        var plan = CleanUpPlan(), time: Date?
         let books = try await books()
         for book in books {
             try Task.checkCancellation()
@@ -54,7 +60,7 @@ extension SyncRemote {
                 if !remains.isEmpty { plan.books.append(.init(bookID: book.bookID, isDeleted: true, objects: remains)) }
             case .synced:
                 do {
-                    let unused = try await unused(book.bookID, now)
+                    let now = try await storeTime(&time), unused = try await unused(book.bookID, now)
                     if !unused.isEmpty { plan.books.append(.init(bookID: book.bookID, isDeleted: false, objects: unused)) }
                 } catch let reason as LeftAlone { plan.skipped[book.bookID] = reason.why }
             }
@@ -69,8 +75,8 @@ extension SyncRemote {
 
     /// Deletes what is in the plan, which the user has seen, and still may go. Cut off, it has deleted a part; the next plan has the rest.
     @discardableResult
-    public func cleanUp(_ plan: CleanUpPlan, now: Date = Date()) async throws -> (bytes: Int, objects: Int) {
-        var bytes = 0, objects = 0
+    public func cleanUp(_ plan: CleanUpPlan) async throws -> (bytes: Int, objects: Int) {
+        var bytes = 0, objects = 0, time: Date?
         let wanted = try await wantedElsewhere(plan, try await books())
         for book in plan.books {
             try Task.checkCancellation()
@@ -81,7 +87,10 @@ extension SyncRemote {
                 continue
             }
             let planned = Set(book.objects.map(\.key)), gone: [StoreEntry]
-            do { gone = try await unused(book.bookID, now).filter { planned.contains($0.key) && !wanted.has($0) } } catch is LeftAlone { continue }
+            do {
+                let now = try await storeTime(&time)
+                gone = try await unused(book.bookID, now).filter { planned.contains($0.key) && !wanted.has($0) }
+            } catch is LeftAlone { continue }
             try await delete(gone.compactMap { BlobKey($0.key) })
             (bytes, objects) = (bytes + gone.reduce(0) { $0 + $1.size }, objects + gone.count)
         }
@@ -89,6 +98,22 @@ extension SyncRemote {
     }
 
     private struct LeftAlone: Error { let why: CleanUpPlan.Skipped }
+
+    /// What time it is for the store, asked once. Later it only makes everything look younger. Without an answer nothing is cleaned up.
+    private func storeTime(_ known: inout Date?) async throws -> Date {
+        if let known { return known }
+        let probes = "probes/", probe = probes + UUID().uuidString.lowercased()
+        do { try await store.putIfAbsent(probe, .bytes(Data("ImageFlow asks what time it is".utf8))) } catch let error as SyncStoreError where error.kind == .full { throw LeftAlone(why: .full) }
+        let object = try? await store.head(probe)
+        // Also those of clean-ups that were cut off. What stays, the next one removes.
+        let cutOff = (try? await store.list(probes)) ?? []
+        let old = cutOff.filter { entry in object.map { $0.lastModified.timeIntervalSince(entry.lastModified) > Self.cleanUpQuiet } ?? false }
+        try? await store.delete([probe] + old.map(\.key).filter { $0 != probe })
+        try Task.checkCancellation()
+        guard let object else { throw SyncStoreError(.unavailable) }
+        known = object.lastModified
+        return object.lastModified
+    }
 
     /// What a book stores and nothing names, and is old enough to go.
     private func unused(_ bookID: String, _ now: Date) async throws -> [StoreEntry] {

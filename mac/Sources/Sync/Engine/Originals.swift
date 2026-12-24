@@ -29,7 +29,7 @@ extension SyncEngine {
 
     /// After the book itself has synced, and without holding up the next sync: this Mac's originals go up, then what a clean-up took from under a push, and versions of
     /// originals that other Macs have replaced are replaced here. An error is in the outcome, and what is left is for the next sync.
-    func moveOriginals(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
+    func moveOriginals(_ local: LocalBook, _ blob: StateBlob, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async {
         var wanted: [String: ToSend] = [:]
         for (id, original) in blob.originals.entries {
             // An older version than the one that is named is not sent, nor is one that was replaced since.
@@ -49,6 +49,7 @@ extension SyncEngine {
         await send(wanted.values.sorted { $0.key.key < $1.key.key }, of: local.id, &outcome)
         guard !Task.isCancelled else { return }
         await sendLostPreviews(local, blob, &outcome)
+        await sendLostCover(local, tip, &outcome)
         do {
             let fetched = try await fetch(only: nil, olderOnly: true, progress: nil)
             outcome.replacedOriginals = fetched.placed
@@ -57,7 +58,7 @@ extension SyncEngine {
     }
 
     /// The keys of a part of the book that are on the remote now. Asked each time, since another Mac may have cleaned up.
-    private func there(_ keys: [BlobKey], _ bookID: String, _ folder: BookFolder) async throws -> Set<String> {
+    func there(_ keys: [BlobKey], _ bookID: String, _ folder: BookFolder) async throws -> Set<String> {
         // Over a store with a change feed the sync has just brought the index up to date.
         var isWhole = true
         for key in keys where await !remote.lists(key) { isWhole = false; break }
@@ -129,14 +130,16 @@ extension SyncEngine {
         tell()
     }
 
-    /// Previews that the version names and the remote lacks, as a clean-up took one just before a push named it again. Only the very bytes that are named help.
+    /// Previews that the version names and the remote lacks, as a clean-up took one just before a push named it again. Only the very bytes that are named help;
+    /// if this Mac has others, the next sync sends a version that names those.
     private func sendLostPreviews(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
         guard let pictures, !blob.previews.entries.isEmpty else { return }
         let named = blob.previews.entries.compactMap { digest, preview in (try? BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)).map { ($0, digest, preview) } }
         do {
             let there = try await there(named.map(\.0), local.id, .proxies)
             for (key, digest, preview) in named where !there.contains(key.key) {
-                guard let mine = await pictures.preview(of: digest), SyncDigest.of(mine.bytes) == preview.sha256 else { continue }
+                guard let mine = await pictures.preview(of: digest) else { continue }
+                guard SyncDigest.of(mine.bytes) == preview.sha256 else { lostPreviews[digest] = preview.sha256; continue }
                 try await remote.put(key, .bytes(mine.bytes), sha256: preview.sha256)
             }
         } catch { outcome.leftBecause = error.localizedDescription }
@@ -160,6 +163,7 @@ extension SyncEngine {
     }
 
     private func fetch(only photos: Set<String>?, olderOnly: Bool, progress: (@Sendable (SyncProgress) async -> Void)?) async throws -> FetchedOriginals {
+        if !unnoted.isEmpty { try await note([:]) }
         let record = try await session.syncRecord()
         guard let synced = record.lastSynced, let remoteID = record.remoteID, let bookID = await session.bookID else { throw SyncEngineError.notSynced }
         func isOlder(_ photo: String) -> Bool { synced.localDigests[photo].map { $0 != synced.photoDigests[photo] } ?? false }
@@ -195,7 +199,7 @@ extension SyncEngine {
         defer { fetching -= 1 }
         let mine = Dictionary((await pictures?.here().files ?? [:]).values.map { ($0.digest, $0.url) }) { one, _ in one }
         let placed = Placed(), folder = book.folder
-        let (left, because) = await each(ready, progress: progress) { [session, remote, originalTurns] item in
+        let (left, because) = await each(ready, progress: progress) { [self, session, remote, originalTurns] item in
             let digest = item.original.digest
             // Asked for twice at once, it is downloaded once.
             try await originalTurns.wait(for: digest)
@@ -206,7 +210,9 @@ extension SyncEngine {
                 let file = folder.appendingPathComponent(place.path), now = try? await SyncDigest.of(file: file)
                 if now == digest { placed.add(place.photo, .wasThere, digest); continue }
                 guard now == older else { placed.add(place.photo, .keptOther, digest); continue }
-                // The older version may be nowhere else, as it was replaced before it went up. The history of the book names it.
+                // Only one that a version names was synced. Any other is the user's, whatever is recorded of it.
+                guard try await isNamed(older, bookID) else { placed.add(place.photo, .keptOther, digest); continue }
+                // It may be nowhere else, as it was replaced before it went up.
                 let key = try BlobKey.original(bookID, digest: older, ext: item.original.ext)
                 if !there.contains(key.key) { try await remote.put(key, .file(file), sha256: older) }
                 places.append(place)
@@ -226,6 +232,21 @@ extension SyncEngine {
         fetched.left = left.flatMap { $0.places.map(\.photo) }.filter { all[$0] == nil }.sorted()
         fetched.leftBecause = because?.localizedDescription
         return fetched
+    }
+    /// Whether any version of the book says that a photo had this original. The latest are read first, and each only once: what it names does not change.
+    private func isNamed(_ digest: String, _ bookID: String) async throws -> Bool {
+        if namedOriginals.contains(digest) { return true }
+        for commit in try await remote.commits(bookID).sorted(by: { $0.createdAt > $1.createdAt }) where !searched.contains(commit.stateDigest) {
+            try Task.checkCancellation()
+            // One that cannot be read names nothing that is known.
+            let blob: StateBlob
+            do { blob = try await snapshot(commit.stateDigest, of: bookID) } catch is SyncFormatError { continue }
+            searched.insert(commit.stateDigest)
+            namedOriginals.formUnion(blob.originals.entries.map(\.value.digest))
+            namedOriginals.formUnion(PushedFacts.digests(blob.facts).values)
+            if namedOriginals.contains(digest) { return true }
+        }
+        return false
     }
     private final class Placed: @unchecked Sendable {
         private let lock = NSLock()
@@ -263,13 +284,29 @@ extension SyncEngine {
     /// What this Mac has of these photos now, by digest, is what was synced and no edit. If that is not written down, as after a crash, it is none all the same while the
     /// version last synced has it (`LocalBook.changedOriginals`).
     private func note(_ photos: [String: String]) async throws {
-        guard !photos.isEmpty else { return }
+        unnoted.merge(photos) { $1 }
+        guard !unnoted.isEmpty else { return }
         try await turns.wait(for: "")
         defer { turns.end("") }
-        guard let synced = try await session.syncRecord().lastSynced else { return }
+        try await writeNotes()
+    }
+    /// Writes what `note` could not, and is called in the turn of a sync before anything else: the file that was there before may be back by then, and that is an edit.
+    func writeNotes() async throws {
+        guard !unnoted.isEmpty else { return }
+        let notes = unnoted
+        if let synced = try await session.syncRecord().lastSynced {
+            var noted = synced
+            // Another version may have been synced meanwhile. Then this one is the older one, and gives way next.
+            for (photo, digest) in notes where synced.photoDigests[photo] != nil { noted.localDigests[photo] = digest }
+            if noted != synced { try await session.change(syncRecord: .synced(noted)) }
+        }
+        unnoted = unnoted.filter { notes[$0.key] != $0.value }
+    }
+    /// The same after a crash: what this Mac has is the version last synced, and the record says that it had an older one.
+    func noteArrived(_ local: LocalBook, _ synced: SyncedRecord?) async throws {
+        guard let synced else { return }
         var noted = synced
-        // Another version may have been synced meanwhile. Then this one is the older one, and gives way next.
-        for (photo, digest) in photos where synced.photoDigests[photo] != nil { noted.localDigests[photo] = digest }
+        for (id, file) in local.pictures.files where synced.photoDigests[id] == file.digest && synced.localDigests[id] != nil { noted.localDigests[id] = file.digest }
         if noted != synced { try await session.change(syncRecord: .synced(noted)) }
     }
 }

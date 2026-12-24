@@ -19,7 +19,8 @@ extension SyncEngine {
     ///
     /// In this order: the files, then the note, then the snapshot and the commit, then the record. Before the commit nothing on the remote refers to what was sent.
     func push(_ local: LocalBook, following tips: [CommitHeader], _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Step {
-        await finished(local, try await send(local, following: tips, remoteID, synced, &outcome).blob, &outcome)
+        let sent = try await send(local, following: tips, remoteID, synced, &outcome)
+        return await finished(local, sent.blob, sent.header, &outcome)
     }
     func send(_ local: LocalBook, following tips: [CommitHeader], _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> (header: CommitHeader, record: SyncedRecord, blob: StateBlob) {
         var blobs: [StateBlob] = []
@@ -70,13 +71,22 @@ extension SyncEngine {
             // Another Mac has sent something since. If this one turns up after all, it is one more version, and in the book already. The next note replaces this one.
             guard Set(tips.map(\.commitID)) == Set(header.parents) else { return false }
             // Long after, files that nothing refers to may have been cleared away. A version without them could be read by nobody; an ordinary push sends them again.
-            let files = try StateBlob.read(Array(note.snapshot), digest: header.stateDigest).content.entries.compactMap(\.value.string)
-            let there = Set(try await remote.objects(local.id, in: .content).map(\.key))
-            guard try files.allSatisfy({ there.contains(try BlobKey.content(local.id, digest: $0).key) }) else { return false }
+            let blob = try StateBlob.read(Array(note.snapshot), digest: header.stateDigest)
+            guard try await has(blob.content.entries.compactMap(\.value.string).map { try BlobKey.content(local.id, digest: $0) }, local.id, .content) else { return false }
+            // A version that joins others names only pictures that those name, and that no clean-up takes.
+            if note.record != nil {
+                let previews = try blob.previews.entries.map { try BlobKey.proxy(local.id, originalDigest: $0.key, ext: $0.value.type.rawValue) }
+                let cover = try header.coverDigest.map { try BlobKey.cover(local.id, digest: $0) }
+                guard try await has(previews, local.id, .proxies), try await has(cover.map { [$0] } ?? [], local.id, .covers) else { return false }
+            }
             try await remote.put(header, state: note.snapshot)
         }
         try await conclude(header, note.record, &outcome)
         return true
+    }
+    /// Whether the remote has all of these, by a listing made now.
+    private func has(_ keys: [BlobKey], _ bookID: String, _ folder: BookFolder) async throws -> Bool {
+        keys.isEmpty ? true : Set(try await remote.objects(bookID, in: folder).map(\.key)).isSuperset(of: keys.map(\.key))
     }
 
     private struct MadeSnapshot {
@@ -166,13 +176,17 @@ extension SyncEngine {
     private func sendPreviews(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?) async throws -> OrderedMap<PreviewBlob> {
         var previews = OrderedMap<PreviewBlob>()
         for digest in Set(PushedFacts.digests(facts).values).sorted() {
-            if let known = before?.previews[digest] { previews[digest] = known; continue }
+            let known = before?.previews[digest]
+            // One that is gone from the remote is replaced by this Mac's.
+            if let known, lostPreviews[digest] != known.sha256 { previews[digest] = known; continue }
             try Task.checkCancellation()
-            guard let preview = await pictures?.preview(of: digest) else { continue }
+            guard let preview = await pictures?.preview(of: digest) else { previews[digest] = known; continue }
             let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
             var sha256 = SyncDigest.of(preview.bytes)
             // Another Mac's of the same picture has other bytes and is as good.
             if try await remote.put(key, .bytes(preview.bytes), sha256: sha256) == .existed, let theirs = try await remote.store.get(key.key) { sha256 = SyncDigest.of(theirs) }
+            // Somebody has put back the very one.
+            if sha256 == known?.sha256 { lostPreviews[digest] = nil }
             previews[digest] = PreviewBlob(sha256: sha256, type: preview.type)
         }
         return previews
@@ -188,7 +202,7 @@ extension SyncEngine {
             blob.originals[id.text] == nil && local.pictures.files[id.text].map { $0.digest == blob.facts.object(id.text)?.string("digest") } == true
         }
         if unnamed { return true }
-        let without = Set(PushedFacts.digests(blob.facts).values).filter { !blob.previews.has($0) }
+        let without = Set(PushedFacts.digests(blob.facts).values).filter { digest in blob.previews[digest].map { lostPreviews[digest] == $0.sha256 } ?? true }
         guard let pictures, !without.isEmpty else { return false }
         for digest in without where await pictures.preview(of: digest) != nil { return true }
         return false
@@ -197,9 +211,9 @@ extension SyncEngine {
     // MARK: - After the book
 
     /// The book itself has synced. Previews of pictures that are only elsewhere come down, and the originals follow (`moveOriginals`). What fails is tried again with the next sync.
-    func finished(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async -> Step {
+    func finished(_ local: LocalBook, _ blob: StateBlob, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async -> Step {
         await fetchPreviews(local, blob, &outcome)
-        originalsDue = (local, blob)
+        originalsDue = (local, blob, tip)
         return .done(.inSync)
     }
 

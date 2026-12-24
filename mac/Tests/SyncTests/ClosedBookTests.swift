@@ -64,7 +64,7 @@ final class ClosedBookTests: EngineTestCase {
         let closed = syncs(one), gate = hold(one)
         await closed.sync(one.folder)
         try await gate.arrived()
-        let stopping = Task { await closed.stop(one.folder) }
+        let stopping = Task { _ = await closed.stop(one.folder) }
         gate.letGo()
         await stopping.value
         let state = await closed.state(of: one.folder)
@@ -87,10 +87,68 @@ final class ClosedBookTests: EngineTestCase {
             let closed = syncs(one)
             await closed.sync(one.folder)
             try await Task.sleep(for: .milliseconds(wait))
-            await closed.stop(one.folder)
+            let reservation = await closed.stop(one.folder)
+            await closed.release(reservation)
             let (session, _, _) = try await one.opened()
             await session.close()
         }
+    }
+
+    /// The app asks for a sync, as a timer does, while the window is about to open the book.
+    func testNothingBeginsWhileTheBookIsBeingOpened() async throws {
+        let one = try await first()
+        try await inSync(one.engine.start())
+        await close(one)
+        // A sync would stay at its first request, and have the book locked.
+        let (isThere, isFree) = (Locked(false), Locked(false))
+        defer { isFree.change { $0 = true } }
+        one.store.step = { _, _ in
+            isThere.change { $0 = true }
+            while !isFree.value { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        let closed = syncs(one)
+        let reservations = [await closed.stop(one.folder), await closed.stop(one.folder)]
+        await closed.sync(one.folder)
+        for _ in 0..<60 where !isThere.value { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(isThere.value)
+        try await one.open()
+        // It syncs here again after the last one has let go of it.
+        isFree.change { $0 = true }
+        try await one.title("Edited in the window")
+        await close(one)
+        await closed.release(reservations[0])
+        await closed.sync(one.folder)
+        await closed.finished(one.folder)
+        var count = try await commits().count
+        XCTAssertEqual(count, 1)
+        await closed.release(reservations[1])
+        await closed.sync(one.folder)
+        await closed.finished(one.folder)
+        count = try await commits().count
+        XCTAssertEqual(count, 2)
+    }
+
+    /// The folder gets another name while its book is sent.
+    func testABookThatIsRenamedMeanwhile() async throws {
+        let (one, _) = try await pair()
+        try await one.title("The last edit")
+        await close(one)
+        let closed = syncs(one), gate = hold(one)
+        await closed.sync(one.folder)
+        try await gate.arrived()
+        let moved = one.folder.deletingLastPathComponent().appendingPathComponent("Renamed.imageflow", isDirectory: true)
+        try FileManager.default.moveItem(at: one.folder, to: moved)
+        let state = await closed.state(of: moved)
+        guard case .syncing? = state else {
+            gate.letGo()
+            await closed.finished(one.folder)
+            return XCTFail("it is not known under its new name")
+        }
+        let stopping = Task { _ = await closed.stop(moved) }
+        gate.letGo()
+        _ = await stopping.value
+        try FileManager.default.moveItem(at: moved, to: one.folder)
+        try await one.open()
     }
 
     func testItTakesNoLongerThanItMay() async throws {

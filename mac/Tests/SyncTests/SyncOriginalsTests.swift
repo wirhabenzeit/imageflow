@@ -266,6 +266,89 @@ final class SyncOriginalsTests: EngineTestCase {
         XCTAssertEqual(try files(in: outside), [])
     }
 
+    /// The user exports a photo again, and a sync comes before the app has written down what it is: the file is new, not an older version, whatever else the sync takes in.
+    func testOwnExportSurvivesAPullAndAMerge() async throws {
+        for merges in [false, true] {
+            try await begin()
+            let (one, other, first) = try await pair(having: "first")
+            try await one.title("Another title")
+            try await inSync(one.engine.sync())
+            if merges { try await other.caption("shore", "Edited here") }
+            try Data("the user's new export".utf8).write(to: other.original("segla"))
+            try await other.look()
+            let outcome = try await inSync(other.engine.sync())
+            XCTAssertEqual([outcome.pulled.count, outcome.pushed.count], [1, merges ? 1 : 0])
+            XCTAssertEqual(try other.originalText("segla"), "the user's new export", "merges: \(merges)")
+            let synced = try await XCTUnwrapped(other.record.lastSynced)
+            // Without a digest of its own it is compared with the version's.
+            XCTAssertEqual(synced.localDigests["segla"] ?? synced.photoDigests["segla"], first, "merges: \(merges)")
+            // Once that is written down, it goes up as any new export.
+            clock.wait(60)
+            let second = try await other.export("segla", "the user's new export")
+            try await inSync(other.engine.sync())
+            let isThere = try await isOnRemote(second)
+            XCTAssertTrue(isThere)
+            let taken = try await inSync(one.engine.sync())
+            XCTAssertEqual(taken.replacedOriginals, ["segla"])
+        }
+    }
+
+    /// Whatever the record says: a file that no version has ever named may be the only one.
+    func testAFileThatNoVersionNamesIsNotReplaced() async throws {
+        let (_, other, _) = try await pair(having: "first")
+        try Data("in no version".utf8).write(to: other.original("segla"))
+        var record = try await XCTUnwrapped(other.record.lastSynced)
+        record.localDigests["segla"] = SyncDigest.of(Data("in no version".utf8))
+        try await other.session.change(syncRecord: .synced(record))
+        let fetched = try await other.engine.fetchOriginals()
+        XCTAssertEqual([fetched.placed, fetched.keptOther], [[], ["segla"]])
+        XCTAssertEqual(try other.originalText("segla"), "in no version")
+    }
+
+    /// The note of what was put in place was lost. Later the user takes the old file back on purpose.
+    func testGoingBackToTheOldFileAfterALostNote() async throws {
+        let (one, other, first) = try await pair(having: "first")
+        _ = try await one.export("segla", "second")
+        try await inSync(one.engine.sync())
+        try await inSync(other.engine.sync())
+        var record = try await XCTUnwrapped(other.record.lastSynced)
+        record.localDigests["segla"] = first
+        try await other.session.change(syncRecord: .synced(record))
+        try await other.open()
+        // The originals of the remote cannot be listed at the moment.
+        other.store.step = { _, request in if request.hasPrefix("list"), request.hasSuffix("/originals/") { throw SyncStoreError(.failed(code: "x")) } }
+        try await other.look()
+        try await inSync(other.engine.sync())
+        other.store.step = { _, _ in }
+        clock.wait(60)
+        _ = try await other.export("segla", "first")
+        let outcome = try await inSync(other.engine.sync())
+        XCTAssertEqual(outcome.replacedOriginals, [])
+        XCTAssertEqual(outcome.pushed.count, 1)
+        XCTAssertEqual(try other.originalText("segla"), "first")
+        try await inSync(one.engine.sync())
+        XCTAssertEqual(try one.originalText("segla"), "first")
+    }
+
+    /// The same when the note could not be written, and the user is faster than the next sync.
+    func testANoteThatCouldNotBeWrittenIsWrittenLater() async throws {
+        let (one, other, _) = try await pair(having: "first")
+        _ = try await one.export("segla", "second")
+        try await inSync(one.engine.sync())
+        let state = try await other.session.originalsFolder().deletingLastPathComponent().path
+        other.store.step = { now, request in if now == .after, request.hasPrefix("download"), request.contains("/originals/") { chmod(state, 0o500) } }
+        let replaced = try await other.engine.sync()
+        chmod(state, 0o700)
+        other.store.step = { _, _ in }
+        XCTAssertEqual(replaced.replacedOriginals, ["segla"])
+        clock.wait(60)
+        _ = try await other.export("segla", "first")
+        let outcome = try await inSync(other.engine.sync())
+        XCTAssertEqual(outcome.replacedOriginals, [])
+        XCTAssertEqual(try other.originalText("segla"), "first")
+        XCTAssertEqual(outcome.pushed.count, 1)
+    }
+
     // MARK: - Sending many
 
     func testAFullStoreIsAskedOnce() async throws {

@@ -33,8 +33,14 @@ public actor SyncEngine {
     /// Copies of this Mac's version, checked, by its state revision.
     var copies: [String: URL] = [:]
     /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
-    var originalsDue: (local: LocalBook, blob: StateBlob)?
+    var originalsDue: (local: LocalBook, blob: StateBlob, tip: CommitHeader)?
     var isMovingOriginals = false, fetching = 0
+    /// What the latest version names and the remote lacks, while this Mac has others in their place: previews, by the digest of the picture, and the cover. The next sync names those.
+    var lostPreviews: [String: String] = [:], lostCover: String?
+    /// Originals that arrived, by photo, and that `sync.json` does not have yet.
+    var unnoted: [String: String] = [:]
+    /// The originals that versions of the book name, as far as these snapshots say.
+    var namedOriginals: Set<String> = [], searched: Set<String> = []
     let originalTurns = Turns()
     /// How often a long upload makes sure that the book still syncs with this remote.
     var looksEvery = Duration.seconds(30)
@@ -126,12 +132,12 @@ public actor SyncEngine {
     private func run(_ request: Request) async throws -> SyncOutcome {
         var (outcome, due) = try await runInTurn(request)
         guard let due else { return outcome }
-        await moveOriginals(due.local, due.blob, &outcome)
+        await moveOriginals(due.local, due.blob, due.tip, &outcome)
         status.outcome = outcome
         tell()
         return outcome
     }
-    private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob)?) {
+    private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob, tip: CommitHeader)?) {
         // One at a time: two would each send what the other sends.
         try await turns.wait(for: "")
         defer { turns.end("") }
@@ -173,6 +179,7 @@ public actor SyncEngine {
     }
 
     private func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
+        try await writeNotes()
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
@@ -215,10 +222,12 @@ public actor SyncEngine {
             return try await push(local, following: [tip], remoteID, synced, &outcome)
         case .inSync(let tip):
             let blob = try await snapshot(tip).blob
-            let cover = Self.cover(of: local)?.digest, coverIsAhead = cover != nil && cover != tip.coverDigest && Self.lacksCover(tip, commits)
+            let cover = Self.cover(of: local)?.digest, isLost = lostCover != nil && lostCover == tip.coverDigest
+            let coverIsAhead = cover != nil && cover != tip.coverDigest && (isLost || Self.lacksCover(tip, commits))
             if coverIsAhead { return try await push(local, following: [tip], remoteID, synced, &outcome) }
             if await isAhead(local, of: blob) { return try await push(local, following: [tip], remoteID, synced, &outcome) }
-            return await finished(local, blob, &outcome)
+            try await noteArrived(local, synced)
+            return await finished(local, blob, tip, &outcome)
         case .diverged(let tips):
             try await checkTemplate(local, synced)
             if try await putBackMissing(local, synced, &outcome) { return .again }
