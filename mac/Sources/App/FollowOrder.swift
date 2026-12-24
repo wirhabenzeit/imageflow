@@ -45,6 +45,8 @@ struct FollowOrder: Equatable {
         approvalsDue = true
         refused = nil
     }
+    /// What the last one was refused for is gone.
+    mutating func tryAgain() { refused = nil }
     /// The disk has the book up to `number`.
     mutating func saved(_ number: Int) {
         saved = max(saved, number)

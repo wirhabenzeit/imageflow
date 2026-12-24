@@ -145,7 +145,7 @@ export async function checkProject(
     // Nor does it wait for previews of photos without a file: an import of a thousand takes minutes (API-009).
     let book: OpenProject;
     for (let attempt = 1; ; attempt++) {
-      book = await loadProject(source.folder, privateCache, true, false, { previews: 'none', signal });
+      book = await loadProject(source.folder, privateCache, true, false, { previews: 'none', signal, ...(source.templateGiven ? { template: source } : {}) });
       const current = await capture();
       if (current.content === inputs.content) break;
       // A save of the manifests, or a linked text typed in, during the load: the book is loaded as it is now, unless an

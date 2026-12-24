@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData, withProjectFiles } from '../../desktop/project';
-import type { OpenProject } from '../../desktop/project';
+import type { CompiledTemplate, OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
 import { watchLinkedFiles } from '../../desktop/providers/files';
@@ -63,7 +63,7 @@ import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
 import { DrawnSources } from './drawn-sources';
-import { followerRefusal, missingFileCame, namesUnreadSource, readFollow } from './follower';
+import { followerRefusal, missingFileCame, namesUnreadSource, readFollow, readTemplateBundle } from './follower';
 import type { Follow, FollowRequest, Manifests } from './follower';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
@@ -322,7 +322,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
     const stopCollecting = backgroundPreviews(await realpath(bookFolder), { wanted: (previews) => openWanted.push(...previews), problem: () => undefined });
-    loaded = await loadProject(bookFolder, cache, !!follow, false, follow ? { previews: 'background', manifests: 'as-stored' } : {}).finally(stopCollecting);
+    loaded = await loadProject(bookFolder, cache, !!follow, false, follow ? {
+      previews: 'background', manifests: 'as-stored', ...(follow.templateBundle ? { template: await readTemplateBundle(follow.templateBundle) } : {}),
+    } : {}).finally(stopCollecting);
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateFrames?.close().catch(() => {});
@@ -391,18 +393,22 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (revision !== undefined && !sinceOutsideChange.has(revision as string)) throw new Error(bookChanged);
   }
 
+  /** The template on show, if the app compiled it: every load takes that one until the app hands over another. */
+  const givenTemplate = () => session.book.templateGiven ? session.book : null;
+
   // Loads under way. Each holds the mutation queue until its template is read, which can take that read's whole limit.
   let loads = 0;
   // The load of a book to show: whatever must be ready before it can be shown belongs here. Safe for a load that
   // is then thrown away.
   // A followed book is loaded with project.json and photos.json as they were last followed, never as the folder has them:
   // the app writes them some time after it handed them over, so a load for a changed picture would show an older book.
-  async function loadBook(folder: string, manifests: Manifests = session.book.manifests) {
+  // So is its template as the app compiled it, where it did.
+  async function loadBook(folder: string, manifests: Manifests = session.book.manifests, template: CompiledTemplate | null = givenTemplate()) {
     loads++;
     try {
       // The same load options as the initial load: no read-only pinning, no source pinning. The previews it lacks are
       // fetched in the background (`previewSource`).
-      const book = await loadProject(folder, cache, !!follow, false, follow ? { previews: 'background', manifests } : {});
+      const book = await loadProject(folder, cache, !!follow, false, follow ? { previews: 'background', manifests, template } : {});
       await prepareNetwork(book);
       return book;
     } finally {
@@ -651,6 +657,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let followed: string | undefined;
   const followedBefore = new Set<string>();
   let approvals = follow?.approvals;
+  // The file the template on show was read from.
+  let templateBundle = follow?.templateBundle;
   // The `order` of the last follow that gave one.
   let followedOrder: number | undefined;
 
@@ -698,13 +706,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (request.reload) retryPreviews();
     let next: OpenProject;
     try {
-      next = reloaded ? await loadBook(bookFolder, manifests) : { ...withProjectFiles(before, files), manifests };
+      // A load the app did not ask for keeps the template. One it asks for without a bundle reads the folder's.
+      const template = !request.reload || request.templateBundle === templateBundle ? givenTemplate()
+        : request.templateBundle === undefined ? null : await readTemplateBundle(request.templateBundle);
+      next = reloaded ? await loadBook(bookFolder, manifests, template) : { ...withProjectFiles(before, files), manifests };
     } catch (error) {
       // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
       if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
       throw error;
     }
     if (allowed) approvals = request.approvals;
+    if (request.reload) templateBundle = request.templateBundle;
     followedOrder = order ?? followedOrder;
     session.adoptExternal(next);
     // What is drawn differs from the last load of this revision, so it needs an ID of its own.
@@ -2294,7 +2306,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const book = await loadProject(bookFolder, privateCache, true, true, {
           ...(surface ? { surface } : {}),
           // A followed book is printed as it was last followed, saved or not.
-          ...(follow ? { manifests: session.book.manifests } : {}),
+          ...(follow ? { manifests: session.book.manifests, template: givenTemplate() } : {}),
           progress: ({ done, total }) => {
             if (total) {
               if (done < total) exportReport('Preparing originals', { done, total });

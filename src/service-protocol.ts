@@ -479,9 +479,10 @@ export const serviceOperations = {
   /** `follow`: a book the app edits itself, which the service then only reads (mac/README.md, "Following a book the app
    * edits"). It is opened where it is, without the writer lock; every operation that would change it is refused, and
    * `history` in any answer says nothing. `folder` is its absolute path and `approvals` the text of what the user allowed
-   * it on this Mac (`approvals.json`); without it no linked original is read. Without `follow` the service opens the book
+   * it on this Mac (`approvals.json`); without it no linked original is read. `templateBundle` is the file the app keeps the compiled
+   * template in; without it the service bundles `template/` itself. Without `follow` the service opens the book
    * its environment names, or a copy of the starter. */
-  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional() }).optional() }, openedBook),
+  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional(), templateBundle: string.optional() }).optional() }, openedBook),
   /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
    * written yet. `revision` names this state in every render URL from now on: a lower-case UUID (the routes take 36
    * hexadecimal digits and hyphens), and a new one for every state; any other is refused. A follow that is refused
@@ -495,9 +496,13 @@ export const serviceOperations = {
    * `approvals`, when they changed, also reads again; a text that cannot be read is refused, and a refused follow leaves
    * the approvals before it, so the app hands them over again.
    *
+   * `templateBundle` goes with `reload`: the compiled template, as in `openBook`, for this load and those after it. A
+   * `reload` without it has the service bundle `template/`.
+   *
    * `order` counts the app's states up. A follow whose `order` is not above that of the last one accepted is refused,
    * unless it repeats that revision. */
-  followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
+  followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional(),
+    templateBundle: string.optional() }, followedBook),
   /** Mounts the sheet in the embedded editor. Of a followed book `spread` names it, and is required: `sheet` is then not
    * looked at, since an edit handed over meanwhile can move the sheets. It opens in the book of the follows sent before
    * this, and is refused if a later one has removed it. */

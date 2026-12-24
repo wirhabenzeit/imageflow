@@ -3,7 +3,9 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowBookRules
+import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowTemplateCompiler
 
 /// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
 /// the page and the window. What the panels show of it is `panels`' affair.
@@ -14,6 +16,8 @@ final class BookEditing: DocumentHistory {
     let panels: BookPanels
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
+    /// The template, compiled.
+    let template: BookTemplate
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
@@ -37,7 +41,11 @@ final class BookEditing: DocumentHistory {
     init(_ session: BookSession, _ parts: BookParts, isCopy: Bool) {
         self.session = session
         queue = EditQueue(session, rules: parts.rules)
-        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations)
+        let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
+        self.template = template
+        // Before there is a service to show the book.
+        Task { await template.follow() }
+        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template)
         panels = follower
         self.isCopy = isCopy
         close = parts.declarations.close
@@ -53,6 +61,7 @@ final class BookEditing: DocumentHistory {
     func end() {
         following?.cancel()
         follower.stop()
+        Task { [template] in await template.end() }
         close()
         settle(all: true)
     }

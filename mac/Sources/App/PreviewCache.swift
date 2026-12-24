@@ -4,7 +4,7 @@ import CryptoKit
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content (from the document service's
 /// summary, without per-launch IDs, ports and history), the template hash, the engine, the build, the spread and
-/// its index. `IMAGEFLOW_PREVIEW_CACHE` moves the cache (tests use a temporary folder).
+/// its index. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
 struct PreviewCache {
     static let width = 2400
 
@@ -16,13 +16,15 @@ struct PreviewCache {
 
     let engine: String
 
-    var root: URL {
+    var root: URL { Self.folder("previews", ofTests: "") }
+    /// One of the app's folders in ~/Library/Caches, or where a test wants it.
+    static func folder(_ name: String, ofTests testName: String) -> URL {
         if let override = ProcessInfo.processInfo.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
+            return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent(testName, isDirectory: true)
         }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "ImageFlow", isDirectory: true)
-            .appendingPathComponent("previews", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
     }
 
     func directory(_ identity: Identity) -> URL {

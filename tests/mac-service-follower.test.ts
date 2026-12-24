@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { ProjectWatcher } from '../desktop/project-watch';
 import { createNodeBackend } from '../mac/service/backend';
 import type { BackendOptions } from '../mac/service/backend';
-import { followerRefusal, namesUnreadSource, readFollow } from '../mac/service/follower';
+import { followerRefusal, namesUnreadSource, readFollow, readTemplateBundle } from '../mac/service/follower';
 import { pageOrigin } from '../mac/service/app-frames';
 import type { PageHost, RenderJob } from '../mac/service/pages';
 import { createSession } from '../mac/service/session';
@@ -562,4 +562,69 @@ test('a Book check says that a save was cut off, and a PDF is of the book as it 
   await rm(join(folder, '.imageflow/persistence/pending-save.json'));
   assert.match(await checked(), /Nothing is rendered here/);
   assert.deepEqual(rendered, ['Not saved', 'As stored'], 'the check is of the last save');
+});
+
+/** A compiled template as the app's cache keeps it (mac/Sources/TemplateCompiler/TemplateBundleFile.swift). */
+async function bundleFile(path: string, script: string, templateHash: string) {
+  const files = { 'asset-é.png': Buffer.from([0, 10, 255]), 'template.js': Buffer.from(script) };
+  const body = Buffer.concat([Buffer.from(JSON.stringify({ files: Object.entries(files).map(([name, { length }]) => ({ name, size: length })), pictureScopes: { 'index.tsx': 'ab' },
+    templateHash, urls: { 'assets/é.png': 'asset-é.png' }, warnings: [] }) + '\n'), ...Object.values(files)]);
+  await writeFile(path, Buffer.concat([Buffer.from(createHash('sha256').update(body).digest('hex') + '\n'), body]));
+  return path;
+}
+
+test('a compiled template is read from its file as the app wrote it, and one that was cut off is refused', async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-bundle-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const path = await bundleFile(join(work, 'one'), 'export default 1;', 'hash');
+  const { assets, templateHash } = await readTemplateBundle(path);
+  assert.deepEqual([templateHash, assets.urls, assets.pictureScopes, 'warnings' in assets], ['hash', { 'assets/é.png': 'asset-é.png' }, { 'index.tsx': 'ab' }, false]);
+  assert.deepEqual([...assets.files].map(([name, bytes]) => [name, Buffer.from(bytes).toString('latin1')]), [['asset-é.png', '\0\n\xff'], ['template.js', 'export default 1;']]);
+  await writeFile(path, (await readFile(path)).subarray(0, -1));
+  await assert.rejects(readTemplateBundle(path), /cannot be read/);
+});
+
+test('the template the app compiled is the one of every page, until it hands over another or none', async (t) => {
+  const seen: string[] = [];
+  const note = async ({ path, serve }: RenderJob): Promise<never> => {
+    const [id] = /[0-9a-f-]{36}/.exec(path)!;
+    const script = await serve(new URL(pageOrigin + '/render/' + id + '/template/template.js'));
+    assert.ok(script && 'body' in script);
+    seen.push(script.body.toString());
+    throw new Error('Nothing is rendered here.');
+  };
+  const app = { frames: () => { throw new Error('The template is not read here.'); },
+    renderer: () => ({ renderStatus: note, printPdf: note, close: async () => {} }) } as unknown as PageHost;
+  const { work, folder, stored, open, cleanups } = await book(t);
+  await rm(join(folder, '.imageflow'), { recursive: true });
+  const [one, two] = [await bundleFile(join(work, 'one'), 'one', '1'.repeat(64)), await bundleFile(join(work, 'two'), 'two', '2'.repeat(64))];
+  // Nothing bundles this one.
+  await writeFile(join(folder, 'template/index.tsx'), 'export default {');
+  const backend = await open({ app, follow: { folder, templateBundle: one } });
+  cleanups.push(() => backend.close());
+  const call = (method: string, ...args: unknown[]) => backend.call(method, args) as Promise<{ value?: any; error?: string }>;
+  const follow = (more: object) => call('follow', handed(stored, more));
+  const pages = async () => {
+    seen.length = 0;
+    const done = within(new Promise<any>((resolve) => backend.setJobListener((event) => { if (event.kind === 'exportDone') resolve(event); })), 'exportDone');
+    await call('export', { op: 'render' });
+    await done;
+    await within(call('check', { op: 'run' }), 'the check');
+    return [(await call('currentProject')).value.templateHash[0], ...seen];
+  };
+  assert.deepEqual(await pages(), ['1', 'one', 'one']);
+  // A load for something else, asked for by the app or not, keeps it.
+  assert.equal((await follow({ approvals: '{}' })).value.reloaded, true);
+  assert.equal((await follow({ reload: true, templateBundle: one })).value.reloaded, true);
+  assert.deepEqual(await pages(), ['1', 'one', 'one']);
+  // One that cannot be read, and none at all, which leaves the bundling to the service: refused, and the one before stays.
+  assert.match((await follow({ reload: true, templateBundle: join(work, 'none') })).error ?? '', /ENOENT/);
+  assert.match((await follow({ reload: true })).error ?? '', /could not be bundled/);
+  assert.deepEqual(await pages(), ['1', 'one', 'one']);
+  assert.equal((await follow({ reload: true, templateBundle: two })).value.templateHash, '2'.repeat(64));
+  assert.deepEqual(await pages(), ['2', 'two', 'two']);
+  await writeFile(join(folder, 'template/index.tsx'), 'export default {};\n');
+  assert.equal((await follow({ reload: true })).error, undefined);
+  const [, printed, checked] = await pages();
+  assert.ok(!['one', 'two'].includes(printed) && printed === checked);
 });

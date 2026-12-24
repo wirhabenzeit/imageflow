@@ -259,7 +259,9 @@ final class BookJobs {
     private func check(_ run: CheckRun) async {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
-        if book.editing != nil {
+        if let editing = book.editing {
+            if let report = await editing.follower.templateReport() { return checkEnded(run, report) }
+            guard checks.isRunning(run) else { return }
             if await book.bringServiceUpToDate() != nil { return checkEnded(run, nil) }
             // What was still being typed is in the book now.
             if checks.isKnown(run, await checkedState()) { return }

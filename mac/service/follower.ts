@@ -4,10 +4,10 @@
 // (`followBook`), which replace the ones in memory. Nothing here writes into the book's folder.
 //
 // These are the rules of that mode; backend.ts applies them.
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseProjectDocument } from '../../desktop/project';
-import type { OpenProject } from '../../desktop/project';
+import type { CompiledTemplate, OpenProject } from '../../desktop/project';
 import { fileSourceOf, sourceEntries } from '../../src/source-locations';
 import type { ProjectFiles } from '../../src/project';
 
@@ -16,10 +16,12 @@ export type Follow = {
   folder: string;
   /** What the user allowed the book on this Mac, as the app keeps it (`approvals.json`). Without it, nothing. */
   approvals?: string;
+  /** The template as the app compiled it (`readTemplateBundle`). Without it the service bundles the one in the folder. */
+  templateBundle?: string;
 };
 
 /** What the app hands over after an edit. */
-export type FollowRequest = { revision: string; order?: number; project: string; photos: string; approvals?: string; reload?: boolean };
+export type FollowRequest = { revision: string; order?: number; project: string; photos: string; approvals?: string; reload?: boolean; templateBundle?: string };
 
 export type Manifests = OpenProject['manifests'];
 
@@ -41,6 +43,19 @@ export function readFollow(request: FollowRequest, before?: Pick<OpenProject, 'm
     project: parseProjectDocument('project.json', manifests['project.json']),
     photoIndex: samePhotos ? before.photoIndex : parseProjectDocument('photos.json', manifests['photos.json']),
   } };
+}
+
+/** A template the app compiled, from the file its cache keeps it in (mac/Sources/TemplateCompiler/TemplateBundleFile.swift):
+ *  a line with a digest, which the app has checked, a line of JSON, and the bytes of the files one after the other. */
+export async function readTemplateBundle(path: string): Promise<CompiledTemplate> {
+  const bytes = await readFile(path), start = bytes.indexOf('\n') + 1, end = bytes.indexOf('\n', start);
+  const { files, urls, pictureScopes, warnings, templateHash } = JSON.parse(bytes.toString('utf8', start, end)) as {
+    files: { name: string; size: number }[]; urls: Record<string, string>; pictureScopes: Record<string, string>; warnings: string[]; templateHash?: string;
+  };
+  let at = end + 1;
+  const contents = new Map(files.map(({ name, size }) => [name, bytes.subarray(at, at += size)]));
+  if (at !== bytes.length) throw new Error('The compiled template cannot be read.');
+  return { assets: { files: contents, urls, pictureScopes, ...(warnings.length ? { warnings } : {}) }, ...(templateHash ? { templateHash } : {}) };
 }
 
 /**

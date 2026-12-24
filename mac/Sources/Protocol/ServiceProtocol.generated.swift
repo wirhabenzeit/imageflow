@@ -598,6 +598,7 @@ struct OpenBookRequest: ServiceRequest {
     struct Follow: Codable, Equatable {
         let folder: String
         var approvals: String? = nil
+        var templateBundle: String? = nil
     }
     var follow: Follow? = nil
 }
@@ -612,6 +613,7 @@ struct FollowBookRequest: ServiceRequest {
     let photos: String
     var approvals: String? = nil
     var reload: Bool? = nil
+    var templateBundle: String? = nil
 }
 
 struct OpenSheetRequest: ServiceRequest {

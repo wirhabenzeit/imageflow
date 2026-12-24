@@ -299,7 +299,8 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
-| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node; not used by the app yet (see [Compiling templates in Swift](#compiling-templates-in-swift-not-used-by-the-app-yet)). |
+| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
+| `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
@@ -343,7 +344,8 @@ answer from it; the Book check is of the last save.
 - **When files are read again**: by itself when the manifests name a source the service has not read, which is one that is
   new, points at another file, or came back by Undo of a removal; and when `approvals` changed. The app asks with
   `reload: true` for what the manifests cannot tell: anything under `template/`, or a changed text, picture or file. That
-  also asks again for previews that failed. **It reads the disk, so save first**: a text the app has changed and not
+  also asks again for previews that failed. `templateBundle` is the path of the template as the app
+  [compiled it](#the-template-of-an-open-book), given at the opening and with each `reload`; the service keeps it for its own loads until the next one. A `reload` without it has the service bundle the template. **It reads the disk, so save first**: a text the app has changed and not
   written yet is read as it was. A new source in the book whose file is not there yet is missing until a follow after the
   save that brings it; that one reads it by itself, but with no edit to follow, the app sends a reload. Every load takes the manifests last handed over, never the ones on the disk, which may be older. A load that fails is refused
   and the state before it stays, so the app sends it again once the cause is gone.
@@ -538,11 +540,11 @@ sync first.
 Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
 are still Electron's and the service's.
 
-## Compiling templates in Swift (not used by the app yet)
+## Compiling templates in Swift
 
 `Sources/TemplateCompiler/` (target `ImageFlowTemplateCompiler`) makes of a book's template what `bundleTemplate` in `desktop/project.ts`
 makes of it in the document service, byte for byte: the script and its source map, the styles, the pictures and fonts, the URLs of `assets/`, the
-picture scopes, the warning about outdated packages, and the template hash. The app does not use it yet: `mac/build.sh` compiles and links it.
+picture scopes, the warning about outdated packages, and the template hash. **The app uses it only with `--swift-document`** (see [The template of an open book](#the-template-of-an-open-book)).
 
 - **`TemplateCompiler`** is what a session depends on: `compile(template)` answers a `TemplateBundle`, or throws a `TemplateCompileError` (the template's
   fault: the message and the problems with file, line and column that the Book check shows today) or a `TemplateCompilerFailure` (the compiler gave no
@@ -571,6 +573,30 @@ Differences from the service, all in what a template hardly does:
 - `"type": "module"` in a `package.json` does not change how `index.tsx` sees the default export of a CommonJS file, and an object as `browser` field is not read.
 - The source map of a script that itself names a `.map` file leads to that script, not to what it was made from.
 - `vendor/manifest.json` that is no JSON is reported as an invalid manifest, without the parser's message.
+
+### The template of an open book
+
+`BookTemplate` (`Sources/BookTemplate/`), one per open book, follows the book's session. When something under `template/` changed it takes a `TemplateSnapshot` and compiles it;
+a newer change ends the compile before, and an edit of the book does nothing here. `current()` waits for the template as it is now and answers with a file that holds the bundle, or
+with what is wrong. It knows the `TemplateCompiler` protocol only. The session, the edit queue and the rules know of neither.
+
+**Who draws from it.** `ServiceFollower` hands the path of the file to the document service, with the book when it opens and with every `reload` (`templateBundle`, see [Following a book](#following-a-book-the-app-edits)).
+The service reads it in place of bundling, and serves it to the page, to the previews and to the hidden pages of the Book check and the export. It bundles nothing itself then.
+
+**The cache** (`TemplateBundleCache`) is `~/Library/Caches/<bundle id>/templates`, one per user, for all books; in checks `$IMAGEFLOW_PREVIEW_CACHE/templates`.
+
+- The key is the template hash and the compiler's `fingerprint`: the version of esbuild, its flags, the lists of exports of `imageflow` and React, and `EsbuildTemplateCompiler.generation`,
+  **which has to be counted up when a change of the Swift code changes what comes out**. Books with the same template share an entry.
+- A template with symbolic links has no hash. It is compiled each time the book opens, and its file is never looked up.
+- It holds at most 256 MB. What was used longest ago goes first, never the entry just written.
+- An entry is written beside its place and moved there. It starts with its own SHA-256, so one that is not whole is removed and compiled again.
+
+**Errors.** A `TemplateCompileError` is said in the status bar as the service says it, the sheets of before stay, and the Book check lists its problems as `template-compile-error`. It is kept until the template
+changes. A `TemplateCompilerFailure` has words of its own (`template-compiler-failed` in the check), and is tried again at the next question. Without the helper in the app bundle, or when the cache cannot be
+written, the service bundles the template as in a window without the flag, and the log says `The document service bundles the template:` and why.
+
+`swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles. `node mac/checks/swift-document.mjs --only template` (`checks/swift-template.mjs`) has the app
+open, edit, check and export a book while the service's own esbuild is out of order.
 
 ## When the document service stops
 
@@ -668,7 +694,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Not there yet:** imports and source repairs (below), a choice between the two versions of a conflict (closing the book offers what there is),
   Open Recent, and Ctrl-C as a quit.
 
-`build.sh` compiles the five book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
+`build.sh` compiles the book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
 
 ### Editing in the window
 
@@ -676,7 +702,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
 | `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, assets, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
-| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and reads the template's declarations for the rules. `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, reads the template's declarations for the rules, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
@@ -737,7 +763,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
 that came first would load the page again, and close what is open there. `order` counts the books in both, and what is not newer is left out.
 
-`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 

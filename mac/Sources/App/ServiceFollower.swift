@@ -1,7 +1,9 @@
 import Foundation
 import ImageFlowBook
 import ImageFlowBookRules
+import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowTemplateCompiler
 
 /// Keeps the document service showing the book the app edits, and answers from it what the window has no Swift for yet. The only place that knows
 /// that the service follows: `FollowOrder` decides what it is sent, this sends it.
@@ -11,6 +13,9 @@ final class ServiceFollower: BookPanels {
     private(set) var shown: BookRevision?
     /// Why the service does not show the book as it is, for the user.
     var onProblem: ((String) -> Void)?
+    /// The book is shown again after `onProblem` had this to say of it: a broken template that is mended.
+    var onMended: ((String) -> Void)?
+    private var refused: String?
     /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
     var onMoved: (() -> Void)?
     /// Returns when the page has been told of this book. The service tells the page of what it follows too, as a whole book: one that came before the
@@ -21,6 +26,11 @@ final class ServiceFollower: BookPanels {
     private let queue: EditQueue
     private let rules: SwiftBookRules
     private let declarations: ServiceDeclarations
+    private let template: BookTemplate
+    /// Why the service bundles the template itself, once the log says so.
+    private var noBundle: String?
+    /// The compiler gave no answer when the service was to be sent the template.
+    private var compilerFailed = false
 
     private var service: DocumentService?
     private var order = FollowOrder(opened: 0)
@@ -37,8 +47,8 @@ final class ServiceFollower: BookPanels {
     /// Why the service does not show the newest book.
     var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
 
-    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations) {
-        (self.session, self.queue, self.rules, self.declarations) = (session, queue, rules, declarations)
+    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations, template: BookTemplate) {
+        (self.session, self.queue, self.rules, self.declarations, self.template) = (session, queue, rules, declarations, template)
     }
 
     // MARK: Opening
@@ -54,7 +64,14 @@ final class ServiceFollower: BookPanels {
         _ = try? await queue.saveNow(within: 5)
         let folder = await session.current.snapshot.folder
         approvals = await session.approvals
-        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) })))
+        let bundle: String?
+        do { bundle = try await templateBundle() } catch {
+            // As after a book that the service itself could not open.
+            if self.service === service { service.finish() }
+            throw error
+        }
+        guard self.service === service else { throw CancellationError() }
+        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, templateBundle: bundle)))
         guard self.service === service else { throw CancellationError() }
         declarations.serve(from: service) { [weak self] in self?.templateHash = $0 }
         (order, latest) = (FollowOrder(opened: first.number), first)
@@ -137,23 +154,69 @@ final class ServiceFollower: BookPanels {
                     let shown = try await self.send(send, book, to: service)
                     guard self.service === service else { return }
                     onBook?(shown)
+                    if let words = refused { refused = nil; onMended?(words) }
                     settle()
                 } catch {
                     guard self.service === service else { return }
                     order.refused(send, Self.words(error))
                     settle()
                     // One that ended says so itself.
-                    if (error as? ServiceFailure)?.isServiceStop != true { onProblem?(Self.words(error)) }
+                    if (error as? ServiceFailure)?.isServiceStop != true {
+                        refused = Self.words(error)
+                        onProblem?(Self.words(error))
+                    }
                 }
             }
         }
     }
 
+    // MARK: The template
+
+    /// The file with the compiled template, for the service to draw the book from. Nil when the service has to bundle the template itself, which the log says.
+    private func templateBundle() async throws -> String? {
+        let outcome = await template.current()
+        if case .failure = outcome { compilerFailed = true } else { compilerFailed = false }
+        switch outcome {
+        case .bundle(let file):
+            noBundle = nil
+            return file.path
+        case .fault(let error): throw ServiceFailure(message: error.message)
+        case .failure(let failure): throw ServiceFailure(message: failure.localizedDescription)
+        case .unavailable(let why):
+            if noBundle != why { fputs("The document service bundles the template: \(why)\n", stderr) }
+            noBundle = why
+            return nil
+        }
+    }
+
+    /// What the Book check says of a template that cannot be compiled, which the service never gets to see. Nil when it can be.
+    func templateReport() async -> CheckReport? {
+        switch await template.current() {
+        case .fault(let error):
+            return CheckReport(state: "error", issues: error.problems.map {
+                CheckFinding(code: "template-compile-error", stage: "template", severity: "error", message: $0.message, suggestion: $0.suggestion)
+            })
+        case .failure(let failure):
+            return CheckReport(state: "error", issues: [CheckFinding(code: "template-compiler-failed", stage: "template", severity: "error",
+                message: failure.localizedDescription, suggestion: "This says nothing about the template. Check the book again.")])
+        case .bundle, .unavailable:
+            if compilerFailed {
+                // The service was not sent the book for it.
+                compilerFailed = false
+                order.tryAgain()
+                await sendWhatIsDue()
+            }
+            return nil
+        }
+    }
+
     private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> ShownBook {
+        let bundle = send.reload ? try await templateBundle() : nil
+        guard self.service === service else { throw CancellationError() }
         if send.approvals { approvals = await session.approvals }
         let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
         let answer = try await service.ask(FollowBookRequest(revision: book.revision.id, order: book.number, project: text(book.project), photos: text(book.photos),
-                                                             approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil))
+                                                             approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil, templateBundle: bundle))
         let state = try await service.ask(GetSidebarRequest(sheet: 0, assets: false))
         guard self.service === service else { throw CancellationError() }
         order.took(send, drawing: answer.revision)

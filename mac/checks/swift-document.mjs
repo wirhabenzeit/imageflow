@@ -1,7 +1,7 @@
 // Runs the app with `--swift-document` on copies of the starter book: edits from the window's
-// controls and the page (swift-document-edits.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
+// controls and the page (swift-document-edits.mjs), the template (swift-template.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|documents] [--step WORDS]
+// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|template|documents] [--step WORDS]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -13,12 +13,13 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect } from './service-client.mjs';
 import { checkEdits } from './swift-document-edits.mjs';
+import { checkTemplate } from './swift-template.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 /** Only the steps with these words in their names (`a|b` for several), and the first of all, while one is being written. */
 const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1].split('|') : undefined;
-/** `edits` or `documents`: only that half. */
+/** `edits`, `template` or `documents`: only that part. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
@@ -61,7 +62,8 @@ class App {
   pending = new Map();
   next = 1;
   log = '';
-  constructor() {
+  constructor(more = {}) {
+    this.environment = { ...environment, ...more };
     this.arguments = ['--work', join(work, 'app-' + ++apps), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
       '--user-data', userData, '--copies', copies, ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])];
     // After a crash macOS would ask about reopening windows, and the app would wait for the answer.
@@ -79,7 +81,7 @@ class App {
   async start(...books) {
     await mkdir(this.arguments[1], { recursive: true });
     const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), [...this.arguments, ...books.flatMap(book => ['--book', book]), ...this.quiet],
-      { env: environment, stdio: ['pipe', 'ignore', 'pipe'] });
+      { env: this.environment, stdio: ['pipe', 'ignore', 'pipe'] });
     child.on('exit', (code, signal) => { this.ended = { code, signal }; });
     this.pid = child.pid;
     this.input = child.stdin;
@@ -99,7 +101,7 @@ class App {
     await writeFile(join(this.arguments[1], 'service.mjs'), 'process.stdin.resume();\n');
     this.input = createWriteStream(input);
     execFileSync('open', ['-n', '-a', bundle, book, '--stdin', input, '--stderr', errors,
-      ...Object.entries(environment).filter(([name]) => name.startsWith('IMAGEFLOW_') || name === 'PATH').flatMap(([name, value]) => ['--env', `${name}=${value}`]),
+      ...Object.entries(this.environment).filter(([name]) => name.startsWith('IMAGEFLOW_') || name === 'PATH').flatMap(([name, value]) => ['--env', `${name}=${value}`]),
       '--args', ...this.arguments, ...this.quiet]);
     this.pid = await until('the app runs', () => {
       const line = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').find(row => row.includes('MacOS/ImageFlow --work ' + this.arguments[1] + ' '));
@@ -154,7 +156,7 @@ const launched = app => { running.push(app); return app; };
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');
 
 try {
-  if (only !== 'documents') {
+  if (!only || only === 'edits') {
     const app = launched(new App()), folder = await copyOf('Edits');
     await app.start(folder);
     await app.page('Edits');
@@ -163,7 +165,11 @@ try {
     await app.request({ cmd: 'quit' });
     await app.exited();
   }
-  if (only !== 'edits') await documents();
+  // It needs what the starter has: a colour of the paper in styles.css.
+  if ((!only || only === 'template') && source === resolve('sample/starter')) {
+    await checkTemplate({ launch: more => launched(new App(more)), copyOf, check, until, work, helper: join(bundle, 'Contents/Helpers/esbuild') });
+  }
+  if (!only || only === 'documents') await documents();
   await check('no crash report was written', async () => { assert.deepEqual((await reports()).filter(name => !reportsBefore.has(name)), []); });
 } finally {
   for (const one of running) await one.stop();
