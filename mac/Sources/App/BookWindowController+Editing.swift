@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import UniformTypeIdentifiers
 
 /// A window whose book the app edits itself (`BookEditing`). An edit does not take the live sheet out of the editor, as one of the document service does:
 /// the page shows what changed where it is, and the panels follow a moment later.
@@ -16,6 +17,11 @@ extension BookWindowController {
         }
         editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         editing.panels.onBook = { [weak self] in self?.show($0) }
+        editing.panels.onNews = { [weak self] news in
+            guard let self, !self.coordinator.isClosing else { return }
+            if news != .marks { self.refreshLayouts() }
+            if news != .tiles { self.refreshInspector() }
+        }
         assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
@@ -112,6 +118,9 @@ extension BookWindowController {
         changesToShow.append((number, sheets, concernsSources))
         sidebar.markDirty(sheets ?? Set(sidebar.state?.ids ?? []))
         refreshChrome()
+        guard !coordinator.isClosing else { return }
+        refreshLayouts()
+        refreshInspector()
     }
 
     private func show(_ book: ShownBook) {
@@ -161,8 +170,9 @@ extension BookWindowController {
 
     func showLayouts(of sheet: String) {
         guard let panels = editing?.panels else { return }
+        let turn = inspector.layoutsTurn.ask()
         Task { [weak self] in
-            guard let answer = try? await panels.layouts(of: sheet), let self, let index = self.place(of: sheet) else { return }
+            guard let answer = try? await panels.layouts(of: sheet), let self, let index = self.place(of: sheet), self.inspector.layoutsTurn.takes(turn) else { return }
             self.inspector.applyLayouts(answer.state, for: index, revision: answer.revision)
         }
     }
@@ -171,10 +181,25 @@ extension BookWindowController {
         guard let panels = editing?.panels else { return }
         inspector.kept.show(sheet)
         let photo = inspector.selectedPlace(on: sheet)
+        let turn = inspector.inspectorTurn.ask()
         Task { [weak self] in
-            guard let answer = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet) else { return }
+            guard let answer = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet), self.inspector.inspectorTurn.takes(turn) else { return }
             self.inspector.applyInspector(answer.state, for: index, revision: answer.revision.id)
             self.sidebar.applyBookSettings(answer.state, revision: answer.revision.id)
+        }
+    }
+    /// Has the user choose a file of one of these types for a setting, and puts it into the book. Its ID, or that of the same file if the book has it.
+    func chooseFile(of types: [String]) async -> String? {
+        guard let editing, acceptsEdits else { return nil }
+        let panel = NSOpenPanel()
+        panel.title = "Choose File"
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
+        panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: String($0.dropFirst())) }
+        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
+        do { return try await editing.importFile(url.path, mode: assets?.importPolicy ?? "copy") } catch {
+            editing.refuse(error.localizedDescription)
+            return nil
         }
     }
     func showAssets() {
@@ -298,7 +323,11 @@ extension BookWindowController {
         editing.begin { [self] in
             var answer = shown
             if answer == nil { answer = try? await editing.panels.layouts(of: sheet) }
-            guard let answer, case let state = answer.state, let choice = state.choices.first(where: { $0.id == definition }) else { return refuseUnsupported() }
+            guard let answer, case let state = answer.state else { return refuseUnsupported() }
+            var choice = state.choices.first { $0.id == definition }.map { (label: $0.label, span: $0.span) }
+            // Another variant of the family that has a tile.
+            if choice == nil { choice = await editing.panels.layout(definition) }
+            guard let choice else { return refuseUnsupported() }
             let side = page ?? state.page
             let isFacing = side != nil || state.choices.first { $0.id == state.current }?.span == "spread"
             let target = choice.span == "page" && isFacing ? PageSide(rawValue: side ?? "left") ?? .left : nil

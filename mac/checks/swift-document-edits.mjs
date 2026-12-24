@@ -116,10 +116,8 @@ export function windowOf(tell, until) {
       throw new Error('This book has no sheet for the check');
     },
     findParameter: () => window.find(async (sheet, id) => {
-      const { visibleFieldKeys, values } = await inspector('state');
-      const key = visibleFieldKeys.find(key => ['string', 'boolean'].includes(typeof values[key]));
-      if (!key) return undefined;
-      return { sheet, id, key, value: typeof values[key] === 'boolean' ? !values[key] : values[key] + ' x' };
+      const field = (await inspector('state')).fields.find(({ isText, options }) => isText || options?.length > 1);
+      return field && { sheet, id, key: field.key, value: field.isText ? field.value + ' x' : field.options.find(option => option !== field.value) };
     }),
     findLayout: () => window.find(async (sheet, id) => {
       const { allowedChoices, choices, spans, current } = await layouts('state');

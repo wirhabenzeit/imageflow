@@ -1,16 +1,19 @@
 import AppKit
+import ImageFlowBookCore
 
 /// The native Inspector's "Selected photo" section, shown in place of the layout picker, contents and spread
 /// settings while a photo's crop editor is open on the canvas — as Electron's selection editor replaces the page
 /// inspector. Its contents are the photo in the box (thumbnail, name and Replace…), the photo's caption button
 /// (which opens the page's own on-canvas caption editor so there is one caption path), the box's own parameter
-/// controls (`SectionBox` / `ParameterInspectorView`) and the marked fields attached to the box node. Changes go
-/// through `onChangeParameter` with the shared edit path; replacing the photo and opening the caption use their own
+/// controls (`SettingsBox`) and the marked fields attached to the box node. Changes go
+/// through `onChangeParameter`; replacing the photo and opening the caption use their own
 /// callbacks. The controller hides the section when the crop editor closes.
 @MainActor
 final class SelectedPhotoView: NSView, NSMenuDelegate {
-    /// Called with (edit path, value, what the control showed) when a box or attached field commits.
-    var onChangeParameter: ((String, ParameterValue, ControlBasis?) -> Void)?
+    /// Called with (parameter, value, what the control showed) when a box or attached field commits.
+    var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
+    /// See `ParameterInspectorView`.
+    var onChooseFile: SettingsBox.FileChooser?
     /// Called with another photo's ID when Replace Photo… is chosen.
     var onReplacePhoto: ((String) -> Void)?
     /// Called when the Caption button asks the embedded page to open its on-canvas caption editor.
@@ -20,14 +23,13 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
     /// The local thumbnail file of a placed photo, or nil.
     var thumbnailPath: ((String) -> String?)?
 
-    private(set) var state: SelectedPhotoState?
+    private(set) var state: InspectorForm?
     private(set) var basis: ControlBasis?
-    /// The fields currently shown (sections and fields whose `when` clauses pass), in order.
-    var visibleFields: [ParameterField] { sectionBoxes.flatMap { $0.controls.map(\.field) } }
-
-    var visibleFieldKeys: [String] { visibleFields.map(\.key) }
-    var boxFieldKeys: [String] { visibleFields.filter { $0.scope == "box" }.map(\.key) }
-    var attachedFieldKeys: [String] { visibleFields.filter { $0.scope == "attached" }.map(\.key) }
+    /// The fields currently shown, in order: those of the box, and those marked on it besides.
+    var visibleFields: [InspectorModel.Field] { boxes.flatMap(\.visibleFields) }
+    var visibleFieldKeys: [String] { visibleFields.map(\.target.key.text) }
+    var boxFieldKeys: [String] { boxes.first?.visibleFields.map(\.target.key.text) ?? [] }
+    var attachedFieldKeys: [String] { boxes.dropFirst().flatMap(\.visibleFields).map(\.target.key.text) }
     var photoNameText: String { nameLabel.stringValue }
     var replaceTitleText: String { replacePopUp.itemTitle(at: 0) }
     /// How many the menu offers once it is open.
@@ -71,22 +73,23 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
 
     // MARK: - Public API
 
-    /// Shows `next`, or the loading placeholder when nil (a crop editor opened and its state query is in flight).
-    func apply(_ next: SelectedPhotoState?, revision: String? = nil) {
+    /// Shows the photo of `next`, or the loading placeholder without one (a crop editor opened and nothing is known of its box yet).
+    func apply(_ next: InspectorForm?, revision: String? = nil) {
+        let next = next?.selectedPhoto == nil ? nil : next
         state = next
-        basis = next?.basis(revision)
-        if let next {
+        basis = next?.photoBasis(revision)
+        if let next, let photo = next.selectedPhoto {
             loadingLabel.isHidden = true
-            subtitleLabel.stringValue = next.label
-            subtitleLabel.isHidden = next.label.isEmpty
-            updatePhoto(next)
-            updateCaption(next)
-            showSections(next)
+            subtitleLabel.stringValue = photo.label
+            subtitleLabel.isHidden = photo.label.isEmpty
+            updatePhoto(photo)
+            updateCaption(photo)
+            showSettings(next, photo)
         } else {
             loadingLabel.isHidden = false
             subtitleLabel.stringValue = ""
             subtitleLabel.isHidden = true
-            (sectionBoxes, schema) = ([], [])
+            (boxes, plan) = ([], nil)
             clear(boxStack)
             clear(attachedStack)
             photoStack.isHidden = true
@@ -102,7 +105,7 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
     }
 
     private func choices() -> [(id: String, title: String, enabled: Bool)] {
-        let current = state?.photo?.id
+        let current = state?.selectedPhoto?.photo?.id
         return (photoChoices?() ?? []).filter { $0.id != current }
     }
 
@@ -110,7 +113,7 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
     func reloadPhotoChoices() {
         // One that is open keeps what it shows.
         guard !choicesAreOpen else { return }
-        let hasPhoto = state?.photo != nil
+        let hasPhoto = state?.selectedPhoto?.photo != nil
         replacePopUp.removeAllItems()
         replacePopUp.addItem(withTitle: hasPhoto ? "Replace Photo…" : "Choose Photo…")
         replacePopUp.selectItem(at: 0)
@@ -243,7 +246,7 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
 
     // MARK: - Contents
 
-    private func updatePhoto(_ state: SelectedPhotoState) {
+    private func updatePhoto(_ state: InspectorForm.SelectedPhoto) {
         photoStack.isHidden = false
         nameLabel.stringValue = state.photo?.name ?? "No photo"
         if let id = state.photo?.id, let path = thumbnailPath?(id), let image = NSImage(contentsOfFile: path) {
@@ -258,7 +261,7 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
         }
     }
 
-    private func updateCaption(_ state: SelectedPhotoState) {
+    private func updateCaption(_ state: InspectorForm.SelectedPhoto) {
         guard let caption = state.caption else {
             captionStack.isHidden = true
             return
@@ -270,80 +273,50 @@ final class SelectedPhotoView: NSView, NSMenuDelegate {
         captionButton.setAccessibilityTitle(caption.text.isEmpty ? "Add caption…" : caption.text)
     }
 
-    /// The native parameter controls the section shows now.
-    private var sectionBoxes: [SectionBox] = []
-    private var schema: [[SectionSchema]] = []
-
-    /// Applies `when` clauses against the box's and the book's resolved values, and shows the values. The existing native
-    /// parameter controls (`SectionBox`) are built again when others are to show; what the user is entering then goes
-    /// with them, so whoever wants it calls `commitPending` before (`keepsControls`). Each control commits its shared edit path.
-    private func showSections(_ state: SelectedPhotoState) {
-        let boxSections = shownSections(state.boxSections, state: state)
-        let attachedSections = shownSections(state.attachedSections, state: state)
-        let next = [boxSections, attachedSections].map { $0.map(SectionSchema.init) }
-        if next != schema { build(boxSections, attachedSections) }
-        schema = next
-        for (box, section) in zip(sectionBoxes, boxSections + attachedSections) {
-            for (control, field) in zip(box.controls, section.fields) { control.show(field, enabled: !state.readOnly, basis: basis) }
+    /// The controls: first those of the box, then of what is marked on it besides.
+    private var boxes: [SettingsBox] = []
+    private struct Plan: Equatable {
+        let place: [String?], settings: [[SettingsBox.Plan]]
+        init(_ form: InspectorForm, _ photo: InspectorForm.SelectedPhoto) {
+            place = [form.spreadId, form.page, photo.box]
+            settings = ([photo.own] + photo.attached).map { $0.items.map(SettingsBox.Plan.init) }
         }
     }
+    private var plan: Plan?
 
-    private func build(_ boxSections: [ParameterSection], _ attachedSections: [ParameterSection]) {
-        clear(boxStack)
-        clear(attachedStack)
-        sectionBoxes = []
-        for section in boxSections {
-            let box = SectionBox(section: section)
-            wire(box)
-            boxStack.addFillingView(box.stack)
-        }
-        for section in attachedSections {
-            let box = SectionBox(section: section)
-            wire(box)
-            attachedStack.addFillingView(box.stack)
-        }
-        boxHeading.isHidden = boxSections.isEmpty
-        boxStack.isHidden = boxSections.isEmpty
-        attachedHeading.isHidden = attachedSections.isEmpty
-        attachedStack.isHidden = attachedSections.isEmpty
-    }
-
-    private func shownSections(_ sections: [ParameterSection], state: SelectedPhotoState) -> [ParameterSection] {
-        sections.compactMap { section in
-            let scopeValues = state.conditionValues(scope: section.scope)
-            guard matchesCondition(section.when, values: scopeValues) else { return nil }
-            let fields = section.fields.filter { field in
-                matchesCondition(field.when, values: state.conditionValues(scope: field.scope))
+    /// The controls are made anew when others are to show; what the user is entering then goes with them, so whoever
+    /// wants it calls `commitPending` before (`keepsControls`).
+    private func showSettings(_ state: InspectorForm, _ photo: InspectorForm.SelectedPhoto) {
+        let next = Plan(state, photo), settings = [photo.own] + photo.attached
+        if next != plan {
+            clear(boxStack)
+            clear(attachedStack)
+            boxes = settings.enumerated().map { index, settings in
+                let box = SettingsBox(settings.items, showsFilesOnly: state.files == nil)
+                box.onCommit = { [weak self] control, value in self?.onChangeParameter?(control.field.target, value, control.basis) }
+                box.onChooseFile = { [weak self] types in await self?.onChooseFile?(types) }
+                box.onResize = { [weak self] in self?.invalidateInspectorLayout() }
+                (index == 0 ? boxStack : attachedStack).addFillingView(box.stack)
+                return box
             }
-            guard !fields.isEmpty else { return nil }
-            return ParameterSection(title: section.title, description: section.description, when: section.when, fields: fields)
+            plan = next
         }
+        let shown = zip(boxes, settings).map { $0.show($1, files: state.files, enabled: !state.readOnly && !state.isHeld, basis: basis) }
+        (boxHeading.isHidden, boxStack.isHidden) = (!shown[0], !shown[0])
+        let isAnyAttached = shown.dropFirst().contains(true)
+        (attachedHeading.isHidden, attachedStack.isHidden) = (!isAnyAttached, !isAnyAttached)
     }
 
     /// The field of the photo or its box being edited, with what is not committed yet.
-    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
-        sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
-    }
+    func uncommittedEdit(in responder: NSResponder?) -> (field: InspectorModel.Field, value: Value)? { boxes.lazy.compactMap { $0.uncommitted(in: responder) }.first }
 
-    func commitPending() { for box in sectionBoxes { box.commitPending() } }
+    func commitPending() { for box in boxes { box.commitPending() } }
     /// Shows what the book has in the field with this edit path, whatever was entered there.
     func revert(_ path: String) {
-        for box in sectionBoxes { box.discard(path) }
+        for box in boxes { box.discard(path) }
         apply(state, revision: basis?.revision)
     }
-    func keepsControls(for next: SelectedPhotoState) -> Bool {
-        schema == [next.boxSections, next.attachedSections].map { shownSections($0, state: next).map(SectionSchema.init) }
-    }
-
-    private func wire(_ box: SectionBox) {
-        sectionBoxes.append(box)
-        for control in box.controls {
-            control.onCommit = { [weak self, weak control] value in
-                guard let self, let control, let path = control.field.path else { return }
-                self.onChangeParameter?(path, value, control.basis)
-            }
-        }
-    }
+    func keepsControls(for next: InspectorForm) -> Bool { next.selectedPhoto.map { Plan(next, $0) } == plan }
 
     private func clear(_ stack: NSStackView) {
         for view in stack.arrangedSubviews {

@@ -13,7 +13,16 @@ extension BookEditing {
     /// Imports `paths`, which are files, folders and photos dragged out of Photos (`dragged`), as one step of Undo. `mode` is "copy" or "link". Returns what came of it, in words.
     ///
     /// Undo takes them off the book's lists; what was copied stays in the folder, for Redo, as the Electron app leaves it.
-    func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto]) async throws -> String {
+    func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto]) async throws -> String { try await take(paths, mode: mode, dragged: dragged).words }
+    /// The ID of the parameter file at `path` in the book, which gets it if it has not.
+    func importFile(_ path: String, mode: String) async throws -> String {
+        let (words, files) = try await take([path], mode: mode, dragged: [])
+        if let new = files.first(where: { $0.kind == .file }) { return new.id }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
+        guard let known = sources.files.first(where: { ($0.isLinked ? $0.path : book.url(of: $0.path).resolvingSymlinksInPath().path) == real }) else { throw SourceFailure(errorDescription: words) }
+        return known.id
+    }
+    private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto]) async throws -> (words: String, files: [FileImport.File]) {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settle()
         let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
@@ -27,7 +36,7 @@ extension BookEditing {
             ImportedFile(file.kind.list, id: file.id, path: file.path, isLinked: file.isLinked, title: file.kind == .photo ? file.title : nil, dialect: file.dialect)
         }
         do {
-            return try await say(.add(added, photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, existing: found.existing, skipped: found.skipped, failed: found.failed), label: "Import assets")
+            return (try await say(.add(added, photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, existing: found.existing, skipped: found.skipped, failed: found.failed), label: "Import assets"), found.files)
         } catch {
             await session.takeOut(copies)
             throw error

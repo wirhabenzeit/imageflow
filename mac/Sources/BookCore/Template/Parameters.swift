@@ -1,6 +1,28 @@
 // src/parameters.ts: whether a value is allowed for a parameter, and what is wrong with a list.
 
 extension Parameter {
+    /// Whether the book takes this value.
+    public func allows(_ value: Value) -> Bool { accepts(value.json) }
+    /// What `maxLength` counts of a text, and that limit; nil without one.
+    public func length(of text: String) -> (count: Int, limit: Int)? {
+        guard case .string(let limit?, let isMarkdown) = kind else { return nil }
+        return (isMarkdown ? visibleLength(ofFormatted: text) : text.utf16.count, limit)
+    }
+    /// The text of a value as a reader sees it, without the marks of inline Markdown.
+    public func plainText(_ text: String) -> String {
+        guard case .string(_, true) = kind else { return text }
+        return visibleText(ofFormatted: text)
+    }
+    /// A new item of this list, with the defaults and an ID that none of `items` has; nil for another parameter.
+    public func newItem(beside items: [Value]) -> Value? {
+        guard case .list(let fields, _, _) = kind else { return nil }
+        var item = Record()
+        item.set("id", .text(ExactString(Self.newItemID(beside: items))))
+        for (key, field) in fields.entries { item.set(ExactString(key), field.defaultValue) }
+        return .record(item)
+    }
+    public static func newItemID(beside items: [Value]) -> String { ListItems(items.compactMap { $0.record?.object }, path: "").newID(.system) }
+
     /// `isParameterValue`
     func accepts(_ value: JSON) -> Bool {
         switch kind {

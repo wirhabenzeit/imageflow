@@ -45,6 +45,13 @@ public struct Parameter: Equatable, Sendable {
     /// Whether this switches on that a box prints the caption of its photo (`shows: 'caption'`).
     public let showsCaption: Bool
 
+    /// One that no template declares: what the document service tells of a control, and what tests need.
+    public init(_ kind: Kind, label: String, description: String? = nil, defaultValue: Value = .null, isMultiline: Bool = false, placeholder: String? = nil,
+                step: Double? = nil, unit: String? = nil, optionLabels: OrderedMap<String> = .init(), precision: Precision? = nil) {
+        self.kind = kind; self.label = label; self.description = description; self.defaultValue = defaultValue; self.isMultiline = isMultiline
+        self.placeholder = placeholder; self.step = step; self.unit = unit; self.optionLabels = optionLabels; self.precision = precision
+        showsCaption = false
+    }
     init(_ json: JSON) throws {
         guard let declared = json.object, let type = declared.string("type") else { throw TemplateError(problem: "a parameter has no type") }
         label = declared.string("label") ?? ""

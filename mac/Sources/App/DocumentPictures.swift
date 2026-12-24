@@ -69,8 +69,8 @@ final class DocumentPictures {
                     case .changed(let changed): told(changed)
                     case .linked(let keys):
                         onLinkedChange?(keys)
-                        onStripChange?()
-                    case .thumbnails: onStripChange?()
+                        stripChanged()
+                    case .thumbnails: stripChanged()
                     case .progress(let next):
                         progress = next
                         onProgress?(next)
@@ -107,7 +107,7 @@ final class DocumentPictures {
             let changed = await own.follow(photos: latest.photos, project: latest.project, at: place)
             told(changed)
             // Linked texts and files that were looked for the first time are told of by nobody else.
-            if changed.isEmpty { onStripChange?() }
+            if changed.isEmpty { stripChanged() }
         }
         turn = task
         await task.value
@@ -115,7 +115,7 @@ final class DocumentPictures {
     private func told(_ changed: Set<String>) {
         guard !changed.isEmpty else { return }
         onChange?(changed)
-        onStripChange?()
+        stripChanged()
     }
     private var turn: Task<Void, Never>?
     private let session: BookSession
@@ -134,7 +134,18 @@ final class DocumentPictures {
     }
     func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] { await own.reports(ids) }
     /// Every picture as a list shows it.
-    func details() async -> [String: PictureDetails] { await own.details() }
+    func details() async -> [String: PictureDetails] {
+        // The panels ask with every edit, and all of the pictures' facts are read for it.
+        if let known { return known }
+        let before = changes, details = await own.details()
+        if before == changes { known = details }
+        return details
+    }
+    private var known: [String: PictureDetails]?, changes = 0
+    private func stripChanged() {
+        (known, changes) = (nil, changes + 1)
+        onStripChange?()
+    }
     /// The linked texts and parameter files, by key.
     func linked() async -> [String: LinkedDocument] { await own.linked() }
     /// What these files would be in the book, as it is now (`FileImport`).

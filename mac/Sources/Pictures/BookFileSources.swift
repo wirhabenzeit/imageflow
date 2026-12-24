@@ -7,7 +7,8 @@ public struct LinkedDocument: Equatable, Sendable {
     public var state: PictureReport.State
     /// Of a text that can be read.
     public var contents: Data?
-    var digest: String?
+    /// Of what is in the file.
+    public internal(set) var digest: String?
     var stamp: String?
 }
 

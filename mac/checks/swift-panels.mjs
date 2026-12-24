@@ -1,0 +1,130 @@
+// The part of swift-document.mjs about the layout picker and the Inspector: the app computes them from the book and the declarations of its template, so they show an
+// edit as soon as the book has it. The document service is stopped (SIGSTOP) while that is checked: nothing here can have come from it.
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { windowOf } from './swift-document-edits.mjs';
+
+/** A setting of every kind for the chapter opener, in a group and a group inside it, each with a condition. */
+const parameters = `
+        mode: p.enum({ label: 'Mode', default: 'plain', options: { plain: 'Plain', rich: 'Rich' }, description: 'About the mode' }),
+        opened: p.date({ label: 'Opened', default: '2024-02-01', min: '2020-01-01', max: '2030-12-31' }),
+        season: p.date({ label: 'Season', default: '2024-03-01', precision: 'month' }),
+        track: p.file({ label: 'Track', accept: ['.gpx'] }),
+        tint: p.color({ label: 'Tint', default: '#aa3322' }),
+        steps: p.integer({ label: 'Steps', default: 2, min: 0, max: 9, unit: 'km' }),
+        lined: p.boolean({ label: 'Lined', default: false }),
+        stops: p.list({ label: 'Stops', max: 3, item: { name: p.string({ label: 'Name', default: '' }), days: p.integer({ label: 'Days', default: 1, min: 0, max: 9 }), colour: p.color({ label: 'Colour', default: '#336699' }) } }),
+        unlisted: p.string({ label: 'Unlisted', default: '' }),`;
+const controls = `
+      controls: ['heading', 'eyebrow', 'mode', { group: 'Rich', description: 'Only for a rich opener', when: { mode: 'rich' }, controls: [
+        'opened', 'season', { parameter: 'track', description: 'Below the control' }, 'tint', { group: 'Steps', when: { lined: true }, controls: ['steps'] }, 'lined', 'stops'] }],`;
+const rich = ['mode', 'opened', 'season', 'track', 'tint', 'lined', 'stops'];
+
+export async function checkPanels({ app, copyOf, check, until }) {
+  const folder = await copyOf('Panels'), index = join(folder, 'template/index.tsx'), code = await readFile(index, 'utf8');
+  const start = code.indexOf("label: 'Chapter opener',\n      parameters: {"), head = "label: 'Chapter opener',\n      parameters: {";
+  assert.ok(start > 0, 'the starter has a chapter opener');
+  const changed = code.slice(0, start) + "label: 'Chapter opener'," + controls + "\n      parameters: {" + parameters + code.slice(start + head.length);
+  await writeFile(index, changed);
+
+  const window = windowOf(command => app.request({ cmd: 'window', book: 'Panels', command }), until);
+  const read = () => window.inspector('read'), picker = () => window.layouts('read');
+  const saved = async () => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
+  const set = (key, value, scope) => window.inspector('set', { key, value, scope });
+  const inspector = (what, test) => until(what, async () => { const state = await read(); return test(state) && state; });
+  const keys = state => state.visibleFieldKeys.join();
+  /** `body` with a document service that does nothing. */
+  const alone = async body => {
+    const { pid } = await window.tell({ cmd: 'service' });
+    process.kill(pid, 'SIGSTOP');
+    try { return await body(); } finally { process.kill(pid, 'SIGCONT'); }
+  };
+  let sheets;
+
+  await check('panels: the settings that the page edits are left out, its texts are listed', async () => {
+    await app.start(folder);
+    await app.page('Panels');
+    sheets = (await window.settled()).ids;
+    await window.select(sheets.indexOf('coast'));
+    const state = await inspector('the page tells what is marked', state => state.spreadId === 'coast' && !state.visibleFieldKeys.includes('heading'));
+    assert.equal(keys(state), 'mode');
+    assert.deepEqual([state.title, state.contentsTitle, state.held, state.notice], ['Spread settings', 'On this spread', false, null]);
+    assert.deepEqual(state.contents.map(({ kind, label, value }) => [kind, label, value]).sort(), [['photo', 'Chapter photo', state.contents.find(one => one.kind === 'photo').value],
+      ['text', 'Chapter label', 'Empty'], ['text', 'Heading', 'The coast']].sort());
+    assert.deepEqual(state.fields.map(({ about, caption }) => [about, caption]), [['About the mode', null]]);
+    assert.deepEqual(state.bookFields.map(one => one.path), ['theme', 'headingFont', 'textSize', 'spacing', 'showPageNumbers'].map(key => 'document.' + key));
+  });
+
+  await check('panels: an edit shows at once, without the document service', async () => {
+    await until('the tiles can be drawn', async () => (await picker()).drawable, 30);
+    const before = await picker();
+    await alone(async () => {
+      await set('mode', 'rich');
+      assert.equal(keys(await inspector('the group', state => state.values.mode === 'rich')), rich.join());
+      const after = await until('the picker', async () => { const state = await picker(); return state.previewKey !== before.previewKey && state; });
+      assert.equal(after.drawable, false, 'the service has no drawing of this book');
+      await set('lined', true);
+      const state = await inspector('the inner group', state => state.values.lined === true);
+      assert.equal(keys(state), 'mode,opened,season,track,tint,steps,lined,stops');
+      assert.equal(state.fields.find(one => one.path === 'track').caption, 'Below the control');
+      await window.sidebar('undo');
+      await window.sidebar('undo');
+      await inspector('Undo', state => keys(state) === 'mode');
+      assert.equal((await picker()).previewKey, before.previewKey, 'the same book has the same tiles');
+    });
+    await until('the service has followed', async () => (await picker()).drawable, 30);
+  });
+
+  await check('panels: a value of every kind is saved', async () => {
+    const values = { mode: 'rich', lined: true, opened: '2025-06-30', season: '2025-07-01', tint: '#00aa11', steps: 7,
+      stops: [{ id: 'one', name: 'Bern', days: 2, colour: '#112233' }, { id: 'two', name: 'Basel', days: 1, colour: '#336699' }] };
+    for (const [key, value] of Object.entries(values)) {
+      await set(key, value);
+      await inspector(key, state => isDeepStrictEqual(state.values[key], value));
+    }
+    assert.equal((await app.request({ cmd: 'save', book: 'Panels' })).answer, 'saved');
+    const own = await until('the file', async () => { const { params } = (await saved()).spreads.find(one => one.id === 'coast'); return params.stops && params; }, 30);
+    assert.deepEqual({ ...own, heading: undefined }, { ...values, heading: undefined });
+    await set('textSize', 12, 'document');
+    await inspector('a setting of the book', state => state.documentValues.textSize === 12);
+  });
+
+  await check('panels: a value that the template does not allow is refused, and the form shows the book', async () => {
+    const refused = async () => (await app.request({ cmd: 'editing', book: 'Panels' })).refused, { count } = await refused();
+    await set('opened', '2035-01-01');
+    await until('the refusal', async () => (await refused()).count === count + 1);
+    assert.match((await refused()).words, /opened rejects this value/);
+    await inspector('the date of the book', state => state.values.opened === '2025-06-30');
+  });
+
+  await check('panels: the axis of a family switches the layout of its page, whose settings follow', async () => {
+    await window.select(sheets.indexOf('contents'));
+    const [axis] = (await inspector('the left page', state => state.spreadId === 'contents' && state.axes.length)).axes;
+    assert.deepEqual([axis.tag, axis.current, (await read()).title], ['style', 'bleed', 'Page settings']);
+    const framed = axis.layouts.find(id => /framed/i.test(id));
+    await alone(async () => {
+      await window.inspector('family', { definition: framed });
+      await inspector('the axis', state => state.axes[0].current === 'framed');
+      assert.equal((await until('the picker', async () => { const state = await picker(); return state.current === framed && state; })).spreadId, 'contents');
+    });
+    const state = await inspector('its settings', state => !state.held && state.visibleFieldKeys.includes('align'));
+    assert.equal(state.notice, null);
+  });
+
+  await check('panels: the picker’s tiles are drawn once the service has the book', async () => {
+    await window.layouts('state');
+    const state = await until('the tiles', async () => { const state = await picker(); return state.renderedTileCount > 0 && state.renderedTileCount === state.choiceCount && state; }, 60);
+    assert.ok(state.allowedChoices.includes('__blank__') && state.allowedChoices.length < state.choiceCount + 1);
+  });
+
+  await check('panels: a change of the template shows without a change of the book', async () => {
+    await window.select(sheets.indexOf('coast'));
+    await writeFile(index, changed.replace("label: 'Steps', default: 2", "label: 'Strides', default: 2"));
+    await until('the new name', async () => (await read()).fields.some(one => one.label === 'Strides'), 60);
+    // The changed template asks for its map sites again. The app does not quit before that is answered.
+    await until('the question', async () => (await app.state()).documents.some(one => one.sheets.some(sheet => sheet.buttons.includes('Not Now'))), 60);
+    await app.document('Panels');
+  });
+}
