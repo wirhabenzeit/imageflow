@@ -73,6 +73,8 @@ protocol PhotosLibraryPort: AnyObject, Sendable {
     /// Writes the photo as it is now to the JPEG `file`: 1400 px on its long edge, or full size. Cancelling the task
     /// stops it, and it then throws `ImageFlowPhotos:3072`.
     func image(local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> PhotosImageResult
+    /// The photos of the last drag on this Mac that came from Photos.
+    func dragged() -> [DraggedPhoto]
     /// The photos whose changes are reported, replacing the ones before.
     func track(_ locals: [String])
     func subscribe(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription

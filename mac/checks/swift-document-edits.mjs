@@ -827,10 +827,10 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.deepEqual(await project(), start);
     await other(template);
   });
-  await check('edits: what waits for the pictures library is refused, and changes nothing', async () => {
+  await check('edits: a file that no book can take changes nothing', async () => {
     const before = await project(), { number } = await state();
-    await tell({ cmd: 'import', op: 'files', paths: [join(folder, 'photos.json')] }).catch(() => {});
-    await until('refused', async () => /cannot be made in this version/.test((await state()).status), 5);
+    const { message } = await tell({ cmd: 'import', op: 'files', paths: [join(folder, 'photos.json')] });
+    assert.match(message, /^No supported files were selected/);
     assert.equal((await state()).number, number);
     assert.deepEqual(await project(), before);
   });

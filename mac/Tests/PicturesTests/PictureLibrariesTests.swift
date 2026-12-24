@@ -8,7 +8,7 @@ final class PictureLibrariesTests: PicturesTestCase {
         private let lock = NSLock()
         private var assets: [String: Data] = [:]
         private(set) var writes = 0
-        @Sendable func record(_ facts: [String: Data]) async { lock.withLock { assets.merge(facts) { $1 }; writes += 1 } }
+        @Sendable func record(_ facts: [String: Data?]) async { lock.withLock { for (id, fact) in facts { assets[id] = fact }; writes += 1 } }
         var ids: Set<String> { lock.withLock { Set(assets.keys) } }
         /// As the session writes it.
         var file: Data {

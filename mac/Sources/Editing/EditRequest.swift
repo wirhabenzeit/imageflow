@@ -115,6 +115,21 @@ public struct EditOperation: Equatable, Sendable {
     public static func addPhotos(_ photos: [LibraryPhoto]) -> EditOperation {
         EditOperation("add_sources", [("kind", .text("photo")), ("sources", .list(photos.map(\.entry)))])
     }
+    /// Puts what an import found on the book's lists: photos of a library, then files that are copied into the book or approved already. `existing`, `skipped` and `failed`
+    /// are how many files the book had, cannot take and cannot read, for the words of the import.
+    public static func add(_ files: [ImportedFile], _ photos: [LibraryPhoto] = [], existing: Int = 0, skipped: Int = 0, failed: Int = 0) -> EditOperation {
+        var counts = Record()
+        for (key, count) in [("existing", existing), ("skipped", skipped), ("failed", failed)] as [(ExactString, Int)] where count > 0 { counts.set(key, .number(Double(count))) }
+        return EditOperation("add_sources", (photos.isEmpty ? [] : [("sources", .list(photos.map(\.entry)))]) + [("files", .list(files.map(\.entry))), ("passedOver", .record(counts))])
+    }
+    /// Says where the originals of sources are now. Undo leaves that as it is, so it is a batch by itself.
+    public static func relocate(_ sources: [(kind: SourceListKind, id: String, path: String)]) -> EditOperation {
+        EditOperation("relocate_sources", [("sources", .list(sources.map { source in
+            var entry = Record()
+            for (key, value) in [("kind", source.kind.rawValue), ("id", source.id), ("path", source.path)] as [(ExactString, String)] { entry.set(key, .text(ExactString(value))) }
+            return .record(entry)
+        }))])
+    }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Leaves one page of a spread blank. What it held stays in the spread.
@@ -166,6 +181,29 @@ public struct EditOperation: Equatable, Sendable {
         guard let sheet else { return [] }
         if sheet == coverID { return [("cover", .bool(true))] }
         return [("spread", .text(sheet))] + (page.map { [("page", .text(ExactString($0.rawValue)))] } ?? [])
+    }
+}
+
+/// Which of the book's lists a source is on.
+public enum SourceListKind: String, Sendable { case photo, text, file }
+
+/// A file for the book's lists.
+public struct ImportedFile: Equatable, Sendable {
+    public let kind: SourceListKind, id: String
+    /// In the book's folder, or of one that `isLinked` where it is.
+    public let path: String, isLinked: Bool
+    /// Of a photo.
+    public let title: String?
+    /// Of a text, what it is written in besides Markdown.
+    public let dialect: String?
+    public init(_ kind: SourceListKind, id: String, path: String, isLinked: Bool, title: String? = nil, dialect: String? = nil) {
+        (self.kind, self.id, self.path, self.isLinked, self.title, self.dialect) = (kind, id, path, isLinked, title, dialect)
+    }
+    fileprivate var entry: Value {
+        var entry = Record()
+        for (key, value) in [("kind", kind.rawValue), ("id", id), ("path", path), ("title", title), ("dialect", dialect)] as [(ExactString, String?)] { if let value { entry.set(key, .text(ExactString(value))) } }
+        if isLinked { entry.set("linked", .bool(true)) }
+        return .record(entry)
     }
 }
 

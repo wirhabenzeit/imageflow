@@ -172,8 +172,10 @@ public actor BookSession {
     private var searching = false
     private var lastFailure: BookError?
     private var lookPending = false
-    /// What was learned of pictures and is not in `assets-meta.json` yet.
-    private var pictureFacts: [String: Data] = [:]
+    /// What was learned of pictures and is not in `assets-meta.json` yet; nil for one that the book has no more.
+    private var pictureFacts: [String: Data?] = [:]
+    /// Files that were copied into the book and that the book on disk does not list yet.
+    private var imports: [BookImport] = []
     /// Tests stop saves with it.
     var probe: @Sendable (SaveStep) throws -> Void = { _ in }
     private var way: BookSaver.Way?
@@ -682,6 +684,10 @@ public actor BookSession {
         do {
             let saved = try await replaceFiles()
             (saveProblem, failures, reported) = (nil, 0, nil)
+            if !imports.isEmpty {
+                let manifests = BookPath.manifests.compactMap { disk.documents[$0] }
+                imports.removeAll { $0.settled(manifests) }
+            }
             changed()
             return saved
         } catch {
@@ -965,11 +971,11 @@ public actor BookSession {
     ///
     /// Returns when it is written, or cannot be: then it is tried again with the next facts and after the next save, and lost when the book closes
     /// before, as is what comes while it closes. The facts are read anew then. Another program's changes of the file are kept, but
-    /// for the entries of these pictures, which are newer here. A book that is open read-only keeps none.
-    public func record(pictureFacts facts: [String: Data]) async {
+    /// for the entries of these pictures, which are newer here. nil takes an entry away. A book that is open read-only keeps none.
+    public func record(pictureFacts facts: [String: Data?]) async {
         guard access == .edit, !closed else { return }
         // Anything that is no JSON object would spoil the whole file.
-        pictureFacts.merge(facts.filter { JSONObject($0.value) != nil }) { $1 }
+        pictureFacts.merge(facts.filter { $0.value.map { JSONObject($0) != nil } ?? true }) { $1 }
         await files.enter(self)
         defer { files.leave() }
         await writePictureFacts()
@@ -1002,6 +1008,45 @@ public actor BookSession {
             throw error
         }
         await look()
+    }
+
+    /// Copies files into the book under new names, as `replaceResources` puts files there. The book does not list them yet: that is for the edit that follows, and
+    /// `takeOut` is for the case that it is refused. Undo of that edit leaves the files where they are, for Redo.
+    public func copyIn(_ files: [FileToCopy]) async throws {
+        guard access == .edit, let state else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
+        guard !files.isEmpty else { return }
+        let folder = snapshot.folder.path
+        let own = try await offMain { try BookImport.staged(files, in: folder, state) }
+        do { try await replaceResources { try own.moveIn($0.path) } } catch {
+            try? await offMain { own.takeBack(in: folder) }
+            throw error
+        }
+        imports.append(own)
+    }
+    /// Takes away files that `copyIn` has just put there, which nothing lists.
+    public func takeOut(_ files: [FileToCopy]) async {
+        let listed = snapshot.documents.filter { BookPath.manifests.contains($0.key) }.values
+        guard let own = imports.last(where: { $0.has(files) }), !own.isListed(in: Array(listed)) else { return }
+        imports.removeAll { $0.has(files) }
+        try? await replaceResources { own.takeBack(in: $0.path) }
+    }
+
+    /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
+    /// It is no edit. `approvals` has them, and `durability` says the same as before once more.
+    public func approve(_ grants: [SourceGrant], lookingIn folder: String? = nil) async throws {
+        guard access == .edit else { throw BookError.readOnly }
+        guard !grants.isEmpty || folder != nil else { return }
+        try await withFiles {
+            guard let state else { throw BookError.readOnly }
+            let file = try await offMain {
+                let file = SourceGrant.adding(grants, folder: folder, to: try state.bytes(BookClaim.approvals))
+                try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: file)
+                return file
+            }
+            guard approvals != file else { return }
+            approvals = file
+            durabilityReport.tell(shown) { $0 }
+        }
     }
 
     /// So that AppKit takes it for no other program's.

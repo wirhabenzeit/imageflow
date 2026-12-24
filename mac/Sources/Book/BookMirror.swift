@@ -81,6 +81,9 @@ public enum BookMirror {
         return (contents, entry.observed)
     }
 
+    /// What the copies hold, as SHA-256 by key, which is what each original held when it was last read on any Mac.
+    public static func digests(in book: URL) -> [String: String] { ((try? readIndex(book.path))?.entries ?? [:]).mapValues(\.digest) }
+
     /// Brings the copies up to date with what was read, and drops those of sources that are not among `linked`. One that is linked and was not read keeps
     /// its copy, which stands in for it. False when all was as it should be.
     static func write(_ readings: [MirrorReading], linked: Set<String>, in book: String, now: Date = Date()) throws -> Bool {

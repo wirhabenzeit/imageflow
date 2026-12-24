@@ -152,6 +152,7 @@ struct BookClaim: Sendable {
         if try state.sync()?.unfinished == true { throw BookError.unfinishedSync }
         if let pending = try PendingSave.find(state: state) { restored.removeAll(where: pending.files.map(\.path).contains) }
         notices += try BookSaver(folder: folder, state: state, probe: probe).recover()
+        try BookImport.recover(folder, state)
         var home = home
         if let question = home.question, try !stands(question) { home.question = nil }
         return try result(state, lock, home)
