@@ -89,7 +89,63 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// A button that is pressed twice, and one of a window that does not show the first spread yet.
+    func testABookIsStartedOnce() async throws {
+        let book = try await open(EditGolden("starter"))
+        let nothing = try await book.queue.firstSpreads()
+        XCTAssertNil(nothing, "it has spreads")
+        let ids = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object?.array("spreads")?.items.compactMap { $0.object?.string("id") })
+        let before = await book.revision
+        let gone = await book.ask(.operations(ids.map { .removeSpread(ExactString($0)) }), label: "All gone").edit
+        XCTAssertNotNil(gone)
+        let first = try await book.queue.firstSpreads(), choice = try XCTUnwrap(first?.layouts.first)
+        // The book it is based on had spreads: what counts is the one there is now.
+        func start() -> EditAnswer { book.queue.submit(EditRequest(basedOn: before, edit: .operations([choice.operation]), label: "Added " + choice.label, ifStale: .applyIfEmpty)) }
+        let answers = [start(), start()]
+        let edit = try await applied(answers[0]), refusal = await answers[1].value.refusal
+        XCTAssertEqual(edit.history.undo, "Added " + choice.label)
+        XCTAssertEqual(refusal?.code, EditRefusal.changed)
+        XCTAssertEqual(refusal?.message, "This book has spreads by now. The change was not made.")
+        await book.session.abandon()
+    }
+
     /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
+    /// Electron's editor writes the file itself; here it is an edit like the others.
+    func testTheContentsOfAText() async throws {
+        let book = try await open(EditGolden("everything")), before = await book.session.current.snapshot
+        let texts = try await book.queue.rules.loaded(before).textFiles
+        let text = try XCTUnwrap(texts.first { $0.value == "texts/arrival.md" }?.key)
+        func write(_ contents: ExactString, _ id: ExactString, on revision: BookRevision, label: String? = nil) async -> EditOutcome {
+            await book.queue.request(EditRequest(basedOn: revision, edit: .text(id, contents: contents), label: label))
+        }
+        let contents: ExactString = "# Ankunft\n\n„Grüße“ \\ \"x\" 🧳\n"
+        let written = await write(contents, text, on: before.revision).edit
+        let edit = try XCTUnwrap(written)
+        XCTAssertEqual(edit.history.undo, "Text edited")
+        XCTAssertTrue(edit.follower.needsReload)
+        try await book.queue.saveNow()
+        let read = { try Data(contentsOf: book.folder.appendingPathComponent("texts/arrival.md")) }
+        XCTAssertEqual(try read(), Data(contents.text.utf8))
+        let now = await book.session.current.snapshot
+        XCTAssertEqual([now.project, now.photos], [before.project, before.photos])
+
+        guard case .unchanged = await write(contents, text, on: edit.revision) else { return XCTFail("the text is that way already") }
+        let stale = await write("Late.\n", text, on: before.revision)
+        guard case .refused(let refusal) = stale else { return XCTFail("\(stale)") }
+        XCTAssertEqual(refusal.code, EditRefusal.stale)
+        guard case .refused(let unknown) = await write("x", "nowhere", on: edit.revision) else { return XCTFail("written") }
+        XCTAssertEqual(unknown.code, "SOURCE_NOT_FOUND")
+        guard case .refused = await write(ExactString(String(repeating: "x", count: 5 << 20 + 1)), text, on: edit.revision) else { return XCTFail("too large") }
+
+        _ = await book.ask(.undo)
+        try await book.queue.saveNow()
+        XCTAssertEqual(try read(), before.documents["texts/arrival.md"])
+        _ = await book.ask(.redo)
+        let again = await book.session.current.snapshot
+        XCTAssertEqual(again.documents["texts/arrival.md"], Data(contents.text.utf8))
+        await book.session.abandon()
+    }
+
     func testASenderThatGivesUp() async throws {
         let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }
         let request = EditRequest(basedOn: await book.revision, edit: .operations([count(8)]))

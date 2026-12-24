@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Notes when the page shows which book, and whether it was ever loaded again. */
@@ -82,20 +82,6 @@ const captionPanel = {
   })()`,
   enter: `(document.querySelector('.caption-field textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })), 'true')`,
 };
-/** Presses the button of a story's text, and answers its menu, which the system would show, with the entry that is named so. */
-const textMenu = label => `(() => {
-  const { popupMenu } = window.imageflow;
-  let found = false;
-  window.imageflow.popupMenu = async items => {
-    window.imageflow.popupMenu = popupMenu;
-    const chosen = items.flatMap(item => item.submenu ?? [item]).find(item => item.label === ${JSON.stringify(label)});
-    found = !!chosen;
-    return chosen?.id ?? null;
-  };
-  document.querySelector('.edit-popover .text-source-menu .action-menu-trigger').click();
-  return String(found);
-})()`;
-
 /** Drives one window. `tell(command)` sends a command of `TestControl` to it. */
 export function windowOf(tell, until) {
   const evaluate = async script => JSON.parse((await tell({ cmd: 'eval', script })).result);
@@ -187,6 +173,25 @@ export function windowOf(tell, until) {
         await evaluate(`(() => {
           const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
           document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
+          return 'true';
+        })()`);
+      }
+    },
+    /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
+    async chooses(open, title) {
+      await open();
+      const { menu, place } = await until('the menu', async () => { const now = await tell({ cmd: 'pageMenu' }); return now.open && now; }, 10);
+      await tell({ cmd: 'pageMenu', ...(title === null ? { dismiss: true } : { choose: title }) });
+      return { menu, place };
+    },
+    /** A press of the other button of the mouse, which asks for the menu of what is there. */
+    async rightClick(x, y) {
+      try { await tell({ cmd: 'surface', mouse: 'right', x, y }); }
+      catch (error) {
+        if (error.message !== 'no document surface') throw error;
+        await evaluate(`(() => {
+          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, cancelable: true, button: 2 };
+          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent('contextmenu', at));
           return 'true';
         })()`);
       }
@@ -312,6 +317,24 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.notDeepEqual(sheetOf(after.saved, one.id), sheetOf(before, one.id));
     assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(one.definition));
     await until('the picker follows', async () => (await window.layouts('state')).current === one.definition, 10);
+  });
+  await check('edits: one page is left blank, takes a layout again, and Undo brings its content back', async () => {
+    const start = await project();
+    const found = await window.find(async (sheet, id) => (await window.layouts('state')).allowedChoices.includes('__blank__') && { sheet, id }).catch(() => undefined);
+    if (!found) return console.log('     (this book has no facing pages)');
+    const { saved, undo } = await edit('blank page', () => window.layouts('switch', { definition: '__blank__' }));
+    assert.equal(undo, 'Blank page');
+    const spread = sheetOf(saved, found.id), side = ['left', 'right'].find(page => !spread.pages[page]?.definition);
+    assert.ok(spread.split && side, JSON.stringify(spread));
+    const { allowedChoices, choices, spans } = await until('the layouts of the blank page', async () => { const now = await window.layouts('state'); return now.current === '__blank__' && now; }, 10).catch(() => window.layouts('state'));
+    const definition = allowedChoices.find(one => one !== '__blank__' && spans[choices.indexOf(one)] === 'page');
+    if (definition) {
+      const after = await edit('a layout for the page', () => window.layouts('switch', { definition }));
+      assert.ok(Object.values(sheetOf(after.saved, found.id).pages).some(page => page?.definition === definition));
+      await edit('undo of the layout of the page', () => menu('undoBook:'));
+    }
+    await edit('undo of the blank page', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
   });
   await check('edits: a spread moves in the sidebar, and stays selected', async () => {
     const { ids, movable } = await window.settled(), before = await project();
@@ -527,7 +550,8 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const choose = async label => {
       if (!await window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`)) await window.inspector('selectContent', { id: story.id });
       await until('the menu of the text', () => window.evaluate(`JSON.stringify(!!document.querySelector('.edit-popover .text-source-menu'))`), 10);
-      assert.equal(await window.evaluate(textMenu(label)), true, label);
+      const { place } = await window.chooses(() => window.evaluate(`(document.querySelector('.edit-popover .text-source-menu .action-menu-trigger').click(), 'true')`), label);
+      assert.equal(place.length, 2, 'it opens at its button');
     };
     const texts = async () => Object.values(boxesOf(sheetOf((await agreed('text')).saved, 'notebook'))).map(one => one.text ?? null);
     const was = await texts(), other = Object.keys(start.texts).find(id => !was.includes(id));
@@ -543,6 +567,65 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.match((await state()).undo, /^Text removed from /);
     assert.equal((await texts()).filter(Boolean).length, was.length - 1);
     await edit('undo of taking it out', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+  });
+  await check('edits: new contents of a text are drawn and saved, Undo brings the old ones back, and an outdated edit is refused', async () => {
+    const { ids } = await window.settled(), sheet = ids.indexOf('notebook'), start = await project();
+    if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
+    await window.select(sheet);
+    const id = Object.values(boxesOf(sheetOf(start, 'notebook'))).find(one => one.text).text, place = start.texts[id], file = join(folder, place.path ?? place);
+    const read = () => readFile(file, 'utf8'), before = await read();
+    const drawn = words => until('the page has ' + words, async () => JSON.stringify(await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify(value.texts))`)).includes(words), 30);
+    const saved = async () => { assert.equal((await app.request({ cmd: 'save', book })).answer, 'saved'); return read(); };
+    await edit('text written', () => tell({ cmd: 'writeText', id, text: before + '\nWritten in Swift.\n' }));
+    assert.equal((await state()).undo, 'Text edited');
+    assert.equal(await saved(), before + '\nWritten in Swift.\n');
+    await drawn('Written in Swift.');
+    assert.equal((await tell({ cmd: 'writeText', id, text: 'Late', stale: true })).written, false);
+    assert.equal(await saved(), before + '\nWritten in Swift.\n');
+    await edit('undo of the text written', () => menu('undoBook:'));
+    assert.equal(await saved(), before);
+    assert.deepEqual(await project(), start);
+  });
+  await check('edits: the menu of a photo on the page turns it, resets its crop and removes it, and that of a sheet is for its spread', async () => {
+    const { sheet, id, place: [x, y] } = await window.findPhoto();
+    await window.finishCrop();
+    await window.settled();
+    const start = await project(), was = JSON.stringify(sheetOf(start, id));
+    const from = title => () => window.chooses(() => window.rightClick(x, y), title);
+    const { menu: titles } = await from(null)();
+    for (const title of ['Adjust Crop', 'Reset Crop', 'Rotate Left', 'Rotate Right', 'Flip Horizontally', 'Flip Vertically', 'Remove Photo']) assert.ok(titles.some(one => one.includes(title)), title + ' in ' + titles);
+    // The page could do nothing with these here.
+    for (const title of ['Choose Photo File…', 'Quick Look', 'Show in Assets']) assert.ok(!titles.some(one => one.includes(title)), title);
+    assert.deepEqual(await project(), start, 'closed without a choice');
+    const photosOf = book => boxesOf(sheetOf(book, id)), changed = after => Object.keys(photosOf(start)).filter(key => JSON.stringify(photosOf(after)[key]) !== JSON.stringify(photosOf(start)[key]));
+    const turned = await edit('turned by the menu', from('Rotate Right'));
+    const [box] = changed(turned.saved);
+    assert.equal(changed(turned.saved).length, 1);
+    assert.equal(photosOf(turned.saved)[box].rotation ?? 0, ((photosOf(start)[box].rotation ?? 0) + 90) % 360);
+    await edit('undo of the turn', () => menu('undoBook:'));
+    assert.equal(JSON.stringify(sheetOf(await project(), id)), was);
+    const flipped = await edit('flipped by the menu', from('Flip Horizontally'));
+    assert.notEqual(!!photosOf(flipped.saved)[box].mirror, !!photosOf(start)[box].mirror);
+    await edit('undo of the flip', () => menu('undoBook:'));
+    const removed = await edit('removed by the menu', from('Remove Photo'));
+    assert.ok(!photosOf(removed.saved)[box]?.photo);
+    assert.match(removed.undo, /^Photo removed from /);
+    await edit('undo of the removal', () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+    // Beside the photos: the sheet's own menu, whose commands are the window's.
+    const beside = await window.find(async (sheet) => {
+      await window.settled();
+      for (const at of [[0.03, 0.03], [0.5, 0.05], [0.97, 0.97], [0.25, 0.5]]) {
+        const { menu: titles } = await window.chooses(() => window.rightClick(...at), null);
+        if (titles.includes('Duplicate Spread')) return { sheet, at };
+      }
+    });
+    const copied = await edit('duplicated by the menu', () => window.chooses(() => window.rightClick(...beside.at), 'Duplicate Spread'));
+    assert.equal(copied.saved.spreads.length, start.spreads.length + 1);
+    assert.equal(copied.undo, 'Spread duplicated');
+    await until('the copy is selected', async () => (await window.settled()).selection === beside.sheet + 1, 30);
+    await edit('undo of the copy', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
   await check('edits: a setting of a photo in its box is for that photo alone', async () => {
@@ -791,4 +874,78 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     // The second is where the first was: what counts is the last one.
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));
   });
+}
+
+/** A book of one spread that loses it, as Electron's `EmptyBook` shows it, and starts again. `cover`: with the cover that stays. */
+export async function checkEmptyBook({ app, copyOf, check, until }) {
+  for (const cover of [false, true]) {
+    await check('edits: the only spread is deleted ' + (cover ? 'and the cover stays' : 'and nothing is left') + ', Undo, and a new start', async () => {
+      // The starter's format has a cover; the calendar's has none.
+      const book = cover ? 'Covered' : 'Short', folder = await copyOf(book, ...cover ? [] : [resolve('sample/calendar')]), path = join(folder, 'project.json');
+      const start = JSON.parse(await readFile(path, 'utf8'));
+      await writeFile(path, JSON.stringify({ ...start, spreads: start.spreads.slice(0, 1) }, null, 2) + '\n');
+      await app.open(folder);
+      await app.page(book);
+      const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
+      const state = () => app.request({ cmd: 'editing', book }), choices = async () => (await window.tell({ cmd: 'emptyBook' })).choices;
+      const spreads = async () => JSON.parse(await readFile(path, 'utf8')).spreads;
+      const { ids } = await window.settled(), sheet = ids.findIndex(id => id !== '.cover');
+      assert.equal(ids.includes('.cover'), cover);
+      assert.deepEqual(await choices(), []);
+      const shows = (what, count) => until(what, async () => {
+        const now = await state(), { unsaved } = await app.document(book);
+        return now.ids.filter(id => id !== '.cover').length === count && now.isCurrent && now.dirty.length === 0 && !unsaved && (await choices()).length > 0 === (count === 0) && now;
+      }, 40);
+      const [first] = await spreads();
+      await window.select(sheet);
+
+      await window.sidebar('delete', { sheet });
+      const gone = await shows('the book without spreads', 0);
+      assert.equal(gone.undo, 'Spread deleted');
+      assert.deepEqual([gone.ids, await spreads()], [cover ? ['.cover'] : [], []]);
+      if (!cover) assert.deepEqual([(await window.layouts('state')).allowedChoices, (await window.inspector('state')).visibleFieldKeys], [[], []], 'the Inspector has nothing of the spread that went');
+      const { text } = await window.tell({ cmd: 'emptyBook' });
+      assert.equal(text, 'This book has no spreads yet');
+      if (process.env.IMAGEFLOW_CHECK_PICTURES) await window.tell({ cmd: 'panels', op: 'snapshot', panel: 'window', path: join(process.env.IMAGEFLOW_CHECK_PICTURES, 'empty-' + book + '.png') });
+
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      const back = await shows('the spread again', 1);
+      assert.deepEqual([back.ids, await spreads()], [ids, [first]]);
+      await window.settled();
+
+      await window.sidebar('delete', { sheet });
+      await shows('empty again', 0);
+      const [opening, layout] = await choices();
+      assert.match(opening, /^Add the \d+ Opening Spreads$/);
+      await window.tell({ cmd: 'emptyBook', press: layout });
+      const one = await shows('one spread', 1);
+      assert.equal(one.undo, 'Added ' + layout);
+      assert.equal(one.ids[one.requested], (await spreads())[0].id, 'the new spread is selected');
+      await window.settled();
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      await shows('empty after Undo', 0);
+
+      await window.tell({ cmd: 'emptyBook', press: opening });
+      const count = Number(opening.match(/\d+/)[0]), all = await shows('the opening spreads', count);
+      assert.equal(all.undo, "Added the template's opening spreads");
+      const saved = await spreads();
+      assert.equal(saved.length, count);
+      assert.equal(all.ids[all.requested], saved[0].id);
+      await window.settled();
+      await app.request({ cmd: 'action', book, action: 'undoBook:' });
+      await shows('empty once more', 0);
+
+      // Opened as it is, and the sidebar's New Spread.
+      await app.close(book);
+      await app.gone(book);
+      await app.open(folder);
+      await until('the choices', async () => (await choices().catch(() => [])).length, 60);
+      await window.sidebar('add', { sheet: 0 });
+      const added = await shows('the first layout', 1);
+      assert.equal(added.undo, 'Added ' + layout);
+      await window.settled();
+      await app.close(book);
+      await app.gone(book);
+    });
+  }
 }

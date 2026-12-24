@@ -52,4 +52,47 @@ final class NewSpreadTests: XCTestCase {
             XCTAssertNil(book.newSpread(behind: "gone"))
         }
     }
+
+    /// As `firstEditorLayouts` and `newEditorSpread` answer.
+    func testEveryLayoutThatCanStartABookDoes() throws {
+        let starter = "title cover credits photo photoFramed photoShaped textPage notePage quotePage gridPage gridPage9 contents mapPage dayByDayPage"
+        for (name, all) in ["starter": starter, "lists": "page", "calendar": "cover month"] {
+            let (book, template) = try empty(name)
+            let first = book.firstLayouts
+            XCTAssertEqual(first.map(\.id).joined(separator: " "), all, name)
+            for (id, label) in first {
+                XCTAssertEqual(label, template.layouts[id]?.label)
+                let operation = try XCTUnwrap(book.firstSpread(id)), edit = try add([operation], to: book)
+                XCTAssertEqual(edit.book.spreads.count, 1, name + " " + id)
+            }
+            XCTAssertNil(book.firstSpread("gone"))
+        }
+    }
+
+    func testTheOpeningSpreads() throws {
+        let declared = #"[{"layout":"title","params":{"heading":"Hello"}},{"pages":{"left":{},"right":{"layout":"contents"}}},{"pages":{"left":{"layout":"photo"},"right":{"layout":"textPage"}}}]"#
+        let (book, _) = try empty("starter", opening: declared)
+        let spreads = try add(book.openingSpreads, to: book).book.spreads
+        XCTAssertEqual(spreads.count, 3)
+        XCTAssertEqual(book.openingSpreads.map { $0["op"]?.text?.text }, ["insert_spread", "insert_page_pair", "insert_page_pair"])
+        XCTAssertEqual(book.openingSpreads[0]["params"]?.record?["heading"]?.text, "Hello")
+        XCTAssertNil(book.openingSpreads[1]["pages"]?.record?["left"]?.record?["definition"])
+        // No command adds two blank pages.
+        XCTAssertTrue(try empty("starter", opening: #"[{"layout":"title"},{"pages":{"left":{},"right":{}}}]"#).0.openingSpreads.isEmpty)
+        XCTAssertTrue(try empty("starter").0.openingSpreads.isEmpty)
+    }
+
+    private func add(_ operations: [Record], to book: LiveBook) throws -> LiveEdit {
+        var n = 0
+        return try book.applying(Value.list(operations.map { .record($0) }).json, limit: nil, random: .system, makeID: { n += 1; return "id\(n)" })
+    }
+    private func empty(_ name: String, opening: String? = nil) throws -> (LiveBook, Template) {
+        let golden = try Golden.edits(of: name)
+        var project = try XCTUnwrap(JSONParser.parse(Data(golden.start.text("project").utf8)).object)
+        project["spreads"] = .array(JArray([]))
+        var info = try XCTUnwrap(golden.start.content.object("template"))
+        info["openingSpreads"] = try opening.map { try JSONParser.parse(Data($0.utf8)) }
+        let template = try Template(.object(info))
+        return (try LiveBook(project: JSONText.compact(.record(Record(project))), photos: Array(golden.start.text("photos").utf8), template: template, id: "00000000-0000-4000-8000-000000000001"), template)
+    }
 }

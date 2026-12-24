@@ -185,6 +185,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     let bookSettings = BookSettingsSection(frame: .zero)
     private let actionsView = NSView()
     private let spreadsLabel = NSTextField(labelWithString: "Spreads")
+    /// The book has no spreads, and New Spread adds its first.
+    var canStartBook = false { didSet { if canStartBook != oldValue { updateActions(selection: tableView.selectedRow) } } }
     private let addButton = NSButton()
     private let duplicateButton = NSButton()
     private let upButton = NSButton()
@@ -660,7 +662,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func updateActions(selection: Int) {
         let acts = modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
         let usable = !isBusy && modelActions.indices.contains(selection)
-        addButton.isEnabled = usable && acts.add
+        addButton.isEnabled = usable && acts.add || !isBusy && canStartBook
         duplicateButton.isEnabled = usable && acts.duplicate
         upButton.isEnabled = usable && acts.up
         downButton.isEnabled = usable && acts.down
@@ -1154,6 +1156,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// The selected sheet's quick action (the "Spreads" row's buttons, the context menu, the Delete key).
     private func runAction(_ op: String) {
+        if op == "add", canStartBook, !isBusy { onAction?(op, 0); return }
         guard !isBusy, let selected = validSelection() else { return }
         let acts = modelActions.indices.contains(selected) ? modelActions[selected] : SidebarSheetActions.none
         let allowed: Bool

@@ -56,7 +56,7 @@ final class BookJobs {
     func canExport(cover: Bool) -> Bool {
         guard !exporting, book.coordinator.ready, !book.coordinator.isFailed, !book.coordinator.isClosing,
               info != nil else { return false }
-        return !cover || info?.hasCover == true
+        return cover ? info?.hasCover == true : book.sidebar.state?.isWithoutSpreads != true
     }
 
     /// Asks where to save (or uses `preset`, which a check passes) and starts the export.

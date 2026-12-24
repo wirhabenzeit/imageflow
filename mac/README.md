@@ -715,10 +715,14 @@ not after a parameter that names no source, nor after a crop.
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
-- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. The contents of a Markdown text
-  (a file under `texts/`) are changed in another program, as there is no command for them; which text a box holds is an edit like any other.
+- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. Which text a box holds is an edit like any other.
+  The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
+  rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
+- **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
+  one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
+  (`DocumentCoordinator.hasSheets`). A template whose opening spreads include a pair of two blank pages offers only the layouts: `insert_page_pair` refuses such a pair. The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
 
 ### The automatic Book check
@@ -735,7 +739,7 @@ an export, which stops its load or closes its hidden page.
 - **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
 - A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
-`checks/book-check.mjs` runs this in both windows; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
+`checks/book-check.mjs` runs this in both windows, and cancels checks at every moment of their start (`--only cancel`, without the app); with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 
@@ -743,6 +747,13 @@ an export, which stops its load or closes its hidden page.
 project; here it sends the operations (`requestEdit`) with the revision that it shows, and an edit without operations is refused before anything is sent. Edits queue in the page, so operations that say something of
 the book, as a turn does of the crop, are a function of the book that the edit changed, never of the one on screen when the user asked. An edit from a page that shows an older book is
 refused as well (`ifStale: .refuse`): it may mean another box than there is now.
+
+### Menus of the page
+
+The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
+`--swift-document` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
+passes them on (`spreadCommand`), and the window does what the sidebar does for them. Commands that the app cannot carry out for the page are left out (`missing`): choosing a file for a box, Edit Text…, Quick Look,
+Show in Assets, Show in Lightroom Classic and in Photos, Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### Edits from the native controls
 
@@ -752,16 +763,20 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Sender | On a newer book |
 | --- | --- |
 | Undo, Redo | `.apply`: they mean whatever came last. |
-| Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| Adding, duplicating, deleting and moving a spread, swapping its pages, choosing a layout or a blank page | `.apply`: they name the spreads, or the sheet and the layout, by id. |
+| The page's menus: another text, a turn, a flip, Reset Crop, removing a photo or text, a layout | `.refuse`, as every edit from the page: the box may hold something else by now. |
+| New Spread, Duplicate, Delete, Move and Swap Pages in the page's menu | `.apply`: the window's own commands, by the spread's id. |
+| The first spreads of an empty book | `.applyIfEmpty`: pressed twice, they are added once. An unrelated newer book does not matter. |
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
+| The contents of a text | `.refuse`: the whole text is replaced, and with it what the newer book has there. |
 | Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
-that came first would load the page again, and close what is open there. `order` counts the books in both, and what is not newer is left out.
+that came first would load the page again, and close what is open there. A frame that the page opens in between, for a sheet that is new, waits until the service has that book (`handedOver` in `backend.ts`). `order` counts the books in both, and what is not newer is left out.
 
 `checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
@@ -1201,7 +1216,7 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
   ids must be unique for as long as the book is open: a page that counts from 1 needs something of its own in them. The last 100 answers are kept; an older request is refused as
   `ALREADY_ANSWERED`.
 - *Older books.* `basedOn` is the `BookRevision` the sender saw. Unless the sender says otherwise, an edit of an older book is refused as
-  `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIf(expectation)` it is applied if the sheet's page
+  `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIfEmpty` it is applied if the book has no spread. With `.applyIf(expectation)` it is applied if the sheet's page
   still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can
   come between the check and the edit: if the book has changed by then, it checks again. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
 - *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the service makes a new one when a linked

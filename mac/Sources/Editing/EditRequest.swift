@@ -31,6 +31,9 @@ public struct EditRequest: Equatable, Sendable {
     public enum Edit: Equatable, Sendable {
         /// One batch, which is carried out whole or not at all and is one step of Undo.
         case operations([EditOperation])
+        /// The whole new Markdown of a text the book has in its folder, by the text's id; one step of Undo. It is no operation of `apply_book_changes`: those do not
+        /// reach into texts, and Electron's editor writes the file itself.
+        case text(ExactString, contents: ExactString)
         case undo, redo
     }
     /// What to do with an edit that was chosen against an older book than the one it meets. `EditQueue.commit` and the session decide by it.
@@ -42,6 +45,8 @@ public struct EditRequest: Equatable, Sendable {
         /// Carry it out if this is so in the book as it is now, and refuse it otherwise (`EditRefusal.changed`). For a command that names a place, and means
         /// what the sender saw there.
         case applyIf(Expectation)
+        /// Carry it out if the book has no spread by then, and refuse it otherwise: for what starts an empty book, which asked twice would start it twice.
+        case applyIfEmpty
     }
     /// What a place in the book has to hold.
     public struct Expectation: Equatable, Sendable {
@@ -103,6 +108,10 @@ public struct EditOperation: Equatable, Sendable {
     public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
+    /// Leaves one page of a spread blank. What it held stays in the spread.
+    public static func clearPage(_ spread: ExactString, _ page: PageSide) -> EditOperation {
+        EditOperation("clear_page", [("spread", .text(spread)), ("page", .text(ExactString(page.rawValue)))])
+    }
     /// Chooses one of the template's print formats for the book.
     public static func selectFormat(_ format: ExactString) -> EditOperation { EditOperation("select_format", [("format", .text(format))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
@@ -153,6 +162,14 @@ extension EditRequest {
     static func commands(_ operations: [EditOperation], label: String?) -> Data {
         var request = Record()
         request.set("operations", .list(operations.map { .record($0.fields) }))
+        if let label { request.set("label", .text(ExactString(label))) }
+        return Data(JSONText.compact(.record(request)))
+    }
+    static func text(_ id: ExactString, contents: ExactString, label: String?) -> Data {
+        var request = Record(), text = Record()
+        text.set("id", .text(id))
+        text.set("contents", .text(contents))
+        request.set("text", .record(text))
         if let label { request.set("label", .text(ExactString(label))) }
         return Data(JSONText.compact(.record(request)))
     }

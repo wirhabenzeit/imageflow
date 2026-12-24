@@ -180,7 +180,13 @@ async function readInput(root: string, input: Input, state: ExistingInput,
       const bytes = keepBytes ? await handle.readFile({ signal }) : undefined;
       if (bytes) hashBytes(bytes);
       else {
-        for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hashBytes(chunk);
+        // Asked before each chunk instead of given to the stream: a stream made with a signal that is already aborted fails
+        // before the loop listens, as an error nobody handles, which ends the process.
+        signal?.throwIfAborted();
+        for await (const chunk of handle.createReadStream({ autoClose: false })) {
+          signal?.throwIfAborted();
+          hashBytes(chunk);
+        }
       }
       if (!sameFile(state.info, await handle.stat({ bigint: true }))) throw changed();
       return { digest: hash.digest('hex'), bytes };
