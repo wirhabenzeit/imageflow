@@ -90,7 +90,7 @@ class App {
   /** The first start after a build takes long. The template is not the starter's own any more, so the app asks about it each time, and does not quit before it has an answer. */
   async opened() {
     const asks = one => one.book === 'Agents' && one.sheets.some(({ buttons }) => buttons.includes('Not Now'));
-    await until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.some(asks), 40);
+    await until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.some(asks), 90);
     await this.request({ cmd: 'press', title: 'Not Now' });
   }
   async quit() { await this.request({ cmd: 'quit' }); await this.ended; }
@@ -324,6 +324,8 @@ try {
     await sleep(500);
     stop.abort();
     await waiting;
+    // The app hears of it through the helper, on another way than of the window: what is made before that counts.
+    await sleep(1000);
     await pending(false);
     await sleep(700);
     assert.equal((await shown()).number, before.number);

@@ -190,7 +190,7 @@ public actor BookSession {
     /// history can never be written.
     private var unrecorded: [BookCheckpoint] = []
     static let maximumUnrecorded = 1000
-    /// Those the user dropped for the version on disk, which never were in it.
+    /// Those the user dropped for the version on disk, which never were in it; Undo of that has them (`BookStep.dropped`).
     private var discarded: Set<String> = []
     /// The digests of the last manifests: what one edit left is what the next begins with.
     private var digests: [(bytes: Data, digest: String)] = []
@@ -432,7 +432,10 @@ public actor BookSession {
             let change = untouched && !unlists ? BookChange(edits: step.edits(direction), label: step.label)
                 : try await replay(step, direction, context)
             let name = (direction == .undo ? "Undo " : "Redo ") + step.label
-            return try commit(change, taking: true, returning: step.state(direction), recordedAs: name) { history, _ in history.move(direction) }
+            return try commit(change, taking: true, returning: step.state(direction), recordedAs: name) { history, _ in
+                history.move(direction)
+                if direction == .undo { bringBack(step.dropped) } else { drop(step.dropped) }
+            }
         }
     }
 
@@ -893,12 +896,24 @@ public actor BookSession {
         unrecorded.removeAll { one in edits.contains { $0.id == one.id } }
     }
 
+    /// Takes edits that are not on disk out of the history of saves: the version on disk is used instead. One that Undo brought back and that has been saved since stays.
+    private func drop(_ edits: [BookCheckpoint]) {
+        let gone = Set(unrecorded.filter { !$0.isSaved }.map(\.id)).intersection(edits.map(\.id))
+        discarded.formUnion(gone)
+        unrecorded.removeAll { gone.contains($0.id) }
+    }
+    /// They are in the book again, which the next save writes.
+    private func bringBack(_ edits: [BookCheckpoint]) {
+        let back = edits.filter { discarded.remove($0.id) != nil }
+        unrecorded = (unrecorded + back).suffix(Self.maximumUnrecorded)
+    }
+
     /// What became of an edit that `BookCommit.checkpoint` names.
     public enum EditFate: Sendable {
         /// The history on disk has it, or has had it.
         case recorded
         case waiting
-        /// The user took the version on disk instead (`resolve`) before it was saved.
+        /// The user took the version on disk instead (`resolve`) before it was saved. Undo of that brings it back.
         case discarded
     }
     public func fate(of checkpoint: String) -> EditFate {
@@ -1360,16 +1375,17 @@ public actor BookSession {
                 changed(edited: true)
                 return committed(before, [])
             }
+            var dropped: [BookCheckpoint] = []
             if !BookPath.manifests.isDisjoint(with: change.paths) {
-                discarded.formUnion(unrecorded.filter { !$0.isSaved }.map(\.id))
-                unrecorded.removeAll { !$0.isSaved }
+                dropped = unrecorded.filter { !$0.isSaved }
+                drop(dropped)
             }
             var documents = snapshot.documents
             let undo = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             for path in change.paths { documents[path] = path == BookPath.project ? theirs[path].map(keepingID) : theirs[path] }
             let edits = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             var step = BookStep(label: "Use the Version on Disk", undo: Dictionary(uniqueKeysWithValues: undo), redo: Dictionary(uniqueKeysWithValues: edits))
-            step.before = RulesState(before)
+            (step.before, step.dropped) = (RulesState(before), dropped)
             history.record(step)
             publish(documents, snapshot.resources)
             changed(edited: true)

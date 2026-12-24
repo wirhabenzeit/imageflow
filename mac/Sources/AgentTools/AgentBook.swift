@@ -110,17 +110,16 @@ public actor AgentBook {
     private func carryOut(_ request: ApplyBookChangesArguments, _ client: AgentCaller, _ wish: Wish) async throws -> ApplyBookChangesResult {
         try wish.check()
         guard await session.current.snapshot.bookID != nil else { throw AgentFailure.readOnly }
-        if let receipt = receipts[request.idempotencyKey] {
+        // A change that the user discarded was never made, so the request is a new one: most likely it was chosen against another book than there is now.
+        // The receipt stays: Undo brings the change back.
+        if let receipt = receipts[request.idempotencyKey], !(await isDiscarded(receipt)) {
             guard receipt.request == request else { throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request.") }
             var result = receipt.result
             do {
                 if let made = receipt.pending { result = try await saved(made, of: request) }
                 result.replayed = true
                 return result
-            } catch is Discarded {
-                // As if it had never been made: most likely it was chosen against another book than there is now.
-                receipts[request.idempotencyKey] = nil
-            }
+            } catch is Discarded {}
         }
         let arguments = try AgentValue(encoding: request).value
         let record = RequestRecord(.applyBookChanges, key: request.idempotencyKey, arguments, client)
@@ -248,6 +247,10 @@ public actor AgentBook {
 
     /// The user took the version on disk while the change was not saved, so it is in no book.
     private struct Discarded: Error {}
+    private func isDiscarded(_ receipt: Receipt) async -> Bool {
+        guard let checkpoint = receipt.pending?.edit.checkpoint else { return false }
+        return await session.fate(of: checkpoint) == .discarded
+    }
 
     /// The change is in the open book. From here on nothing stops it but the user.
     private func done(_ edit: AppliedEdit, _ report: EditReport, _ request: ApplyBookChangesArguments, _ record: RequestRecord) async throws -> ApplyBookChangesResult {
@@ -264,7 +267,10 @@ public actor AgentBook {
         do { try await queue.saveNow(within: 60) } catch { problem = error }
         var fate = BookSession.EditFate.recorded
         if let checkpoint = made.edit.checkpoint { fate = await session.fate(of: checkpoint) }
-        if case .discarded = fate { throw Discarded() }
+        if case .discarded = fate {
+            receipts[request.idempotencyKey] = Receipt(request: request, result: made.result, pending: made)
+            throw Discarded()
+        }
         if let error = problem {
             let message = "The change was made in ImageFlow but is not saved yet: \(error.localizedDescription) ImageFlow keeps trying. Send the same request with the same idempotencyKey to find out whether it is saved."
             result = ApplyBookChangesResult(state: .error, revision: nil, committed: .pending, checkpointId: made.result.checkpointId, requestFingerprint: made.result.requestFingerprint)

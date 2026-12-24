@@ -116,7 +116,7 @@ public final class EditQueue: @unchecked Sendable {
                     return try await session.apply(EditRequest.text(id, contents: contents, label: request.label), basedOn: revision, context: request.context)
                 }
             } catch BookError.staleRevision where request.ifStale == .applyBeside {
-                beside = await self.revision(beside: request)
+                beside = try await self.revision(beside: request)
                 if beside == nil { throw BookError.staleRevision }
             } catch BookError.staleRevision where request.ifStale != .refuse {
                 // Something besides this queue changed the book just now. Once more, with the new one.

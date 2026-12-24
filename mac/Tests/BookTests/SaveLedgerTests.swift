@@ -109,6 +109,30 @@ final class SaveLedgerTests: BookTestCase {
         XCTAssertEqual(try lines().map { $0.checkpoint }, [saved.checkpoint].compactMap { $0 })
     }
 
+    /// Undo of the version on disk brings the edits back, Redo drops them again, unless they were saved in between.
+    func testUndoOfADiscardBringsTheLinesBack() async throws {
+        for savesBetween in [false, true] {
+            let folder = try makeBook("Book \(savesBetween)"), session = try await open(folder)
+            let dropped = try await edit(session, ["project.json": Self.project("Dropped")]), id = try XCTUnwrap(dropped.checkpoint)
+            try write(Self.project("Theirs"), folder, "project.json")
+            await session.checkOutside()
+            let change = await session.current.outsideChange
+            _ = try await session.resolve(try XCTUnwrap(change).id, keeping: .outside)
+            var fates = [await session.fate(of: id)]
+            _ = try await session.undo()
+            fates.append(await session.fate(of: id))
+            if savesBetween { try await session.save() }
+            _ = try await session.redo()
+            fates.append(await session.fate(of: id))
+            XCTAssertEqual(fates, [.discarded, .waiting, savesBetween ? .recorded : .discarded])
+            _ = try await session.undo()
+            try await session.save()
+            let last = await session.fate(of: id)
+            XCTAssertEqual(last, .recorded)
+            await session.close()
+        }
+    }
+
     func testNoLineIsWrittenTwice() async throws {
         let session = try await open(try makeBook()), history = try stateFolder().path + "/history"
         let first = try await edit(session, ["project.json": Self.project("One")])

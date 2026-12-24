@@ -11,6 +11,8 @@ public struct BookStep: Sendable {
     public let redo: [String: FileEdit]
     /// `BookChange.takesSourcesBack`
     public internal(set) var takesSourcesBack = false
+    /// The edits that the step took out of the book before they were saved (`BookSession.resolve`).
+    var dropped: [BookCheckpoint] = []
     /// The rules' own states on both sides of the step, for the snapshot that Undo or Redo returns to.
     var before: RulesState?
     var after: RulesState?

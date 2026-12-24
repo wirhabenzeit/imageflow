@@ -38,8 +38,14 @@ struct ChangedParts {
         }
     }
 
+    /// Another format or template: every sheet is laid out anew, and the cover may be another one, though none of them has other contents.
+    private var concernsAllSheets: Bool { parts.keys.contains { $0 == .field("format") || $0 == .field("template") } }
+    private var concernsSheets: Bool { parts.keys.contains { if case .sheet = $0 { true } else { false } } }
+
+    /// Whether this change, by the user, has nothing in common with the `other` one, which came first.
     func isBeside(_ other: ChangedParts) -> Bool {
-        parts.allSatisfy { part, value in
+        guard !other.concernsAllSheets, !(concernsAllSheets && other.concernsSheets) else { return false }
+        return parts.allSatisfy { part, value in
             guard let theirs = other.parts[part] else { return true }
             switch part {
             case .sheet, .order: return false
@@ -50,9 +56,10 @@ struct ChangedParts {
 }
 
 extension EditQueue {
-    /// The book as it is now, if the edit means the same in it as in the one its sender saw: carried out there, it changes no part that has changed since. nil if it would, and
-    /// if that cannot be told, as for a book that was seen long ago.
-    func revision(beside request: EditRequest) async -> BookRevision? {
+    /// The book as it is now, if the edit has nothing in common with what has changed since its sender saw the book: neither in what it changes there, nor in what it changes now. The first
+    /// alone would let it write over a newer value where it only repeats the older one. nil if it has, and if that cannot be told, as for a book that was seen long ago. Throws the
+    /// rules' reason if the edit is beside the change and cannot be carried out in the book as it is now.
+    func revision(beside request: EditRequest) async throws -> BookRevision? {
         guard let seen = known(request.basedOn) else { return nil }
         let commands: Data
         switch request.edit {
@@ -61,16 +68,25 @@ extension EditQueue {
         case .undo, .redo: return nil
         }
         let now = await session.current.snapshot
-        guard let wanted = try? await rules.apply(commands, to: seen, context: request.context) else { return nil }
-        var documents = seen.documents
-        for (path, edit) in wanted.edits {
-            guard case .write(let bytes) = edit else { return nil }
-            // The manifests are compared by what is in them.
-            if path != "project.json", path != "photos.json", seen.documents[path] != now.documents[path] { return nil }
-            documents[path] = bytes
+        guard Self.template(seen) == Self.template(now), let (before, theirs) = try? await rules.books(seen, now) else { return nil }
+        let others = ChangedParts(from: before, to: theirs)
+        /// Whether what the edit makes of `book` is beside the others' change.
+        func isBeside(_ change: BookChange, in book: BookSnapshot) async -> Bool {
+            var documents = book.documents
+            for (path, edit) in change.edits {
+                guard case .write(let bytes) = edit else { return false }
+                // The manifests are compared by what is in them.
+                if path != "project.json", path != "photos.json", seen.documents[path] != now.documents[path] { return false }
+                documents[path] = bytes
+            }
+            let edited = BookSnapshot(revision: BookRevision(id: UUID().uuidString.lowercased()), folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources, rulesState: change.rulesState)
+            guard let (old, new) = try? await rules.books(book, edited) else { return false }
+            return ChangedParts(from: old, to: new).isBeside(others)
         }
-        let edited = BookSnapshot(revision: BookRevision(id: UUID().uuidString.lowercased()), folder: seen.folder, bookID: seen.bookID, documents: documents, resources: seen.resources, rulesState: wanted.rulesState)
-        guard let (before, mine) = try? await rules.books(seen, edited), let (_, theirs) = try? await rules.books(seen, now) else { return nil }
-        return ChangedParts(from: before, to: mine).isBeside(ChangedParts(from: before, to: theirs)) ? now.revision : nil
+        guard let wanted = try? await rules.apply(commands, to: seen, context: request.context), await isBeside(wanted, in: seen) else { return nil }
+        let change = try await rules.apply(commands, to: now, context: request.context)
+        return await isBeside(change, in: now) ? now.revision : nil
     }
+    /// The template's files, which are no documents of the book.
+    private static func template(_ book: BookSnapshot) -> [String: FileStamp] { book.resources.filter { $0.key.hasPrefix("template/") } }
 }

@@ -226,6 +226,29 @@ final class AgentBookTests: AgentToolsTestCase {
         XCTAssertTrue(String(decoding: try open.file("project.json"), as: UTF8.self).contains("By an agent"))
     }
 
+    /// Undo brings back what the user discarded, and with it the agent's change.
+    func testADiscardedChangeThatUndoBringsBackWasMade() async throws {
+        let calls = try AgentCalls(), theirs = String(decoding: calls.project, as: UTF8.self).replacingOccurrences(of: "\"title\":", with: "\"title\" :")
+        let open = try await open(), file = open.folder.appendingPathComponent("project.json")
+        open.window.say(.free) { question in if question == 2 { try? Data(theirs.utf8).write(to: file) } }
+        let request = try await open.request("back", title), pending = try await open.apply(request).answer
+        XCTAssertEqual(pending?.committed, .pending)
+        let found = await open.session.current.outsideChange
+        _ = try await open.session.resolve(try XCTUnwrap(found).id, keeping: .outside)
+        let gone = try await open.apply(request).refusal
+        XCTAssertEqual(gone?.code, "REVISION_CONFLICT")
+        _ = await open.queue.request(EditRequest(basedOn: await open.book.revision, edit: .undo))
+        // The key is taken again, before anything is saved.
+        let other = try await open.apply(open.request("back", title)).refusal
+        XCTAssertEqual(other?.code, "IDEMPOTENCY_CONFLICT")
+        let again = try await open.apply(request).answer
+        XCTAssertEqual(again?.committed, .bool(true))
+        XCTAssertEqual(again?.replayed, true)
+        XCTAssertTrue(String(decoding: try open.file("project.json"), as: UTF8.self).contains("By an agent"))
+        let list = try await open.agent.checkpoints(ListBookCheckpointsArguments(project: open.handle, limit: 10))
+        XCTAssertEqual(list.checkpoints.map(\.label), ["Undo Use the Version on Disk", "Agent’s back"])
+    }
+
     func testWithoutTheHistoryNothingIsChanged() async throws {
         let open = try await open(), number = await open.session.current.number
         let ledger = try await ledger(open)

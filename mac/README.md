@@ -1722,7 +1722,8 @@ the page, and answers `applied`, `unchanged` or `refused` with a message for the
   `STALE_REVISION` (`ifStale: .refuse`), Undo and Redo as well. With `.apply` it is applied to the book as it is now, if it is valid there. With `.applyIfEmpty` it is applied if the book has no spread. With `.applyIf(expectation)` it is applied if the sheet's page
   still has the layout, and the box the photo, that the sender saw, and is refused as `PLACE_CHANGED` otherwise. The queue checks that on the current book and hands the session that book's revision, so nothing can
   come between the check and the edit: if the book has changed by then, it checks again. With `.applyBeside` the queue carries the edit out on the book the sender saw, compares what it changes with what has
-  changed since (`ChangedParts`: sheets by page, the order, each setting, each photo or text), and applies it to the current book if the two have nothing in common, or came to the same value. It keeps the last 16 books for
+  changed since (`ChangedParts`: sheets by page, the order, each setting, each photo or text), does the same with what it changes in the book as it is now, and applies it if both have nothing in
+  common with the change since, or came to the same value. After a change of the format or the template it is always refused. It keeps the last 16 books for
   that; an edit of an older one is refused. Other rules go into `EditRequest.StaleRule` and `EditQueue.commit`.
 - *Two kinds of ids.* `BookRevision` names a state of the book. `RenderID` names what a page shows; the service makes a new one when a linked
   picture arrives, which is no edit. They are different types, and edits only take the first.
@@ -1818,6 +1819,7 @@ and one that takes nothing of what the app writes for 30 s is closed.
 - *Cancelling* counts until `EditTerms.mayCommit`, which nothing separates from the commit. After it the change is saved, recorded and its answer kept, whether or not anybody waits.
 - *The answer comes when the change is on disk.* One that cannot be saved stays in the open book and is answered with `SAVE_RECOVERY_REQUIRED`; the same request again tries to save, and changes nothing.
   If the user has meanwhile taken the version from disk, the change was never made: the request counts as new, and as it names the revision from before, it is normally answered with `REVISION_CONFLICT`.
+  Undo brings the change back, and then the request counts as made again.
 - *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor. It is bounded as a change is:
   the rules wait 20 s for a template that does not answer, and the call tries again until its 30 s are over, so after about 40 s at most it is answered with `EDIT_IN_PROGRESS`.
 
@@ -1825,7 +1827,7 @@ and one that takes nothing of what the app writes for 30 s is closed.
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
 Several edits that one save puts on disk have a line each; Electron saves each edit by itself. Lines are written after the save. A crash in between loses the line but not the
 edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save and no closing; its lines wait
-for the next save and are tried once more when the book closes. At most 1000 wait, as digests; beyond that the oldest are given up. An edit that the user discarded has no line, and a line that is in the file already is not written again. Synced versions have no line yet, so they count as changes from outside.
+for the next save and are tried once more when the book closes. At most 1000 wait, as digests; beyond that the oldest are given up. An edit that the user discarded has no line, unless Undo brings it back, and a line that is in the file already is not written again. Synced versions have no line yet, so they count as changes from outside.
 
 `Tests/AgentToolsTests/Generator` makes the same calls to the Electron app's service and writes down its answers, which the Swift tests expect from `AgentBook`; `tests/mac-agent-contract.test.ts` fails when they are out of date:
 
