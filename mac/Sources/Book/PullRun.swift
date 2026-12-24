@@ -143,13 +143,21 @@ struct PullPreparation: Sendable {
 
     /// The resources are copied already. The documents are written after the marker, and a disk that is full by then would leave the pull half done.
     private static func checkRoom(_ size: Int, _ folder: String, _ state: StateFolder) throws {
+        guard try hasRoom(documents: size, resources: 0, folder, state) else { throw SyncRefusal.book(.diskFull) }
+    }
+    /// `resources`: of those that are still to be copied into the book folder.
+    static func hasRoom(documents: Int, resources: Int, _ folder: String, _ state: StateFolder) throws -> Bool {
         // The journal has the documents in Base64, beside the staging files of a save.
-        let needed = UInt64(size * 3 + (1 << 20))
-        for path in [folder, state.path] {
-            var info = statfs()
-            guard statfs(path, &info) == 0 else { throw BookFiles.failure("Reading", path) }
-            guard UInt64(info.f_bavail) * UInt64(info.f_bsize) > needed else { throw SyncRefusal.book(.diskFull) }
-        }
+        let needed = UInt64(documents * 3 + (1 << 20))
+        return try room(folder) > needed + UInt64(resources) && room(state.path) > needed
+    }
+    /// Tests say here how much a volume has.
+    @TaskLocal static var givenRoom: (@Sendable (String) -> UInt64?)?
+    private static func room(_ path: String) throws -> UInt64 {
+        if let given = givenRoom?(path) { return given }
+        var info = statfs()
+        guard statfs(path, &info) == 0 else { throw BookFiles.failure("Reading", path) }
+        return UInt64(info.f_bavail) * UInt64(info.f_bsize)
     }
 
     // MARK: -
@@ -583,9 +591,14 @@ struct PullRun {
             if try id == nil || id == state.name || home.aliases.contains(id!) || sign != nil && sign?.marker == PullPlan.marker(in: state) {
                 result = try finish(folder, state, locations, probe)
             }
-        } else if let sign, try own.map({ try sign.isLeftOver(in: $0.0) }) != true {
-            elsewhere = try other(than: own?.0, by: sign, locations, here: here)
-            if case .begun(let state, let home) = elsewhere { result = try finish(folder, state, locations, probe, moved: home) }
+        } else if let sign, try own.map({ try sign.isLeftOver(in: $0.0, folder) }) != true {
+            elsewhere = try other(than: own?.0, by: sign, in: folder, locations, here: here)
+            switch elsewhere {
+            case .begun(let state, let home): result = try finish(folder, state, locations, probe, moved: home)
+            // From here on it is as if it had always been in this folder.
+            case .begunInElectron(let key, let home) where reader != nil: try ElectronPull.follow(folder, from: key, home, locations)
+            default: break
+            }
         }
         // Later than one of the store's own: the store opens no book whose pull in Electron is unfinished. And before the sign is judged, which may be of this one.
         let electron = try ElectronPull.resume(folder, locations, reader: reader, probe: probe)
@@ -622,6 +635,8 @@ struct PullRun {
         case none
         /// It is unfinished, and was begun in this very folder, which was moved to another disk: nothing is at the old place.
         case begun(StateFolder, BookHome)
+        /// The same of a pull of Electron's, which this store was finishing: the key of the old folder, and what is known of that.
+        case begunInElectron(String, BookHome)
         /// It has ended, or never began, and the old place is gone: the sign was left over, and the book moved with it.
         case over
         /// The state is there, but whether the old folder is gone cannot be told: its disk is not connected, or cannot say. If it is not, this one is a copy.
@@ -629,12 +644,19 @@ struct PullRun {
     }
 
     /// If the old folder is there, this one is a copy, the state is not its own, and this is `none`. `here`: the user has said that a doubtful one was moved.
-    static func other(than own: StateFolder?, by sign: PullSign, _ locations: BookLocations, here: Bool = false) throws -> Other {
+    static func other(than own: StateFolder?, by sign: PullSign, in folder: String, _ locations: BookLocations, here: Bool = false) throws -> Other {
         var found = Other.none
+        for (key, home) in try ElectronPull.begun(by: sign, locations) {
+            switch try home.folder.place(lastSeen: home.path) {
+            case .at: continue
+            case .unknown where !here: found = .doubtful(URL(fileURLWithPath: home.path, isDirectory: true))
+            case .gone, .unknown: return .begunInElectron(key, home)
+            }
+        }
         for name in try BookFiles.names(in: locations.books.path) where UUID(uuidString: name) != nil {
             guard let state = try StateFolder(existing: BookClaim.url(name, locations)), state != own, let home = try BookHome.read(state) else { continue }
             let isBegun = try !sign.marker.isEmpty && PullPlan.marker(in: state) == sign.marker
-            guard try isBegun || sign.isLeftOver(in: state) else { continue }
+            guard try isBegun || sign.isLeftOver(in: state, folder) else { continue }
             switch try home.folder.place(lastSeen: home.path) {
             case .at: continue
             case .unknown where !here: found = .doubtful(URL(fileURLWithPath: home.path, isDirectory: true))

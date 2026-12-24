@@ -1126,6 +1126,49 @@ final class BookPullCrashTests: BookPullCase {
         try await assertOpensElsewhere(folder, "Edited\n")
     }
 
+    /// A backup was made while the folder was half of each. The pull has ended since, and the backup is brought back: what it holds is no version, whatever this Mac knows of the pull.
+    func testABackupOfAMixtureIsNoBook() async throws {
+        for isNewFolder in [false, true] {
+            let (folder, places, _, old, new) = try await cut(.pullSaved), backup = work.appendingPathComponent("backup-\(UUID())")
+            let mixed = try book(folder), files = FileManager.default
+            XCTAssertNotEqual(mixed, old)
+            XCTAssertNotEqual(mixed, new)
+            try files.copyItem(at: folder, to: backup)
+            let first = try await open(folder, at: places)
+            XCTAssertEqual(try book(folder), new)
+            await first.close()
+            if isNewFolder {
+                try files.removeItem(at: folder)
+                try files.copyItem(at: backup, to: folder)
+            } else {
+                for name in try files.contentsOfDirectory(atPath: folder.path) { try files.removeItem(at: folder.appendingPathComponent(name)) }
+                for name in try files.contentsOfDirectory(atPath: backup.path) { try files.copyItem(at: backup.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
+            }
+            for access in [BookAccess.readOnly, .edit] { await assertThrows(.unfinishedSync) { try await self.open(folder, at: places, access) } }
+            XCTAssertEqual(try book(folder), mixed)
+            XCTAssertNotNil(try PullSign.read(folder.path))
+            // With an edit since it is neither, as before.
+            try write("Mine\n", folder, "texts/intro.md")
+            let session = try await open(folder, at: places)
+            XCTAssertNil(try PullSign.read(folder.path))
+            await session.close()
+        }
+    }
+
+    /// The same of a copy that was made during the pull, when the original is deleted later: this Mac knows that the pull of the original has ended, but not in this folder.
+    func testACopyOfAMixtureWhoseOriginalIsGone() async throws {
+        guard try findsFolders() else { throw XCTSkip("it cannot be told here that the old folder is gone") }
+        let (folder, places, _, _, new) = try await cut(.pullSaved), copy = work.appendingPathComponent("copy-\(UUID()).imageflow")
+        try FileManager.default.copyItem(at: folder, to: copy)
+        let mixed = try book(copy), first = try await open(folder, at: places)
+        XCTAssertEqual(try book(folder), new)
+        await first.close()
+        try FileManager.default.removeItem(at: folder)
+        for access in [BookAccess.readOnly, .edit] { await assertThrows(.unfinishedSync) { try await self.open(copy, at: places, access) } }
+        XCTAssertEqual(try book(copy), mixed)
+        XCTAssertNotNil(try PullSign.read(copy.path))
+    }
+
     /// Only how an accent is written changes in a name of the template. The folder is whole when the old spelling is gone.
     func testANameSpelledAnewIsNoMixture() async throws {
         let (old, new) = ("template/caf\u{e9}.css", "template/cafe\u{301}.css")

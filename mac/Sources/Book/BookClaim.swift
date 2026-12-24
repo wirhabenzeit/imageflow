@@ -35,8 +35,12 @@ struct BookClaim: Sendable {
     /// Manifests that were put back before the claim began. It is news, unless a save of this Mac had moved them away.
     var restored: [String] = []
 
-    private func states() throws -> [StateFolder] {
-        try BookFiles.names(in: books).filter { try BookFiles.infoIfPresent(books + "/" + $0).map(BookFiles.isDirectory) ?? false }.compactMap(state)
+    private func states() throws -> [StateFolder] { try Self.states(locations) }
+    /// All state on this Mac, whatever it is of: for what may know of a file that is to be kept.
+    static func states(_ locations: BookLocations) throws -> [StateFolder] {
+        let books = locations.books.path
+        return try BookFiles.names(in: books).filter { try BookFiles.infoIfPresent(books + "/" + $0).map(BookFiles.isDirectory) ?? false }
+            .compactMap { try StateFolder(existing: url($0, locations)) }
     }
     private func state(_ name: String) throws -> StateFolder? { try StateFolder(existing: Self.url(name, locations)) }
 

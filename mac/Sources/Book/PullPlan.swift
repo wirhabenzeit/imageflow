@@ -69,9 +69,11 @@ struct PullPlan: Codable, Sendable {
     }
 
     /// The markers of the last pulls that have ended here, the latest last. A sign in the book folder that names one was left over, or came back.
+    /// One that was given up has `givenUp` before it: the book is then what the pull had made of it.
     static func ended(in state: StateFolder) throws -> [String] {
         try state.bytes(endedName).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
+    static let givenUp = "given up: "
     static func noteEnded(_ marker: String, in state: StateFolder) throws {
         let known = try ended(in: state)
         guard known.last != marker else { return }

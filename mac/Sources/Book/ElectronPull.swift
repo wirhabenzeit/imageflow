@@ -44,6 +44,8 @@ struct ElectronPull {
     /// The store's, for this pull.
     private let work: StateFolder
     private let reader: any StagedStateReader
+    /// The store's state of the book, if it was open here before. `resume` has its lock.
+    private let own: StateFolder?
     private let locations: BookLocations
     private let probe: @Sendable (SaveStep) throws -> Void
     private let found = BookSaver.Found()
@@ -53,17 +55,75 @@ struct ElectronPull {
     /// It can never be finished. Everything else that goes wrong is an error of today: the marker stays, and the book is not opened.
     private struct Hopeless: Error { let reason: String }
 
-    private static func place(_ key: String, _ locations: BookLocations) -> URL { locations.books.appendingPathComponent("electron-pull-" + key, isDirectory: true) }
+    private static let prefix = "electron-pull-"
+    private static func place(_ key: String, _ locations: BookLocations) -> URL { locations.books.appendingPathComponent(prefix + key, isDirectory: true) }
+
+    // MARK: - A folder that was moved to another disk
+
+    /// The unfinished pulls of Electron's that a sign names, by the key of the folder they were begun in, with where that was. The sign is this store's, so it was finishing
+    /// them. The record says so, and not the store's own folder, which may be under another key already (`follow`).
+    static func begun(by sign: PullSign, _ locations: BookLocations) throws -> [(key: String, home: BookHome)] {
+        guard !sign.marker.isEmpty, let root = locations.electronState else { return [] }
+        var works: [BookHome]?
+        return try BookFiles.names(in: root.path).sorted().compactMap { key in
+            guard let record = try BookFiles.answer({ try ElectronState(key: key, locations).state }) ?? nil, try PullPlan.marker(in: record) == sign.marker else { return nil }
+            if works == nil {
+                works = try BookFiles.names(in: locations.books.path).filter { $0.hasPrefix(prefix) }.compactMap { try StateFolder(existing: BookClaim.url($0, locations)).flatMap(BookHome.read) }
+            }
+            return works!.first { $0.electronKey == key }.map { (key, $0) }
+        }
+    }
+
+    /// Gives the book folder, which was another one until it was moved to another disk, all that is known of it under `key`: the store's folder of the pull, its state of the book,
+    /// and last Electron's record. Until that has its new name it leads back here, so each step may already be done.
+    static func follow(_ folder: String, from key: String, _ home: BookHome, _ locations: BookLocations) throws {
+        try BookFiles.checkWritable(folder)
+        let (old, new) = (try ElectronState(key: key, locations), try ElectronState(folder, locations))
+        guard old.key != new.key, let record = old.state else { return }
+        // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one.
+        guard new.state == nil else { throw BookError.unfinishedSync }
+        guard try !old.isOpen(folder) else { throw BookError.alreadyOpen }
+        let (from, to) = (place(key, locations), place(new.key, locations))
+        if let work = try StateFolder(existing: from) {
+            let lock = try FileLock.writer(work)
+            defer { withExtendedLifetime(lock) {} }
+            try rename(from.path, to.path)
+        }
+        for name in try BookFiles.names(in: locations.books.path) where UUID(uuidString: name) != nil {
+            guard let state = try StateFolder(existing: BookClaim.url(name, locations)), var known = try BookHome.read(state), known.folder == home.folder else { continue }
+            let lock = try FileLock.writer(state)
+            defer { withExtendedLifetime(lock) {} }
+            // What it held when it was in its old place says nothing any more.
+            (known.path, known.folder, known.content) = (folder, try FolderIdentity(folder), "")
+            try known.write(state.path)
+            try BookFiles.syncDirectory(state.path)
+        }
+        if try old.isTaken { try new.noteTaken() }
+        try rename(record.path, (record.path as NSString).deletingLastPathComponent + "/" + new.key)
+    }
+    private static func rename(_ old: String, _ new: String) throws {
+        let code = try BookFiles.move(old, new, UInt32(RENAME_EXCL))
+        guard code == 0 else { throw BookFiles.failure("Renaming", old, code) }
+        try BookFiles.syncDirectory((new as NSString).deletingLastPathComponent)
+    }
+
+    // MARK: -
 
     /// Before the book is claimed. Without a pull of Electron's it only tidies up after one that has ended. `reader` nil: the marker stays, and the claim refuses the book.
     static func resume(_ folder: String, _ locations: BookLocations, reader: (any StagedStateReader)?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws -> Result {
         let electron = try ElectronState(folder, locations), place = place(electron.key, locations)
         guard let record = electron.state, try record.sync()?.unfinished == true else {
-            guard let work = try StateFolder(existing: place) else { return ([], []) }
+            // Only a record that is there says that the pull has ended.
+            guard let work = try StateFolder(existing: place), let bytes = try electron.state?.bytes(PullPlan.recordName) else { return ([], []) }
             try BookFiles.checkWritable(folder)
-            let lock = try FileLock.writer(work)
-            defer { withExtendedLifetime(lock) {} }
-            try PullSign.clear(folder, work)
+            let locks = try [BookClaim.existing(folder, locations)?.0, work].compactMap { $0 }.map(FileLock.writer)
+            defer { withExtendedLifetime(locks) {} }
+            if let plan = try PullPlan.kept(in: work) {
+                try PullPlan.noteEnded((JSONObject(bytes)?.has("abandoned") == true ? PullPlan.givenUp : "") + plan.marker, in: work)
+                if let sign = try PullSign.read(folder), try sign.isLeftOver(in: work, folder) { try PullSign.remove(from: folder) }
+                // Also when a crash came right after the sign was removed. With the plan this folder would stay, and say at each opening what was kept.
+                BookFiles.remove(work.path + "/" + PullPlan.name)
+            } else { try PullSign.clear(folder, work) }
             return (try KeptFiles.notices(work, in: folder), [])
         }
         guard let reader else { return ([], []) }
@@ -72,17 +132,25 @@ struct ElectronPull {
         try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try BookFiles.makeFolder(place.path, mode: 0o700)
         guard let work = try StateFolder(existing: place) else { throw BookFiles.failure("Opening", place.path, ENOENT) }
-        let lock = try FileLock.writer(work)
-        defer { withExtendedLifetime(lock) {} }
+        // A session that has the book open would find other files under it.
+        let own = try BookClaim.existing(folder, locations)?.0, locks = try [own, work].compactMap { $0 }.map(FileLock.writer)
+        defer { withExtendedLifetime(locks) {} }
         // Another session may have ended it meanwhile.
         guard try record.sync()?.unfinished == true else { return ([], []) }
-        return try ElectronPull(folder: folder, electron: electron, record: record, work: work, reader: reader, locations: locations, probe: probe).end()
+        // For whoever finds the book folder on another disk later (`begun`).
+        var home = BookHome(path: folder, folder: try FolderIdentity(folder))
+        home.electronKey = electron.key
+        if try BookHome.read(work) != home {
+            try home.write(work.path)
+            try BookFiles.syncDirectory(work.path)
+        }
+        return try ElectronPull(folder: folder, electron: electron, record: record, work: work, reader: reader, locations: locations, own: own, probe: probe).end()
     }
 
-    private init(folder: String, electron: ElectronState, record: StateFolder, work: StateFolder, reader: any StagedStateReader, locations: BookLocations,
+    private init(folder: String, electron: ElectronState, record: StateFolder, work: StateFolder, reader: any StagedStateReader, locations: BookLocations, own: StateFolder?,
                  probe: @escaping @Sendable (SaveStep) throws -> Void) {
         (self.folder, self.electron, self.record, self.work) = (folder, electron, record, work)
-        (self.reader, self.locations, self.probe) = (reader, locations, probe)
+        (self.reader, self.locations, self.own, self.probe) = (reader, locations, own, probe)
     }
 
     /// The book is open, and the user has its notices. What is known of signs that may come back goes to the book's own state.
@@ -97,10 +165,13 @@ struct ElectronPull {
     // MARK: -
 
     private func end() throws -> Result {
+        // First: a record that cannot be read is refused before anything is changed.
+        let marker = try Marker(record)
         let saved = Set(try PendingSave.findElectron(folder: folder, state: record)?.files.map(\.path) ?? [])
         try PendingSave.finishElectron(folder: folder, state: record, probe: probe)
-        let marker = try Marker(record)
         do {
+            // The store's state of this book, or any other, may know of a staging file that is the only one of its kind: `recover` sweeps all that `work` does not know.
+            try BookSaver(folder: folder, state: nil, probe: probe, found: found).sweep { try BookClaim.states(locations) }
             // The journal of a run that was cut off, before anything is looked at.
             try BookSaver(folder: folder, state: work, probe: probe, found: found).recover()
             do {
@@ -150,6 +221,11 @@ struct ElectronPull {
         /// Electron opens no book whose record it cannot read, and neither does this.
         init(_ record: StateFolder) throws {
             guard let file = try record.bytes(PullPlan.recordName), let bytes = JSONObject(file)?.values["pull"], let object = JSONObject(bytes) else { throw BookError.unfinishedSync }
+            // Else it would be found out when the record is written, with every file replaced.
+            guard let version = JSONObject(file)?.number("version"), version == 1 else {
+                let isNewer = (JSONObject(file)?.number("version") ?? 0) > 1
+                throw BookError.unreadable(file: "sync.json", reason: isNewer ? "This book was synced by a newer version of ImageFlow than this one. Update ImageFlow to open it." : "This book’s sync record is damaged.")
+            }
             guard Set(object.values.keys).isSubset(of: Self.members) else {
                 throw BookError.unreadable(file: "sync.json", reason: "This book was synced by a newer version of ImageFlow than this one. Update ImageFlow to open it.")
             }
@@ -238,6 +314,15 @@ struct ElectronPull {
             guard let digest = file.after else { continue }
             guard try isStaged(digest, in: staged) else { throw Hopeless(reason: "A staged sync blob is missing or damaged. Sync again.") }
         }
+        // Before the sign: a disk that is full half-way leaves a book that nobody can open until there is room. What Electron staged stays until the end.
+        func size(_ files: [PullPlan.File]) throws -> Int {
+            try files.reduce(0) { sum, file in
+                guard let digest = file.after, !BookPath.manifests.contains(file.path) else { return sum }
+                return sum + Int(try BookFiles.info(staged + "/" + digest).st_size)
+            }
+        }
+        let written = try size(documents) + new.project.count + new.photos.count
+        guard try PullPreparation.hasRoom(documents: written, resources: size(resources), folder, work) else { throw BookError.diskFull }
         for bytes in [new.project, new.photos] {
             let digest = BookFiles.digest(bytes)
             if try isStaged(digest, in: staged) { continue }
@@ -297,16 +382,13 @@ struct ElectronPull {
                                                  conflictCopy: marker.pull.conflictCopy))
         // The book was taken over before, and Electron has synced it since. The store's own record is of the same folder: with its `lastSynced` the mixture would
         // count as edits of that version. First, since Electron's marker leads back here.
-        if try electron.isTaken, let own = try BookClaim.existing(folder, locations)?.0, try own.sync()?.synced == true {
-            let lock = try FileLock.writer(own)
-            defer { withExtendedLifetime(lock) {} }
-            try PullPlan.abandon(trace, in: own)
-        }
+        if try electron.isTaken, let own, try own.sync()?.synced == true { try PullPlan.abandon(trace, in: own) }
         try probe(.pullSettled)
         try PullPlan.abandon(trace, in: record)
         try? probe(.pullRecorded)
-        try PullPlan.noteEnded(marker.digest, in: work)
-        try PullSign.remove(from: folder)
+        try PullPlan.noteEnded(PullPlan.givenUp + marker.digest, in: work)
+        // One of a pull that another Mac has begun in this folder stays: it says that the folder is half of that version.
+        if let sign = try PullSign.read(folder), try sign.isLeftOver(in: work, folder) { try PullSign.remove(from: folder) }
         BookFiles.remove(work.path + "/" + PullPlan.name)
         try? FileManager.default.removeItem(atPath: record.path + "/" + PullPlan.stagedName)
     }

@@ -44,26 +44,46 @@ struct PullSign: Codable, Equatable, Sendable {
         }
     }
 
-    /// nil when it is not there. One that says nothing, being damaged or of a newer version, has no files and stands for a mixture.
+    /// nil when it is not there; a folder or link of the name is none, and nobody's to take away. One that says nothing, being damaged or of a newer version, has no files and stands for a mixture.
     static func read(_ folder: String) throws -> PullSign? {
+        guard try isThere(folder) else { return nil }
         let bytes: Data
         do { bytes = try BookFiles.read(folder + "/" + name, maximum: 64 << 20) } catch where BookFiles.isMissing(error) { return nil }
         guard let sign = try? JSONDecoder().decode(PullSign.self, from: bytes), sign.version == 1 else { return PullSign(marker: "", files: []) }
         return sign
     }
+    private static func isThere(_ folder: String) throws -> Bool { try BookFiles.infoIfPresent(folder + "/" + name).map(BookFiles.isRegular) ?? false }
     private init(marker: String, files: [File]) { (self.marker, self.files) = (marker, files) }
 
     /// Whether the pull of this sign is over, or never began, as `state` knows: no pull is marked there, and it has this one's plan, or its marker among
-    /// those that have ended (`PullPlan.noteEnded`). What the files are now says nothing then: the user may have edited them since.
-    func isLeftOver(in state: StateFolder) throws -> Bool {
+    /// those that have ended (`PullPlan.noteEnded`). What the files are now says little then: the user may have edited them since.
+    ///
+    /// But a folder that is just what the pull was cut off in is that mixture, brought back whole from a backup or a copy, and not the version the pull ended with. Only a
+    /// pull that was given up ended with it.
+    func isLeftOver(in state: StateFolder, _ folder: String) throws -> Bool {
         guard !marker.isEmpty, try PullPlan.marker(in: state) == nil else { return false }
-        return try PullPlan.kept(in: state)?.marker == marker || PullPlan.ended(in: state).contains(marker)
+        if try PullPlan.kept(in: state)?.marker == marker { return true }
+        let ended = try PullPlan.ended(in: state)
+        if ended.contains(PullPlan.givenUp + marker) { return true }
+        return try ended.contains(marker) && !isMixture(folder)
+    }
+
+    /// Whether each file is as before the pull or as after it, and there are some of both.
+    private func isMixture(_ folder: String) throws -> Bool {
+        var (hasOld, hasNew) = (false, startsMixed == true)
+        for file in files {
+            let now = try Self.digest(file.path, in: folder, exactly: file.became == nil)
+            guard now == file.was || now == file.became else { return false }
+            if now != file.became { hasOld = true }
+            if now != file.was { hasNew = true }
+        }
+        return hasOld && hasNew
     }
 
     /// `state`: that of this folder on this Mac, if it has any.
     static func standing(of folder: String, state: StateFolder?) throws -> Standing {
         guard let sign = try read(folder) else { return .unsigned }
-        if let state, try sign.isLeftOver(in: state) { return .leftOver }
+        if let state, try sign.isLeftOver(in: state, folder) { return .leftOver }
         guard !sign.files.isEmpty else { return .mixed }
         // Nothing in it is taken on trust: only files of a book are looked at.
         guard sign.files.allSatisfy({ BookPath.manifests.contains($0.path) || PullPlan.isContent($0.path) || PullPlan.isOriginal($0.path) }) else { return .mixed }
@@ -82,17 +102,17 @@ struct PullSign: Codable, Equatable, Sendable {
     static func check(_ folder: String, state: StateFolder?, _ locations: BookLocations) throws {
         if try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
         guard try standing(of: folder, state: state) == .mixed, let sign = try read(folder) else { return }
-        switch try PullRun.other(than: state, by: sign, locations) {
+        switch try PullRun.other(than: state, by: sign, in: folder, locations) {
         case .over: return
         case .doubtful(let place): throw BookError.unfinishedSyncElsewhere(place)
-        case .begun, .none: throw BookError.unfinishedSync
+        case .begun, .begunInElectron, .none: throw BookError.unfinishedSync
         }
     }
 
     /// Takes away a sign that was left over, and then the plan by which it was known. False if it is none, and stays. Only by the writer of the book.
     @discardableResult
     static func clear(_ folder: String, _ state: StateFolder) throws -> Bool {
-        guard let sign = try read(folder), try sign.isLeftOver(in: state) else { return false }
+        guard let sign = try read(folder), try sign.isLeftOver(in: state, folder) else { return false }
         // It may come back, from a backup or another Mac, when the plan is gone.
         try PullPlan.noteEnded(sign.marker, in: state)
         try remove(from: folder)
@@ -106,6 +126,8 @@ struct PullSign: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let staged = folder + "/" + BookPath.staging(), path = folder + "/" + Self.name
+        // A folder or link of that name is not the store's. The user is told what is in the way.
+        guard try Self.isThere(folder) || BookFiles.infoIfPresent(path) == nil else { throw BookError.notWritable(Self.name) }
         try BookFiles.writeDurably(try encoder.encode(self), to: staged, mode: 0o644)
         do {
             let code = try BookFiles.move(staged, path)
@@ -119,7 +141,7 @@ struct PullSign: Codable, Equatable, Sendable {
 
     static func remove(from folder: String) throws {
         let path = folder + "/" + name
-        guard try BookFiles.infoIfPresent(path) != nil else { return }
+        guard try isThere(folder) else { return }
         guard BookFiles.remove(path) else { throw BookFiles.failure("Removing", path) }
         try BookFiles.syncDirectory(folder)
     }

@@ -1758,7 +1758,7 @@ public actor BookSession {
         // A session that is closing waits for nobody else, but here it does, for a moment.
         let coordination = closed ? Coordinated(presenter: self.coordination.presenter, patience: 1) : self.coordination
         let cleared = try? await offMain { () -> (isChanged: Bool, modified: Date?)? in
-            guard let sign = try PullSign.read(folder.path), try sign.isLeftOver(in: state) else { return nil }
+            guard let sign = try PullSign.read(folder.path), try sign.isLeftOver(in: state, folder.path) else { return nil }
             return try coordination.write(folder) { url in (try PullSign.clear(url.path, state), try? BookFiles.modified(url.path)) }
         }
         if let cleared { noteOwnWrite(cleared) }

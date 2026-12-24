@@ -49,11 +49,11 @@ final class ElectronPullTests: XCTestCase {
         let folder: URL, locations: BookLocations, electron: URL
         var own: StateFolder { get throws { try XCTUnwrap(try BookClaim.existing(folder.path, locations)?.0) } }
         var ownWork: [String] { get throws { (try? FileManager.default.contentsOfDirectory(atPath: locations.books.path).filter { $0.hasPrefix("electron-pull-") }) ?? [] } }
-        func open(_ access: BookAccess = .edit, _ rules: (any BookRules)? = nil) async throws -> BookSession {
+        func open(_ access: BookAccess = .edit, _ rules: (any BookRules)? = nil, here: Bool = false) async throws -> BookSession {
             var saving = BookSaving.onRequest
             saving.watches = false
             let rules = try rules ?? SwiftBookRules(template: EditGolden("everything").declarations)
-            return try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)
+            return try await BookSession.open(folder, locations: locations, rules: rules, access: access, finishingSyncHere: here, saving: saving)
         }
     }
 
@@ -384,10 +384,10 @@ final class ElectronPullTests: XCTestCase {
 
     // MARK: - What is refused, where Electron gives up or goes on
 
-    private func refused(_ mac: Mac, _ what: String, _ access: BookAccess = .edit, file: StaticString = #filePath, line: UInt = #line) async throws -> BookError? {
+    private func refused(_ mac: Mac, _ what: String, _ access: BookAccess = .edit, here: Bool = false, file: StaticString = #filePath, line: UInt = #line) async throws -> BookError? {
         let (book, state) = (book(try look(mac.folder)), try BookFiles.read(mac.electron.path + "/sync/sync.json", maximum: 1 << 20))
         do {
-            let session = try await mac.open(access)
+            let session = try await mac.open(access, here: here)
             await session.close()
             XCTFail(what + ": opened", file: file, line: line)
             return nil
@@ -487,5 +487,295 @@ final class ElectronPullTests: XCTestCase {
             XCTAssertNil(now["pull"])
             await again.close()
         }
+    }
+
+    /// As `testATakenBook`: open here, then in 1.0, which was cut off in a pull.
+    private func markAgain(_ mac: Mac) throws {
+        try FileManager.default.removeItem(at: mac.electron)
+        try paint(fixtures.folders[fixtures.named("marked").state], mac.electron)
+        try setRecordTime(mac, Date(timeIntervalSinceNow: 3))
+    }
+
+    /// The store's state of the book knows of a file beside the book that is the only one of its kind. Finishing Electron's pull does not sweep it.
+    func testWhatTheOwnStateIsInDoubtOf() async throws {
+        let mac = try mac(fixtures.named("staged, and not marked")), session = try await mac.open(), only = Data("the only copy\n".utf8)
+        await session.close()
+        let slot = BookPath.staging()
+        try only.write(to: mac.folder.appendingPathComponent(slot))
+        try Data("a\nb\ntexts/intro.md".utf8).write(to: URL(fileURLWithPath: mac.own.path + "/" + BookSaver.doubtPrefix + slot))
+        try markAgain(mac)
+        let again = try await mac.open()
+        XCTAssertEqual(try kept(again.openNotices), ["texts/intro.md": only])
+        await again.close()
+    }
+
+    /// A session that has the book open is the only one that writes to it.
+    func testABookThatIsOpenHere() async throws {
+        let mac = try mac(fixtures.named("staged, and not marked")), session = try await mac.open()
+        try markAgain(mac)
+        let error = try await refused(mac, "open here")
+        XCTAssertEqual(error, .alreadyOpen)
+        XCTAssertNil(try PullSign.read(mac.folder.path))
+        await session.close()
+        let again = try await mac.open()
+        XCTAssertNotNil(try StateFolder(existing: mac.electron)?.sync())
+        XCTAssertEqual(try StateFolder(existing: mac.electron)?.sync()?.unfinished, false)
+        await again.close()
+    }
+
+    // MARK: - Signs
+
+    /// Another Mac has begun a pull in this folder. That this one gives up Electron's says nothing of it.
+    func testTheSignOfAnotherMacStays() async throws {
+        let one = try fixtures.named("a staged file is missing, half-way"), mac = try mac(one), zero = String(repeating: "0", count: 64)
+        let text = try XCTUnwrap(BookContent.digest(of: mac.folder.path + "/texts/intro.md")), project = try XCTUnwrap(BookContent.digest(of: mac.folder.path + "/project.json"))
+        // The text is as after its pull, the project as before it.
+        let files: [[String: String]] = [["path": "texts/intro.md", "was": zero, "became": text], ["path": "project.json", "was": project, "became": zero]]
+        let sign: [String: Any] = ["version": 1, "marker": String(repeating: "a", count: 64), "files": files]
+        let bytes = try JSONSerialization.data(withJSONObject: sign), place = mac.folder.appendingPathComponent(PullSign.name)
+        try bytes.write(to: place)
+        for _ in 0..<2 {
+            do {
+                let session = try await mac.open()
+                await session.close()
+                XCTFail("opened")
+            } catch { XCTAssertEqual(error as? BookError, .unfinishedSync) }
+            XCTAssertEqual(try Data(contentsOf: place), bytes)
+        }
+        // Electron's is given up all the same.
+        XCTAssertEqual(try StateFolder(existing: mac.electron)?.sync()?.unfinished, false)
+    }
+
+    /// What was given up stays the mixture it was. Its sign, brought back, does not lock the book.
+    func testTheSignOfAPullThatWasGivenUp() async throws {
+        let one = try fixtures.named("marked"), mac = try mac(one)
+        // Some files are placed, and then the rest is lost.
+        XCTAssertThrowsError(try PullRun.resume(mac.folder.path, mac.locations, reader: StagedSnapshots(), probe: { if case .pullPlaced = $0 { throw Stopped() } }))
+        let place = mac.folder.appendingPathComponent(PullSign.name), bytes = try Data(contentsOf: place)
+        let work = try XCTUnwrap(StateFolder(existing: mac.locations.books.appendingPathComponent(mac.ownWork[0]))), plan = try XCTUnwrap(PullPlan.kept(in: work))
+        for file in plan.resources {
+            guard let digest = file.after, (try? BookContent.digest(of: mac.folder.path + "/" + file.path)) != digest else { continue }
+            try? FileManager.default.removeItem(atPath: mac.electron.path + "/sync/staged/" + digest)
+        }
+        let session = try await mac.open()
+        XCTAssertNotNil(try object(mac.own.bytes("sync/sync.json"))["abandoned"])
+        await session.close()
+        try bytes.write(to: place)
+        XCTAssertEqual(try PullSign.standing(of: mac.folder.path, state: nil), .mixed, "else this shows nothing")
+        let again = try await mac.open()
+        XCTAssertNil(try PullSign.read(mac.folder.path))
+        await again.close()
+    }
+
+    /// A folder or a link that has the name of the sign is none, and nobody's to take away.
+    func testAFolderOrLinkNamedLikeTheSign() async throws {
+        for isLink in [false, true] {
+            let mac = try mac(fixtures.named("staged, and not marked")), place = mac.folder.path + "/" + PullSign.name
+            let session = try await mac.open()
+            await session.close()
+            if isLink { try FileManager.default.createSymbolicLink(atPath: place, withDestinationPath: "project.json") } else { try FileManager.default.createDirectory(atPath: place, withIntermediateDirectories: false) }
+            for access in [BookAccess.readOnly, .edit] {
+                let session = try await mac.open(access)
+                await session.close()
+                XCTAssertNotNil(try BookFiles.infoIfPresent(place))
+            }
+            // A pull cannot say there what it does, so it does nothing, and names what is in the way.
+            try markAgain(mac)
+            let error = try await refused(mac, "in the way")
+            XCTAssertEqual(error, .syncStuck(.notWritable(PullSign.name)))
+            XCTAssertNotNil(try BookFiles.infoIfPresent(place))
+        }
+    }
+
+    /// Else every file would be replaced before the record turns out to be one that cannot be written.
+    func testARecordOfANewerVersion() async throws {
+        let mac = try mac(fixtures.named("marked"))
+        try replace("\"version\":1", "\"version\":2", mac)
+        for _ in 0..<2 {
+            let error = try await refused(mac, "a newer record")
+            XCTAssertTrue(error.map { "\($0)".contains("Update ImageFlow") } ?? false, "\(String(describing: error))")
+        }
+        XCTAssertNil(try PullSign.read(mac.folder.path))
+        try replace("\"version\":2", "\"version\":1", mac)
+        let session = try await mac.open()
+        await session.close()
+    }
+
+    /// The process ended when the sign was gone and the plan was not. What was kept is said once.
+    func testAPlanThatOutlivesItsSign() async throws {
+        let mac = try mac(fixtures.named("a text was edited since, at the start"))
+        let plan = mac.locations.books.path + "/electron-pull-" + (try FolderIdentity.electronKey(of: mac.folder.path)) + "/" + PullPlan.name
+        try BookFiles.$fault.withValue({ call, path in call == .remove && path == plan ? EIO : nil }) { _ = try PullRun.resume(mac.folder.path, mac.locations, reader: StagedSnapshots()) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plan))
+        XCTAssertNil(try PullSign.read(mac.folder.path))
+        for count in 0..<3 {
+            let session = try await mac.open()
+            XCTAssertEqual(try kept(session.openNotices), count == 0 ? ["texts/intro.md": Data("mine\n".utf8)] : [:], "\(count)")
+            XCTAssertEqual(try mac.ownWork, [])
+            await session.close()
+        }
+    }
+
+    // MARK: - A folder that was moved to another disk
+
+    /// Another folder with the same files, and nothing at the old place.
+    private func move(_ mac: Mac, copying: Bool = false) throws -> Mac {
+        let folder = work.appendingPathComponent("moved-" + UUID().uuidString + ".imageflow", isDirectory: true)
+        try FileManager.default.copyItem(at: mac.folder, to: folder)
+        if !copying { try FileManager.default.removeItem(at: mac.folder) }
+        let key = try FolderIdentity.electronKey(of: folder.path)
+        return Mac(folder: folder, locations: mac.locations, electron: mac.electron.deletingLastPathComponent().appendingPathComponent(key, isDirectory: true))
+    }
+    private func cut(_ mac: Mac, _ isLast: @escaping @Sendable (SaveStep) -> Bool) {
+        XCTAssertThrowsError(try PullRun.resume(mac.folder.path, mac.locations, reader: StagedSnapshots(), probe: { if isLast($0) { throw Stopped() } }))
+    }
+    /// Whether it can be told that the old folder is gone: not on exFAT.
+    private func findsFolders() throws -> Bool {
+        var info = statfs()
+        guard statfs(work.path, &info) == 0 else { throw BookFiles.failure("Reading", work.path) }
+        let type = withUnsafePointer(to: &info.f_fstypename) { $0.withMemoryRebound(to: CChar.self, capacity: 16) { String(cString: $0) } }
+        return !["exfat", "msdos"].contains(type)
+    }
+
+    /// The pull was begun here, and then the book went to another disk. It is finished there, and Electron's record goes with it.
+    func testAFolderThatWasMoved() async throws {
+        let one = try fixtures.named("marked"), here = try !findsFolders()
+        for isSigned in [true, false] {
+            let mac = try mac(one)
+            cut(mac) { if case .pullPlaced = $0 { return !isSigned }; return $0 == .pullSigned && isSigned }
+            // While the old folder is there, the other is a copy.
+            let copy = try move(mac, copying: true)
+            for isHere in [false, true] {
+                do {
+                    let session = try await copy.open(here: isHere)
+                    await session.close()
+                    XCTFail("the copy was opened")
+                } catch { XCTAssertEqual(error as? BookError, .unfinishedSync) }
+            }
+            let moved = try move(mac)
+            do {
+                let session = try await moved.open(.readOnly, here: here)
+                await session.close()
+                XCTFail("opened for reading")
+            } catch { XCTAssertEqual(error as? BookError, .unfinishedSync) }
+            let session = try await moved.open(here: here)
+            try compare(moved, one)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: mac.electron.path))
+            await session.close()
+            let again = try await moved.open()
+            await again.close()
+        }
+    }
+
+    /// The disk of the old folder is not connected: whether it is still there is for the user to say.
+    func testAFolderThatMayHaveBeenMoved() async throws {
+        let one = try fixtures.named("marked"), mac = try mac(one)
+        cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+        let work = mac.locations.books.path + "/" + (try mac.ownWork[0]), known = try XCTUnwrap(StateFolder(existing: URL(fileURLWithPath: work)).flatMap(BookHome.read))
+        // As `disconnect` of BookTests: the folder was on a volume that no disk here has.
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: work + "/" + BookHome.name))) as? [String: Any])
+        var folder = try XCTUnwrap(record["folder"] as? [String: Any])
+        folder["volume"] = "00000000-1111-2222-3333-444444444444"
+        record["folder"] = folder
+        try JSONSerialization.data(withJSONObject: record).write(to: URL(fileURLWithPath: work + "/" + BookHome.name))
+        let moved = try move(mac)
+        do {
+            let session = try await moved.open()
+            await session.close()
+            XCTFail("opened")
+        } catch { XCTAssertEqual(error as? BookError, .unfinishedSyncElsewhere(URL(fileURLWithPath: known.path, isDirectory: true))) }
+        let session = try await moved.open(here: true)
+        try compare(moved, one)
+        await session.close()
+    }
+
+    /// The process ends at each step of giving the folder what is known of it. Also of a book that was open here before, whose state goes with it.
+    func testCutOffWhileFollowingAFolder() async throws {
+        let one = try fixtures.named("marked"), first = try fixtures.named("staged, and not marked"), here = try !findsFolders()
+        for isTaken in [false, true] {
+            var stops = 0
+            for count in 0... {
+                let mac = try mac(isTaken ? first : one)
+                var id: String?
+                if isTaken {
+                    let session = try await mac.open()
+                    await session.close()
+                    id = try mac.own.name
+                    try markAgain(mac)
+                }
+                cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+                let moved = try move(mac), calls = Calls(until: count)
+                BookFiles.$fault.withValue(calls.pass) { _ = try? PullRun.resume(moved.folder.path, moved.locations, here: here, reader: StagedSnapshots()) }
+                let isDone = !FileManager.default.fileExists(atPath: mac.electron.path)
+                let session = try await moved.open(here: here)
+                XCTAssertEqual(try StateFolder(existing: moved.electron)?.sync()?.unfinished, false, "\(isTaken), \(count)")
+                XCTAssertNil(try PullSign.read(moved.folder.path))
+                XCTAssertEqual(try moved.ownWork, [], "\(isTaken), \(count)")
+                if let id { XCTAssertEqual(try moved.own.name, id, "\(count)") } else { try compare(moved, one) }
+                let question = await session.question
+                XCTAssertNil(question, "\(isTaken), \(count)")
+                await session.close()
+                if isDone { break }
+                stops += 1
+            }
+            XCTAssertGreaterThan(stops, 2)
+        }
+    }
+    /// Lets so many changes to the disk pass, and none after.
+    private final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var left: Int
+        init(until count: Int) { left = count }
+        func pass(_ call: BookFiles.Call, _ path: String) -> Int32? {
+            guard [.write, .flush, .rename, .remove].contains(call) else { return nil }
+            return lock.withLock {
+                left -= 1
+                return left < 0 ? EIO : nil
+            }
+        }
+    }
+
+    /// The book was open here before, and its pull is given up at the new place: what this store had last synced is no base for that mixture, as in `testATakenBook`.
+    func testAMovedFolderThatIsGivenUp() async throws {
+        let mac = try mac(fixtures.named("staged, and not marked")), session = try await mac.open(), id = try mac.own.name
+        await session.close()
+        XCTAssertNotNil(try object(mac.own.bytes("sync/sync.json"))["lastSynced"])
+        try markAgain(mac)
+        cut(mac) { $0 == .pullSigned }
+        let moved = try move(mac)
+        for name in try FileManager.default.contentsOfDirectory(atPath: mac.electron.path + "/sync/staged") { try FileManager.default.removeItem(atPath: mac.electron.path + "/sync/staged/" + name) }
+        let again = try await moved.open(here: !findsFolders()), now = try object(moved.own.bytes("sync/sync.json"))
+        XCTAssertEqual(try moved.own.name, id)
+        XCTAssertNil(now["lastSynced"])
+        XCTAssertNotNil(now["abandoned"])
+        await again.close()
+    }
+
+    /// Electron has a record of the folder at its new place, too. Neither is thrown away.
+    func testAMovedFolderThatElectronKnows() async throws {
+        let mac = try mac(fixtures.named("marked"))
+        cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+        let moved = try move(mac)
+        try paint(fixtures.folders[fixtures.named("staged, and not marked").state], moved.electron)
+        let before = try look(moved.electron)
+        let error = try await refused(moved, "known to Electron", here: try !findsFolders())
+        XCTAssertEqual(error, .unfinishedSync)
+        XCTAssertEqual(try look(moved.electron), before)
+        XCTAssertEqual(try StateFolder(existing: mac.electron)?.sync()?.unfinished, true)
+    }
+
+    /// Without room for the version nothing is begun: no sign, and the book is as it was.
+    func testNoRoomForTheVersion() async throws {
+        let one = try fixtures.named("marked"), mac = try mac(one), before = book(try look(mac.folder))
+        for full in [mac.folder.path, mac.locations.books.path] {
+            try PullPreparation.$givenRoom.withValue({ $0.hasPrefix(full) ? 1 << 20 : nil }) {
+                XCTAssertThrowsError(try PullRun.resume(mac.folder.path, mac.locations, reader: StagedSnapshots())) { XCTAssertEqual($0 as? BookError, .syncStuck(.diskFull)) }
+            }
+            XCTAssertNil(try PullSign.read(mac.folder.path))
+            XCTAssertEqual(book(try look(mac.folder)), before)
+        }
+        let session = try await mac.open()
+        try compare(mac, one)
+        await session.close()
     }
 }

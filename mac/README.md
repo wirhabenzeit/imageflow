@@ -1185,7 +1185,9 @@ sign opens, for editing or reading, only if that is safe:
 | the state is here, but it cannot be told whether the old folder is gone (its disk is not connected, or is exFAT or FAT), and there are some files of each version | `unfinishedSyncElsewhere` with the old place, until the user says that the book was moved: `open(…, finishingSyncHere: true)` |
 | is a copy beside the original, or is on another Mac: no file was changed yet, or every one was | it opens as any copy or unknown book does, and the sign goes |
 | the same, but with some files of each version | `unfinishedSync`, whatever is tried here. The Mac that began can finish its folder. Nothing is changed in this one |
-| no marker is in the state, which has the plan, or the sign's marker among the last 32 that have ended | left over from a pull that never began or has ended, or brought back by a backup or another Mac. However the files were edited since, the book opens and the sign goes. The same if the folder was moved and the old one is gone |
+| no marker is in the state, which has the plan, or the sign's marker among the last 32 that have ended | left over from a pull that never began or has ended, or the sign alone was brought back by a backup or another Mac. However the files were edited since, the book opens and the sign goes. The same if the folder was moved and the old one is gone |
+| the sign's marker is among those that have ended, but every file is as before the pull or as after it, with some of both | the mixture itself was brought back, by a backup or as a copy made during the pull: `unfinishedSync`. Only where the pull was given up is that mixture the user's book, and it opens |
+| a folder or a link has the sign's name | it is no sign and stays. The book opens. A pull is refused (`notWritable` with the name) before its marker |
 
 An open session looks for the sign, too, before it takes in what is in the folder or copies it. One that was left over it takes away before each save, with each look and when it closes: with an edit beside it the
 folder would look like a mixture on a Mac that knows no better.
@@ -1198,7 +1200,7 @@ folder would look like a mixture on a Mac that knows no better.
   the files the pull had moved aside, and returns them. *Tell the user before:* pages, texts and template may be of two versions and not fit together; the whole version is still in the sync, for another Mac or a fresh download; the original
   stays; the copy does not sync until they start it, and then as another book.
 
-**What cannot be had cheaply.** A copy that leaves hidden files out has no sign, and **shows the mixture**: the manifests have no place for a mark that Electron's strict schema and older versions would accept, and only a digest of
+**What cannot be had cheaply.** (Known, and left so.) A whole folder that was moved to another disk after the marker was written and before any file changed, while the old disk is away, opens as a separate book, and cannot get its sync state back. A copy that leaves hidden files out has no sign, and **shows the mixture**: the manifests have no place for a mark that Electron's strict schema and older versions would accept, and only a digest of
 all files would tell. In a folder that two Macs share, the files and the sign arrive in any order: files that come before the sign show a mixture until it arrives, and an open session then stops taking anything in until the sign is gone. In both cases nothing
 is lost, as the last synced version stays in the sync, and a sync finds a state revision that is no version's: it is taken for edits of whoever has it. Such a folder is safe only when it is whole on both.
 
@@ -1218,6 +1220,7 @@ may itself be cut off anywhere.
   A local file that cannot be read stops the pull.
 - *What is derived does not hold it up:* `assets-meta.json` gets the new facts if it can.
 - *The sign says less than the state.* What this Mac's state knows of a pull counts before what the files look like, but only for the folder it is the state of: a copy beside the original may have been made in the middle.
+- *That a pull has ended says nothing of a folder that is just what the pull was cut off in.* So the files are compared before a sign counts as left over from an ended pull. A pull that was given up is noted as such (`given up: ` before its marker in `pull-ended.json`).
 - *Typing begins on the new text.* The session has the new documents before `beginEdit()` works again.
 - *While a pull is unfinished the folder is neither version.* So the session does not look at it, save, copy or edit before it is finished.
 
@@ -1243,10 +1246,25 @@ same `PullRun`, or by giving it up as `abandonPull` does. Either way the book op
 
 **Stricter than Electron,** which gives the pull up on any error:
 
-- What may be better tomorrow keeps the marker, and the book is refused with the reason (`syncStuck`): a locked file, by name; a full disk or one that fails; a snapshot or a marker of a newer version of the app; `project.json` or `photos.json` here damaged (Electron
+- What may be better tomorrow keeps the marker, and the book is refused with the reason (`syncStuck`): a locked file, by name; a full disk or one that fails; a snapshot, a marker or a `sync.json` (`version` other than 1) of a newer version of the app; `project.json` or `photos.json` here damaged (Electron
   does not open the book then either, and has given the pull up).
 - A file somebody wrote after the marker, by its change time against that of `sync.json` (on HFS+, exFAT and FAT also within the two seconds before, which they cannot tell), is kept beside the book and reported. So is a link in the template that goes. Electron replaces and deletes them.
 - What cannot be finished is known before a file is touched, where Electron writes until it fails.
+
+**What it relies on,** besides the above:
+
+- *Only one writes to the folder.* The lock of the store's own state of the book, if there is one, is held from before Electron's save is finished until the pull has ended: a book that is open here is refused (`alreadyOpen`).
+- *What cannot be written at the end is refused at the start.* The version of `sync.json` is read before anything is changed, and the room for all files, documents and the journal is there before the sign is written.
+- *No staging file goes that some state knows of.* Before the journal's recovery sweeps with only this pull's folder in view, the files that any state on this Mac is in doubt of are kept and reported.
+- *Only a sign that is known goes.* One of another Mac's pull stays when this pull is given up, and the folder is then refused for it.
+
+**A folder that was moved to another disk** after the sign was written. The sign names the marker, and the marker is found in Electron's record under the old key (`ElectronPull.begun`). Where the old folder was is in `home.json` of `electron-pull-<key>/`, written before the sign.
+If the old folder is there, this one is a copy: `unfinishedSync`. If that cannot be told, `unfinishedSyncElsewhere` until the user says so (`finishingSyncHere: true`). If it is gone, all that is known goes to the new key (`ElectronPull.follow`), and the pull is ended as if it had begun there:
+1. `electron-pull-<key>/` is renamed. 2. The `home.json` of the store's own state of the book, if there is one, names the new place. 3. The new key is noted as taken over, if the old one was. 4. Electron's `persistence/<key>` is renamed.
+*A crash in between:* until 4 the record is found under the old key, and each step that is done already is passed over. If Electron has a record under the new key too, nothing is changed and the folder stays refused; `copyUnfinished` is the way out. The approvals of a book
+that was never open in this app stay under the old key, as in Electron, so the user is asked again.
+
+*Not found:* a folder that was moved before this app wrote its sign. Without one it cannot be told from an older or an edited copy of the book, and finishing would write over that. It opens as an unknown book, with the question of where its sync is.
 
 Different too: the history has no line for the pull, a folder of the template that is empty now may stay, and a version that changes only the case of a folder of texts is given up.
 
