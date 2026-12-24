@@ -55,7 +55,9 @@ export type Observed =
       | { file: string; facts?: undefined }
       /** No file to read in place: the facts stand for the original until `preview` or `materialize` produces pixels. */
       | { file?: undefined; facts: ProvidedFacts }))
-  | { state: Unavailable; problem: string };
+  | { state: Unavailable; problem: string;
+      /** The photo's stored preview stands in for it whatever the state, and nothing that was cached of its file: who reports it read the file last. */
+      lastPreview?: true };
 
 /**
  * One photo's result of `preview` or `materialize`. Both yield one per photo as it finishes, so the host can report
@@ -102,9 +104,10 @@ export interface SourceProvider<L extends Locator> {
   /**
    * The current state of each photo, in the order given, without reading pixels: cheap enough to run for every photo
    * of a book when it opens and again before an export. Never throws for one photo's failure. `signal` ends the wait of a
-   * caller that has given up; what is then answered is of no use.
+   * caller that has given up; what is then answered is of no use. `originals`: an export asks, which reads the files
+   * themselves; a provider that otherwise answers for them with facts then names each file.
    */
-  observe(book: string, refs: readonly SourceRef<L>[], options?: { signal?: AbortSignal }): Promise<Observed[]>;
+  observe(book: string, refs: readonly SourceRef<L>[], options?: { signal?: AbortSignal; originals?: boolean }): Promise<Observed[]>;
   /**
    * Screen previews (1400 px on the long edge, sRGB) written into `staging`, each with the revisions it was made from.
    * Several at once, like `materialize`, because an import or an edit of many photos asks for many. Left out by a

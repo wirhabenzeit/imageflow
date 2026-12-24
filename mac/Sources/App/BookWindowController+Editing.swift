@@ -16,6 +16,8 @@ extension BookWindowController {
         }
         editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         editing.panels.onBook = { [weak self] in self?.show($0) }
+        assetStrip.showsStates = true
+        editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
         editing.follower.onMoved = { [weak self] in Task { await self?.bookMoved() } }
         editing.follower.onProblem = { [weak self] message in
@@ -145,10 +147,14 @@ extension BookWindowController {
         if !dirty.isEmpty { beginPreviewPass(previewURLs, first: min(requested, ids.count - 1), refreshing: dirty) }
     }
     private func refreshAssetsSoon() {
-        assetsDue?.cancel()
-        let due = DispatchWorkItem { [weak self] in self?.refreshAssets() }
+        // One that waits already takes this in. Put off each time, it would never come while pictures arrive.
+        guard assetsDue == nil, let editing else { return }
+        let due = DispatchWorkItem { [weak self] in
+            self?.assetsDue = nil
+            self?.refreshAssets()
+        }
         assetsDue = due
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: due)
+        DispatchQueue.main.asyncAfter(deadline: .now() + editing.assets.pause, execute: due)
     }
 
     // MARK: The panels
@@ -172,12 +178,16 @@ extension BookWindowController {
         }
     }
     func showAssets() {
-        guard let panels = editing?.panels else { return }
+        guard let source = editing?.assets else { return }
+        // One at a time: the later one knows more.
+        guard !isReadingAssets else { return assetsOutdated = true }
+        (isReadingAssets, assetsOutdated) = (true, false)
         Task { [weak self] in
-            // One that is of an older book than the window shows leaves them outdated: the next book asks again.
-            guard let state = try? await panels.assets(), let self else { return }
-            self.assetsOutdated = false
-            self.apply(assets: state)
+            let state = await source.state()
+            guard let self, !self.coordinator.isClosing else { return }
+            self.isReadingAssets = false
+            if let state, state != self.assets { self.apply(assets: state) }
+            if self.assetsOutdated { self.refreshAssetsSoon() }
         }
     }
     /// Only the sheet the user is on is worth showing.

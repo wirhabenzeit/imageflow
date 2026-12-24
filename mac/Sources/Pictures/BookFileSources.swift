@@ -1,0 +1,411 @@
+import Foundation
+
+/// How a linked text or parameter file of an open book is now.
+public struct LinkedDocument: Equatable, Sendable {
+    /// nil while it can be read, else why not.
+    public var problem: String?
+    public var state: PictureReport.State
+    /// Of a text that can be read.
+    public var contents: Data?
+    var digest: String?
+    var stamp: String?
+}
+
+/// What was just read of a linked text or parameter file, for the copy that the book keeps of it.
+public struct LinkedReading: Equatable, Sendable {
+    /// `markdown:<id>` or `file:<id>`.
+    public let key: String
+    /// Of the original.
+    public let path: String
+    public let contents: Data
+}
+
+/// The sources of an open book that are files: its photos in the folder and linked from elsewhere, and its linked texts and parameter files. It finds
+/// them, reads what is new, stores the previews, and follows each file where it is.
+///
+/// A photo is shown at once by what the book has recorded of it. Whether its file is the one that was recorded is told by its stamp, which the book's state on
+/// this Mac keeps (`FileMemory`): only another one is read, in the background.
+actor BookFileSources {
+    struct Pace: Sendable {
+        /// How long the folders are heard before their files are looked at.
+        var quiet: TimeInterval = 0.3
+        /// For what the system tells nothing of: files that are away, and those on a server.
+        var poll: Duration = .seconds(10)
+        /// Before a file that may still be being written is read again.
+        var half: Duration = .milliseconds(700)
+    }
+    static let readAtOnce = 4
+
+    private let store: PicturePreviewStore
+    private let facts: PictureFactStore
+    private let mailbox: PictureMailbox
+    private let mirror: @Sendable ([LinkedReading], Set<String>) async -> Void
+    private let pace: Pace
+    private let work = PictureWorkQueue(atOnce: readAtOnce)
+
+    private var place: PicturesPlace?
+    private var folder = ""
+    private var approvals = SourceApprovals(nil)
+    private var sources: [String: FileSource] = [:]
+    private(set) var states: [String: PictureState] = [:]
+    private(set) var documents: [String: LinkedDocument] = [:]
+    private var modified: [String: Date] = [:]
+    /// Where the photos are that were found, by ID.
+    private(set) var originals: [String: URL] = [:]
+    private var memory = FileMemory(nil)
+    /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
+    private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
+    private var isAway: Set<String> = []
+
+    private var queued: [String: FileSource.Found] = [:]
+    private var reading: [String: String] = [:]
+    private var worker: Task<Void, Never>?
+    private var progress = PictureProgress(done: 0, total: 0)
+
+    private var watch: FolderWatch?
+    private var hearsAll = true
+    private var poll: Task<Void, Never>?
+    private var lookAgain: Task<Void, Never>?
+    private var isLookDue = false
+    private var turn: Task<Void, Never>?
+    private var mirroring: Task<Void, Never>?
+    private var mirrored: Set<String>?
+
+    private var changes: Set<String> = [], linkedChanges: Set<String> = []
+    private var isEditing = false, isClosed = false
+    /// How many files were read for a photo, and how many of them needed a preview; for tests.
+    private(set) var reads = 0
+
+    init(store: PicturePreviewStore, facts: PictureFactStore, mailbox: PictureMailbox, pace: Pace = Pace(), mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void) {
+        (self.store, self.facts, self.mailbox, self.pace, self.mirror) = (store, facts, mailbox, pace, mirror)
+    }
+
+    func report(_ id: String) -> PictureReport? {
+        states[id].map { state in
+            var report = PictureReport(state)
+            report.modified = modified[id]
+            return report
+        }
+    }
+
+    // MARK: The book
+
+    /// The files of the book and where it is, on opening and whenever they may be others. Returns when each was looked for; what has to be read comes in the background.
+    func open(_ all: [FileSource], at place: PicturesPlace) async {
+        guard !isClosed else { return }
+        if place.state != self.place?.state { memory = FileMemory(place.state) }
+        (self.place, folder, approvals) = (place, place.folder.realPath?.path ?? place.folder.path, SourceApprovals(place.approvals))
+        // A text or a parameter file in the folder is the session's.
+        sources = Dictionary(uniqueKeysWithValues: all.filter { $0.kind == .photo || $0.isLinked }.map { ($0.key, $0) })
+        let photos = Set(sources.values.filter { $0.kind == .photo }.map(\.id))
+        states = states.filter { photos.contains($0.key) }
+        modified = modified.filter { photos.contains($0.key) }
+        originals = originals.filter { photos.contains($0.key) }
+        documents = documents.filter { sources[$0.key] != nil }
+        failed = failed.filter { sources[$0.key] != nil }
+        queued = queued.filter { sources[$0.key] != nil }
+        isAway = isAway.filter { sources[$0] != nil }
+        memory.keep(photos)
+        follow()
+        await look(tell: false)
+        startPolling()
+    }
+
+    /// Tries again what could not be read.
+    func retry() async {
+        failed = [:]
+        await look(tell: true)
+    }
+    func setEditing(_ editing: Bool) {
+        isEditing = editing
+        tellChanges()
+    }
+    /// Returns when all that was read is stored and with the book.
+    func flush() async {
+        memory.save()
+        await mirroring?.value
+    }
+    func close() async {
+        isClosed = true
+        watch = nil
+        let running = [worker, poll, lookAgain].compactMap { $0 }
+        for task in running { task.cancel() }
+        for task in running { await task.value }
+        await flush()
+    }
+
+    // MARK: Following the files
+
+    private func follow() {
+        let linked = Set(sources.values.filter { $0.isLinked && approvals.allows($0) }.map { ($0.path as NSString).deletingLastPathComponent })
+        let own = sources.values.contains { !$0.isLinked } ? [folder + "/" + FileSource.Kind.photo.folder] : []
+        let folders = linked.union(own)
+        guard folders != watch?.folders ?? [] else { return }
+        hearsAll = folders.allSatisfy(FolderWatch.hears)
+        watch = folders.isEmpty ? nil : FolderWatch(folders, latency: pace.quiet) { [weak self] in Task { await self?.heard() } }
+    }
+    private func startPolling() {
+        guard poll == nil, !sources.isEmpty else { return }
+        poll = Task { [weak self, pace] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pace.poll)
+                guard !Task.isCancelled else { return }
+                await self?.pollNow()
+            }
+        }
+    }
+    private func pollNow() async { if !hearsAll || !isAway.isEmpty { await look(tell: true) } }
+
+    private func heard() {
+        isLookDue = true
+        guard lookAgain == nil, !isClosed else { return }
+        lookAgain = Task {
+            while self.takeDue() { await self.look(tell: true) }
+        }
+    }
+    private func takeDue() -> Bool {
+        defer { isLookDue = false }
+        if !isLookDue || isClosed { lookAgain = nil; return false }
+        return true
+    }
+
+    // MARK: Looking
+
+    /// One look after the other: what a later one finds is newer.
+    private func look(tell: Bool) async {
+        let before = turn
+        let task = Task {
+            await before?.value
+            await self.lookNow(tell: tell)
+        }
+        turn = task
+        await task.value
+    }
+
+    private struct Seen: Sendable { let source: FileSource; let found: Result<FileSource.Found, PictureProblem>; let head: PictureFacts? }
+
+    private func lookNow(tell: Bool) async {
+        guard !isClosed, place != nil else { return }
+        let (folder, approvals, all) = (folder, approvals, sources.values.sorted { $0.key < $1.key })
+        // A book that is being moved: the session says where it is, or that it is gone.
+        guard FileManager.default.fileExists(atPath: folder) else { return }
+        let known = Set(all.filter { $0.kind == .photo && facts.fact($0.id) != nil }.map(\.id))
+        let seen = await Self.offMain {
+            all.map { source -> Seen in
+                let found = source.find(in: folder, approvals)
+                guard source.kind == .photo, !known.contains(source.id), case .success(let file) = found else { return Seen(source: source, found: found, head: nil) }
+                return Seen(source: source, found: found, head: PhotoFile.facts(of: file.file))
+            }
+        }
+        guard !isClosed, self.folder == folder, self.approvals == approvals else { return }
+        var texts: [Seen] = []
+        for own in seen where sources[own.source.key] == own.source {
+            if case .success = own.found { isAway.remove(own.source.key) } else { isAway.insert(own.source.key) }
+            if own.source.kind == .photo { take(own, tell: tell) } else { texts.append(own) }
+        }
+        await read(documents: texts, tell: tell)
+        startWorker()
+        tellChanges()
+    }
+
+    private func take(_ own: Seen, tell: Bool) {
+        let key = own.source.key, id = own.source.id, fact = facts.fact(id)
+        originals[id] = try? own.found.get().file
+        switch own.found {
+        case .failure(let problem):
+            queued[key] = nil
+            set(id, .unavailable(problem, fact: fact), modified: nil, tell: tell)
+        case .success(let found):
+            let isStored = fact.map { store.path($0.digest) != nil } ?? false
+            if isStored, let fact, fact.revisions == nil, let known = memory[id], known.path == found.file.path, known.stamp == found.stamp, known.digest == fact.digest {
+                queued[key] = nil
+                return set(id, .shown(.init(fact: fact, previous: fact, change: .none)), modified: found.modified, tell: tell)
+            }
+            if let failure = failed[key], failure.stamp == found.stamp {
+                queued[key] = nil
+                return set(id, .unavailable(failure.problem, fact: fact), modified: found.modified, tell: tell)
+            }
+            if reading[key] != found.stamp { queued[key] = found }
+            // Until it is read, it is the picture that the book knows.
+            if isStored, let fact { return set(id, .shown(.init(fact: fact, previous: fact, change: .none)), modified: found.modified, tell: tell) }
+            // Its size lays it out meanwhile.
+            let head = own.head.map { PictureFact(digest: String(repeating: "0", count: 64), facts: $0, revisions: nil, verified: "1970-01-01T00:00:00.000Z") }
+            guard let laidOut = fact ?? head else {
+                (queued[key], failed[key]) = (nil, (found.stamp, PhotoFile.unsupported))
+                return set(id, .unavailable(PhotoFile.unsupported, fact: nil), modified: found.modified, tell: tell)
+            }
+            set(id, .pending(laidOut), modified: found.modified, tell: tell)
+        }
+    }
+
+    private func set(_ id: String, _ state: PictureState, modified date: Date?, tell: Bool) {
+        let before = report(id)
+        (states[id], modified[id]) = (state, date)
+        if tell, report(id) != before { changes.insert(id) }
+    }
+    private func tellChanges() {
+        guard !isEditing, !isClosed else { return }
+        if !changes.isEmpty { mailbox.put(.changed(PictureChanges(pictures: changes))); changes = [] }
+        if !linkedChanges.isEmpty { mailbox.put(.linked(linkedChanges)); linkedChanges = [] }
+    }
+
+    // MARK: Reading photos
+
+    private func startWorker() {
+        guard worker == nil, !queued.isEmpty, !isClosed else { return }
+        worker = Task(priority: .utility) {
+            while let batch = self.nextBatch() {
+                await forEachPicture(batch, atOnce: Self.readAtOnce) { source, found in await self.read(source, found) }
+            }
+        }
+    }
+    private func nextBatch() -> [(FileSource, FileSource.Found)]? {
+        guard !isClosed, !queued.isEmpty else {
+            worker = nil
+            progress = PictureProgress(done: 0, total: 0)
+            mailbox.put(.progress(nil), from: .files)
+            memory.save()
+            return nil
+        }
+        let batch = queued.compactMap { key, found in sources[key].map { ($0, found) } }.sorted { $0.0.key < $1.0.key }
+        for (source, found) in batch { reading[source.key] = found.stamp }
+        queued = [:]
+        progress.total += batch.count
+        mailbox.put(.progress(progress), from: .files)
+        return batch
+    }
+
+    private func read(_ source: FileSource, _ found: FileSource.Found) async {
+        let key = source.key, store = store, pace = pace, folder = folder, approvals = approvals
+        reads += 1
+        func read() async -> Result<PhotoFile.Contents, PictureProblem> {
+            do { return .success(try await work.run(priority: 2) { try PhotoFile.read(found.file, into: store) }) } catch {
+                return .failure(error as? PictureProblem ?? PictureProblem(state: .unreadable, text: "Original unavailable: " + error.localizedDescription))
+            }
+        }
+        var result = await read()
+        if (try? result.get().isWhole) != true, !Task.isCancelled {
+            // It may be that its app still writes it.
+            try? await Task.sleep(for: pace.half)
+            if case .success(let now) = source.find(in: folder, approvals), now.stamp == found.stamp, case .failure = result { result = await read() }
+        }
+        let now = source.find(in: folder, approvals)
+        reading[key] = nil
+        progress.done += 1
+        guard !isClosed, sources[key] == source, self.folder == folder, self.approvals == approvals else { return }
+        mailbox.put(.progress(progress), from: .files)
+        guard case .success(let same) = now, same.stamp == found.stamp else {
+            // Another one by now.
+            take(Seen(source: source, found: now, head: nil), tell: true)
+            return tellChanges()
+        }
+        switch result {
+        case .failure(let problem):
+            failed[key] = (found.stamp, problem)
+            set(source.id, .unavailable(problem, fact: facts.fact(source.id)), modified: found.modified, tell: true)
+        case .success(let contents):
+            failed[key] = nil
+            let fact = record(contents, for: source.id)
+            memory[source.id] = .init(path: found.file.path, stamp: found.stamp, digest: contents.digest)
+            set(source.id, .shown(.init(fact: fact, previous: nil, change: .none)), modified: found.modified, tell: true)
+        }
+        tellChanges()
+    }
+
+    private func record(_ contents: PhotoFile.Contents, for id: String) -> PictureFact {
+        let previous = facts.fact(id)
+        var fact = PictureFact(digest: contents.digest, facts: contents.facts, revisions: nil, verified: PictureFact.now())
+        if let previous, previous.digest == fact.digest {
+            fact.unknown = previous.unknown
+            var same = fact
+            same.verified = previous.verified
+            if same == previous { return previous }
+        }
+        facts.record(fact, for: id)
+        return fact
+    }
+
+    // MARK: Linked texts and parameter files
+
+    private func read(documents seen: [Seen], tell: Bool) async {
+        var readings: [LinkedReading] = []
+        for own in seen {
+            let key = own.source.key, before = documents[key]
+            var next: LinkedDocument
+            switch own.found {
+            case .failure(let problem): next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
+            case .success(let found):
+                if before?.state == .available, before?.stamp == found.stamp { continue }
+                guard let (contents, stamp) = await contents(of: own.source, found) else {
+                    // It is changing: the next look finds it.
+                    isAway.insert(key)
+                    continue
+                }
+                next = LinkedDocument(state: .available, contents: own.source.kind == .markdown ? contents : nil, digest: PictureHash.sha256(contents), stamp: stamp)
+                if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
+            }
+            guard sources[key] == own.source else { continue }
+            documents[key] = next
+            if tell, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
+        }
+        let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))
+        guard !readings.isEmpty || linked != mirrored else { return }
+        mirrored = linked
+        let (before, mirror) = (mirroring, mirror)
+        mirroring = Task {
+            await before?.value
+            await mirror(readings, linked)
+        }
+    }
+
+    private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String)? {
+        let (folder, approvals) = (folder, approvals)
+        return await Self.offMain {
+            var found = found
+            for attempt in 0..<5 {
+                if attempt > 0 { usleep(useconds_t(40_000 * attempt)) }
+                guard let contents = try? Data(contentsOf: found.file), case .success(let now) = source.find(in: folder, approvals) else { return nil }
+                if now == found { return (contents, now.stamp) }
+                found = now
+            }
+            return nil
+        }
+    }
+
+    private static func offMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) } }
+    }
+}
+
+/// Which file each photo of a book was when it was last read on this Mac: `pictures.json` in the book's state folder. What it says is checked against the
+/// facts of the book and the store, so one that is missing or wrong only costs that the files are read again.
+struct FileMemory {
+    struct Entry: Equatable { var path: String; var stamp: String; var digest: String }
+    static let name = "pictures.json"
+    private let file: URL?
+    private var entries: [String: Entry]
+    private var isChanged = false
+
+    init(_ folder: URL?) {
+        file = folder?.appendingPathComponent(Self.name)
+        let json = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? PictureJSON(parsing: $0) }
+        entries = json?["version"]?.integer == 1 ? (json?["photos"]?.object ?? [:]).compactMapValues { entry in
+            guard let path = entry["path"]?.string, let stamp = entry["stamp"]?.string, let digest = entry["digest"]?.string else { return nil }
+            return Entry(path: path, stamp: stamp, digest: digest)
+        } : [:]
+    }
+    subscript(id: String) -> Entry? {
+        get { entries[id] }
+        set { if entries[id] != newValue { (entries[id], isChanged) = (newValue, true) } }
+    }
+    mutating func keep(_ ids: Set<String>) {
+        let left = entries.filter { ids.contains($0.key) }
+        if left.count != entries.count { (entries, isChanged) = (left, true) }
+    }
+    mutating func save() {
+        guard isChanged, let file else { return }
+        isChanged = false
+        let photos = entries.mapValues { PictureJSON.object(["path": .string($0.path), "stamp": .string($0.stamp), "digest": .string($0.digest)]) }
+        try? PictureJSON.object(["version": .number(1), "photos": .object(photos)]).data().write(to: file, options: .atomic)
+    }
+}

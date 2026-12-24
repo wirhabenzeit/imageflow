@@ -138,6 +138,12 @@ public final class EditQueue: @unchecked Sendable {
         return try await rules.loaded(now).keptContent(of: sheet).map { ($0, now.revision) }
     }
 
+    /// The photos, texts and files of the book as it is now, and where it uses them.
+    public func sources() async throws -> (sources: BookSources, book: BookSnapshot) {
+        let now = await session.current.snapshot
+        return (try await rules.sources(now), now)
+    }
+
     private func editsSubmitted() async {
         let before = lock.withLock { last }
         _ = await before?.value

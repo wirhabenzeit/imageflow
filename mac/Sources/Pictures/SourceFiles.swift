@@ -1,0 +1,142 @@
+import CoreServices
+import Foundation
+
+/// Where an open book is, and what is allowed to it on this Mac.
+public struct PicturesPlace: Equatable, Sendable {
+    public var folder: URL
+    /// `approvals.json`: the files outside the book that the user chose. Nothing else outside it is read, nor looked at.
+    public var approvals: Data?
+    /// The book's own state folder on this Mac, for what was read of its files. nil for a book that keeps none.
+    public var state: URL?
+    public init(folder: URL, approvals: Data?, state: URL?) { (self.folder, self.approvals, self.state) = (folder, approvals, state) }
+}
+
+/// The files the user allowed a book to read outside its folder, as desktop/source-access.ts keeps them.
+struct SourceApprovals: Equatable, Sendable {
+    private struct Grant: Equatable, Sendable { let path: String; let accept: [String]? }
+    private let grants: [String: Grant]
+
+    init(_ file: Data?) {
+        let entries = file.flatMap { try? PictureJSON(parsing: $0) }?.object ?? [:]
+        grants = entries.compactMapValues { entry in entry["path"]?.string.map { Grant(path: $0, accept: entry["accept"]?.array?.compactMap(\.string)) } }
+    }
+    func allows(_ source: FileSource) -> Bool {
+        guard source.isLinked else { return true }
+        guard let grant = grants[source.key], grant.path.utf8.elementsEqual(source.path.utf8) else { return false }
+        return source.kind != .file || grant.accept?.contains(source.fileExtension) == true
+    }
+}
+
+/// A photo, a text or a parameter file of a book that is a file: in the book's folder, or linked from elsewhere on this Mac (src/source-locations.ts).
+public struct FileSource: Hashable, Sendable {
+    public enum Kind: String, Sendable {
+        case photo, markdown, file
+        var folder: String { switch self { case .photo: return "photos"; case .markdown: return "texts"; case .file: return "files" } }
+    }
+    public let kind: Kind
+    public let id: String
+    /// Absolute of a linked one, else relative to the book.
+    public let path: String
+    public let isLinked: Bool
+    public var key: String { kind.rawValue + ":" + id }
+    /// With its full stop, in lower case.
+    var fileExtension: String { let own = (path as NSString).pathExtension; return own.isEmpty ? "" : "." + own.lowercased() }
+
+    init(_ kind: Kind, _ id: String, path: String, isLinked: Bool) { (self.kind, self.id, self.path, self.isLinked) = (kind, id, path, isLinked) }
+    private init?(_ kind: Kind, _ id: String, _ entry: PictureJSON) {
+        guard let path = entry.string ?? entry["path"]?.string else { return nil }
+        self.init(kind, id, path: path, isLinked: entry["linked"] == .bool(true))
+    }
+
+    /// Those of a book, by key in order.
+    static func all(project: Data?, photos: Data) -> [FileSource] {
+        let project = project.flatMap { try? PictureJSON(parsing: $0) }
+        let groups: [(Kind, PictureJSON?)] = [(.photo, try? PictureJSON(parsing: photos)), (.markdown, project?["texts"]), (.file, project?["files"])]
+        return groups.flatMap { kind, entries in (entries?.object ?? [:]).compactMap { FileSource(kind, $0.key, $0.value) } }.sorted { $0.key < $1.key }
+    }
+
+    struct Found: Equatable, Sendable {
+        let file: URL
+        let stamp: String
+        let modified: Date
+    }
+
+    /// The file and its state, without reading it: `originalPath` and `observeFile` of desktop/providers/files.ts, with their words. A place outside the
+    /// book that is not approved is not looked at.
+    func find(in folder: String, _ approvals: SourceApprovals) -> Result<Found, PictureProblem> {
+        func failure(_ state: PictureUnavailable, _ text: String) -> Result<Found, PictureProblem> { .failure(PictureProblem(state: state, text: text)) }
+        func unreadable(_ text: String) -> Result<Found, PictureProblem> { failure(.unreadable, "Original unavailable: " + text) }
+        func failed() -> Result<Found, PictureProblem> {
+            switch errno {
+            case ENOENT, ENOTDIR: return failure(.missing, (isLinked ? "Original missing: " : "Missing book file: ") + path)
+            case EACCES, EPERM: return failure(.denied, "Access denied")
+            default: return unreadable(String(cString: strerror(errno)))
+            }
+        }
+        let place: String, root = folder + "/" + kind.folder + "/"
+        if isLinked {
+            guard approvals.allows(self) else { return failure(.unapproved, "Locate this original to approve access on this Mac.") }
+            guard path.hasPrefix("/") else { return unreadable("Linked sources must name an absolute file path.") }
+            place = path
+        } else {
+            place = folder + "/" + path
+            // As written: `photos/../elsewhere` is nowhere to look.
+            var parts: [Substring] = []
+            for part in path.split(separator: "/") where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(part) } }
+            guard !path.hasPrefix("/"), parts.count > 1, parts[0] == kind.folder, !path.hasPrefix("..") else {
+                return unreadable("Source must be inside " + kind.folder + "/.")
+            }
+        }
+        guard let real = realpath(place, nil) else { return failed() }
+        defer { free(real) }
+        let actual = String(cString: real)
+        if isLinked {
+            guard actual.utf8.elementsEqual(path.utf8) else { return failure(.unapproved, "The linked target changed. Locate this original again.") }
+            guard !actual.hasPrefix(folder + "/") else { return unreadable("A linked source must be outside the book. Use Copy into Book for internal files.") }
+        } else {
+            guard actual.hasPrefix(root) else { return unreadable("Source points outside " + kind.folder + "/.") }
+        }
+        let file = URL(fileURLWithPath: actual, isDirectory: false)
+        guard let stamp = FileStamp(file) else { return failed() }
+        if kind == .markdown, fileExtension != ".md" { return unreadable("Expected a Markdown (.md) file.") }
+        // A photo in the book was checked when it was imported.
+        let maximum = kind == .photo ? isLinked ? 50 : nil : kind == .markdown ? 5 : 20
+        guard stamp.isFile, maximum.map({ stamp.size <= Int64($0) << 20 }) ?? true else {
+            return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
+        }
+        return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9)))
+    }
+}
+
+/// Says that something in one of these folders may have changed. A folder, and not the file, survives that the file is replaced.
+final class FolderWatch: @unchecked Sendable {
+    let folders: Set<String>
+    private let queue = DispatchQueue(label: "imageflow.pictures.folders")
+    private var stream: FSEventStreamRef?
+
+    init(_ folders: Set<String>, latency: TimeInterval, changed: @escaping @Sendable () -> Void) {
+        self.folders = folders
+        guard !folders.isEmpty else { return }
+        final class Callback { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Callback(changed)).toOpaque(), retain: nil,
+                                           release: { Unmanaged<Callback>.fromOpaque($0!).release() }, copyDescription: nil)
+        stream = FSEventStreamCreate(nil, { _, info, _, _, _, _ in Unmanaged<Callback>.fromOpaque(info!).takeUnretainedValue().run() }, &context,
+                                     folders.sorted() as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency,
+                                     FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot))
+        guard let stream else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+    }
+    deinit {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    /// Whether the system tells of every change there: not of one that another Mac makes on a server.
+    static func hears(of folder: String) -> Bool {
+        var info = statfs()
+        return statfs(folder, &info) == 0 && info.f_flags & UInt32(MNT_LOCAL) != 0
+    }
+}

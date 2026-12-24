@@ -20,7 +20,8 @@ type ExistingInput = { kind: 'file' | 'directory'; actual: string; info: BigIntS
 type InputState = { kind: 'missing' } | { kind: 'unavailable' } | { kind: 'provided'; token: string } | ExistingInput;
 const isExisting = (state: InputState): state is ExistingInput => state.kind === 'file' || state.kind === 'directory';
 type Entry = { input: Input; state: InputState; digest?: string; children?: string[] };
-type CaptureOptions = { signal?: AbortSignal; attempts?: 1 | 2 | 3 };
+// `photoToken` answers for the photos that somebody else reads, those that are files included: what stands for the photo's content. Its file is not looked at.
+type CaptureOptions = { signal?: AbortSignal; attempts?: 1 | 2 | 3; photoToken?: (id: string) => string | undefined };
 export type ProjectInputCapture = { revision: ProjectRevision; observation: string; metadataObservation: string;
   /**
    * The book itself: the revision without the content of its linked texts, files and photos (#414). A linked text
@@ -218,7 +219,7 @@ function readManifest(bytes: Buffer): unknown {
   }
 }
 
-async function capture(folder: string, signal?: AbortSignal, index?: IndexState): Promise<ProjectInputCapture> {
+async function capture(folder: string, signal?: AbortSignal, index?: IndexState, photoToken?: CaptureOptions['photoToken']): Promise<ProjectInputCapture> {
   signal?.throwIfAborted();
   // Photos without a file that change in their source (`all` alone moves) disturb no capture: none of its files changed.
   const generation = index && { ...index.generation };
@@ -278,8 +279,9 @@ async function capture(folder: string, signal?: AbortSignal, index?: IndexState)
     // is newer than the file it writes a moment later.
     let provided: Record<string, { revisions?: { revision: string } }> | undefined;
     for (const [id, photo] of Object.entries(photos.data)) {
-      const locator = fileLocatorOf(photo);
-      if (!locator) {
+      const locator = fileLocatorOf(photo), token = photoToken?.(id);
+      if (token !== undefined) sources.push({ path: '@photo/' + id, folder: 'photos', token });
+      else if (!locator) {
         provided ??= AssetFacts.registered(root) ? (await AssetFacts.forBook(root)).all() : await readAssetFacts(root);
         sources.push({ path: '@photo/' + id, folder: 'photos', token: provided?.[id]?.revisions?.revision ?? '' });
       } else sources.push(locator.provider === 'linked' ? { path: '@photo/' + id, external: locator.path, folder: 'photos' } : { path: locator.path, folder: 'photos' });
@@ -458,10 +460,10 @@ export class ProjectInputIndex {
 
 // Compare both values around an operation. The revision identifies content, and the local observation also detects
 // edits that were reverted to identical bytes before the second scan.
-export async function captureProjectInputs(folder: string, { signal, attempts = 2 }: CaptureOptions = {}): Promise<ProjectInputCapture> {
+export async function captureProjectInputs(folder: string, { signal, attempts = 2, photoToken }: CaptureOptions = {}): Promise<ProjectInputCapture> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await capture(folder, signal);
+      return await capture(folder, signal, undefined, photoToken);
     } catch (error) {
       if (!(error instanceof ProjectRevisionError) || error.code !== 'source-changed' || attempt >= attempts) throw error;
     }

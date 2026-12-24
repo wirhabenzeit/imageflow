@@ -18,11 +18,14 @@ public final class PictureLibraries: @unchecked Sendable {
     }
 
     let store: PicturePreviewStore
+    let renditions: PictureRenditions
     let providers: [any PictureProvider]
     private let photos: PhotosProvider
     private let lightroom: LightroomProvider
     private let listener: LightroomListener
     private let staging: URL
+    /// Tests do not wait as long.
+    var filePace = BookFileSources.Pace()
     private let lock = NSLock()
     private var books: [ObjectIdentifier: WeakBook] = [:]
     private struct WeakBook { weak var book: OpenBookPictures? }
@@ -33,6 +36,7 @@ public final class PictureLibraries: @unchecked Sendable {
     }
     init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
+        renditions = try PictureRenditions(folder: PictureRenditions.folder(userData: options.userData))
         listener = LightroomListener(listening)
         photos = PhotosProvider(library: source)
         lightroom = LightroomProvider(listener: listener, places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil)
@@ -68,10 +72,11 @@ public final class PictureLibraries: @unchecked Sendable {
     // MARK: Books
 
     /// The pictures of a book that is being opened. `facts` is its `assets-meta.json`; what is learned goes to `record`, some at a time, by picture, each as
-    /// its entry in that file.
-    public func open(facts: Data?, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
+    /// its entry in that file. `mirror` hears what was read of the linked texts and parameter files, and which there are, by key.
+    public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
-        let book = OpenBookPictures(BookPictures(providers: providers, store: store, facts: own, staging: staging), own, store)
+        let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
+        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions)
         lock.withLock {
             books = books.filter { $0.value.book != nil }
             books[ObjectIdentifier(book)] = WeakBook(book: book)
@@ -79,12 +84,14 @@ public final class PictureLibraries: @unchecked Sendable {
         return book
     }
 
-    /// Evicts the previews used longest ago, down to the store's limit. Those of the open books stay, and do not count.
+    /// Evicts the previews used longest ago, down to the store's limit. Those of the open books stay, and do not count. The thumbnails, which are made
+    /// again in a moment, go by their last use alone.
     public func prune(maximumBytes: Int? = nil) {
         store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
             let open = lock.withLock { books.values.compactMap(\.book) }
             return open.contains { $0.shows(digest) }
         }
+        renditions.prune()
     }
 }
 

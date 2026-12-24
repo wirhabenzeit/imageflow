@@ -33,7 +33,7 @@ public struct FollowerBook: Equatable, Sendable {
     /// What Undo and Redo offer. It can change while the book stays, which is then a book with the revision of the one before.
     public let history: BookHistoryState
     /// The two files are not enough: texts, sources or the template are others, which the service reads from the folder. So the app has the
-    /// queue save first (`EditQueue.saveNow`).
+    /// queue save first (`EditQueue.saveNow`). A photo is no reason, whichever file it is: whoever follows the photos says how they are.
     public let needsReload: Bool
     let snapshot: BookSnapshot
 
@@ -108,8 +108,8 @@ extension FollowerBook {
     /// layout, the title and settings, how photos are described, and that sources are gone; what it has loaded of the others stays as it was.
     /// If the rules cannot say what changed, everything is read again.
     static func needsReload(_ paths: [String], from before: BookSnapshot, to after: BookSnapshot, _ rules: SwiftBookRules) async -> Bool {
-        if paths.contains(where: { $0 != "project.json" && $0 != "photos.json" }) { return true }
-        guard !paths.isEmpty else { return false }
+        if paths.contains(where: { $0 != "project.json" && $0 != "photos.json" && !$0.hasPrefix("photos/") }) { return true }
+        guard paths.contains(where: { !$0.hasPrefix("photos/") }) else { return false }
         guard let (old, new) = try? await rules.books(before, after) else { return true }
         let change = LiveChange(from: old, to: new)
         if change.fields.contains(where: { $0.key == "template" }) { return true }

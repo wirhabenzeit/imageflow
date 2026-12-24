@@ -7,7 +7,7 @@ let package = Package(
     name: "ImageFlowMac",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowPictures"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
+        .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "FollowOrder.swift", "ServiceRestart.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .target(name: "ImageFlowPictures", path: "Sources/Pictures"),
@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
         .target(name: "ImageFlowTemplateCompiler", path: "Sources/TemplateCompiler"),
         .target(name: "ImageFlowBookTemplate", dependencies: ["ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Sources/BookTemplate"),
-        .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
+        .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowCanvas", "ImageFlowPictures"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowNavigation"], path: "Tests/NavigationTests"),

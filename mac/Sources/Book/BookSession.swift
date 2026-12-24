@@ -974,6 +974,26 @@ public actor BookSession {
         await writePictureFacts()
     }
 
+    /// Keeps copies of the linked texts and parameter files as they were just read (`BookMirror`), and drops those of sources that are not among `linked`.
+    /// No edit either. What cannot be written now is with the next reading of that source.
+    public func record(mirror readings: [MirrorReading], linked: Set<String>) async {
+        guard access == .edit, !closed else { return }
+        await files.enter(self)
+        defer { files.leave() }
+        guard !closed, let folder = try? await locate() else { return }
+        let coordination = self.coordination
+        let written = try? await offMain {
+            try coordination.write(folder) { url in (try BookMirror.write(readings, linked: linked, in: url.path), try? BookFiles.modified(url.path)) }
+        }
+        noteOwnWrite(written)
+    }
+    /// So that AppKit takes it for no other program's.
+    private func noteOwnWrite(_ written: (isChanged: Bool, modified: Date?)?) {
+        guard let written, written.isChanged, !closed else { return }
+        folderModified = written.modified
+        durabilityReport.tell(shown) { $0 }
+    }
+
     /// Needs a turn in `files`.
     private func writePictureFacts() async {
         let facts = pictureFacts
@@ -982,12 +1002,10 @@ public actor BookSession {
         let written = try? await offMain {
             try coordination.write(folder) { url in (try PictureFactsFile.write(facts, in: url.path), try? BookFiles.modified(url.path)) }
         }
-        guard let (isChanged, modified) = written else { return }
+        guard written != nil else { return }
         // Those that came meanwhile have a turn of their own.
         pictureFacts = pictureFacts.filter { facts[$0.key] != $0.value }
-        guard isChanged, !closed else { return }
-        folderModified = modified
-        durabilityReport.tell(shown) { $0 }
+        noteOwnWrite(written)
     }
 
     // MARK: - Moves and copies

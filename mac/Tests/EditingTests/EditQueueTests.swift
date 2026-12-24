@@ -398,6 +398,22 @@ final class EditQueueTests: EditingTestCase {
         try Data(JSONText.file(project)).write(to: book.folder.appendingPathComponent("project.json"))
     }
 
+    /// Whoever follows the photos says how they are: another file at the place of one is no reason to read the book again.
+    func testAnotherPhotoFileNeedsNoReload() async throws {
+        let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()
+        try FileManager.default.createDirectory(at: book.folder.appendingPathComponent("photos"), withIntermediateDirectories: true)
+        try Data("another".utf8).write(to: book.folder.appendingPathComponent("photos/new.jpg"))
+        await book.session.checkOutside()
+        let photo = try await follower.book()
+        XCTAssertGreaterThan(photo.number, first.number)
+        XCTAssertFalse(photo.needsReload)
+        try FileManager.default.createDirectory(at: book.folder.appendingPathComponent("files"), withIntermediateDirectories: true)
+        try Data("another".utf8).write(to: book.folder.appendingPathComponent("files/new.csv"))
+        await book.session.checkOutside()
+        let file = try await follower.book()
+        XCTAssertTrue(file.needsReload)
+    }
+
     /// An edit nobody has fetched yet, then another program's change: the follower ends with the latter, as the session does.
     func testTheFollowerEndsWithTheLatestBookWhoeverChangedIt() async throws {
         let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()

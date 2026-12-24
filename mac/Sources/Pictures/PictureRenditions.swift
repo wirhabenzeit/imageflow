@@ -201,7 +201,7 @@ final class PictureRenditions: @unchecked Sendable {
 
     private static let names = try! NSRegularExpression(pattern: #"^[a-f0-9]{64}-(?:thumb|preview|export)(?:-\d+)?(?:-t\d+m?)?\.(?:jpg|png)$"#)
 
-    /// When no book is open. Also what a crash left half-written over a day ago.
+    /// By last use. A list that lacks one of its own then has it made again. Also what a crash left half-written over a day ago.
     func prune(maximumBytes: Int = PictureRenditions.maximumBytes) {
         let day = Date().addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
         PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".render-") && $0.hasSuffix(".tmp") }, before: day) {

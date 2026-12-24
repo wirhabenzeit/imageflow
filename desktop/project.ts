@@ -356,7 +356,7 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
   // Each provider is asked about all its photos at once (ADR 0011), and photos it reports facts for get their facts
   // and previews brought up to date before they load.
   const signal = options.previews === 'none' ? options.signal : undefined;
-  const observed = await observePhotos(book.folder, entries, store, facts, signal);
+  const observed = await observePhotos(book.folder, entries, store, facts, signal, pinSources);
   signal?.throwIfAborted();
   const provided = await refreshPhotos(book, observed, facts, options.previews ?? (writable ? 'background' : 'held'));
   signal?.throwIfAborted();
@@ -368,7 +368,10 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
       if (source.kind === 'photo' && provided.has(source.id)) {
         const { status, loaded } = await loadProvidedPhoto(book, source, provided.get(source.id)!, store, pinSources, originals.get(source.id));
         sources[source.key] = status;
-        if (loaded?.photo) photos.set(source.id, loaded.photo);
+        // A file that its reader reported: photo views use its time, as of one read here.
+        const seen = observed.get(source.id)?.observed;
+        const modified = seen?.state === 'available' && !loaded?.photo?.captured ? seen.modified : undefined;
+        if (loaded?.photo) photos.set(source.id, modified ? { ...loaded.photo, estimatedCapture: modified } : loaded.photo);
         if (loaded?.fact) unavailablePhotos[source.id] = loaded.fact;
         return;
       }
@@ -390,6 +393,15 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         return;
       }
       if (source.kind === 'photo') {
+        const seen = observed.get(source.id)?.observed;
+        if (seen && seen.state !== 'available' && seen.lastPreview) {
+          const fact = facts.get(source.id);
+          const photo = fact && await proxyPhoto(book, source.id, fact, status.problem ?? 'Original unavailable');
+          sources[source.key] = { ...status, cached: !!photo };
+          if (photo) photos.set(source.id, photo);
+          else if (fact) unavailablePhotos[source.id] = fact;
+          return;
+        }
         const loaded = await loadPhoto(book, source, { status, stored }, facts, writable);
         if (loaded?.photo) photos.set(source.id, loaded.photo);
         // Shown like a cached preview: the source keeps its honest state, and print marks and blocks it.
@@ -452,7 +464,7 @@ type ObservedPhoto = { ref: SourceRef<Locator>; observed: Observed };
  * a file. A provider that fails as a whole leaves its photos unreadable.
  */
 export async function observePhotos(folder: string, entries: readonly SourceEntry[], store: Pick<SourceStore, 'observed'>, facts: Pick<AssetFacts, 'get'>,
-  signal?: AbortSignal): Promise<Map<string, ObservedPhoto>> {
+  signal?: AbortSignal, originals = false): Promise<Map<string, ObservedPhoto>> {
   const photos = entries.filter((entry): entry is PhotoSourceEntry => entry.kind === 'photo');
   const result = new Map<string, ObservedPhoto>();
   await Promise.all([...new Set(photos.map(({ locator }) => locator.provider))].map(async (name) => {
@@ -463,7 +475,7 @@ export async function observePhotos(folder: string, entries: readonly SourceEntr
     });
     let answers: Observed[];
     try {
-      answers = await providerOf(refs[0].locator).observe(folder, refs, { signal });
+      answers = await providerOf(refs[0].locator).observe(folder, refs, { signal, originals });
       if (answers.length !== refs.length) throw new Error('The source answered for ' + answers.length + ' of ' + refs.length + ' photos.');
     } catch (error) {
       const problem = 'Original unavailable: ' + (error instanceof Error ? error.message : String(error));

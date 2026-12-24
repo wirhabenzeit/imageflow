@@ -31,7 +31,7 @@ extension CommandRun {
             let copy = sheet.record.object
             let boxes = storedBoxes(copy).filter { box in box.state.string(content.key).map { sources.contains(ExactString($0)) } ?? false }
             return SourcePlace(id: sheet.id, sheet: copy, boxes: boxes.map { location, box, state in
-                let isShown = sheet.id == coverID ? coverShows(box, in: copy) : shows(box, state, at: location, in: copy)
+                let isShown = sheet.id == coverID ? coverShows(box, in: copy) : template.shows(box, state, at: location, in: copy)
                 return SourcePlace.Stored(location: location, box: box, state: state, isAside: !isShown)
             })
         }
@@ -43,16 +43,6 @@ extension CommandRun {
     private func coverShows(_ box: String, in cover: JObject) -> Bool {
         template.coverLayouts(fitting: template.formatID)[cover.string("definition") ?? ""]?.boxes.has(box) ?? false
     }
-    /// The opposite of `isKeptOutside`, for a box that holds something.
-    private func shows(_ box: String, _ content: JObject, at location: StateLocation, in spread: JObject) -> Bool {
-        let isSplit = spread["split"]?.bool == true
-        // What was replaced is set aside under the box it was in, which can hold something else now.
-        guard isSplit == (location != .spread), let state = location.state(in: spread), state.object("boxes")?.object(box) === content else { return false }
-        let layout = state.string("definition").flatMap { template.layouts[$0] }
-        guard let declared = PhotoSets(of: state).declaration(of: box, in: layout) else { return false }
-        return declared.kind == Content(of: content)?.boxKind
-    }
-
     /// Puts back a changed copy of a spread or the cover.
     mutating func save(_ sheet: JObject, asSheet id: ExactString) throws {
         if id == coverID { save(cover: Sheet(cover: Record(try BookSchema.parseCover(sheet)))) }

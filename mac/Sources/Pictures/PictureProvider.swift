@@ -2,7 +2,7 @@ import Foundation
 
 // The contract of a library that holds pictures of a book, as desktop/source-provider.ts states it: a provider answers
 // for the state, pixels and changes of its pictures and keeps nothing for the book. What the book stored is handed back
-// with each reference. Files (in the book or linked) are not providers here: the session reads them itself.
+// with each reference. Files (in the book or linked) are not providers here: `BookFileSources` reads them.
 
 struct PictureReference: Hashable, Sendable {
     /// The photo's ID in the book.
@@ -13,7 +13,11 @@ struct PictureReference: Hashable, Sendable {
 }
 
 /// Why a picture cannot be read now. The names are the ones the book's sources use.
-enum PictureUnavailable: String, Sendable { case missing, unreadable, denied, offline }
+enum PictureUnavailable: String, Sendable {
+    case missing, unreadable, denied, offline
+    /// A file outside the book that the user has not chosen on this Mac.
+    case unapproved
+}
 
 struct PictureProblem: Error, Equatable, Sendable {
     var state: PictureUnavailable

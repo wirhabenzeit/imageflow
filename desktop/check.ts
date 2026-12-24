@@ -79,7 +79,7 @@ function loadingPreviews(book: OpenProject): AuthoringDiagnostic[] {
  * drawn as it was loaded, and the result says that the revision it is of has been superseded (API-007).
  */
 export async function checkProject(
-  source: OpenProject, fallbackCache: string, request: unknown, render: RenderCheck, signal: AbortSignal, index?: ProjectInputIndex,
+  source: OpenProject, fallbackCache: string, request: unknown, render: RenderCheck, signal: AbortSignal, index?: Pick<ProjectInputIndex, 'capture'>,
   renditions?: CheckRenditionCache, draft?: CheckDraft, typecheck?: Typecheck,
 ): Promise<AuthoringCheckResult> {
   const result: AuthoringCheckResult = {

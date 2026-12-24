@@ -46,7 +46,7 @@ const asObservedSource = (observed: Observed): ObservedSource => observed.state 
 async function observeSource(folder: string, source: SourceEntry): Promise<ObservedSource> {
   if (source.kind !== 'photo') return observeFile(folder, source);
   const ref = photoRef(source);
-  const [observed] = await providerOf(ref.locator).observe(folder, [ref]);
+  const [observed] = await providerOf(ref.locator).observe(folder, [ref], { originals: true });
   return asObservedSource(observed);
 }
 async function cloneSource(folder: string, source: SourceEntry, staging: string): Promise<ClonedFile | { state: 'offline' | 'needs-sign-in'; problem: string }> {
