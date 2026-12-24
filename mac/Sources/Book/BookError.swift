@@ -64,7 +64,7 @@ extension BookError: LocalizedError {
         case .unreadable(let file, let reason): return "\(file) could not be read. \(reason)"
         case .interruptedSave(let reason): return reason
         case .unfinishedSync:
-            return "A sync of this book was interrupted and is only half done. It has to be finished before the book can be opened."
+            return "A sync of this book was interrupted and is only half done. It has to be finished before the book can be used."
         case .alreadyOpen: return "This book is already open for editing in another ImageFlow session."
         case .readOnly: return "This book is open for reading only."
         case .notWritable(let name): return "\(name) cannot be changed. You may not have permission, or it is locked."

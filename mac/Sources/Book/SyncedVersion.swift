@@ -1,0 +1,148 @@
+import Foundation
+
+/// What came of reading one file that a snapshot of the book counts.
+public enum ContentReading: Equatable, Sendable {
+    /// The SHA-256 of its bytes.
+    case digest(String)
+    /// Nothing is at the path.
+    case missing
+    /// A link is at the path, and nothing where it leads.
+    case danglingLink
+    /// It is there and gives no bytes: no permission, a link out of the book, larger than the app reads.
+    case unreadable
+}
+
+/// A version of the book as a sync has it, and the rules by which versions are compared. The store holds files as bytes and digests; what is in a
+/// manifest, and what a state revision counts, is the document core's (`SyncedSnapshot` in `ImageFlowEditing`).
+public protocol SyncedBook: Sendable {
+    /// The digest of each text, file and template file the version has, by its path in the book.
+    var content: [String: String] { get }
+    /// The manifests as this Mac writes them for the version: with this Mac's own paths of what is linked. Bytes that say the same as `project` or `photos`
+    /// come back unchanged, so that nothing is written for them.
+    func manifests(project: Data, photos: Data) throws -> (project: Data, photos: Data)
+    /// The texts and files that a `project.json` has in the book's folder, linked ones left out.
+    func ownedFiles(_ project: Data) throws -> [String]
+    /// The state revision of a book. `files` has every path of `ownedFiles`, `template` every file of the template. Throws if one could not be read.
+    func stateRevision(project: Data, photos: Data, files: [String: ContentReading], template: [String: ContentReading]) throws -> String
+}
+
+/// What this Mac last synced of a book: `lastSynced` of `sync.json` (`syncedSchema`, desktop/sync-pull.ts). The records are by photo id.
+public struct SyncedRecord: Codable, Equatable, Sendable {
+    public var commitId: String
+    public var bookId: String?
+    public var bookStateRevision: String
+    public var stateDigest: String
+    public var photoDigests: [String: String]
+    public var localDigests: [String: String]
+    public var localKeys: [String: String]
+    /// Kept beside `sync.json`, in `sync-marks.json`, as Electron keeps it.
+    public var localProps: [String: String]
+
+    public init(commitId: String, bookId: String?, bookStateRevision: String, stateDigest: String, photoDigests: [String: String] = [:],
+                localDigests: [String: String] = [:], localKeys: [String: String] = [:], localProps: [String: String] = [:]) {
+        (self.commitId, self.bookId, self.bookStateRevision, self.stateDigest) = (commitId, bookId, bookStateRevision, stateDigest)
+        (self.photoDigests, self.localDigests, self.localKeys, self.localProps) = (photoDigests, localDigests, localKeys, localProps)
+    }
+
+    /// Whether `sync.json` may say so: Electron refuses the whole file for one value of another form.
+    var isWellFormed: Bool {
+        func isDigest(_ text: String) -> Bool { PullPlan.isDigest(text) }
+        let digests = [bookStateRevision, stateDigest] + [photoDigests, localDigests, localKeys, localProps].flatMap { Array($0.values) }
+        return UUID(uuidString: commitId) != nil && bookId.map { UUID(uuidString: $0) != nil } != false && digests.allSatisfy(isDigest)
+    }
+}
+
+/// A version that is downloaded and lies in `BookSession.stagingFolder`, for `BookSession.takeIn`.
+public struct StagedVersion: Sendable {
+    public let book: any SyncedBook
+    /// The state revision of the book on this Mac that the version was made from: the local input of the merge, or the last synced state.
+    public let basedOn: String
+    /// What the book has last synced once it is this version. `bookStateRevision` is the version's own.
+    public let record: SyncedRecord
+    public var previousCommit: String?
+    /// Originals in `photos/` that the version replaced, with the digest each has here. They go, if they still have it: whoever names one knows that the
+    /// new one can be had.
+    public var staleOriginals: [String: String] = [:]
+    /// Photos whose original changed on this Mac. Only noted in the marker, as Electron does.
+    public var keepLocal: [String] = []
+    /// What becomes known of the pictures with this version, by photo: its entry of `assets-meta.json` as JSON, nil for one that goes.
+    public var pictureFacts: [String: Data?] = [:]
+
+    public init(_ book: any SyncedBook, basedOn: String, record: SyncedRecord) { (self.book, self.basedOn, self.record) = (book, basedOn, record) }
+}
+
+/// Why a version was not taken in. Nothing was changed: neither the book, nor what the session has of it, nor the sync record.
+public enum SyncRefusal: Error, Equatable, Sendable {
+    /// The book cannot be written, or not now: closed, a conflict that waits for the user, a save that failed, a missing folder.
+    case book(BookError)
+    /// These files of the version are not in the staging folder, or have other contents than their digest says.
+    case notStaged([String])
+    /// The volume cannot hold these paths, or something that is no plain file of the book is in their place.
+    case cannotHold([String])
+    /// The version is of a book with another `bookId`.
+    case otherBook
+    /// The version is not what it says: its state revision is another one, or its record or a path has no valid form.
+    case invalid(String)
+}
+
+/// What came of `BookSession.takeIn`.
+public enum SyncTaken: Sendable {
+    /// The book is the version now, on disk and in memory, and that is recorded. `paths`: the files that changed; empty if it was that way already,
+    /// and then the revision is the old one.
+    case applied(BookSnapshot, paths: [String])
+    /// The book is no longer what the version was made from. Nothing was changed. The book as it is, which is saved, and its state revision.
+    case mergeAgain(BookSnapshot, stateRevision: String)
+    /// Nothing was changed.
+    case refused(SyncRefusal)
+    /// The version is only partly in place, as the disk failed. What is missing is staged and recorded: the session goes on trying, takes no
+    /// edits until it is done (`BookError.unfinishedSync`), and if it closes before, the next opening finishes it.
+    case unfinished(BookError)
+}
+
+/// Something the user has begun and not entered yet: a text that is open, a crop, a field of a panel. `BookSession.beginEdit` makes it.
+public final class OpenEdit: @unchecked Sendable {
+    private let edits: OpenEdits
+    private let id: UUID
+    init(_ edits: OpenEdits) { (self.edits, id) = (edits, edits.begin()) }
+    /// It was entered, or given up. What it became, if anything, was handed to the book before. More than once does nothing.
+    public func end() { edits.end(id) }
+    deinit { end() }
+}
+
+/// Those there are, from any thread.
+final class OpenEdits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open: Set<UUID> = []
+    private var waiting: [RulesCall<Void>] = []
+    var isEmpty: Bool { lock.withLock { open.isEmpty } }
+
+    fileprivate func begin() -> UUID {
+        let id = UUID()
+        lock.withLock { _ = open.insert(id) }
+        return id
+    }
+    fileprivate func end(_ id: UUID) {
+        let ready = lock.withLock { () -> [RulesCall<Void>] in
+            guard open.remove(id) != nil, open.isEmpty else { return [] }
+            defer { waiting = [] }
+            return waiting
+        }
+        for one in ready { one.end(.success(())) }
+    }
+    /// Returns when none is open; throws `CancellationError` at once when the asking task is cancelled, and `closed` with the book.
+    func ended() async throws {
+        let call = RulesCall<Void>()
+        let isEmpty = lock.withLock { () -> Bool in
+            if !open.isEmpty { waiting.append(call) }
+            return open.isEmpty
+        }
+        if !isEmpty { try await call.answer() }
+    }
+    func giveUp() {
+        let all = lock.withLock { () -> [RulesCall<Void>] in
+            defer { waiting = [] }
+            return waiting
+        }
+        for one in all { one.end(.failure(BookError.closed)) }
+    }
+}

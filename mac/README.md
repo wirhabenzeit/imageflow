@@ -1089,7 +1089,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 | `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
 | `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
-| `…/sync/sync.json` with an unfinished pull | the book is refused: nothing in Swift can finish it yet |
+| `…/sync/sync.json` with an unfinished pull | the book is refused: the store finishes only its own ([Taking in a synced version](#taking-in-a-synced-version)) |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
 | the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
@@ -1115,6 +1115,55 @@ before them, instead of all. Undo restores bytes. The rules replay the step inst
 in between, and where Undo would take a photo or file out of the book's list: an imported file stays listed, since its
 copy stays in the folder. A photo of Lightroom or Apple Photos has no copy there, so Undo of its import takes it off the list again, as in 1.0
 (`BookChange.takesSourcesBack`). Revert to Last Opened keeps it listed.
+
+### Taking in a synced version
+
+`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
+puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/Editing`), the state revision of the book
+it was made from (`basedOn`), and what is then "last synced". The answers:
+
+| `SyncTaken` | the book | the marker |
+| --- | --- | --- |
+| `applied` | is the version, on disk and in memory, as one new revision | gone, `lastSynced` is written |
+| `mergeAgain` | is another one than the version was made from. It is saved and comes with the answer | never written |
+| `refused` | as before | never written |
+| `unfinished` | a disk error after the marker: half of each on disk, the old one in memory. No edit is taken, the session tries again, else the next opening finishes it | there |
+
+Only `CancellationError` is thrown, and only when nothing was changed.
+
+**The order.** In front of the marker (steps 1 to 4) nothing of the book changes; behind it, it only goes forward.
+
+1. Wait until no edit is open (`beginEdit()` gives a token that whoever shows a text, a crop or a field holds) and none is queued or computed. A sync never ends the user's typing.
+2. With the turn for the folder: save; look for changes from outside; compare the state revision of the files with `basedOn`.
+3. Check the version: its paths, its `bookId`, that it gives the state revision it says, that the volume can hold its names, that there is room, that the rules accept it. Check and flush every
+   staged file, and copy the resources beside their places.
+4. With the turn for edits too: look again that nobody edits, that no edit came and that no file's stamp changed (else back to 1). Write `sync/pull-plan.json`.
+5. **The marker:** `sync/sync.json` gets `pull`.
+6. Rename the resources into place; save the documents with the save journal (texts, `photos.json`, `project.json`, then texts that go); remove the resources that go.
+7. Read every file of the plan again. Each must have the digest of the version, or 6 is done once more. Flush.
+8. `sync/sync.json` gets `lastSynced` and loses `pull`, in one rename. Then the plan and `sync/staged/` go, and the new revision is published.
+
+A crash up to 4 leaves the old book. From 5 to 8 the next opening for editing finishes the pull (`PullRun.resume`, before `BookClaim` looks at the book), and reading it only is refused. It is the same work as 6 to 8 and
+may itself be cut off anywhere.
+
+**What it relies on**
+
+- *Whether it can be finished is decided before the marker.* The plan and all bytes are on the disk by then, so that finishing needs neither the document core nor the remote.
+- *When every file of the plan has its digest, the book has the version's state revision.* Step 3 computed it from just these digests and the files that stay.
+- *The plan belongs to one marker,* by the SHA-256 of the bytes of `pull`. A plan left alone means nothing, and a marker without its plan is Electron's: `unfinishedSync`, as before.
+- *What is in the way is never replaced after a look.* It is moved aside under a name nobody sweeps and then looked at. Only what the pull began with, or its own file, is deleted; what another program wrote is kept in the
+  book folder and reported (`BookNotice.kept`), also when it was written after a crash.
+- *Missing is not deleted.* A text or file goes only if the version no longer refers to it. One it refers to without having it stays as it is here.
+  A local file that cannot be read stops the pull.
+- *While a pull is unfinished the folder is neither version.* So the session does not look at it, save, copy or edit before it is finished.
+
+**The marker** is Electron's `pull` (`syncStateSchema` in `desktop/sync-pull.ts`), member for member. Its schema is strict, so what the store needs besides is in the plan. The rest of `sync.json` stays byte for byte.
+
+**Undo.** A pull is no step of Undo. Steps are forgotten as after a change from outside: those that touched a document it changed, and what is only reached through them.
+
+**Limits.** A version is refused if a folder of texts only changes the case of its name, if a text is over 5 MB or a file in `files/` over 20 MB, or if a name is one that a book ignores. If a staged file is lost after the marker, the book opens
+only when it is staged again. **Known gap:** a book that was cut off in the middle and is then
+copied, or moved to another disk, before it was opened again counts as another book there (`BookQuestion`), and that opens with some files of each version: `BookClaim` does not look at the marker of the state it does not take. Behind a save that hangs, being cancelled takes effect only when that ends.
 
 ### What is known of the pictures
 
