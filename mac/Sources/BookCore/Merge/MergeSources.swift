@@ -1,12 +1,5 @@
 extension Merger {
     func mergeSourceRefs(_ kind: MergeConflict.Kind, _ section: String, _ noun: String, _ base: JObject?, _ local: JObject?, _ remote: JObject?, removed: inout Set<ExactString>) -> JObject {
-        // A linked path is one Mac's own, so it is left out of the comparison.
-        func portable(_ ref: JSON?) -> JSON? {
-            guard let o = ref?.object, o["linked"]?.bool == true else { return ref }
-            let out = JObject([("linked", .bool(true))])
-            if let dialect = o.string("dialect"), !dialect.isEmpty { out["dialect"] = .string(dialect) }
-            return .object(out)
-        }
         func ownedPath(_ ref: JSON) -> JSON? {
             if ref.string != nil { return ref }
             guard let o = ref.object, o["linked"]?.bool != true, let path = o["path"], path.string != nil else { return nil }
@@ -14,7 +7,8 @@ extension Merger {
         }
         let result = JObject()
         for id in unionKeys(base, local, remote) {
-            let l = local?[id], r = remote?[id], bp = portable(base?[id]), lp = portable(l), rp = portable(r)
+            // A linked path is one Mac's own, so it is left out of the comparison.
+            let l = local?[id], r = remote?[id], bp = base?[id].map(StateRevision.reference), lp = l.map(StateRevision.reference), rp = r.map(StateRevision.reference)
             if same(lp, rp) { result[id] = prefer == .local ? l ?? r : r ?? l; continue }
             if same(lp, bp) { result[id] = r; continue }
             if same(rp, bp) { result[id] = l; continue }
@@ -33,23 +27,10 @@ extension Merger {
         return result
     }
 
-    /// `portableEntry`: a photo's entry without what is this Mac's own.
-    func portableEntry(_ entry: JObject) -> JObject {
-        guard let locator = SourceLocator(entry) else { return entry }
-        let written = Set(locator.written.map { ExactString($0.0) }), out = JObject()
-        for (key, value) in entry.entries where !written.contains(ExactString(key)) { out[key] = value }
-        switch locator {
-        case .package(let path): out["path"] = .string(path)
-        case .linked: out["linked"] = .bool(true)
-        case .lightroom(let catalog, let uuid, _): out["lightroom"] = .record([("catalog", .string(catalog)), ("uuid", .string(uuid))])
-        case .photos(let cloud, _, _): out["photos"] = .record([("cloud", .string(cloud))])
-        }
-        return out
-    }
     func splitPhotoEntry(_ entry: JObject) -> (locator: JObject, portable: JObject, meta: JObject) {
         let fields = SourceLocator(entry)?.fields ?? ["path", "linked"], locator = JObject(), portable = JObject(), meta = JObject()
         for (key, value) in entry.entries { if fields.contains(ExactString(key)) { locator[key] = value } else { meta[key] = value } }
-        for (key, value) in portableEntry(entry).entries where !meta.has(key) { portable[key] = value }
+        for (key, value) in SourceLocator.portable(entry).entries where !meta.has(key) { portable[key] = value }
         return (locator, portable, meta)
     }
 
@@ -57,7 +38,7 @@ extension Merger {
         let result = JObject()
         for id in unionKeys(base, local, remote) {
             let b = base[id]?.object, l = local[id]?.object, r = remote[id]?.object
-            let bp = b.map(portableEntry), lp = l.map(portableEntry), rp = r.map(portableEntry), place = "Photo “\(id)”"
+            let bp = b.map(SourceLocator.portable), lp = l.map(SourceLocator.portable), rp = r.map(SourceLocator.portable), place = "Photo “\(id)”"
             func put(_ entry: JObject?) { if let entry { result[id] = .object(entry) } }
             if same(lp, rp) { put(prefer == .local ? l ?? r : r ?? l); continue }
             if same(lp, bp) { put(r); continue }

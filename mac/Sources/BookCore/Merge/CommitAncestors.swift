@@ -32,7 +32,7 @@ public struct CommitHistory {
             guard let best else { return next }
             if (next.far, next.sum) != (best.far, best.sum) { return (next.far, next.sum) < (best.far, best.sum) ? next : best }
             let (new, old) = (next.commit, best.commit)
-            return isAfter(new.createdAt, old.createdAt) || sameBytes(new.createdAt, old.createdAt) && isAfter(new.id.text, old.id.text) ? next : best
+            return Self.isAfter(new.createdAt, old.createdAt) || sameBytes(new.createdAt, old.createdAt) && Self.isAfter(new.id.text, old.id.text) ? next : best
         }?.commit
     }
 
@@ -49,5 +49,5 @@ public struct CommitHistory {
     }
     /// `a.localeCompare(b) > 0`, the only comparison of the merge that depends on a language. Dates and UUIDs come here,
     /// which Foundation orders like the app's Chromium.
-    private func isAfter(_ a: String, _ b: String) -> Bool { a.compare(b, options: [], range: nil, locale: Locale(identifier: "en_US")) == .orderedDescending }
+    static func isAfter(_ a: String, _ b: String) -> Bool { a.compare(b, options: [], range: nil, locale: Locale(identifier: "en_US")) == .orderedDescending }
 }

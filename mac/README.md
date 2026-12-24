@@ -304,6 +304,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
+| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through, in Swift. Nothing uses it yet (see [The sync storage](#the-sync-storage)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -1265,6 +1266,35 @@ key, a field named `__proto__`, a value with half a character, nesting beyond ab
 hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
 `yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
 
+### Snapshots for sync
+
+`Sources/BookCore/Sync/` makes and reads what a remote holds of a book, as `src/sync-snapshot.ts` does. Nothing in the app uses it yet. It has no disk and no network:
+the caller says what reading each file gave.
+
+- `SyncState` is the book as it is on this Mac. A file that could not be read, or that nobody read, throws: without it the book would
+  look as if the user had removed it. `snapshot(following:)` also refuses a file that is missing here while a snapshot before has it, and reads its own bytes back.
+  What the caller reports of each file (`FileReading`) decides whether something can get lost:
+  - `.unreadable` is for everything TypeScript throws for: a text over 5 MB or a file over 20 MB, no permission to read, a link in a circle, a path or link out of its folder. **Never report one of these
+    as `.missing`:** a missing text or file that no snapshot before has is accepted, and left out.
+  - `.danglingLink` is a link without a target. In `template/` it is skipped, as in TypeScript, and the revision is the same without it: Emacs keeps `.#index.tsx` there while a file has unsaved changes.
+    A text or file that is such a link is missing.
+- `StateBlob` is a snapshot, `CommitHeader` a commit, `RemoteRecords.swift` the other records and the keys. `StateBlob.book` and `SyncState.portable` are the `BookVersion` that `mergeBooks` takes.
+- `StateRevision` and `ContentDigest` name them. A snapshot is stored under the digest of its bytes (`CanonicalJSON`), so **the same book has to give the same bytes** as in
+  every other version of the app that writes the format.
+- `SyncSchema` refuses what a newer version wrote (`SyncFormatError.newer`): a higher version, or a field it does not know. Such a commit is never skipped.
+- `SyncDecision` says what a sync has to do, `ObservedPhotos` and `CaptureTime` what changed about the photos.
+
+`SnapshotTests` compares it with `Fixtures/sync/` (`Generator/sync/`): bytes, digests and revisions of 1,298 states of the sample books and of merges of them, each also taken by
+another Mac and sent again; changed or damaged records; and folders on a disk with links that lead nowhere, in a circle or out of the book.
+
+It differs from TypeScript where a Swift string or the parser holds less, or a refusal is safer (`KnownDifferenceTests`):
+
+- Half a character: a snapshot with one is refused. In the title of a commit, which the Electron app may cut through an emoji, it is read as U+FFFD, and a new title loses the whole emoji.
+  The Electron app also cuts the name of the Mac in `named` (`by`), at 100 units. An emoji across that place makes this commit unreadable to the native app, and every later one that still carries the entry.
+- Values nested beyond 256 levels are refused, in a commit as those of a newer version.
+- A date of a photo in another spelling than the app writes counts as unknown.
+- A template file that was listed and is gone when it is read (`.missing`) stops the snapshot; TypeScript leaves it out. A link without a target is not such a file.
+
 ### The rules are written twice
 
 The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
@@ -1365,6 +1395,30 @@ On the development Mac (medians, December 2026) opening took 35 ms and a merge 7
 under 0.05 ms. Those that change the list of photos took longer: `replace_source` 1.5 ms, `set_photo_metadata` 2.2 ms (Undo
 1.6 ms) and `remove_sources` for one photo 3.6 ms (Undo 2.4 ms).
 
+## The sync storage
+
+`Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: the first part of sync without Node
+([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
+does not use or link it yet**, and there is no CloudKit store, no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`.
+
+| | |
+| --- | --- |
+| `SyncStore` | What a transport has to do: put if absent, get, download, head, list, delete, and what only some can (`features`): batches, copies, a change feed, notifications. An object that is missing, or there already, is an answer; the rest is a `SyncStoreError`. Cancelling the task stops a call. |
+| `MemoryStore`, `FolderStore` | For tests and development. `MemoryStore(.likeCloudKit)` has a change feed and batches and no copies, as iCloud. A folder is the same for `FolderStore` and the Electron app's. |
+| `SyncRemote` | The layout over a store: commits, blobs, the identity, tombstones, the key index. It checks the digest of every blob it reads or stores. |
+| `RemoteRecords.swift` | The only file that reads the JSON of a record. A snapshot is bytes with a digest here. |
+| `RemoteCache` | What is kept of a remote between launches. So far only in memory. |
+
+Differences from TypeScript:
+
+- A blob with other bytes than its key names is an error (`damaged`) and never reaches the caller. In TypeScript the engine checks. A preview is named by its original, so its own digest has to be given.
+- A sync over a store without a change feed (a folder) lists what it needs each time; there is no one listing kept for the whole sync (`prepareSync`).
+- Half an emoji at the end of a title that TypeScript cut is read as U+FFFD.
+
+**Tests:** `swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
+Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
+the repository's `node_modules` and is skipped without them.
+
 ## The edit queue
 
 `Sources/Editing` (`ImageFlowEditing`) stands before the `BookSession` of an open book: `EditQueue.submit` takes an `EditRequest` from a panel, a menu or
@@ -1403,6 +1457,36 @@ IMAGEFLOW_REAL_BOOK=<book> IMAGEFLOW_EDITING_MEASURE=<cases>/edits/<name> swift 
 ```sh
 IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStress
 ```
+
+## The agent contract
+
+`Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP, for the time when this app serves it. **Nothing uses it yet**: there is no
+server, no helper and no tool behind it. It needs Foundation and the document core only.
+
+`src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
+
+- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is byte for byte what the
+  Electron app answers to `tools/list`.
+- `Resources/mcp-rules.json`: the schemas of the arguments as the Swift check reads them.
+- `AgentContract.generated.swift`: the types of every tool's arguments and results. A field a result has beyond its schema goes into `more`. The commands
+  of a batch stay JSON, which is what the document core reads.
+
+`npm run build`, `mac/build.sh` and `tests/mac-agent-contract.test.ts` fail while one of them is out of date.
+
+`AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an `ArgumentError` with the message
+`parseMcpArguments` gives. The MCP Swift SDK does not check arguments. The order of the checks and their words are Zod's; an update of `zod`
+that changes them shows in the fixtures. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
+their message and refuses one it does not know; a changed function under the same message shows in the fixtures, if a case reaches the difference.
+
+The Swift tests replay calls TypeScript took or refused (`Tests/AgentsTests/Generator`). After changing the contract:
+
+```sh
+npm run generate:mcp-contract
+node mac/Tests/AgentsTests/Generator/generate.mjs
+swift test --package-path mac --filter AgentsTests
+```
+
+The app that `mac/build.sh` builds has neither the library nor its two files yet.
 
 ## How the pieces work together
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
-if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check
+if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
 else echo "mac/build.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
 # The document service's bundles, which it would otherwise make itself as the first window opens.
 if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi

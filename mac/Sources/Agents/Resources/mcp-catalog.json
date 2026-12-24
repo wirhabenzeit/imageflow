@@ -1,0 +1,6540 @@
+{
+ "instructions": "ImageFlow edits photo books that are open in the ImageFlow app. Call list_books for a book handle, then get_authoring_context; its topics list the template API reference, and docs: [\"authoring-workflow\"] explains the order of work. Edit template files with workspace tools, save book data with apply_book_changes, and verify every edit with check_book. At most 4 calls run at once per connection; a further call returns CONNECTION_BUSY, so send checks and previews in batches of 4 or fewer.",
+ "tools": [
+  {
+   "name": "list_books",
+   "title": "List open books",
+   "description": "List authorized open books: handles, revisions, sync state. Call first.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "List open books",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "projects": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "project": {
+         "type": "string",
+         "description": "Handle for the other tools. It expires when the book closes or reopens."
+        },
+        "title": {
+         "type": "string"
+        },
+        "folder": {
+         "type": "string"
+        },
+        "writable": {
+         "type": "boolean"
+        },
+        "revision": {
+         "anyOf": [
+          {
+           "type": "string",
+           "pattern": "^[a-f0-9]{64}$"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+        },
+        "history": {
+         "type": "object",
+         "properties": {
+          "undo": {
+           "type": "string",
+           "description": "Name of the step Undo would revert."
+          },
+          "redo": {
+           "type": "string",
+           "description": "Name of the step Redo would apply."
+          }
+         },
+         "additionalProperties": {},
+         "description": "The app's shared Undo history after this call."
+        }
+       },
+       "required": [
+        "project",
+        "title",
+        "folder",
+        "writable",
+        "revision",
+        "history"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "scope": {
+      "type": "string"
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "projects"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "get_authoring_context",
+   "title": "Get authoring context",
+   "description": "Read parsed declarations, template identity and files. Before editing a template, request reference topics, examples and source files: those calls return just what they request.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "docs": {
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "authoring-workflow",
+        "project-commands",
+        "package",
+        "declaration",
+        "page-layouts",
+        "parameters",
+        "list-parameters",
+        "boxes-and-elements",
+        "print-formats",
+        "template-library",
+        "switching-layouts",
+        "layout-families",
+        "dependencies",
+        "render-function",
+        "rendered-images",
+        "svg-maps",
+        "click-to-edit",
+        "anchors-and-index",
+        "editing-ui",
+        "element-editors",
+        "document-editors",
+        "editing-on-the-page",
+        "file-parameters",
+        "template-findings",
+        "geometry",
+        "platform-components",
+        "css-contract",
+        "validation",
+        "stored-data",
+        "compatibility",
+        "inline-text",
+        "formatted-text"
+       ]
+      },
+      "description": "Template API reference topics to return in full, by ID from topics. Start with authoring-workflow."
+     },
+     "includeExamples": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "minItems": 1,
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[a-z0-9-]{1,64}$"
+        }
+       }
+      ],
+      "description": "Example sources to include. Pass names from examples, or true for all."
+     },
+     "includeSource": {
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 512,
+       "description": "A path from templateFiles, or a Markdown file under texts/."
+      },
+      "description": "Template or Markdown files to return, up to 32,000 characters each."
+     },
+     "includeTemplate": {
+      "type": "boolean",
+      "description": "With docs, includeExamples or includeSource, also return declarations, files, topics and capabilities."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Get authoring context",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "root": {
+      "type": "string",
+      "description": "The book folder."
+     },
+     "guide": {
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "diagnostics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string",
+         "description": "Stable diagnostic code."
+        },
+        "stage": {
+         "type": "string",
+         "enum": [
+          "project",
+          "template",
+          "render",
+          "preview"
+         ]
+        },
+        "severity": {
+         "type": "string",
+         "enum": [
+          "error",
+          "warning"
+         ]
+        },
+        "message": {
+         "type": "string"
+        },
+        "location": {
+         "type": "object",
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Project-relative file."
+          },
+          "line": {
+           "type": "number"
+          },
+          "column": {
+           "type": "number"
+          },
+          "spread": {
+           "type": "string"
+          },
+          "cover": {
+           "type": "boolean",
+           "const": true
+          },
+          "page": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right"
+           ]
+          },
+          "box": {
+           "type": "string"
+          },
+          "element": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string",
+           "description": "Source ID."
+          },
+          "parameter": {
+           "type": "string"
+          },
+          "where": {
+           "type": "string",
+           "description": "Readable location."
+          },
+          "declaration": {
+           "type": "string",
+           "description": "Path inside the template declaration."
+          }
+         },
+         "additionalProperties": {}
+        },
+        "details": {
+         "type": "object",
+         "propertyNames": {
+          "type": "string"
+         },
+         "additionalProperties": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         },
+         "description": "Measured and allowed values."
+        },
+        "suggestion": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "stage",
+        "severity",
+        "message"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "checks": {
+      "type": "object",
+      "properties": {
+       "bundle": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "declarations": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "layout": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "typescript": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "fixtures": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "print": {
+        "type": "string",
+        "enum": [
+         "not-run"
+        ]
+       }
+      },
+      "required": [
+       "bundle",
+       "declarations",
+       "layout",
+       "typescript",
+       "fixtures",
+       "print"
+      ],
+      "additionalProperties": {},
+      "description": "Which checks ran and how they ended. not-run means the check gives no answer, not that it passed."
+     },
+     "checkedRevision": {
+      "type": "string",
+      "description": "The revision of diagnostics and checks, when it is an earlier one."
+     },
+     "template": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {},
+      "description": "Parsed template declarations: the active format, every format in full (printFormats), parameters, layouts with their boxes and elements, layout families and opening spreads."
+     },
+     "templateIdentity": {
+      "type": "object",
+      "properties": {
+       "saved": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "version": {
+            "type": "string"
+           },
+           "hash": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "version"
+          ],
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "Template identity saved in project.json when the book was made or its template last updated."
+       },
+       "current": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "version": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "hash": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "basedOn": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "version": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "version"
+          ],
+          "additionalProperties": {}
+         }
+        },
+        "required": [
+         "id",
+         "version",
+         "hash"
+        ],
+        "additionalProperties": {},
+        "description": "Identity declared by the template files now, and the library hash of those files."
+       },
+       "matchesSavedHash": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "Whether the template files are unchanged since the book was made; null when either hash is unknown."
+       },
+       "notice": {
+        "type": "string",
+        "description": "What a mismatch means."
+       }
+      },
+      "required": [
+       "saved",
+       "current",
+       "matchesSavedHash"
+      ],
+      "additionalProperties": {}
+     },
+     "notice": {
+      "type": "string"
+     },
+     "sources": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "text": {
+         "type": "string"
+        },
+        "sha256": {
+         "type": "string"
+        },
+        "truncated": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "text",
+        "sha256",
+        "truncated"
+       ],
+       "additionalProperties": {}
+      },
+      "description": "Requested includeSource files."
+     },
+     "templateFiles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Files under template/. Generated folders are listed once, ending in /. Like template, topics and capabilities, left out when only docs, examples or sources were requested."
+     },
+     "topics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "summary": {
+         "type": "string"
+        },
+        "bytes": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "title",
+        "summary",
+        "bytes"
+       ],
+       "additionalProperties": {}
+      },
+      "description": "Table of contents of the template API reference. Request topics with docs."
+     },
+     "docs": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Requested reference topics as Markdown, by topic ID."
+     },
+     "examples": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name",
+        "description"
+       ],
+       "additionalProperties": {}
+      },
+      "description": "Shipped example templates. Requested ones include their source."
+     },
+     "capabilities": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "project",
+     "root",
+     "guide",
+     "examples"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "inspect_book",
+   "title": "Inspect book",
+   "description": "Read saved spreads, cover, sources (photos with pixel width and height) or parameters, see photos that are not placed, or measure layout elements (photo boxes with ppi). Returns the revision for checks and commands.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "view": {
+      "type": "string",
+      "enum": [
+       "summary",
+       "spreads",
+       "cover",
+       "sources",
+       "parameters",
+       "elements"
+      ],
+      "description": "summary: book details and the spread count, without the spreads. spreads and cover: saved layout state; split sheets give restoreDefinition, not definition. sources: registry, usage and counts per kind. parameters: saved values and declarations. elements: bounds, typography and edit paths."
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "default": 0,
+      "description": "Index of the first item to return, for paging."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Number of items to return, by default 30, or every named photo. Continue from nextOffset."
+     },
+     "spread": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Spread ID or its unique start (6+ characters), for element measurements or to filter spreads and parameters."
+     },
+     "cover": {
+      "type": "boolean",
+      "const": true,
+      "description": "Elements view only: measure the exterior cover."
+     },
+     "page": {
+      "type": "string",
+      "enum": [
+       "left",
+       "right"
+      ],
+      "description": "Elements view only: facing page of a split sheet."
+     },
+     "box": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Elements view only: measure just this box."
+     },
+     "element": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Elements view only: measure just this element."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "photo",
+       "text",
+       "file"
+      ],
+      "description": "Sources view only: list just photos, texts or files. The counts per kind are always returned."
+     },
+     "photos": {
+      "minItems": 1,
+      "maxItems": 48,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 256
+      },
+      "description": "Sources view: just these photos, in order."
+     },
+     "unplaced": {
+      "type": "boolean",
+      "const": true,
+      "description": "Sources view: just photos no page or cover shows, by capture time."
+     },
+     "captured": {
+      "type": "object",
+      "properties": {
+       "from": {
+        "description": "Earliest, such as 2026-07-12 or 2026-07-12T13:30.",
+        "$ref": "#/$defs/__schema0"
+       },
+       "to": {
+        "description": "Latest, inclusive: a date covers its whole day.",
+        "$ref": "#/$defs/__schema0"
+       }
+      },
+      "additionalProperties": false,
+      "description": "Sources view: just photos taken in this camera-local time range, by capture time."
+     },
+     "sheet": {
+      "type": "object",
+      "properties": {
+       "columns": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8,
+        "default": 6,
+        "description": "Photos per row."
+       },
+       "maxEdge": {
+        "type": "integer",
+        "minimum": 400,
+        "maximum": 1600,
+        "default": 1600,
+        "description": "Longest image edge in pixels."
+       },
+       "format": {
+        "type": "string",
+        "enum": [
+         "png",
+         "jpeg"
+        ],
+        "default": "jpeg",
+        "description": "Image encoding."
+       }
+      },
+      "additionalProperties": false,
+      "description": "Sources view: also an image of the listed photos, uncropped, with ID and capture time. At most 48."
+     }
+    },
+    "required": [
+     "project",
+     "view"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+     "__schema0": {
+      "type": "string",
+      "pattern": "^\\d{4}(-\\d\\d(-\\d\\d(T\\d\\d(:\\d\\d(:\\d\\d)?)?)?)?)?$"
+     }
+    }
+   },
+   "annotations": {
+    "title": "Inspect book",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "diagnostics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string",
+         "description": "Stable diagnostic code."
+        },
+        "stage": {
+         "type": "string",
+         "enum": [
+          "project",
+          "template",
+          "render",
+          "preview"
+         ]
+        },
+        "severity": {
+         "type": "string",
+         "enum": [
+          "error",
+          "warning"
+         ]
+        },
+        "message": {
+         "type": "string"
+        },
+        "location": {
+         "type": "object",
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Project-relative file."
+          },
+          "line": {
+           "type": "number"
+          },
+          "column": {
+           "type": "number"
+          },
+          "spread": {
+           "type": "string"
+          },
+          "cover": {
+           "type": "boolean",
+           "const": true
+          },
+          "page": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right"
+           ]
+          },
+          "box": {
+           "type": "string"
+          },
+          "element": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string",
+           "description": "Source ID."
+          },
+          "parameter": {
+           "type": "string"
+          },
+          "where": {
+           "type": "string",
+           "description": "Readable location."
+          },
+          "declaration": {
+           "type": "string",
+           "description": "Path inside the template declaration."
+          }
+         },
+         "additionalProperties": {}
+        },
+        "details": {
+         "type": "object",
+         "propertyNames": {
+          "type": "string"
+         },
+         "additionalProperties": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         },
+         "description": "Measured and allowed values."
+        },
+        "suggestion": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "stage",
+        "severity",
+        "message"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "checks": {
+      "type": "object",
+      "properties": {
+       "bundle": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "declarations": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "layout": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "typescript": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "fixtures": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "print": {
+        "type": "string",
+        "enum": [
+         "not-run"
+        ]
+       }
+      },
+      "required": [
+       "bundle",
+       "declarations",
+       "layout",
+       "typescript",
+       "fixtures",
+       "print"
+      ],
+      "additionalProperties": {},
+      "description": "Which checks ran and how they ended. not-run means the check gives no answer, not that it passed."
+     },
+     "superseded": {
+      "type": "object",
+      "properties": {
+       "revision": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "revision"
+      ],
+      "additionalProperties": {},
+      "description": "Saved again during the check; this is the revision now."
+     },
+     "checkedRevision": {
+      "type": "string",
+      "description": "The revision of diagnostics and checks, when it is an earlier one."
+     },
+     "activeEditor": {
+      "type": "object",
+      "properties": {
+       "label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "spread": {
+        "type": "string",
+        "maxLength": 256
+       },
+       "page": {
+        "type": "string",
+        "enum": [
+         "left",
+         "right"
+        ]
+       },
+       "field": {
+        "type": "string",
+        "maxLength": 500
+       }
+      },
+      "required": [
+       "label"
+      ],
+      "additionalProperties": false,
+      "description": "Editor open in ImageFlow at the time of summary inspection, with its saved field address when available."
+     },
+     "templateIdentity": {
+      "type": "object",
+      "properties": {
+       "saved": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "version": {
+            "type": "string"
+           },
+           "hash": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "version"
+          ],
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "Template identity saved in project.json when the book was made or its template last updated."
+       },
+       "current": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "version": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "hash": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "basedOn": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "version": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "version"
+          ],
+          "additionalProperties": {}
+         }
+        },
+        "required": [
+         "id",
+         "version",
+         "hash"
+        ],
+        "additionalProperties": {},
+        "description": "Identity declared by the template files now, and the library hash of those files."
+       },
+       "matchesSavedHash": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "Whether the template files are unchanged since the book was made; null when either hash is unknown."
+       },
+       "notice": {
+        "type": "string",
+        "description": "What a mismatch means."
+       }
+      },
+      "required": [
+       "saved",
+       "current",
+       "matchesSavedHash"
+      ],
+      "additionalProperties": {}
+     },
+     "cover": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {},
+      "description": "Cover availability, saved artwork and resolved geometry for the active format."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {},
+       "additionalProperties": {}
+      }
+     },
+     "total": {
+      "type": "number"
+     },
+     "nextOffset": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "image": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "const": "photo-sheet"
+       },
+       "width": {
+        "type": "number"
+       },
+       "height": {
+        "type": "number"
+       },
+       "mimeType": {
+        "type": "string",
+        "enum": [
+         "image/png",
+         "image/jpeg"
+        ],
+        "description": "The image itself is the image content block of this result."
+       },
+       "cells": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "photo": {
+           "type": "string"
+          },
+          "missing": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "photo"
+         ],
+         "additionalProperties": {}
+        }
+       }
+      },
+      "required": [
+       "kind",
+       "width",
+       "height",
+       "mimeType",
+       "cells"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "project",
+     "revision",
+     "diagnostics",
+     "checks"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "check_book",
+   "title": "Check book",
+   "description": "Check content or the exterior cover without saving. Supports previews, type checks, drafts and synthetic fixtures.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "cover": {
+      "type": "boolean",
+      "const": true,
+      "description": "Check the exterior cover."
+     },
+     "includeTemplate": {
+      "type": "boolean",
+      "description": "Include full template declarations and render summary."
+     },
+     "include": {
+      "maxItems": 4,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "units",
+        "flow",
+        "anchors",
+        "occurrences"
+       ]
+      },
+      "description": "Render lists to return for the whole book, not just the addressed spreads; occurrences: every place of a finding."
+     },
+     "expectedRevision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Required for drafts and page-number previews. A changed book fails with REVISION_CONFLICT; a draft without a page-number preview is planned at the current revision instead (revisionMoved)."
+     },
+     "preview": {
+      "type": "object",
+      "properties": {
+       "target": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "spread": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "side": {
+            "type": "string",
+            "enum": [
+             "left",
+             "right",
+             "page"
+            ],
+            "description": "One page of a facing spread (left, right), or page in a format without facing pages. Omit for the whole spread."
+           }
+          },
+          "required": [
+           "spread"
+          ],
+          "additionalProperties": false,
+          "description": "A spread or one of its pages."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Page number as printed in the book."
+           }
+          },
+          "required": [
+           "page"
+          ],
+          "additionalProperties": false,
+          "description": "The spread that holds this page. Requires expectedRevision."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "cover": {
+            "type": "boolean",
+            "const": true
+           },
+           "box": {
+            "description": "Cover box ID.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "element": {
+            "description": "Cover element ID.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "paddingMm": {
+            "$ref": "#/$defs/__schema2"
+           }
+          },
+          "required": [
+           "cover"
+          ],
+          "additionalProperties": false,
+          "description": "The exterior cover. Name a box or element for a close-up."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "spread": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "page": {
+            "type": "string",
+            "enum": [
+             "left",
+             "right"
+            ],
+            "description": "Facing page of a split sheet."
+           },
+           "box": {
+            "description": "Box ID.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "paddingMm": {
+            "$ref": "#/$defs/__schema2"
+           }
+          },
+          "required": [
+           "spread",
+           "box"
+          ],
+          "additionalProperties": false,
+          "description": "A close-up of one box."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "spread": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "page": {
+            "type": "string",
+            "enum": [
+             "left",
+             "right"
+            ],
+            "description": "Facing page of a split sheet."
+           },
+           "element": {
+            "description": "Element ID.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "paddingMm": {
+            "$ref": "#/$defs/__schema2"
+           }
+          },
+          "required": [
+           "spread",
+           "element"
+          ],
+          "additionalProperties": false,
+          "description": "A close-up of one element."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "spread": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "page": {
+            "type": "string",
+            "enum": [
+             "left",
+             "right"
+            ],
+            "description": "Facing page of a split sheet."
+           },
+           "picker": {
+            "type": "boolean",
+            "const": true
+           },
+           "family": {
+            "description": "Layout family; by default the shown layout's.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "current": {
+            "description": "Variant to show as chosen; by default the saved layout.",
+            "$ref": "#/$defs/__schema1"
+           },
+           "choose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Click the picker control with this label and report the variant chosen."
+           }
+          },
+          "required": [
+           "spread",
+           "picker"
+          ],
+          "additionalProperties": false,
+          "description": "A layout family's picker, as the settings show it. Nothing is saved."
+         },
+         {
+          "type": "object",
+          "properties": {
+           "spreads": {
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+             "$ref": "#/$defs/__schema0"
+            },
+            "description": "Up to 12 spreads, in order."
+           },
+           "columns": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4,
+            "default": 3,
+            "description": "Spreads per row."
+           }
+          },
+          "required": [
+           "spreads"
+          ],
+          "additionalProperties": false,
+          "description": "A labelled contact sheet of several spreads."
+         }
+        ],
+        "description": "Spread, page, cover, close-up, picker or contact sheet."
+       },
+       "bounds": {
+        "type": "string",
+        "enum": [
+         "trim",
+         "bleed"
+        ],
+        "default": "trim",
+        "description": "Crop to the trimmed page, or include the bleed."
+       },
+       "maxEdge": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1600,
+        "default": 1000,
+        "description": "Longest image edge in pixels. Contact sheets need at least 128."
+       },
+       "format": {
+        "type": "string",
+        "enum": [
+         "png",
+         "jpeg"
+        ],
+        "default": "png",
+        "description": "Image encoding. JPEG is smaller for photo-heavy spreads."
+       },
+       "guides": {
+        "type": "boolean",
+        "default": false,
+        "description": "Draw trim (magenta) and safe-area (cyan, dashed) guides over the artwork."
+       },
+       "labels": {
+        "type": "boolean",
+        "default": false,
+        "description": "Outline every box and element and label it with its ID."
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "additionalProperties": false,
+      "description": "Render artwork of a page, spread, cover, box, element, contact sheet or layout-family picker."
+     },
+     "inspect": {
+      "type": "object",
+      "properties": {
+       "spread": {
+        "description": "Spread to measure: ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.",
+        "$ref": "#/$defs/__schema3"
+       },
+       "cover": {
+        "type": "boolean",
+        "const": true,
+        "description": "Measure the cover. Omit spread and page."
+       },
+       "page": {
+        "type": "string",
+        "enum": [
+         "left",
+         "right"
+        ],
+        "description": "Restrict measurements to one facing page of a split sheet."
+       },
+       "box": {
+        "description": "Measure just this box.",
+        "$ref": "#/$defs/__schema1"
+       },
+       "element": {
+        "description": "Measure just this element.",
+        "$ref": "#/$defs/__schema1"
+       },
+       "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0,
+        "description": "Index of the first item to return, for paging."
+       },
+       "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "default": 30,
+        "description": "Number of items to return. Continue from nextOffset."
+       }
+      },
+      "additionalProperties": false,
+      "description": "Measure boxes and elements of one cover or spread. Photo boxes include print: original pixels and effective ppi, measured or estimated."
+     },
+     "typescript": {
+      "type": "boolean",
+      "description": "Check template types against the installed runtime."
+     },
+     "draft": {
+      "type": "object",
+      "properties": {
+       "operations": {
+        "minItems": 1,
+        "maxItems": 100,
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "set_title"
+            },
+            "title": {
+             "type": "string",
+             "minLength": 1,
+             "description": "The book title."
+            }
+           },
+           "required": [
+            "op",
+            "title"
+           ],
+           "additionalProperties": false,
+           "description": "Rename the book."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "select_format"
+            },
+            "format": {
+             "description": "Format ID from template.formats.",
+             "$ref": "#/$defs/__schema1"
+            }
+           },
+           "required": [
+            "op",
+            "format"
+           ],
+           "additionalProperties": false,
+           "description": "Choose one of the template's print formats."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "set_parameter"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            },
+            "value": {
+             "$ref": "#/$defs/__schema10"
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key",
+            "value"
+           ],
+           "additionalProperties": false,
+           "description": "Set a document, spread, box or element parameter."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "reset_parameter"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key"
+           ],
+           "additionalProperties": false,
+           "description": "Remove a saved parameter value, including one the template no longer declares."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "insert_list_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            },
+            "item": {
+             "description": "Field values; missing fields take their defaults. An id is generated unless given.",
+             "$ref": "#/$defs/__schema11"
+            },
+            "after": {
+             "anyOf": [
+              {
+               "$ref": "#/$defs/__schema1"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Item id to insert after, null for the start; omitted appends."
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key",
+            "item"
+           ],
+           "additionalProperties": false,
+           "description": "Add an item to a list parameter."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "update_list_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            },
+            "id": {
+             "$ref": "#/$defs/__schema12"
+            },
+            "values": {
+             "description": "Field values to change; other fields keep their values.",
+             "$ref": "#/$defs/__schema11"
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key",
+            "id",
+            "values"
+           ],
+           "additionalProperties": false,
+           "description": "Change fields of one list item."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "remove_list_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            },
+            "id": {
+             "$ref": "#/$defs/__schema12"
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key",
+            "id"
+           ],
+           "additionalProperties": false,
+           "description": "Remove one list item."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "move_list_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "scope": {
+             "$ref": "#/$defs/__schema7"
+            },
+            "owner": {
+             "$ref": "#/$defs/__schema8"
+            },
+            "key": {
+             "$ref": "#/$defs/__schema9"
+            },
+            "id": {
+             "$ref": "#/$defs/__schema12"
+            },
+            "after": {
+             "anyOf": [
+              {
+               "$ref": "#/$defs/__schema1"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Item id to move after, or null to move to the start."
+            }
+           },
+           "required": [
+            "op",
+            "scope",
+            "key",
+            "id",
+            "after"
+           ],
+           "additionalProperties": false,
+           "description": "Move one list item."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "insert_spread"
+            },
+            "definition": {
+             "$ref": "#/$defs/__schema13"
+            },
+            "ref": {
+             "$ref": "#/$defs/__schema14"
+            },
+            "after": {
+             "$ref": "#/$defs/__schema15"
+            },
+            "params": {
+             "default": {},
+             "$ref": "#/$defs/__schema16"
+            },
+            "boxes": {
+             "$ref": "#/$defs/__schema17"
+            },
+            "elements": {
+             "$ref": "#/$defs/__schema18"
+            }
+           },
+           "required": [
+            "op",
+            "definition"
+           ],
+           "additionalProperties": false,
+           "description": "Add a spread with the given layout."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "insert_page_pair"
+            },
+            "ref": {
+             "$ref": "#/$defs/__schema14"
+            },
+            "after": {
+             "$ref": "#/$defs/__schema15"
+            },
+            "pages": {
+             "type": "object",
+             "properties": {
+              "left": {
+               "description": "Left page; omitted is blank.",
+               "$ref": "#/$defs/__schema19"
+              },
+              "right": {
+               "description": "Right page; omitted is blank.",
+               "$ref": "#/$defs/__schema19"
+              }
+             },
+             "additionalProperties": false,
+             "description": "Facing page layouts and initial contents. A page without a layout is blank."
+            }
+           },
+           "required": [
+            "op",
+            "pages"
+           ],
+           "additionalProperties": false,
+           "description": "Insert a full facing sheet with independent page layouts. An omitted side is blank."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "clear_page"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "type": "string",
+             "enum": [
+              "left",
+              "right"
+             ],
+             "description": "Page to clear."
+            }
+           },
+           "required": [
+            "op",
+            "spread",
+            "page"
+           ],
+           "additionalProperties": false,
+           "description": "Show a blank page on one side of a full facing sheet, keeping its content for recovery."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "swap_pages"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            }
+           },
+           "required": [
+            "op",
+            "spread"
+           ],
+           "additionalProperties": false,
+           "description": "Exchange the complete left and right page states of a split sheet."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "duplicate_spread"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "ref": {
+             "$ref": "#/$defs/__schema14"
+            },
+            "after": {
+             "$ref": "#/$defs/__schema15"
+            }
+           },
+           "required": [
+            "op",
+            "spread"
+           ],
+           "additionalProperties": false,
+           "description": "Copy a spread with its contents. after defaults to directly after the original."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "move_spread"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "after": {
+             "anyOf": [
+              {
+               "$ref": "#/$defs/__schema3"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Required destination. Use null to move to the start, or an existing spread ID or $alias to move immediately after it."
+            }
+           },
+           "required": [
+            "op",
+            "spread",
+            "after"
+           ],
+           "additionalProperties": false,
+           "description": "Move a spread."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "remove_spread"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            }
+           },
+           "required": [
+            "op",
+            "spread"
+           ],
+           "additionalProperties": false,
+           "description": "Remove a spread."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "switch_layout"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "definition": {
+             "$ref": "#/$defs/__schema13"
+            }
+           },
+           "required": [
+            "op",
+            "definition"
+           ],
+           "additionalProperties": false,
+           "description": "Change a spread to another layout with the same page footprint, carrying over content with matching IDs. Also switches layout family variants."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "assign_source"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "kind": {
+             "type": "string",
+             "enum": [
+              "photo",
+              "text"
+             ],
+             "description": "photo for photo boxes, text for Markdown boxes."
+            },
+            "source": {
+             "description": "Source ID from inspect_book sources or import_sources.",
+             "$ref": "#/$defs/__schema1"
+            }
+           },
+           "required": [
+            "op",
+            "box",
+            "kind",
+            "source"
+           ],
+           "additionalProperties": false,
+           "description": "Put a photo or Markdown text into a box."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "replace_source"
+            },
+            "source": {
+             "description": "Photo to replace.",
+             "$ref": "#/$defs/__schema1"
+            },
+            "with": {
+             "description": "Photo that takes its place.",
+             "$ref": "#/$defs/__schema1"
+            }
+           },
+           "required": [
+            "op",
+            "source",
+            "with"
+           ],
+           "additionalProperties": false,
+           "description": "Swap a photo for another in every box, set aside or not. Crops stay if the shapes match; the change names each box with crop kept, crop reset or no crop saved."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "remove_sources"
+            },
+            "kind": {
+             "type": "string",
+             "enum": [
+              "photo",
+              "text",
+              "file"
+             ],
+             "description": "Kind of all of them."
+            },
+            "sources": {
+             "minItems": 1,
+             "maxItems": 1000,
+             "type": "array",
+             "items": {
+              "$ref": "#/$defs/__schema1"
+             },
+             "description": "Source IDs."
+            }
+           },
+           "required": [
+            "op",
+            "kind",
+            "sources"
+           ],
+           "additionalProperties": false,
+           "description": "Remove sources from the book and clear every use. Their files stay; dryRun counts the uses."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "clear_box"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            }
+           },
+           "required": [
+            "op",
+            "box"
+           ],
+           "additionalProperties": false,
+           "description": "Remove the content of a box."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "place_kept"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "item": {
+             "$ref": "#/$defs/__schema21"
+            },
+            "to": {
+             "type": "object",
+             "properties": {
+              "page": {
+               "$ref": "#/$defs/__schema5"
+              },
+              "box": {
+               "$ref": "#/$defs/__schema20"
+              }
+             },
+             "required": [
+              "box"
+             ],
+             "additionalProperties": false,
+             "description": "Box of the same spread, or of the cover, that a shown layout declares."
+            },
+            "swap": {
+             "type": "boolean",
+             "const": true,
+             "description": "Exchange it with what the box holds, which is set aside instead. Without it a box with content is refused."
+            }
+           },
+           "required": [
+            "op",
+            "item",
+            "to"
+           ],
+           "additionalProperties": false,
+           "description": "Put a photo or text that a layout change set aside into an empty box of its spread."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "discard_kept"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "item": {
+             "$ref": "#/$defs/__schema21"
+            }
+           },
+           "required": [
+            "op",
+            "item"
+           ],
+           "additionalProperties": false,
+           "description": "Remove content set aside by a layout change from its spread. The photo or text stays in the book."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "swap_content"
+            },
+            "from": {
+             "description": "First box.",
+             "$ref": "#/$defs/__schema22"
+            },
+            "to": {
+             "description": "Second box.",
+             "$ref": "#/$defs/__schema22"
+            }
+           },
+           "required": [
+            "op",
+            "from",
+            "to"
+           ],
+           "additionalProperties": false,
+           "description": "Exchange the contents of two boxes, on the same or different spreads."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "set_crop"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "cover": {
+             "$ref": "#/$defs/__schema6"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "centerX": {
+             "$ref": "#/$defs/__schema23"
+            },
+            "centerY": {
+             "$ref": "#/$defs/__schema24"
+            },
+            "zoom": {
+             "$ref": "#/$defs/__schema25"
+            },
+            "rotation": {
+             "type": "number",
+             "enum": [
+              0,
+              90,
+              180,
+              270
+             ],
+             "description": "Turn the photo, degrees clockwise."
+            },
+            "mirror": {
+             "type": "boolean",
+             "description": "Mirror left to right, before turning."
+            }
+           },
+           "required": [
+            "op",
+            "box",
+            "centerX",
+            "centerY",
+            "zoom"
+           ],
+           "additionalProperties": false,
+           "description": "Set the crop of the photo in a box for the spread's current layout, measured on the photo as turned. A turn applies in every layout."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "add_set_items"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "sources": {
+             "minItems": 1,
+             "maxItems": 100,
+             "type": "array",
+             "items": {
+              "$ref": "#/$defs/__schema1"
+             },
+             "description": "Photo IDs, each a new item."
+            },
+            "before": {
+             "description": "Insert before this item; omitted appends.",
+             "$ref": "#/$defs/__schema26"
+            }
+           },
+           "required": [
+            "op",
+            "spread",
+            "box",
+            "sources"
+           ],
+           "additionalProperties": false,
+           "description": "Add photos to a photo set, within its max."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "remove_set_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "item": {
+             "$ref": "#/$defs/__schema26"
+            }
+           },
+           "required": [
+            "op",
+            "spread",
+            "box",
+            "item"
+           ],
+           "additionalProperties": false,
+           "description": "Remove an item from a photo set."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "move_set_item"
+            },
+            "spread": {
+             "$ref": "#/$defs/__schema4"
+            },
+            "page": {
+             "$ref": "#/$defs/__schema5"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema20"
+            },
+            "item": {
+             "$ref": "#/$defs/__schema26"
+            },
+            "before": {
+             "anyOf": [
+              {
+               "$ref": "#/$defs/__schema26"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Move before this item; null moves to the end."
+            }
+           },
+           "required": [
+            "op",
+            "spread",
+            "box",
+            "item",
+            "before"
+           ],
+           "additionalProperties": false,
+           "description": "Move an item of a photo set."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "op": {
+             "type": "string",
+             "const": "set_photo_metadata"
+            },
+            "photo": {
+             "description": "Photo source ID.",
+             "$ref": "#/$defs/__schema1"
+            },
+            "values": {
+             "type": "object",
+             "properties": {
+              "title": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "Short title of the photo."
+              },
+              "caption": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "Caption text that templates may print with the photo."
+              },
+              "credit": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "Photographer or source credit."
+              },
+              "altText": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "Description of the photo for accessibility."
+              }
+             },
+             "additionalProperties": false,
+             "description": "Fields to change; null clears a field or reverts it to its source, omitted fields stay."
+            }
+           },
+           "required": [
+            "op",
+            "photo",
+            "values"
+           ],
+           "additionalProperties": false,
+           "description": "Change the title, caption, credit or alt text saved with a photo."
+          }
+         ]
+        },
+        "description": "Up to 100 operations, applied in order as one atomic step: either all succeed or none is saved."
+       }
+      },
+      "required": [
+       "operations"
+      ],
+      "additionalProperties": false,
+      "description": "Render unsaved commands. Preview and inspect can address inserted spreads by $ref."
+     },
+     "fixtures": {
+      "type": "object",
+      "properties": {
+       "layouts": {
+        "minItems": 1,
+        "maxItems": 24,
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/__schema1"
+        },
+        "description": "Layout IDs to test, including layouts the book does not use yet. Defaults to every declared layout (at most 24)."
+       },
+       "formats": {
+        "anyOf": [
+         {
+          "type": "string",
+          "const": "all"
+         },
+         {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/__schema1"
+          }
+         }
+        ],
+        "description": "Print format IDs to test (at most four per check), or \"all\" for the first four declared formats. Defaults to the book's current format."
+       },
+       "cases": {
+        "minItems": 1,
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/__schema27"
+        },
+        "description": "Synthetic content cases. Defaults to every case that applies to each layout."
+       },
+       "params": {
+        "description": "Values of layout, box and element settings by name, such as { \"photoEdge\": \"bleed\" }. Without layouts, tests the layouts that have one.",
+        "$ref": "#/$defs/__schema28"
+       },
+       "document": {
+        "description": "Document settings to use instead of the saved ones.",
+        "$ref": "#/$defs/__schema28"
+       },
+       "cover": {
+        "type": "object",
+        "properties": {
+         "layout": {
+          "description": "Cover layout ID.",
+          "$ref": "#/$defs/__schema1"
+         },
+         "pages": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Interior page count to size the cover against."
+         },
+         "format": {
+          "description": "Cover-enabled format ID. Defaults to the active format.",
+          "$ref": "#/$defs/__schema1"
+         }
+        },
+        "required": [
+         "layout",
+         "pages"
+        ],
+        "additionalProperties": false,
+        "description": "Check a cover layout with synthetic content."
+       },
+       "preview": {
+        "type": "object",
+        "properties": {
+         "printFormat": {
+          "description": "Format whose fixtures appear in the image. Defaults to the first tested format.",
+          "$ref": "#/$defs/__schema1"
+         },
+         "cells": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "layout": {
+             "description": "Layout ID.",
+             "$ref": "#/$defs/__schema1"
+            },
+            "case": {
+             "description": "Fixture case.",
+             "$ref": "#/$defs/__schema27"
+            }
+           },
+           "required": [
+            "layout",
+            "case"
+           ],
+           "additionalProperties": false
+          },
+          "description": "Fixtures to show, in order. Defaults to the first 12 tested fixtures of that format."
+         },
+         "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 3,
+          "description": "Fixtures per row."
+         },
+         "bounds": {
+          "type": "string",
+          "enum": [
+           "trim",
+           "bleed"
+          ],
+          "default": "trim",
+          "description": "Crop to the trimmed page, or include the bleed."
+         },
+         "maxEdge": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 1600,
+          "default": 1200,
+          "description": "Longest image edge in pixels."
+         },
+         "format": {
+          "type": "string",
+          "enum": [
+           "png",
+           "jpeg"
+          ],
+          "default": "png",
+          "description": "Image encoding."
+         },
+         "guides": {
+          "type": "boolean",
+          "default": false,
+          "description": "Draw trim and safe-area guides."
+         },
+         "labels": {
+          "type": "boolean",
+          "default": false,
+          "description": "Outline and label every box and element."
+         }
+        },
+        "additionalProperties": false,
+        "description": "Return a labelled contact sheet of synthetic fixtures. It never shows the saved book."
+       }
+      },
+      "additionalProperties": false,
+      "description": "Render layouts with synthetic content per format and report coverage."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+     "__schema0": {
+      "description": "Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.",
+      "$ref": "#/$defs/__schema3"
+     },
+     "__schema1": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+     },
+     "__schema2": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 2,
+      "description": "Margin around the box or element, in millimetres."
+     },
+     "__schema3": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/__schema1"
+       },
+       {
+        "type": "string",
+        "pattern": "^\\$.*"
+       }
+      ]
+     },
+     "__schema4": {
+      "description": "Exact spread ID, or a $ref defined earlier in this batch.",
+      "$ref": "#/$defs/__schema3"
+     },
+     "__schema5": {
+      "type": "string",
+      "enum": [
+       "left",
+       "right"
+      ],
+      "description": "Split-sheet page; omit for unsplit units."
+     },
+     "__schema6": {
+      "type": "boolean",
+      "const": true,
+      "description": "Target the exterior cover. Omit spread and page."
+     },
+     "__schema7": {
+      "type": "string",
+      "enum": [
+       "document",
+       "spread",
+       "cover",
+       "box",
+       "element"
+      ],
+      "description": "Where the parameter is saved: document, spread, cover layout, box or element."
+     },
+     "__schema8": {
+      "description": "Box or element ID of a box or element parameter.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema9": {
+      "description": "Parameter ID.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema10": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "number"
+         }
+        ]
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "propertyNames": {
+          "type": "string"
+         },
+         "additionalProperties": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "description": "The new value, of the type the parameter declares. A list parameter takes its whole array of items, each with its id."
+     },
+     "__schema11": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "__schema12": {
+      "description": "ID of an existing list item.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema13": {
+      "description": "Layout ID from the target’s layout declarations.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema14": {
+      "description": "Name for the new spread, usable as $name in later operations of this batch and in draft preview targets.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema15": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/__schema3"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Insert after this spread ID or $ref; null inserts at the start; omitted appends at the end."
+     },
+     "__schema16": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+       "$ref": "#/$defs/__schema10"
+      },
+      "description": "Parameter values by parameter ID; omitted parameters take their defaults."
+     },
+     "__schema17": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "photo": {
+         "description": "Photo source ID.",
+         "$ref": "#/$defs/__schema1"
+        },
+        "text": {
+         "description": "Markdown text source ID.",
+         "$ref": "#/$defs/__schema1"
+        },
+        "params": {
+         "default": {},
+         "$ref": "#/$defs/__schema16"
+        },
+        "crops": {
+         "type": "object",
+         "propertyNames": {
+          "$ref": "#/$defs/__schema1"
+         },
+         "additionalProperties": {
+          "type": "object",
+          "properties": {
+           "centerX": {
+            "$ref": "#/$defs/__schema23"
+           },
+           "centerY": {
+            "$ref": "#/$defs/__schema24"
+           },
+           "zoom": {
+            "$ref": "#/$defs/__schema25"
+           }
+          },
+          "required": [
+           "centerX",
+           "centerY",
+           "zoom"
+          ],
+          "additionalProperties": false
+         },
+         "description": "Saved crop per layout ID."
+        },
+        "focus": {
+         "type": "object",
+         "properties": {
+          "centerX": {
+           "$ref": "#/$defs/__schema23"
+          },
+          "centerY": {
+           "$ref": "#/$defs/__schema24"
+          }
+         },
+         "required": [
+          "centerX",
+          "centerY"
+         ],
+         "additionalProperties": false,
+         "description": "The point to keep visible when the photo is cropped to other layouts."
+        }
+       },
+       "additionalProperties": false
+      },
+      "default": {},
+      "description": "Initial box content by ID."
+     },
+     "__schema18": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "params": {
+         "default": {},
+         "$ref": "#/$defs/__schema16"
+        }
+       },
+       "additionalProperties": false
+      },
+      "default": {},
+      "description": "Initial element parameters by ID."
+     },
+     "__schema19": {
+      "type": "object",
+      "properties": {
+       "definition": {
+        "$ref": "#/$defs/__schema13"
+       },
+       "params": {
+        "default": {},
+        "$ref": "#/$defs/__schema16"
+       },
+       "boxes": {
+        "$ref": "#/$defs/__schema17"
+       },
+       "elements": {
+        "$ref": "#/$defs/__schema18"
+       }
+      },
+      "additionalProperties": false
+     },
+     "__schema20": {
+      "description": "Box ID, as the spread's layout declares it.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema21": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "enum": [
+         "spread",
+         "left",
+         "right"
+        ],
+        "description": "Where it is stored: location of the kept record."
+       },
+       "box": {
+        "description": "Box ID it is stored under: id of the kept record; a photo set kept as a whole has the ID of the set.",
+        "$ref": "#/$defs/__schema1"
+       },
+       "source": {
+        "description": "Its photo or text: source of the kept record.",
+        "$ref": "#/$defs/__schema1"
+       },
+       "displaced": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "description": "Only for a kept record with replaced: true: its index in the displaced list of the spread record."
+       }
+      },
+      "required": [
+       "location",
+       "box",
+       "source"
+      ],
+      "additionalProperties": false,
+      "description": "The content, from inspect_book kept."
+     },
+     "__schema22": {
+      "type": "object",
+      "properties": {
+       "spread": {
+        "$ref": "#/$defs/__schema4"
+       },
+       "page": {
+        "$ref": "#/$defs/__schema5"
+       },
+       "cover": {
+        "$ref": "#/$defs/__schema6"
+       },
+       "box": {
+        "$ref": "#/$defs/__schema20"
+       }
+      },
+      "required": [
+       "box"
+      ],
+      "additionalProperties": false
+     },
+     "__schema23": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Horizontal centre of the visible region, 0 (left edge of the photo) to 1 (right edge)."
+     },
+     "__schema24": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Vertical centre of the visible region, 0 (top) to 1 (bottom)."
+     },
+     "__schema25": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "1 fills the box with the whole photo cropped to its shape; larger values zoom in."
+     },
+     "__schema26": {
+      "description": "Item key, from inspect_book photoSets.",
+      "$ref": "#/$defs/__schema1"
+     },
+     "__schema27": {
+      "type": "string",
+      "enum": [
+       "typical",
+       "long-text",
+       "empty",
+       "portrait-photos",
+       "malformed-files",
+       "alternate-files"
+      ]
+     },
+     "__schema28": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 1000
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "boolean"
+        }
+       ]
+      }
+     }
+    }
+   },
+   "annotations": {
+    "title": "Check book",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "error"
+      ],
+      "description": "error: the book could not be rendered, for the reasons in diagnostics. The call itself succeeded."
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "diagnostics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "code": {
+         "type": "string",
+         "description": "Stable diagnostic code."
+        },
+        "stage": {
+         "type": "string",
+         "enum": [
+          "project",
+          "template",
+          "render",
+          "preview"
+         ]
+        },
+        "severity": {
+         "type": "string",
+         "enum": [
+          "error",
+          "warning"
+         ]
+        },
+        "message": {
+         "type": "string"
+        },
+        "location": {
+         "type": "object",
+         "properties": {
+          "path": {
+           "type": "string",
+           "description": "Project-relative file."
+          },
+          "line": {
+           "type": "number"
+          },
+          "column": {
+           "type": "number"
+          },
+          "spread": {
+           "type": "string"
+          },
+          "cover": {
+           "type": "boolean",
+           "const": true
+          },
+          "page": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right"
+           ]
+          },
+          "box": {
+           "type": "string"
+          },
+          "element": {
+           "type": "string"
+          },
+          "source": {
+           "type": "string",
+           "description": "Source ID."
+          },
+          "parameter": {
+           "type": "string"
+          },
+          "where": {
+           "type": "string",
+           "description": "Readable location."
+          },
+          "declaration": {
+           "type": "string",
+           "description": "Path inside the template declaration."
+          }
+         },
+         "additionalProperties": {}
+        },
+        "details": {
+         "type": "object",
+         "propertyNames": {
+          "type": "string"
+         },
+         "additionalProperties": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         },
+         "description": "Measured and allowed values."
+        },
+        "suggestion": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "code",
+        "stage",
+        "severity",
+        "message"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "checks": {
+      "type": "object",
+      "properties": {
+       "bundle": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "declarations": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "layout": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "typescript": {
+        "type": "string",
+        "enum": [
+         "passed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "fixtures": {
+        "type": "string",
+        "enum": [
+         "completed",
+         "failed",
+         "not-run"
+        ]
+       },
+       "print": {
+        "type": "string",
+        "enum": [
+         "not-run"
+        ]
+       }
+      },
+      "required": [
+       "bundle",
+       "declarations",
+       "layout",
+       "typescript",
+       "fixtures",
+       "print"
+      ],
+      "additionalProperties": {},
+      "description": "Which checks ran and how they ended. not-run means the check gives no answer, not that it passed."
+     },
+     "superseded": {
+      "type": "object",
+      "properties": {
+       "revision": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "revision"
+      ],
+      "additionalProperties": {},
+      "description": "Saved again during the check; this is the revision now."
+     },
+     "image": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "width": {
+          "type": "number",
+          "description": "Pixels."
+         },
+         "height": {
+          "type": "number",
+          "description": "Pixels."
+         },
+         "widthMm": {
+          "type": "number"
+         },
+         "heightMm": {
+          "type": "number"
+         },
+         "bounds": {
+          "type": "string",
+          "enum": [
+           "trim",
+           "bleed"
+          ]
+         },
+         "spread": {
+          "type": "string"
+         },
+         "side": {
+          "type": "string",
+          "enum": [
+           "left",
+           "right",
+           "spread",
+           "page"
+          ]
+         },
+         "page": {
+          "$ref": "#/$defs/__schema0"
+         },
+         "detail": {
+          "$ref": "#/$defs/__schema1"
+         },
+         "guides": {
+          "type": "boolean",
+          "const": true
+         },
+         "labels": {
+          "type": "boolean",
+          "const": true
+         },
+         "mimeType": {
+          "$ref": "#/$defs/__schema2"
+         },
+         "draft": {
+          "$ref": "#/$defs/__schema3"
+         },
+         "fixture": {
+          "$ref": "#/$defs/__schema4"
+         }
+        },
+        "required": [
+         "width",
+         "height",
+         "widthMm",
+         "heightMm",
+         "bounds",
+         "spread",
+         "side",
+         "page",
+         "mimeType"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "object",
+        "properties": {
+         "cover": {
+          "type": "boolean",
+          "const": true
+         },
+         "interiorPages": {
+          "type": "number"
+         },
+         "previewPages": {
+          "type": "number"
+         },
+         "width": {
+          "type": "number",
+          "description": "Pixels."
+         },
+         "height": {
+          "type": "number",
+          "description": "Pixels."
+         },
+         "widthMm": {
+          "type": "number"
+         },
+         "heightMm": {
+          "type": "number"
+         },
+         "bounds": {
+          "type": "string",
+          "enum": [
+           "trim",
+           "bleed"
+          ]
+         },
+         "detail": {
+          "$ref": "#/$defs/__schema1"
+         },
+         "guides": {
+          "type": "boolean",
+          "const": true
+         },
+         "labels": {
+          "type": "boolean",
+          "const": true
+         },
+         "mimeType": {
+          "$ref": "#/$defs/__schema2"
+         },
+         "draft": {
+          "$ref": "#/$defs/__schema3"
+         },
+         "fixture": {
+          "$ref": "#/$defs/__schema4"
+         }
+        },
+        "required": [
+         "cover",
+         "interiorPages",
+         "width",
+         "height",
+         "widthMm",
+         "heightMm",
+         "bounds",
+         "mimeType"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "const": "contact-sheet"
+         },
+         "width": {
+          "type": "number"
+         },
+         "height": {
+          "type": "number"
+         },
+         "bounds": {
+          "type": "string",
+          "enum": [
+           "trim",
+           "bleed"
+          ]
+         },
+         "columns": {
+          "type": "number"
+         },
+         "banner": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           },
+           "height": {
+            "type": "number"
+           }
+          },
+          "required": [
+           "text",
+           "height"
+          ],
+          "additionalProperties": {}
+         },
+         "guides": {
+          "type": "boolean",
+          "const": true
+         },
+         "labels": {
+          "type": "boolean",
+          "const": true
+         },
+         "cells": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "width": {
+             "type": "number",
+             "description": "Pixels."
+            },
+            "height": {
+             "type": "number",
+             "description": "Pixels."
+            },
+            "widthMm": {
+             "type": "number"
+            },
+            "heightMm": {
+             "type": "number"
+            },
+            "bounds": {
+             "type": "string",
+             "enum": [
+              "trim",
+              "bleed"
+             ]
+            },
+            "spread": {
+             "type": "string"
+            },
+            "side": {
+             "type": "string",
+             "enum": [
+              "left",
+              "right",
+              "spread",
+              "page"
+             ]
+            },
+            "page": {
+             "$ref": "#/$defs/__schema0"
+            },
+            "detail": {
+             "$ref": "#/$defs/__schema1"
+            },
+            "guides": {
+             "type": "boolean",
+             "const": true
+            },
+            "labels": {
+             "type": "boolean",
+             "const": true
+            },
+            "x": {
+             "type": "number"
+            },
+            "y": {
+             "type": "number"
+            },
+            "label": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "width",
+            "height",
+            "widthMm",
+            "heightMm",
+            "bounds",
+            "spread",
+            "side",
+            "page",
+            "x",
+            "y",
+            "label"
+           ],
+           "additionalProperties": {}
+          }
+         },
+         "mimeType": {
+          "$ref": "#/$defs/__schema2"
+         },
+         "draft": {
+          "$ref": "#/$defs/__schema3"
+         },
+         "fixture": {
+          "$ref": "#/$defs/__schema4"
+         }
+        },
+        "required": [
+         "kind",
+         "width",
+         "height",
+         "bounds",
+         "columns",
+         "cells",
+         "mimeType"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "const": "picker"
+         },
+         "width": {
+          "type": "number"
+         },
+         "height": {
+          "type": "number"
+         },
+         "spread": {
+          "type": "string"
+         },
+         "page": {
+          "type": "string",
+          "enum": [
+           "left",
+           "right"
+          ]
+         },
+         "family": {
+          "type": "string"
+         },
+         "picker": {
+          "type": "string",
+          "enum": [
+           "choice",
+           "choices",
+           "component"
+          ]
+         },
+         "variants": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            },
+            "label": {
+             "type": "string"
+            },
+            "variant": {
+             "type": "object",
+             "propertyNames": {
+              "type": "string"
+             },
+             "additionalProperties": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "number"
+               },
+               {
+                "type": "boolean"
+               }
+              ]
+             }
+            }
+           },
+           "required": [
+            "id",
+            "label",
+            "variant"
+           ],
+           "additionalProperties": {}
+          }
+         },
+         "current": {
+          "type": "string",
+          "description": "The variant shown as chosen."
+         },
+         "chosen": {
+          "type": "string",
+          "description": "The variant the choose click picked."
+         },
+         "notices": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "mimeType": {
+          "$ref": "#/$defs/__schema2"
+         },
+         "draft": {
+          "$ref": "#/$defs/__schema3"
+         },
+         "fixture": {
+          "$ref": "#/$defs/__schema4"
+         }
+        },
+        "required": [
+         "kind",
+         "width",
+         "height",
+         "spread",
+         "family",
+         "picker",
+         "variants",
+         "current",
+         "mimeType"
+        ],
+        "additionalProperties": {}
+       }
+      ],
+      "description": "Metadata of the returned image."
+     },
+     "typecheck": {
+      "type": "object",
+      "properties": {
+       "files": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "totalDiagnostics": {
+        "type": "number"
+       },
+       "truncated": {
+        "type": "boolean"
+       },
+       "elapsedMs": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "files",
+       "totalDiagnostics",
+       "truncated",
+       "elapsedMs"
+      ],
+      "additionalProperties": {}
+     },
+     "draft": {
+      "type": "object",
+      "properties": {
+       "applied": {
+        "type": "boolean"
+       },
+       "committed": {
+        "type": "boolean",
+        "const": false
+       },
+       "changes": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "One line per change, as shown in Undo."
+       },
+       "unchanged": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "affectedSpreads": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "Spreads inserted, removed, moved or changed, in book order."
+       },
+       "renumbered": {
+        "type": "string",
+        "description": "Spreads that only moved pages, e.g. \"41 spreads, now pages 5–86\"."
+       },
+       "affectedCover": {
+        "type": "boolean",
+        "const": true
+       },
+       "references": {
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "string"
+        },
+        "description": "Spread IDs created for $alias batch references."
+       },
+       "reflow": {
+        "type": "boolean",
+        "description": "Whether text may reflow on other spreads."
+       }
+      },
+      "required": [
+       "applied",
+       "committed"
+      ],
+      "additionalProperties": {},
+      "description": "Present when the check rendered unsaved draft operations."
+     },
+     "fixtures": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {},
+      "description": "Fixture coverage matrix and findings, present when fixtures were requested."
+     },
+     "revisionMoved": {
+      "type": "object",
+      "properties": {
+       "expectedRevision": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "expectedRevision",
+       "revision"
+      ],
+      "additionalProperties": {},
+      "description": "The book changed after expectedRevision; planned at revision instead."
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "revision",
+     "diagnostics",
+     "checks"
+    ],
+    "additionalProperties": {},
+    "$defs": {
+     "__schema0": {
+      "type": "object",
+      "properties": {
+       "left": {
+        "type": "number"
+       },
+       "right": {
+        "type": "number"
+       },
+       "number": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": {}
+     },
+     "__schema1": {
+      "type": "object",
+      "properties": {
+       "box": {
+        "type": "string"
+       },
+       "element": {
+        "type": "string"
+       },
+       "xMm": {
+        "type": "number"
+       },
+       "yMm": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "xMm",
+       "yMm"
+      ],
+      "additionalProperties": {},
+      "description": "Close-up crop, in millimetres from the sheet's outer bleed corner."
+     },
+     "__schema2": {
+      "type": "string",
+      "enum": [
+       "image/png",
+       "image/jpeg"
+      ],
+      "description": "The image itself is the image content block of this result."
+     },
+     "__schema3": {
+      "type": "boolean",
+      "const": true,
+      "description": "The image shows unsaved draft operations."
+     },
+     "__schema4": {
+      "type": "boolean",
+      "const": true,
+      "description": "The image shows synthetic fixtures, never the saved book."
+     }
+    }
+   }
+  },
+  {
+   "name": "apply_book_changes",
+   "title": "Apply changes",
+   "description": "Save commands atomically as one Undo step. See get_authoring_context with docs: [\"project-commands\"] for examples.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "expectedRevision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "The revision returned by the latest inspect, check or context call. The call fails with REVISION_CONFLICT when the book changed since."
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+      "description": "A new unique key for each intended change. Retrying with the same key and request returns the original result instead of applying it again."
+     },
+     "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Name of the change in the Undo menu, such as \"Add chapter spreads\"."
+     },
+     "operations": {
+      "minItems": 1,
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "set_title"
+          },
+          "title": {
+           "type": "string",
+           "minLength": 1,
+           "description": "The book title."
+          }
+         },
+         "required": [
+          "op",
+          "title"
+         ],
+         "additionalProperties": false,
+         "description": "Rename the book."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "select_format"
+          },
+          "format": {
+           "description": "Format ID from template.formats.",
+           "$ref": "#/$defs/__schema0"
+          }
+         },
+         "required": [
+          "op",
+          "format"
+         ],
+         "additionalProperties": false,
+         "description": "Choose one of the template's print formats."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "set_parameter"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          },
+          "value": {
+           "$ref": "#/$defs/__schema7"
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key",
+          "value"
+         ],
+         "additionalProperties": false,
+         "description": "Set a document, spread, box or element parameter."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "reset_parameter"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key"
+         ],
+         "additionalProperties": false,
+         "description": "Remove a saved parameter value, including one the template no longer declares."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "insert_list_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          },
+          "item": {
+           "description": "Field values; missing fields take their defaults. An id is generated unless given.",
+           "$ref": "#/$defs/__schema8"
+          },
+          "after": {
+           "anyOf": [
+            {
+             "$ref": "#/$defs/__schema0"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Item id to insert after, null for the start; omitted appends."
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key",
+          "item"
+         ],
+         "additionalProperties": false,
+         "description": "Add an item to a list parameter."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "update_list_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          },
+          "id": {
+           "$ref": "#/$defs/__schema9"
+          },
+          "values": {
+           "description": "Field values to change; other fields keep their values.",
+           "$ref": "#/$defs/__schema8"
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key",
+          "id",
+          "values"
+         ],
+         "additionalProperties": false,
+         "description": "Change fields of one list item."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "remove_list_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          },
+          "id": {
+           "$ref": "#/$defs/__schema9"
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key",
+          "id"
+         ],
+         "additionalProperties": false,
+         "description": "Remove one list item."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "move_list_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "scope": {
+           "$ref": "#/$defs/__schema4"
+          },
+          "owner": {
+           "$ref": "#/$defs/__schema5"
+          },
+          "key": {
+           "$ref": "#/$defs/__schema6"
+          },
+          "id": {
+           "$ref": "#/$defs/__schema9"
+          },
+          "after": {
+           "anyOf": [
+            {
+             "$ref": "#/$defs/__schema0"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Item id to move after, or null to move to the start."
+          }
+         },
+         "required": [
+          "op",
+          "scope",
+          "key",
+          "id",
+          "after"
+         ],
+         "additionalProperties": false,
+         "description": "Move one list item."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "insert_spread"
+          },
+          "definition": {
+           "$ref": "#/$defs/__schema10"
+          },
+          "ref": {
+           "$ref": "#/$defs/__schema11"
+          },
+          "after": {
+           "$ref": "#/$defs/__schema12"
+          },
+          "params": {
+           "default": {},
+           "$ref": "#/$defs/__schema13"
+          },
+          "boxes": {
+           "$ref": "#/$defs/__schema14"
+          },
+          "elements": {
+           "$ref": "#/$defs/__schema15"
+          }
+         },
+         "required": [
+          "op",
+          "definition"
+         ],
+         "additionalProperties": false,
+         "description": "Add a spread with the given layout."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "insert_page_pair"
+          },
+          "ref": {
+           "$ref": "#/$defs/__schema11"
+          },
+          "after": {
+           "$ref": "#/$defs/__schema12"
+          },
+          "pages": {
+           "type": "object",
+           "properties": {
+            "left": {
+             "description": "Left page; omitted is blank.",
+             "$ref": "#/$defs/__schema16"
+            },
+            "right": {
+             "description": "Right page; omitted is blank.",
+             "$ref": "#/$defs/__schema16"
+            }
+           },
+           "additionalProperties": false,
+           "description": "Facing page layouts and initial contents. A page without a layout is blank."
+          }
+         },
+         "required": [
+          "op",
+          "pages"
+         ],
+         "additionalProperties": false,
+         "description": "Insert a full facing sheet with independent page layouts. An omitted side is blank."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "clear_page"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "type": "string",
+           "enum": [
+            "left",
+            "right"
+           ],
+           "description": "Page to clear."
+          }
+         },
+         "required": [
+          "op",
+          "spread",
+          "page"
+         ],
+         "additionalProperties": false,
+         "description": "Show a blank page on one side of a full facing sheet, keeping its content for recovery."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "swap_pages"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          }
+         },
+         "required": [
+          "op",
+          "spread"
+         ],
+         "additionalProperties": false,
+         "description": "Exchange the complete left and right page states of a split sheet."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "duplicate_spread"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "ref": {
+           "$ref": "#/$defs/__schema11"
+          },
+          "after": {
+           "$ref": "#/$defs/__schema12"
+          }
+         },
+         "required": [
+          "op",
+          "spread"
+         ],
+         "additionalProperties": false,
+         "description": "Copy a spread with its contents. after defaults to directly after the original."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "move_spread"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "after": {
+           "anyOf": [
+            {
+             "$ref": "#/$defs/__schema17"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Required destination. Use null to move to the start, or an existing spread ID or $alias to move immediately after it."
+          }
+         },
+         "required": [
+          "op",
+          "spread",
+          "after"
+         ],
+         "additionalProperties": false,
+         "description": "Move a spread."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "remove_spread"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          }
+         },
+         "required": [
+          "op",
+          "spread"
+         ],
+         "additionalProperties": false,
+         "description": "Remove a spread."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "switch_layout"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "definition": {
+           "$ref": "#/$defs/__schema10"
+          }
+         },
+         "required": [
+          "op",
+          "definition"
+         ],
+         "additionalProperties": false,
+         "description": "Change a spread to another layout with the same page footprint, carrying over content with matching IDs. Also switches layout family variants."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "assign_source"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "kind": {
+           "type": "string",
+           "enum": [
+            "photo",
+            "text"
+           ],
+           "description": "photo for photo boxes, text for Markdown boxes."
+          },
+          "source": {
+           "description": "Source ID from inspect_book sources or import_sources.",
+           "$ref": "#/$defs/__schema0"
+          }
+         },
+         "required": [
+          "op",
+          "box",
+          "kind",
+          "source"
+         ],
+         "additionalProperties": false,
+         "description": "Put a photo or Markdown text into a box."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "replace_source"
+          },
+          "source": {
+           "description": "Photo to replace.",
+           "$ref": "#/$defs/__schema0"
+          },
+          "with": {
+           "description": "Photo that takes its place.",
+           "$ref": "#/$defs/__schema0"
+          }
+         },
+         "required": [
+          "op",
+          "source",
+          "with"
+         ],
+         "additionalProperties": false,
+         "description": "Swap a photo for another in every box, set aside or not. Crops stay if the shapes match; the change names each box with crop kept, crop reset or no crop saved."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "remove_sources"
+          },
+          "kind": {
+           "type": "string",
+           "enum": [
+            "photo",
+            "text",
+            "file"
+           ],
+           "description": "Kind of all of them."
+          },
+          "sources": {
+           "minItems": 1,
+           "maxItems": 1000,
+           "type": "array",
+           "items": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "description": "Source IDs."
+          }
+         },
+         "required": [
+          "op",
+          "kind",
+          "sources"
+         ],
+         "additionalProperties": false,
+         "description": "Remove sources from the book and clear every use. Their files stay; dryRun counts the uses."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "clear_box"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          }
+         },
+         "required": [
+          "op",
+          "box"
+         ],
+         "additionalProperties": false,
+         "description": "Remove the content of a box."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "place_kept"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "item": {
+           "$ref": "#/$defs/__schema19"
+          },
+          "to": {
+           "type": "object",
+           "properties": {
+            "page": {
+             "$ref": "#/$defs/__schema2"
+            },
+            "box": {
+             "$ref": "#/$defs/__schema18"
+            }
+           },
+           "required": [
+            "box"
+           ],
+           "additionalProperties": false,
+           "description": "Box of the same spread, or of the cover, that a shown layout declares."
+          },
+          "swap": {
+           "type": "boolean",
+           "const": true,
+           "description": "Exchange it with what the box holds, which is set aside instead. Without it a box with content is refused."
+          }
+         },
+         "required": [
+          "op",
+          "item",
+          "to"
+         ],
+         "additionalProperties": false,
+         "description": "Put a photo or text that a layout change set aside into an empty box of its spread."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "discard_kept"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "item": {
+           "$ref": "#/$defs/__schema19"
+          }
+         },
+         "required": [
+          "op",
+          "item"
+         ],
+         "additionalProperties": false,
+         "description": "Remove content set aside by a layout change from its spread. The photo or text stays in the book."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "swap_content"
+          },
+          "from": {
+           "description": "First box.",
+           "$ref": "#/$defs/__schema20"
+          },
+          "to": {
+           "description": "Second box.",
+           "$ref": "#/$defs/__schema20"
+          }
+         },
+         "required": [
+          "op",
+          "from",
+          "to"
+         ],
+         "additionalProperties": false,
+         "description": "Exchange the contents of two boxes, on the same or different spreads."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "set_crop"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "cover": {
+           "$ref": "#/$defs/__schema3"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "centerX": {
+           "$ref": "#/$defs/__schema21"
+          },
+          "centerY": {
+           "$ref": "#/$defs/__schema22"
+          },
+          "zoom": {
+           "$ref": "#/$defs/__schema23"
+          },
+          "rotation": {
+           "type": "number",
+           "enum": [
+            0,
+            90,
+            180,
+            270
+           ],
+           "description": "Turn the photo, degrees clockwise."
+          },
+          "mirror": {
+           "type": "boolean",
+           "description": "Mirror left to right, before turning."
+          }
+         },
+         "required": [
+          "op",
+          "box",
+          "centerX",
+          "centerY",
+          "zoom"
+         ],
+         "additionalProperties": false,
+         "description": "Set the crop of the photo in a box for the spread's current layout, measured on the photo as turned. A turn applies in every layout."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "add_set_items"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "sources": {
+           "minItems": 1,
+           "maxItems": 100,
+           "type": "array",
+           "items": {
+            "$ref": "#/$defs/__schema0"
+           },
+           "description": "Photo IDs, each a new item."
+          },
+          "before": {
+           "description": "Insert before this item; omitted appends.",
+           "$ref": "#/$defs/__schema24"
+          }
+         },
+         "required": [
+          "op",
+          "spread",
+          "box",
+          "sources"
+         ],
+         "additionalProperties": false,
+         "description": "Add photos to a photo set, within its max."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "remove_set_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "item": {
+           "$ref": "#/$defs/__schema24"
+          }
+         },
+         "required": [
+          "op",
+          "spread",
+          "box",
+          "item"
+         ],
+         "additionalProperties": false,
+         "description": "Remove an item from a photo set."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "move_set_item"
+          },
+          "spread": {
+           "$ref": "#/$defs/__schema1"
+          },
+          "page": {
+           "$ref": "#/$defs/__schema2"
+          },
+          "box": {
+           "$ref": "#/$defs/__schema18"
+          },
+          "item": {
+           "$ref": "#/$defs/__schema24"
+          },
+          "before": {
+           "anyOf": [
+            {
+             "$ref": "#/$defs/__schema24"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "description": "Move before this item; null moves to the end."
+          }
+         },
+         "required": [
+          "op",
+          "spread",
+          "box",
+          "item",
+          "before"
+         ],
+         "additionalProperties": false,
+         "description": "Move an item of a photo set."
+        },
+        {
+         "type": "object",
+         "properties": {
+          "op": {
+           "type": "string",
+           "const": "set_photo_metadata"
+          },
+          "photo": {
+           "description": "Photo source ID.",
+           "$ref": "#/$defs/__schema0"
+          },
+          "values": {
+           "type": "object",
+           "properties": {
+            "title": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Short title of the photo."
+            },
+            "caption": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Caption text that templates may print with the photo."
+            },
+            "credit": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Photographer or source credit."
+            },
+            "altText": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Description of the photo for accessibility."
+            }
+           },
+           "additionalProperties": false,
+           "description": "Fields to change; null clears a field or reverts it to its source, omitted fields stay."
+          }
+         },
+         "required": [
+          "op",
+          "photo",
+          "values"
+         ],
+         "additionalProperties": false,
+         "description": "Change the title, caption, credit or alt text saved with a photo."
+        }
+       ]
+      },
+      "description": "Up to 100 operations, applied in order as one atomic step: either all succeed or none is saved."
+     },
+     "dryRun": {
+      "type": "boolean",
+      "default": false,
+      "description": "Validate and report the changes without saving them."
+     }
+    },
+    "required": [
+     "project",
+     "expectedRevision",
+     "idempotencyKey",
+     "label",
+     "operations"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+     "__schema0": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+     },
+     "__schema1": {
+      "description": "Exact spread ID, or a $ref defined earlier in this batch.",
+      "$ref": "#/$defs/__schema17"
+     },
+     "__schema2": {
+      "type": "string",
+      "enum": [
+       "left",
+       "right"
+      ],
+      "description": "Split-sheet page; omit for unsplit units."
+     },
+     "__schema3": {
+      "type": "boolean",
+      "const": true,
+      "description": "Target the exterior cover. Omit spread and page."
+     },
+     "__schema4": {
+      "type": "string",
+      "enum": [
+       "document",
+       "spread",
+       "cover",
+       "box",
+       "element"
+      ],
+      "description": "Where the parameter is saved: document, spread, cover layout, box or element."
+     },
+     "__schema5": {
+      "description": "Box or element ID of a box or element parameter.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema6": {
+      "description": "Parameter ID.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema7": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "number"
+         }
+        ]
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "propertyNames": {
+          "type": "string"
+         },
+         "additionalProperties": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "description": "The new value, of the type the parameter declares. A list parameter takes its whole array of items, each with its id."
+     },
+     "__schema8": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema0"
+      },
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "__schema9": {
+      "description": "ID of an existing list item.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema10": {
+      "description": "Layout ID from the target’s layout declarations.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema11": {
+      "description": "Name for the new spread, usable as $name in later operations of this batch and in draft preview targets.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema12": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/__schema17"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Insert after this spread ID or $ref; null inserts at the start; omitted appends at the end."
+     },
+     "__schema13": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema0"
+      },
+      "additionalProperties": {
+       "$ref": "#/$defs/__schema7"
+      },
+      "description": "Parameter values by parameter ID; omitted parameters take their defaults."
+     },
+     "__schema14": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema0"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "photo": {
+         "description": "Photo source ID.",
+         "$ref": "#/$defs/__schema0"
+        },
+        "text": {
+         "description": "Markdown text source ID.",
+         "$ref": "#/$defs/__schema0"
+        },
+        "params": {
+         "default": {},
+         "$ref": "#/$defs/__schema13"
+        },
+        "crops": {
+         "type": "object",
+         "propertyNames": {
+          "$ref": "#/$defs/__schema0"
+         },
+         "additionalProperties": {
+          "type": "object",
+          "properties": {
+           "centerX": {
+            "$ref": "#/$defs/__schema21"
+           },
+           "centerY": {
+            "$ref": "#/$defs/__schema22"
+           },
+           "zoom": {
+            "$ref": "#/$defs/__schema23"
+           }
+          },
+          "required": [
+           "centerX",
+           "centerY",
+           "zoom"
+          ],
+          "additionalProperties": false
+         },
+         "description": "Saved crop per layout ID."
+        },
+        "focus": {
+         "type": "object",
+         "properties": {
+          "centerX": {
+           "$ref": "#/$defs/__schema21"
+          },
+          "centerY": {
+           "$ref": "#/$defs/__schema22"
+          }
+         },
+         "required": [
+          "centerX",
+          "centerY"
+         ],
+         "additionalProperties": false,
+         "description": "The point to keep visible when the photo is cropped to other layouts."
+        }
+       },
+       "additionalProperties": false
+      },
+      "default": {},
+      "description": "Initial box content by ID."
+     },
+     "__schema15": {
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/__schema0"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "params": {
+         "default": {},
+         "$ref": "#/$defs/__schema13"
+        }
+       },
+       "additionalProperties": false
+      },
+      "default": {},
+      "description": "Initial element parameters by ID."
+     },
+     "__schema16": {
+      "type": "object",
+      "properties": {
+       "definition": {
+        "$ref": "#/$defs/__schema10"
+       },
+       "params": {
+        "default": {},
+        "$ref": "#/$defs/__schema13"
+       },
+       "boxes": {
+        "$ref": "#/$defs/__schema14"
+       },
+       "elements": {
+        "$ref": "#/$defs/__schema15"
+       }
+      },
+      "additionalProperties": false
+     },
+     "__schema17": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/__schema0"
+       },
+       {
+        "type": "string",
+        "pattern": "^\\$.*"
+       }
+      ]
+     },
+     "__schema18": {
+      "description": "Box ID, as the spread's layout declares it.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "__schema19": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "enum": [
+         "spread",
+         "left",
+         "right"
+        ],
+        "description": "Where it is stored: location of the kept record."
+       },
+       "box": {
+        "description": "Box ID it is stored under: id of the kept record; a photo set kept as a whole has the ID of the set.",
+        "$ref": "#/$defs/__schema0"
+       },
+       "source": {
+        "description": "Its photo or text: source of the kept record.",
+        "$ref": "#/$defs/__schema0"
+       },
+       "displaced": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "description": "Only for a kept record with replaced: true: its index in the displaced list of the spread record."
+       }
+      },
+      "required": [
+       "location",
+       "box",
+       "source"
+      ],
+      "additionalProperties": false,
+      "description": "The content, from inspect_book kept."
+     },
+     "__schema20": {
+      "type": "object",
+      "properties": {
+       "spread": {
+        "$ref": "#/$defs/__schema1"
+       },
+       "page": {
+        "$ref": "#/$defs/__schema2"
+       },
+       "cover": {
+        "$ref": "#/$defs/__schema3"
+       },
+       "box": {
+        "$ref": "#/$defs/__schema18"
+       }
+      },
+      "required": [
+       "box"
+      ],
+      "additionalProperties": false
+     },
+     "__schema21": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Horizontal centre of the visible region, 0 (left edge of the photo) to 1 (right edge)."
+     },
+     "__schema22": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Vertical centre of the visible region, 0 (top) to 1 (bottom)."
+     },
+     "__schema23": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "1 fills the box with the whole photo cropped to its shape; larger values zoom in."
+     },
+     "__schema24": {
+      "description": "Item key, from inspect_book photoSets.",
+      "$ref": "#/$defs/__schema0"
+     }
+    }
+   },
+   "annotations": {
+    "title": "Apply changes",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "error"
+      ]
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "committed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "const": "pending"
+       }
+      ],
+      "description": "Whether the batch was saved: false for a dry run."
+     },
+     "dryRun": {
+      "type": "boolean"
+     },
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "One line per change, as shown in Undo."
+     },
+     "unchanged": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "affectedSpreads": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Spreads inserted, removed, moved or changed, in book order."
+     },
+     "renumbered": {
+      "type": "string",
+      "description": "Spreads that only moved pages, e.g. \"41 spreads, now pages 5–86\"."
+     },
+     "affectedCover": {
+      "type": "boolean",
+      "const": true
+     },
+     "references": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Spread IDs created for $alias batch references."
+     },
+     "reflow": {
+      "type": "boolean",
+      "description": "Whether text may reflow on other spreads."
+     },
+     "revisionMoved": {
+      "type": "object",
+      "properties": {
+       "expectedRevision": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "expectedRevision",
+       "revision"
+      ],
+      "additionalProperties": {},
+      "description": "The book changed after expectedRevision; planned at revision instead."
+     },
+     "replayed": {
+      "type": "boolean",
+      "const": true,
+      "description": "This idempotencyKey was already applied; this is the original result."
+     },
+     "checkpointId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The book history checkpoint of this commit, or null when nothing changed."
+     },
+     "requestFingerprint": {
+      "type": "string"
+     },
+     "history": {
+      "type": "object",
+      "properties": {
+       "undo": {
+        "type": "string",
+        "description": "Name of the step Undo would revert."
+       },
+       "redo": {
+        "type": "string",
+        "description": "Name of the step Redo would apply."
+       }
+      },
+      "additionalProperties": {},
+      "description": "The app's shared Undo history after this call."
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "revision",
+     "committed"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "list_book_checkpoints",
+   "title": "List book checkpoints",
+   "description": "List the book history, newest first: a checkpoint per committed save, with what it changed. Look up a lost reply by idempotencyKey after reopening.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+      "description": "Only checkpoints committed with this key, such as a request whose reply was lost."
+     },
+     "cursor": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+      "description": "nextCursor from the previous page."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 20,
+      "description": "Number of checkpoints to return, newest first."
+     },
+     "include": {
+      "maxItems": 1,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "changes"
+       ]
+      },
+      "description": "changes: each agent checkpoint's full lists of changes, affected spreads, references and sources, instead of their counts."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "List book checkpoints",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "checkpoints": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "checkpointId": {
+         "type": "string"
+        },
+        "time": {
+         "type": "string"
+        },
+        "origin": {
+         "type": "string",
+         "enum": [
+          "app",
+          "mcp"
+         ]
+        },
+        "label": {
+         "type": "string"
+        },
+        "changed": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "Manifests, and files a sync pull wrote."
+        },
+        "changedOutsideBefore": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "Manifests changed outside ImageFlow since the previous checkpoint."
+        },
+        "mcp": {
+         "type": "object",
+         "properties": {
+          "tool": {
+           "type": "string"
+          },
+          "idempotencyKey": {
+           "type": "string"
+          },
+          "requestFingerprint": {
+           "type": "string"
+          },
+          "session": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "tool",
+          "idempotencyKey",
+          "requestFingerprint",
+          "session"
+         ],
+         "additionalProperties": {}
+        }
+       },
+       "required": [
+        "checkpointId",
+        "time",
+        "origin",
+        "label",
+        "changed"
+       ],
+       "additionalProperties": {}
+      },
+      "description": "Newest first."
+     },
+     "nextCursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "retained": {
+      "type": "number"
+     },
+     "oldest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "unreadable": {
+      "type": "number"
+     },
+     "changedOutsideSinceLatest": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Manifests on disk that differ from the newest checkpoint."
+     }
+    },
+    "required": [
+     "project",
+     "checkpoints",
+     "nextCursor",
+     "changedOutsideSinceLatest"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "rebuild_dependencies",
+   "title": "Rebuild template dependencies",
+   "description": "Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state \"installing\": call again until it is \"ready\", then check_book.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Rebuild template dependencies",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "installing"
+      ],
+      "description": "\"installing\" while npm is still installing; call again to wait for it."
+     },
+     "project": {
+      "type": "string"
+     },
+     "packages": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Packages and versions in the new saved bundle."
+     },
+     "imports": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The package imports the new bundle provides."
+     },
+     "untyped": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Imports without type declarations; add their @types packages and rebuild."
+     },
+     "reused": {
+      "type": "boolean",
+      "description": "npm did not run: an earlier install of the same package.json and lockfile was reused. The bundle is rebuilt either way, from the current sources of linked `file:` packages too."
+     },
+     "lockfileUpdated": {
+      "type": "boolean",
+      "description": "npm updated template/package-lock.json."
+     },
+     "leftoverNodeModules": {
+      "type": "boolean",
+      "description": "template/node_modules exists. The book does not use it; ask the user before deleting it."
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "project"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "list_library_templates",
+   "title": "List library templates",
+   "description": "List built-in and imported templates. Compare their hashes with a book's templateIdentity.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "List library templates",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "templates": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "version": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string",
+         "enum": [
+          "built-in",
+          "imported"
+         ]
+        },
+        "replacesBuiltIn": {
+         "type": "boolean"
+        },
+        "hash": {
+         "type": "string",
+         "description": "As in templateIdentity."
+        },
+        "importedAt": {
+         "type": "string"
+        },
+        "formats": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "layouts": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "openingSpreads": {
+         "type": "number"
+        },
+        "shape": {
+         "type": "string",
+         "enum": [
+          "Square",
+          "Landscape",
+          "Portrait"
+         ]
+        },
+        "packages": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "version": {
+            "type": "string"
+           },
+           "license": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "name",
+           "version",
+           "license"
+          ],
+          "additionalProperties": {}
+         }
+        },
+        "network": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "networkTrust": {
+         "type": "string",
+         "enum": [
+          "built-in",
+          "allowed"
+         ]
+        },
+        "unavailable": {
+         "type": "string",
+         "description": "Why no book can be made from it."
+        }
+       },
+       "required": [
+        "id",
+        "version",
+        "label",
+        "source",
+        "hash",
+        "formats",
+        "layouts",
+        "openingSpreads"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "templates"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "read_library_template",
+   "title": "Read library template",
+   "description": "List a library template's files, or read one, such as a newer starter's, to port its changes into a book's fork. With project, says which files differ from the book's template/.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "template": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$",
+      "description": "Template ID from list_library_templates."
+     },
+     "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "A text file from the file list, such as index.tsx. Without it, lists the files."
+     },
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Compare the file list with this book's template/."
+     }
+    },
+    "required": [
+     "template"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Read library template",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "template": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       },
+       "hash": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string",
+        "enum": [
+         "built-in",
+         "imported"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "version",
+       "hash",
+       "source"
+      ],
+      "additionalProperties": {}
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "files": {
+         "type": "number",
+         "description": "Files in a generated folder, listed once."
+        },
+        "status": {
+         "type": "string",
+         "enum": [
+          "same",
+          "changed",
+          "library-only",
+          "book-only"
+         ]
+        }
+       },
+       "required": [
+        "path"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "changelog": {
+      "type": "string",
+      "description": "The file that lists changes per version."
+     },
+     "path": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "truncated": {
+      "type": "boolean"
+     },
+     "sha256": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "template"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "save_template_to_library",
+   "title": "Save template to library",
+   "description": "Validate a book's template/ folder and save it into the template library, so New Book offers it. Raise version for a changed template. A conflict result names the entry it would replace; pass its hash as replaceHash only when the user wants it replaced.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "replaceHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Hash of the library entry with the same ID that this save may replace, from list_library_templates or a conflict result. Needed to replace a built-in template, the same version with other files, or a later version."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Save template to library",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "saved",
+       "replaced",
+       "unchanged",
+       "conflict"
+      ],
+      "description": "conflict: nothing was saved; see reason and current."
+     },
+     "template": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       },
+       "hash": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "version",
+       "label"
+      ],
+      "additionalProperties": {}
+     },
+     "reason": {
+      "type": "string",
+      "enum": [
+       "changed",
+       "older",
+       "built-in",
+       "replaced-meanwhile"
+      ]
+     },
+     "current": {
+      "description": "The entry a conflict would replace.",
+      "$ref": "#/$defs/__schema0"
+     },
+     "replaced": {
+      "$ref": "#/$defs/__schema0"
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "template"
+    ],
+    "additionalProperties": {},
+    "$defs": {
+     "__schema0": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       },
+       "hash": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string",
+        "enum": [
+         "built-in",
+         "imported"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "version",
+       "hash",
+       "source"
+      ],
+      "additionalProperties": {}
+     }
+    }
+   }
+  },
+  {
+   "name": "import_sources",
+   "title": "Import sources",
+   "description": "Register files you copied into the book's inbox/ folder as photos, Markdown texts or files, and return their source IDs for assign_source or file parameters.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "expectedRevision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "The revision returned by the latest inspect, check or context call. The call fails with REVISION_CONFLICT when the book changed since."
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+      "description": "A new unique key for each intended change. Retrying with the same key and request returns the original result instead of applying it again."
+     },
+     "paths": {
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 512,
+       "description": "A file you copied into the book, such as inbox/IMG_0042.jpg."
+      },
+      "description": "Up to 20 files inside the book's inbox/ folder, at most 100 MB together. Each must match kind."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "photo",
+       "markdown",
+       "file"
+      ],
+      "description": "photo: .jpg, .jpeg, .png, .webp, .avif, and .heic, .heif where this Mac decodes them. markdown: .md texts. file: for file parameters, such as GPX tracks."
+     },
+     "accept": {
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^\\.[a-z0-9]{1,10}$",
+       "description": "A lower-case extension with its dot, such as .gpx."
+      },
+      "description": "Required with kind file: the extensions the file parameter accepts, matching its accept option."
+     }
+    },
+    "required": [
+     "project",
+     "expectedRevision",
+     "idempotencyKey",
+     "paths",
+     "kind"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Import sources",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "error"
+      ]
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "committed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "const": "pending"
+       }
+      ]
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "enum": [
+          "photo",
+          "markdown",
+          "file"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "path",
+        "kind"
+       ],
+       "additionalProperties": {}
+      },
+      "description": "Registered source IDs, in the order of paths."
+     },
+     "replayed": {
+      "type": "boolean",
+      "const": true
+     },
+     "checkpointId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The book history checkpoint of this commit, or null when nothing changed."
+     },
+     "requestFingerprint": {
+      "type": "string"
+     },
+     "history": {
+      "type": "object",
+      "properties": {
+       "undo": {
+        "type": "string",
+        "description": "Name of the step Undo would revert."
+       },
+       "redo": {
+        "type": "string",
+        "description": "Name of the step Redo would apply."
+       }
+      },
+      "additionalProperties": {},
+      "description": "The app's shared Undo history after this call."
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "revision",
+     "committed"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "rename_source",
+   "title": "Rename source",
+   "description": "Rename a stored text or file, as Rename… in Assets does. Its ID and assignments stay. Photos are named by title (set_photo_metadata). Not undoable.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "expectedRevision": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "The revision returned by the latest inspect, check or context call. The call fails with REVISION_CONFLICT when the book changed since."
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+      "description": "A new unique key for each intended change. Retrying with the same key and request returns the original result instead of applying it again."
+     },
+     "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "ID of a text or file stored in the book, not linked."
+     },
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "New file name. The extension is kept."
+     }
+    },
+    "required": [
+     "project",
+     "expectedRevision",
+     "idempotencyKey",
+     "source",
+     "name"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Rename source",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "error"
+      ]
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "committed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "const": "pending"
+       }
+      ]
+     },
+     "source": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "markdown",
+         "file"
+        ]
+       },
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "kind",
+       "path"
+      ],
+      "additionalProperties": {}
+     },
+     "replayed": {
+      "type": "boolean",
+      "const": true
+     },
+     "checkpointId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The book history checkpoint of this commit, or null when nothing changed."
+     },
+     "requestFingerprint": {
+      "type": "string"
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "revision",
+     "committed"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  {
+   "name": "resolve_sync_conflicts",
+   "title": "Resolve sync conflicts",
+   "description": "Inspect (dryRun: true) or resolve sync conflicts on a diverged book with 3-way merge.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Book handle from list_books."
+     },
+     "defaultSide": {
+      "type": "string",
+      "enum": [
+       "local",
+       "remote"
+      ],
+      "default": "remote",
+      "description": "Side for conflicts not in choices. Defaults to remote."
+     },
+     "choices": {
+      "type": "object",
+      "propertyNames": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 256
+      },
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "local",
+        "remote"
+       ]
+      },
+      "description": "Per-conflict side by conflict id from dryRun or sync.conflicts."
+     },
+     "keepBackup": {
+      "type": "boolean",
+      "description": "Save a conflict copy first. Defaults to true for file conflicts."
+     },
+     "dryRun": {
+      "type": "boolean",
+      "default": false,
+      "description": "Inspect conflicts without changing the book or pushing."
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "annotations": {
+    "title": "Resolve sync conflicts",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "preview",
+       "merged",
+       "in-sync",
+       "fast-forward",
+       "push",
+       "diverged",
+       "deferred"
+      ]
+     },
+     "dryRun": {
+      "type": "boolean"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision."
+     },
+     "canMerge": {
+      "type": "boolean"
+     },
+     "conflicts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "enum": [
+          "book-field",
+          "book-param",
+          "cover",
+          "spread-order",
+          "spread-delete-edit",
+          "spread-field",
+          "spread-param",
+          "box",
+          "box-param",
+          "element-param",
+          "photo",
+          "text-ref",
+          "file-ref",
+          "text-content",
+          "file-content",
+          "template-file"
+         ]
+        },
+        "location": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "localSummary": {
+         "type": "string"
+        },
+        "remoteSummary": {
+         "type": "string"
+        },
+        "winner": {
+         "type": "string",
+         "enum": [
+          "local",
+          "remote"
+         ]
+        }
+       },
+       "required": [
+        "id",
+        "kind",
+        "location",
+        "label",
+        "localSummary",
+        "remoteSummary",
+        "winner"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "suggestBackup": {
+      "type": "boolean"
+     },
+     "remoteDate": {
+      "type": "string"
+     },
+     "conflictCopy": {
+      "type": "string"
+     },
+     "pushed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "pulled": {
+      "type": "string"
+     },
+     "changed": {
+      "type": "boolean"
+     },
+     "history": {
+      "type": "object",
+      "properties": {
+       "undo": {
+        "type": "string",
+        "description": "Name of the step Undo would revert."
+       },
+       "redo": {
+        "type": "string",
+        "description": "Name of the step Redo would apply."
+       }
+      },
+      "additionalProperties": {},
+      "description": "The app's shared Undo history after this call."
+     },
+     "notice": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "action",
+     "dryRun",
+     "revision",
+     "conflicts",
+     "notice"
+    ],
+    "additionalProperties": {}
+   }
+  }
+ ]
+}

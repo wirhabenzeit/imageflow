@@ -2,7 +2,7 @@ import { fromJsonSchema, McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult, JSONObject, JsonSchemaValidator, RegisteredTool } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { join, resolve } from 'node:path';
-import { mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpLimits } from '../src/mcp-contract';
+import { mcpAnnotations, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpInstructions, mcpLimits } from '../src/mcp-contract';
 import type { McpCatalogTool } from '../src/mcp-contract';
 import { callFailure, McpAppClient, McpConnectionError } from './mcp-connection';
 import { bridgeSkills } from './mcp-skills';
@@ -74,10 +74,7 @@ async function start() {
   let served = (name: string) => name;
   const handle = serveStdio(() => {
     const server = new McpServer({ name: 'imageflow', version }, {
-      instructions: 'ImageFlow edits photo books that are open in the ImageFlow app. Call list_books for a book handle, then get_authoring_context; ' +
-        'its topics list the template API reference, and docs: ["authoring-workflow"] explains the order of work. Edit template files with ' +
-        'workspace tools, save book data with apply_book_changes, and verify every edit with check_book. ' +
-        'At most ' + mcpLimits.callsPerClient + ' calls run at once per connection; a further call returns CONNECTION_BUSY, so send checks and previews in batches of ' + mcpLimits.callsPerClient + ' or fewer.',
+      instructions: mcpInstructions,
     });
     // Tools are served as the running app describes them (mcpCatalog), falling back to this bridge's own copy: a
     // bridge started before an app update keeps running old code, and would otherwise reject new tools and arguments.
@@ -107,7 +104,7 @@ async function start() {
           },
         }),
         outputSchema: fromJsonSchema<Record<string, unknown>>(tool.output as Parameters<typeof fromJsonSchema>[0]),
-        annotations: { title: tool.title, readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly, idempotentHint: true, openWorldHint: false },
+        annotations: mcpAnnotations(tool),
       }, async (args, context) => {
         try { return toolResult(await app.call(() => formerApp ? formerOf(tool.name) ?? tool.name : served(tool.name), args, context.mcpReq.signal)); }
         catch (error) { return errorResult(callFailure(error, context.mcpReq.signal)); }
