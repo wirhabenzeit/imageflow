@@ -77,9 +77,18 @@ enum DocumentMenu {
     }
     private static let open = ("Open…", #selector(NSDocumentController.openDocument(_:)), "o")
 
+    /// In the app menu, before Quit.
+    @MainActor
+    private static func addSettings(to menu: NSMenu) {
+        guard let app = menu.items.first?.submenu else { return }
+        app.insertItem(NSMenuItem(title: "Settings…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: ","), at: 0)
+        app.insertItem(.separator(), at: 1)
+    }
+
     /// The document's commands, before the window's own in File.
     @MainActor
     static func addCommands(to menu: NSMenu) {
+        addSettings(to: menu)
         for item in menu.items.compactMap(\.submenu).flatMap(\.items) {
             if item.action == Selector(("undo:")) { item.action = #selector(BookDocumentWindow.undoBook(_:)) }
             if item.action == Selector(("redo:")) { item.action = #selector(BookDocumentWindow.redoBook(_:)) }
@@ -100,6 +109,7 @@ enum DocumentMenu {
     @MainActor
     static func withoutBook() -> NSMenu {
         let menu = makeMainMenu(), file = NSMenu(title: "File"), item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+        addSettings(to: menu)
         fill(file, [open])
         item.submenu = file
         menu.insertItem(item, at: 1)

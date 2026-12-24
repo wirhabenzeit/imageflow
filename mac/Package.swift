@@ -5,7 +5,10 @@ import PackageDescription
 
 let package = Package(
     name: "ImageFlowMac",
-    platforms: [.macOS(.v13)],
+    // A string: `.v15` needs tools version 6.
+    platforms: [.macOS("15.0")],
+    // For mac/AgentHelper, the program agents start.
+    products: [.library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"])],
     targets: [
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "FollowOrder.swift", "ServiceRestart.swift"]),
@@ -21,6 +24,7 @@ let package = Package(
         .target(name: "ImageFlowSync", dependencies: ["ImageFlowBookCore"], path: "Sources/Sync", exclude: ["CloudKit"]),
         .target(name: "ImageFlowSyncCloudKit", dependencies: ["ImageFlowSync"], path: "Sources/Sync/CloudKit"),
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents", resources: [.copy("Resources")]),
+        .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowCanvas", "ImageFlowPictures"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
@@ -35,5 +39,6 @@ let package = Package(
         .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["service-bundles.mjs", "service-packages.mjs", "service-types.mjs"]),
         .testTarget(name: "SyncTests", dependencies: ["ImageFlowSync", "ImageFlowSyncCloudKit"], path: "Tests/SyncTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures", "Generator"]),
+        .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
     ]
 )

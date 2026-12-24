@@ -22,6 +22,7 @@ import ImageFlowEditing
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
+///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
 ///   {"cmd":"print","path":…}                     the Finder's Print
 ///   {"cmd":"quit"}                               Quit in the app menu
 @MainActor
@@ -110,6 +111,17 @@ final class DocumentTestControl {
             let window = try document(command).book!.window, field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
             window.makeFirstResponder(nil)
             field?.removeFromSuperview()
+        case "agents":
+            guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
+            app.showSettings(nil)
+            guard let content = app.settings.window?.contentView, let toggle = Self.all(NSSwitch.self, in: content).first else { throw EditorError("No switch") }
+            if let on = command["on"] as? Bool, on != (toggle.state == .on) { toggle.performClick(nil) }
+            if !text("path").isEmpty, let picture = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                // Drawn here: the window server draws nothing new while the screen is locked.
+                content.cacheDisplay(in: content.bounds, to: picture)
+                try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: text("path")))
+            }
+            return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": toggle.state == .on, "texts": Self.texts(content), "clients": app.agents.clients.map(\.name)]
         case "print":
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.isForPrinting = true
@@ -164,7 +176,7 @@ final class DocumentTestControl {
                     "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]
         case "picture":
             let window = try document(command).book!.window
-            guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming),
+            guard let image = WindowPicture.of(window, .boundsIgnoreFraming),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }
             try png.write(to: URL(fileURLWithPath: text("path")))
         case "quit": DocumentAppDelegate.requestQuit()
@@ -206,6 +218,7 @@ final class DocumentTestControl {
                 "menus": NSApp.mainMenu?.items.compactMap(\.submenu?.title) ?? []]
     }
 
+    private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) } }
     private static func buttons(_ view: NSView?) -> [NSButton] {
         guard let view else { return [] }
         return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons($0) }
