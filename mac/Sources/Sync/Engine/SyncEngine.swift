@@ -1,0 +1,284 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowBookRules
+
+/// Syncs one open book with a remote (`decideAndSync` of desktop/sync-engine.ts), whenever it is asked to: who asks, and when, is not its business.
+///
+/// It goes in steps. Each looks at the saved book and at the commits of the remote anew, decides (`SyncDecision`), and does one thing: sends a version, takes one in, or
+/// joins two. So whatever happens between two steps, an edit or a push of another Mac, the next one sees it, and a sync that was cut off anywhere is gone on with by
+/// the next. What the steps write, and what a crash leaves after each, is in mac/README.md.
+///
+/// - `Push.swift`: a version of this Mac goes to the remote.
+/// - `Pull.swift`: a version is downloaded, checked and handed to `BookSession.takeIn`.
+/// - `Merge.swift`: versions are joined, or a `SyncDivergence` says what cannot be.
+///
+/// **Nothing is sent that would leave out what the remote has, and nothing here is written over that is nowhere else.** A commit names as its parents only versions
+/// that it has in it, or that were kept as a book of their own. This Mac's version goes under one of the remote's only when that has it in it, or it lies beside the book as a copy.
+public actor SyncEngine {
+    public struct Options: Sendable {
+        /// This Mac, as the user knows it: it is written beside originals that it is the first to send.
+        public var mac: String?
+        public var now: @Sendable () -> Date = { Date() }
+        public init(mac: String? = nil) { self.mac = mac }
+    }
+    let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
+
+    private let turns = Turns()
+    public private(set) var status = SyncStatus()
+    private var listeners: [UUID: AsyncStream<SyncStatus>.Continuation] = [:]
+
+    /// Snapshots that were read or sent, by digest: the last few.
+    private var snapshots: [(digest: String, blob: StateBlob)] = []
+    /// Copies of this Mac's version, checked, by its state revision.
+    var copies: [String: URL] = [:]
+    /// Originals known to be on the remote, by key.
+    var uploaded: Set<String> = []
+    /// During one sync: what versions have in common that are the past of both sides of a merge, by their IDs; and texts that merges have joined, by digest.
+    var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
+    /// Take every file of a version from the remote, also one that seems to be here.
+    var stagesAll = false
+
+    public init(_ session: BookSession, _ remote: SyncRemote, pictures: (any SyncPictures)? = nil, options: Options = Options()) {
+        (self.session, self.remote, self.pictures, self.options) = (session, remote, pictures, options)
+    }
+
+    // MARK: - What the app asks for
+
+    /// The same whether the user asked for it or not.
+    @discardableResult
+    public func sync() async throws -> SyncOutcome { try await run(.sync) }
+
+    /// From now on the book syncs with this remote, on this Mac. One that synced with another remote does not begin here: its history is there (`off(.otherRemote)`).
+    @discardableResult
+    public func start() async throws -> SyncOutcome {
+        let record = try await session.syncRecord(), identity = try await remote.identity()
+        guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
+        try await session.change(syncRecord: .start(remoteID: identity))
+        return try await run(.sync)
+    }
+    /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
+    public func stop() async throws { try await session.change(syncRecord: .stop) }
+
+    /// Joins the versions of a divergence with the user's choices. `keepingCopy`: this Mac's version is kept beside the book first. If the book or the remote has
+    /// changed since, or a conflict has no choice, nothing is done and the outcome has the divergence as it is now.
+    @discardableResult
+    public func resolve(_ divergence: SyncDivergence.ID, choices: MergeChoices, keepingCopy: Bool = false) async throws -> SyncOutcome {
+        try await run(.resolve(divergence, choices, keepingCopy: keepingCopy))
+    }
+    /// Keeps this Mac's version as a book of its own beside this one, and makes this one the version of the remote: `version`, if there are several. The others of the remote
+    /// are joined with that then, or the outcome is a divergence about them. Those that no merge can join with it are kept beside the book like this Mac's.
+    @discardableResult
+    public func keepBoth(_ divergence: SyncDivergence.ID, goingOnWith version: SyncDivergence.Version.ID? = nil) async throws -> SyncOutcome {
+        try await run(.keepBoth(divergence, version))
+    }
+
+    /// A pull that was given up when the book was opened, as the user has to be told once.
+    public func openNotice() async throws -> SyncRecord.Abandoned? { try await session.syncRecord().abandoned.flatMap { $0.atOpen == true ? $0 : nil } }
+    public func openNoticeWasShown() async throws { try await session.change(syncRecord: .toldOfAbandoned) }
+
+    /// The status, now and whenever it changes.
+    public func statuses() -> AsyncStream<SyncStatus> {
+        let (stream, listener) = AsyncStream<SyncStatus>.makeStream(bufferingPolicy: .bufferingNewest(1)), id = UUID()
+        listener.yield(status)
+        listeners[id] = listener
+        listener.onTermination = { [weak self] _ in Task { await self?.forget(id) } }
+        return stream
+    }
+    private func forget(_ id: UUID) { listeners[id] = nil }
+    private func tell() { for listener in listeners.values { listener.yield(status) } }
+
+    // MARK: - Steps
+
+    enum Request {
+        case sync, resolve(SyncDivergence.ID, MergeChoices, keepingCopy: Bool), keepBoth(SyncDivergence.ID, SyncDivergence.Version.ID?)
+        /// The rest of `keepBoth`: the book is this version now, as the user chose, and what else the remote has is to give way.
+        case goOn(with: String)
+        /// The user has just said what is to become of the versions.
+        var isDecision: Bool {
+            switch self {
+            case .resolve, .keepBoth: return true
+            case .sync, .goOn: return false
+            }
+        }
+    }
+    enum Step { case again, done(SyncOutcome.Result) }
+
+    private func run(_ request: Request) async throws -> SyncOutcome {
+        // One at a time: two would each send what the other sends.
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        status.isRunning = true
+        tell()
+        defer {
+            status.isRunning = false
+            tell()
+        }
+        do {
+            let outcome = try await steps(request)
+            (status.outcome, status.error) = (outcome, nil)
+            return outcome
+        } catch {
+            if !(error is CancellationError) { status.error = error }
+            throw error
+        }
+    }
+
+    private func steps(_ request: Request) async throws -> SyncOutcome {
+        var request = request, outcome = SyncOutcome()
+        (stagesAll, bases, joinedTexts) = (false, [:], [:])
+        for _ in 0..<10 {
+            try Task.checkCancellation()
+            do {
+                guard case .done(let result) = try await step(&request, &outcome) else { continue }
+                outcome.result = result
+                return outcome
+            } catch BookError.syncStuck(let cause) {
+                outcome.result = .stuck(cause)
+                return outcome
+            } catch let error as SyncStoreError where error.kind == .digestMismatch {
+                // A file changed while it was sent. Nothing refers to what was stored.
+                continue
+            }
+        }
+        throw SyncEngineError.neverAtRest
+    }
+
+    private func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
+        let record = try await session.syncRecord()
+        guard record.isEnabled != false else { return .done(.off(.stopped)) }
+        guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
+        guard try await remote.identity() == remoteID else { return .done(.off(.otherRemote)) }
+        if let question = await session.question { return .done(.question(question)) }
+
+        let local = try await localBook()
+        let synced = record.lastSynced
+        if let bookID = synced?.bookId, bookID.lowercased() != local.id { return .done(.off(.otherRemote)) }
+        let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
+        // Commits go first when a book is deleted, so without any the marker says whether it was.
+        if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
+        if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
+
+        if Self.isArriving(tips, commits) { return .done(.remoteBehind) }
+
+        if let abandoned = record.abandoned, synced == nil {
+            // The book may be half of one version and half of another. It is never sent as the first version of a book the remote does not have (yet).
+            guard let tip = tips.last else { return .done(.remoteBehind) }
+            // It is just what the pull made of it, and what it was before is on the remote.
+            if tips.count == 1, abandoned.bookStateRevision == local.revision {
+                _ = try await pull(tip, local, nil, &outcome)
+                return .again
+            }
+        }
+
+        let knowsMore = synced.map { local.observed.areAhead(of: $0.synced) } ?? false
+        let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, revision: local.revision,
+                                         betaMergeRevision: local.state.betaMergeRevision, isAhead: knowsMore)
+        switch decision {
+        case .resume: throw BookError.unfinishedSync
+        case .remoteBehind: return .done(.remoteBehind)
+        case .initialPush: return try await push(local, following: [], remoteID, synced, &outcome)
+        case .adopt(let tip), .fastForward(let tip, _):
+            _ = try await pull(tip, local, synced, &outcome)
+            return .again
+        case .push(let tip):
+            try await checkTemplate(local, synced)
+            if try await putBackMissing(local, synced, &outcome) { return .again }
+            return try await push(local, following: [tip], remoteID, synced, &outcome)
+        case .inSync(let tip):
+            let blob = try await snapshot(tip).blob
+            if await isAhead(local, of: blob) { return try await push(local, following: [tip], remoteID, synced, &outcome) }
+            return await finished(local, blob, &outcome)
+        case .diverged(let tips):
+            try await checkTemplate(local, synced)
+            if try await putBackMissing(local, synced, &outcome) { return .again }
+            return try await join(tips, commits, local, remoteID, synced, &request, &outcome)
+        }
+    }
+
+    /// Whether a commit is lacking that may lie between these versions: they look like several while one follows the other. What is lacking behind all of them does not matter.
+    static func isArriving(_ tips: [CommitHeader], _ commits: [CommitHeader]) -> Bool {
+        guard tips.count > 1 else { return false }
+        let (listed, history) = (Set(commits.map(\.commitID)), CommitHistory(commits.map(\.commit)))
+        let gaps = commits.filter { !listed.isSuperset(of: $0.parents) }
+        return gaps.contains { gap in !tips.allSatisfy { history.isAncestor(ExactString(gap.commitID), of: ExactString($0.commitID)) } }
+    }
+    /// A template whose folder is gone was moved or not copied, rather than deleted file by file; on every other Mac it would go, too.
+    private func checkTemplate(_ local: LocalBook, _ synced: SyncedRecord?) async throws {
+        func hasTemplate(_ content: JObject) -> Bool { content.keys.contains { $0.hasPrefix("template/") } }
+        guard let synced, !hasTemplate(local.state.content), hasTemplate(try await snapshot(synced.stateDigest, of: local.id).content) else { return }
+        throw SyncEngineError.templateMissing
+    }
+
+    // MARK: - Reading
+
+    private func localBook() async throws -> LocalBook {
+        let here = await pictures?.here() ?? SyncPicturesHere()
+        let saved: SavedBook
+        do { saved = try await session.savedBook(ownedFiles: LocalBook.ownedFiles) } catch BookError.unfinishedSync {
+            // A pull of the session's own that lacks a staged file. The session has tried what it can.
+            guard let lost = try await session.lostFiles(), try await Self.fetch(lost, from: remote) else { throw BookError.syncStuck(.unfinishedSync) }
+            saved = try await session.savedBook(ownedFiles: LocalBook.ownedFiles)
+        }
+        guard let id = await session.bookID else { throw BookError.readOnly }
+        return try LocalBook(saved, id: id, pictures: here)
+    }
+
+    /// The snapshot of a commit, checked against its digest and the revision the commit names; and that revision, in the form a Mac computes it.
+    func snapshot(_ header: CommitHeader) async throws -> (blob: StateBlob, revision: String) {
+        let blob = try await snapshot(header.stateDigest, of: header.bookID)
+        return (blob, try blob.revision(for: header))
+    }
+    func snapshot(_ digest: String, of bookID: String) async throws -> StateBlob {
+        if let known = snapshots.first(where: { $0.digest == digest }) { return known.blob }
+        let blob = try await Self.snapshot(digest, of: bookID, from: remote)
+        remember(blob, digest)
+        return blob
+    }
+    private static func snapshot(_ digest: String, of bookID: String, from remote: SyncRemote) async throws -> StateBlob {
+        do {
+            guard let bytes = try await remote.blob(.content(bookID, digest: digest)) else { throw SyncFormatError.incomplete }
+            return try StateBlob.read(Array(bytes), digest: digest)
+        } catch SyncRemoteError.damaged { throw SyncFormatError.incomplete }
+    }
+    func remember(_ blob: StateBlob, _ digest: String) {
+        snapshots.removeAll { $0.digest == digest }
+        snapshots.append((digest, blob))
+        if snapshots.count > 6 { snapshots.removeFirst() }
+    }
+
+    // MARK: - A pull that lacks a staged file
+
+    /// For a book that does not open as a pull of this Mac's own was cut off and a staged file is gone: gets from the remote what is lacking. True when all is there: the book
+    /// opens then. False for any other book, and when something was lost that only a merge on this Mac had.
+    public static func fetchLostFiles(of folder: URL, locations: BookLocations, from remote: SyncRemote) async throws -> Bool {
+        guard let lost = try await BookSession.lostFiles(of: folder, locations: locations) else { return false }
+        return try await fetch(lost, from: remote)
+    }
+    private static func fetch(_ lost: LostFiles, from remote: SyncRemote) async throws -> Bool {
+        guard let bookID = lost.version.bookId else { return false }
+        try FileManager.default.createDirectory(at: lost.staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var isWhole = true
+        let manifests = Set([lost.project, lost.photos].compactMap { $0 })
+        for digest in lost.digests.subtracting(manifests) {
+            if try await !remote.download(.content(bookID, digest: digest), to: lost.staging.appendingPathComponent(digest)) { isWhole = false }
+        }
+        guard !manifests.isEmpty else { return isWhole }
+        // They are made again as the pull made them. Only what comes out the same is of use.
+        guard let here = lost.here else { return false }
+        let made = try SyncedSnapshot(try await snapshot(lost.version.stateDigest, of: bookID, from: remote).book).manifests(project: here.project, photos: here.photos)
+        for (digest, bytes) in [(lost.project, made.project), (lost.photos, made.photos)] {
+            guard let digest else { continue }
+            if SyncDigest.of(bytes) == digest { try await BookSession.stage(bytes, as: digest, in: lost.staging) } else { isWhole = false }
+        }
+        return isWhole
+    }
+}
+
+extension SyncOutcome {
+    init(_ result: Result) { self.result = result }
+}
+extension SyncRecord {
+    /// Something on a remote belongs to this book.
+    var hasHistory: Bool { lastSynced != nil || abandoned != nil }
+}

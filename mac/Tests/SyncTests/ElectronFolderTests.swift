@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowSync
 
 /// One sync folder for the Electron app's own code (Fixtures/make.mjs runs it) and Swift.
@@ -24,7 +25,7 @@ final class ElectronFolderTests: XCTestCase {
                 "usage": ["bytes": usage.bytes, "originals": usage.originals, "previews": usage.previews, "covers": usage.covers],
                 "commits": try await orNewer { try await remote.commits(id).map { commit in
                     var fields: [String: Any] = ["version": 2, "commitId": commit.commitID, "bookId": commit.bookID, "parents": commit.parents, "bookStateRevision": commit.bookStateRevision,
-                                                 "createdAt": commit.createdAt, "title": commit.title, "stateDigest": commit.stateDigest]
+                                                 "createdAt": commit.createdAt, "title": commit.title.text, "stateDigest": commit.stateDigest]
                     fields["coverDigest"] = commit.coverDigest
                     return fields
                 } },
@@ -73,13 +74,13 @@ final class ElectronFolderTests: XCTestCase {
         var same = 0
         for path in paths {
             let bytes = try Data(contentsOf: root.appendingPathComponent(path))
-            if path == RemoteKey.identity { XCTAssertEqual(try RemoteIdentity.read(bytes)?.encoded(), bytes); same += 1; continue }
+            if path == RemoteKey.identity { XCTAssertEqual(try RemoteIdentity.read(stored: bytes)?.stored(), bytes); same += 1; continue }
             if path.contains("/snapshots/") {
-                guard let commit = try? CommitRecord.read(bytes), !commit.title.contains("\u{FFFD}") else { continue }
-                XCTAssertEqual(try commit.encoded(), bytes, path)
+                guard let commit = try? CommitHeader.read(stored: bytes), !commit.title.text.contains("\u{FFFD}") else { continue }
+                XCTAssertEqual(try commit.stored(), bytes, path)
             } else {
-                guard let tombstone = try? BookTombstone.read(bytes) else { continue }
-                XCTAssertEqual(tombstone.encoded(), bytes, path)
+                guard let tombstone = try? BookTombstone.read(stored: bytes) else { continue }
+                XCTAssertEqual(try tombstone.stored(), bytes, path)
             }
             same += 1
         }
@@ -112,7 +113,7 @@ final class ElectronFolderTests: XCTestCase {
         let read = try await describe(folder, proxies: proxies)
         XCTAssertEqual(read, continued)
         let tips = try await remote.tips(books[2])
-        XCTAssertEqual(tips.map(\.title), ["From Electron 0"])
+        XCTAssertEqual(tips.map(\.title.text), ["From Electron 0"])
         XCTAssertEqual(tips.first?.parents.count, 3)
         try await remote.put(commit(books[2], tips.map(\.commitID), state: "back", at: "2026-12-03T10:00:00.000Z"), state: Data("back".utf8))
         let last = try await describe(folder, proxies: proxies)
@@ -121,6 +122,12 @@ final class ElectronFolderTests: XCTestCase {
 }
 
 /// A commit whose snapshot is `state`.
-func commit(_ book: String, _ parents: [String] = [], id: String = UUID().uuidString.lowercased(), title: String = "Book", state: String = "state", at time: String = "2026-11-23T10:00:00.000Z", cover: String? = nil) -> CommitRecord {
-    CommitRecord(commitID: id, bookID: book, parents: parents, bookStateRevision: SyncDigest.of(Data("revision".utf8)), createdAt: time, title: title, stateDigest: SyncDigest.of(Data(state.utf8)), coverDigest: cover)
+func commit(_ book: String, _ parents: [String] = [], id: String = UUID().uuidString.lowercased(), title: String = "Book", state: String = "state", at time: String = "2026-11-23T10:00:00.000Z", cover: String? = nil) -> CommitHeader {
+    try! CommitHeader(commitID: id, bookID: book, parents: parents, bookStateRevision: SyncDigest.of(Data("revision".utf8)), createdAt: time, title: title, stateDigest: SyncDigest.of(Data(state.utf8)), coverDigest: cover)
+}
+extension CommitHeader {
+    /// The same commit but for its title.
+    func titled(_ title: String) -> CommitHeader {
+        try! CommitHeader(commitID: commitID, bookID: bookID, parents: parents, bookStateRevision: bookStateRevision, createdAt: createdAt, title: title, stateDigest: stateDigest, coverDigest: coverDigest)
+    }
 }

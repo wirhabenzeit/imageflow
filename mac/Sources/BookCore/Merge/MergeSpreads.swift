@@ -111,8 +111,11 @@ extension Merger {
         return result
     }
 
-    /// `mergeDisplaced`: what a layout change set aside, merged as multisets.
-    func mergeDisplaced(_ base: JSON?, _ local: JSON?, _ remote: JSON?) -> JSON? {
+    /// `mergeDisplaced`: what a layout change set aside, merged as multisets. What both began with goes first and the rest in an order of its own, so that it does not
+    /// matter which side is which: two Macs that decide the same make the same book.
+    func mergeDisplaced(_ path: [String], _ scope: String, _ base: JSON?, _ local: JSON?, _ remote: JSON?) -> JSON? {
+        // In dispute there is nothing to count from.
+        if let base, base.array == nil || hasDispute(base) { return mergeAtomic(.spreadField, path + ["displaced"], "\(scope) → set aside", base, local, remote) }
         let b = base?.array?.items ?? [], l = local?.array?.items ?? [], r = remote?.array?.items ?? []
         func result(_ items: [JSON]) -> JSON? { items.isEmpty ? nil : .list(items) }
         if same(.list(l), .list(r)) || same(.list(r), .list(b)) { return result(l) }
@@ -124,9 +127,10 @@ extension Merger {
         }
         func keys(_ items: [JSON]) -> [[UInt8]] { items.map { JSONText.compact(Value(sorted($0))) } }
         func count(_ keys: [[UInt8]]) -> [[UInt8]: Int] { keys.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
-        let lKeys = keys(l), rKeys = keys(r), bCount = count(keys(b)), lCount = count(lKeys), rCount = count(rKeys)
+        let bKeys = keys(b), lKeys = keys(l), rKeys = keys(r), bCount = count(bKeys), lCount = count(lKeys), rCount = count(rKeys)
         var emitted: [[UInt8]: Int] = [:], out: [JSON] = []
-        for (item, key) in zip(r + l, rKeys + lKeys) {
+        let added = zip(l + r, lKeys + rKeys).sorted { $0.1.lexicographicallyPrecedes($1.1) }
+        for (item, key) in Array(zip(b, bKeys)) + added {
             let want = lCount[key, default: 0] + rCount[key, default: 0] - bCount[key, default: 0]
             if emitted[key, default: 0] < want { out.append(item); emitted[key, default: 0] += 1 }
         }
@@ -150,7 +154,7 @@ extension Merger {
         if !pages.isEmpty { result["pages"] = .object(pages) }
         let split = mergeAtomic(.spreadField, path + ["split"], "\(scope) → page layout mode", base?["split"], local["split"], remote["split"])
         if split?.bool == true, pages.has("left") || pages.has("right") { result["split"] = .bool(true) }
-        if let displaced = mergeDisplaced(base?["displaced"], local["displaced"], remote["displaced"]) { result["displaced"] = displaced }
+        if let displaced = mergeDisplaced(path, scope, base?["displaced"], local["displaced"], remote["displaced"]) { result["displaced"] = displaced }
         return result
     }
 }

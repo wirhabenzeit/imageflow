@@ -499,9 +499,9 @@ public actor BookSession {
     /// The last answers: the same few versions are compared again and again, and each takes reading the whole file.
     private var kept: [(id: String, project: Data, result: Data)] = []
 
-    /// After `bookID` changed: edits that wait for a save get the new one.
-    private func renewID() {
-        guard !unsaved.isEmpty, let project = snapshot.documents[BookPath.project], keepingID(project) != project else { return }
+    /// After `bookID` changed: edits that wait for a save get the new one. `always`: also when nothing waits; `write(savingID:)` saves it then.
+    private func renewID(always: Bool = false) {
+        guard always || !unsaved.isEmpty, let project = snapshot.documents[BookPath.project], keepingID(project) != project else { return }
         var documents = snapshot.documents
         documents[BookPath.project] = keepingID(project)
         publish(documents, snapshot.resources)
@@ -708,9 +708,10 @@ public actor BookSession {
     }
 
     /// One save, with what follows from it. Needs a turn in `files`. Throws a `BookError`.
-    private func write() async throws -> BookRevision {
+    /// `savingID`: also when nothing but the id is lacking on the disk.
+    private func write(savingID: Bool = false) async throws -> BookRevision {
         do {
-            let saved = try await replaceFiles()
+            let saved = try await replaceFiles(savingID: savingID)
             (saveProblem, failures, reported) = (nil, 0, nil)
             if !imports.isEmpty {
                 let manifests = BookPath.manifests.compactMap { disk.documents[$0] }
@@ -735,7 +736,7 @@ public actor BookSession {
         }
     }
 
-    private func replaceFiles() async throws -> BookRevision {
+    private func replaceFiles(savingID: Bool) async throws -> BookRevision {
         // A second time only when what stood in the way turned out to be nothing.
         for attempt in 1... {
             if pull != nil { try await finishPull() }
@@ -769,7 +770,7 @@ public actor BookSession {
             guard !closed else { throw BookError.closed }
             // From here to its end the save is of this snapshot, whatever is edited meanwhile.
             let target = snapshot
-            let changes = unsaved
+            let changes = savingID && disk.documents[BookPath.project] != target.documents[BookPath.project] ? unsaved.union([BookPath.project]) : unsaved
             guard !changes.isEmpty else { return target.revision }
             await clearSign()
             // The manifests are one thing: neither is saved beside a version of the other the session has not seen.
@@ -1152,6 +1153,11 @@ public actor BookSession {
     public func copy(to url: URL) async throws {
         await editsAskedFor()
         try await withFiles { try await writeCopy(to: url) }
+    }
+    /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. Nothing in it was approved by the user.
+    public func makeBook(of folder: URL, at url: URL) async throws {
+        let locations = self.locations
+        try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, approvals: nil, locations) }
     }
 
     private func writeCopy(to url: URL) async throws {
@@ -1778,6 +1784,57 @@ public actor BookSession {
     private func pullDue() async {
         pullRetry = nil
         await checkOutside()
+    }
+
+    // MARK: - For a sync engine (`SyncAccess.swift`)
+
+    /// `body` has the state of the book on this Mac to itself.
+    func withState<T: Sendable>(_ body: @escaping @Sendable (StateFolder) throws -> T) async throws -> T {
+        try await withFiles {
+            guard access == .edit, let state else { throw BookError.readOnly }
+            return try await offMain { try body(state) }
+        }
+    }
+
+    /// Saves, and reads the book from the disk. Its `project.json` has the book's id then, also if nothing else was to be saved. Throws what stands in the way of a
+    /// save, and `unfinishedSync` or `syncStuck` while a synced version is only partly in place, after trying to finish that.
+    public func savedBook(ownedFiles: @escaping @Sendable (Data) throws -> [String]) async throws -> SavedBook {
+        guard !closed else { throw BookError.closed }
+        guard access == .edit else { throw BookError.readOnly }
+        await editsAskedFor()
+        return try await withFiles {
+            for attempt in 0..<5 {
+                // Only when the look below found the file without it.
+                do { _ = try await write(savingID: attempt > 0) } catch {
+                    told(error)
+                    throw error
+                }
+                await look()
+                guard !closed else { throw BookError.closed }
+                if let problem = shown.problem ?? lastFailure { throw problem }
+                if let project = disk.documents[BookPath.project], keepingID(project) != project {
+                    await edits.enter(self)
+                    renewID(always: true)
+                    edits.leave()
+                    continue
+                }
+                let (folder, known, coordination) = (try await locate(), disk.documents, self.coordination)
+                let found = try await offMain {
+                    try coordination.read(folder) { url in try BookDisk.read(url).documents == known ? SavedBook(url, known, owned: ownedFiles) : nil }
+                }
+                if let found { return found }
+            }
+            throw BookError.busy
+        }
+    }
+
+    /// What is lacking to finish the pull that is under way here; nil when nothing is. The session puts back by itself what it still has in memory. Once the rest is
+    /// in `LostFiles.staging`, `checkOutside` goes on with the pull.
+    public func lostFiles() async throws -> LostFiles? {
+        guard let (plan, _, documents, _) = pull else { return nil }
+        let folder = snapshot.folder.path
+        for case let bytes? in documents.values { try await Self.stage(bytes, as: BookFiles.digest(bytes), in: stagingFolder()) }
+        return try await withState { try LostFiles(plan, in: $0, folder: folder) }
     }
 
     // MARK: - Asking the rules

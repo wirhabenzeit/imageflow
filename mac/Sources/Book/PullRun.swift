@@ -43,7 +43,7 @@ struct PullPreparation: Sendable {
         let owned = try book.ownedFiles(manifests.project)
         let files = Dictionary(owned.map { ($0, book.content[$0].map(ContentReading.digest) ?? .missing) }) { one, _ in one }
         let template = book.content.filter { $0.key.hasPrefix("template/") }.mapValues(ContentReading.digest)
-        guard try book.stateRevision(project: manifests.project, photos: manifests.photos, files: files, template: template) == record.bookStateRevision else {
+        guard try book.stateRevision(project: manifests.project, photos: manifests.photos, files: files, template: template) == version.stateRevision ?? record.bookStateRevision else {
             throw SyncRefusal.invalid("Its state revision is another one.")
         }
 

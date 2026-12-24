@@ -24,16 +24,22 @@ public struct CommitHistory {
     /// The nearest state two commits have in common; nil when their histories do not meet. Of several that are not
     /// ancestors of each other, the least far from both, then the latest.
     public func commonAncestor(of a: ExactString, and b: ExactString) -> Commit? {
-        let fromA = distances(from: [a]), distanceFromB = Dictionary(distances(from: [b]).map { ($0.commit.id, $0.distance) }, uniquingKeysWith: min)
-        let common = fromA.compactMap { commit, distance in distanceFromB[commit.id].map { (commit: commit, far: max(distance, $0), sum: distance + $0) } }
-        // A shared ancestor behind another shared one is not the nearest.
-        let behind = Set(distances(from: common.flatMap(\.commit.parents)).map(\.commit.id))
-        return common.filter { !behind.contains($0.commit.id) }.reduce(nil) { best, next -> (commit: Commit, far: Int, sum: Int)? in
+        nearestCommon(of: a, and: b).reduce(nil) { best, next -> (commit: Commit, far: Int, sum: Int)? in
             guard let best else { return next }
             if (next.far, next.sum) != (best.far, best.sum) { return (next.far, next.sum) < (best.far, best.sum) ? next : best }
             let (new, old) = (next.commit, best.commit)
             return Self.isAfter(new.createdAt, old.createdAt) || sameBytes(new.createdAt, old.createdAt) && Self.isAfter(new.id.text, old.id.text) ? next : best
         }?.commit
+    }
+    /// All states two commits have in common that are not behind another one: more than one when two Macs have each joined the same versions.
+    public func commonAncestors(of a: ExactString, and b: ExactString) -> [Commit] { nearestCommon(of: a, and: b).map(\.commit) }
+
+    private func nearestCommon(of a: ExactString, and b: ExactString) -> [(commit: Commit, far: Int, sum: Int)] {
+        let fromA = distances(from: [a]), distanceFromB = Dictionary(distances(from: [b]).map { ($0.commit.id, $0.distance) }, uniquingKeysWith: min)
+        let common = fromA.compactMap { commit, distance in distanceFromB[commit.id].map { (commit: commit, far: max(distance, $0), sum: distance + $0) } }
+        // A shared ancestor behind another shared one is not the nearest.
+        let behind = Set(distances(from: common.flatMap(\.commit.parents)).map(\.commit.id))
+        return common.filter { !behind.contains($0.commit.id) }
     }
 
     /// The known ones of these commits and all their ancestors, nearest first.

@@ -1,0 +1,178 @@
+import Foundation
+
+// What a sync engine asks of an open book, beside `BookSession.takeIn`: the book as it is saved, the record of its sync on this Mac, and what is needed to go on
+// with a pull whose staged files are lost. The engine is `SyncEngine` of `ImageFlowSync`.
+
+/// A book as it is on the disk at one time (`BookSession.savedBook`).
+public struct SavedBook: Sendable {
+    public let folder: URL
+    public let project: Data, photos: Data
+    /// The texts and files that `project.json` has in the book's folder, and every file of the template.
+    public let files: [String: ContentReading], template: [String: ContentReading]
+    /// `assets-meta.json` and `mirror.json`; nil where they are not there, or cannot be read. They are derived.
+    public let facts: Data?, mirror: Data?
+
+    init(_ url: URL, _ documents: [String: Data], owned: (Data) throws -> [String]) throws {
+        guard let project = documents[BookPath.project], let photos = documents[BookPath.photos] else { throw BookError.notABook("A manifest is missing.") }
+        let content = try BookContent.read(url.path, owned: owned(project))
+        (folder, self.project, self.photos, files, template) = (url, project, photos, content.files, content.template)
+        facts = try? BookFiles.read(url.path + "/" + PictureFactsFile.name, maximum: PictureFactsFile.maximumSize)
+        mirror = try? BookFiles.read(url.path + "/" + BookMirror.index, maximum: 4 << 20)
+    }
+
+    /// A copy of a book (`BookSession.copy`) as its files are, before the original is written over: the disk has them when this returns. `project` has the `id` of
+    /// the original in place of the copy's own, so both have one state revision if they are the same.
+    public static func ofCopy(_ folder: URL, as id: String, ownedFiles: @escaping @Sendable (Data) throws -> [String]) async throws -> SavedBook {
+        try await offMain {
+            var documents = try BookDisk.read(folder).documents
+            documents[BookPath.project] = documents[BookPath.project].map { BookFormat.with(id: id, $0) }
+            let book = try SavedBook(folder, documents, owned: ownedFiles)
+            // All of it, the originals too: it may be the only copy.
+            func flush(_ folder: String) throws {
+                for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
+                    let path = folder + "/" + name, info = try BookFiles.info(path)
+                    if BookFiles.isDirectory(info) { try flush(path) } else if BookFiles.isRegular(info) { try BookFiles.syncFile(path) }
+                }
+                try BookFiles.syncDirectory(folder)
+            }
+            try flush(folder.path)
+            try BookFiles.syncDirectory(folder.deletingLastPathComponent().path)
+            return book
+        }
+    }
+}
+
+/// How a book syncs on this Mac: `sync.json`, in the form of Electron's `syncStateSchema`.
+public struct SyncRecord: Equatable, Sendable {
+    /// A pull of Electron's that was given up when the book was opened (`ElectronPull`): the book is as far as that got.
+    public struct Abandoned: Codable, Equatable, Sendable {
+        public let targetCommit: String, error: String, at: String
+        /// The state the book had then. While it still has it, there is nothing of the user's in it that is nowhere else.
+        public let bookStateRevision: String?
+        public let conflictCopy: String?
+        /// The user has not been told yet.
+        public let atOpen: Bool?
+    }
+    public var remoteID: String?, isEnabled: Bool?
+    public var startsWith: String?
+    public var lastSynced: SyncedRecord?
+    public var abandoned: Abandoned?
+
+    public enum Change: Sendable {
+        /// The book syncs with this remote from now on.
+        case start(remoteID: String)
+        /// It does not sync on this Mac. What it last synced stays known.
+        case stop
+        /// The book, as it is or was, is this version on the remote.
+        case synced(SyncedRecord)
+        /// The user was told of the pull that was given up.
+        case toldOfAbandoned
+    }
+
+    /// nil when there is none. Throws for one that is damaged, or of a newer version: the book does not sync then.
+    static func read(_ state: StateFolder) throws -> SyncRecord? {
+        guard let bytes = try state.bytes(PullPlan.recordName) else { return nil }
+        // Electron leaves out what is empty.
+        struct Synced: Decodable {
+            let commitId: String, bookId: String?, bookStateRevision: String, stateDigest: String
+            let photoDigests: [String: String], localDigests: [String: String]?, localKeys: [String: String]?
+        }
+        struct File: Decodable { let version: Int, remoteId: String?, enabled: Bool?, startWith: String?, lastSynced: Synced?, abandoned: Abandoned? }
+        if let version = JSONObject(bytes)?.number("version"), version > 1 {
+            throw BookError.unreadable(file: "sync.json", reason: "A newer version of ImageFlow wrote this book’s sync record.")
+        }
+        guard let file = try? JSONDecoder().decode(File.self, from: bytes), file.version == 1 else { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
+        let synced = file.lastSynced.map {
+            SyncedRecord(commitId: $0.commitId, bookId: $0.bookId, bookStateRevision: $0.bookStateRevision, stateDigest: $0.stateDigest, photoDigests: $0.photoDigests,
+                         localDigests: $0.localDigests ?? [:], localKeys: $0.localKeys ?? [:], localProps: PullPlan.marks(of: bytes, in: state))
+        }
+        if let synced, !synced.isWellFormed { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
+        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned)
+    }
+
+    /// The disk has the change when this returns; when it throws, there is the old record or the new one.
+    static func apply(_ change: Change, in state: StateFolder) throws {
+        let file = try state.bytes(PullPlan.recordName)
+        switch change {
+        case .start(let remoteID):
+            let enabled = try PullPlan.changing(file, setting: ("enabled", Data("true".utf8)), removing: ["startWith"])
+            try PullPlan.store(PullPlan.changing(enabled, setting: ("remoteId", JSONObject.quoted(remoteID)), removing: []), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .stop:
+            try PullPlan.store(PullPlan.changing(file, setting: ("enabled", Data("false".utf8)), removing: ["startWith"]), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .synced(let record):
+            guard record.isWellFormed else { throw BookError.unreadable(file: "sync.json", reason: "The new sync record has no valid form.") }
+            try PullPlan.store(record, removing: ["abandoned"], in: state)
+        case .toldOfAbandoned:
+            guard let abandoned = file.flatMap(JSONObject.init)?.object("abandoned"), abandoned.has("atOpen") else { return }
+            let told = PullPlan.object(abandoned.ordered.filter { $0.key != "atOpen" })
+            try PullPlan.store(PullPlan.changing(file, setting: ("abandoned", told), removing: []), marks: PullPlan.marks(of: file, in: state), in: state)
+        }
+    }
+}
+
+/// A pull of this Mac's own that cannot be finished, as staged files are gone (`BookSession.lostFiles`).
+public struct LostFiles: Sendable {
+    public let version: SyncedRecord
+    /// Where they go, each under its digest.
+    public let staging: URL
+    /// The digests that are lacking.
+    public let digests: Set<String>
+    /// Of those, the manifests', which are on no remote: what they are made from, and the digest each has to have.
+    public let project: String?, photos: String?
+    /// The manifests that are in the folder now.
+    public let here: (project: Data, photos: Data)?
+
+    /// nil when nothing is lost.
+    init?(_ plan: PullPlan, in state: StateFolder, folder: String) throws {
+        staging = state.url.appendingPathComponent(PullPlan.stagedName, isDirectory: true)
+        version = plan.synced
+        var lost: Set<String> = []
+        for digest in (plan.resources + plan.documents).compactMap(\.after) {
+            let place = staging.path + "/" + digest
+            let isThere = try BookFiles.infoIfPresent(place).map(BookFiles.isRegular) == true && BookContent.digest(of: place) == digest
+            if !isThere { lost.insert(digest) }
+        }
+        guard !lost.isEmpty else { return nil }
+        digests = lost
+        func digest(_ path: String) -> String? { plan.documents.first { $0.path == path }?.after.flatMap { lost.contains($0) ? $0 : nil } }
+        (project, photos) = (digest(BookPath.project), digest(BookPath.photos))
+        if let project = try BookDisk.manifest(BookPath.project, in: folder), let photos = try BookDisk.manifest(BookPath.photos, in: folder) { here = (project, photos) } else { here = nil }
+    }
+}
+
+extension BookSession {
+    /// How the book syncs on this Mac; an empty record for one that never did.
+    public func syncRecord() async throws -> SyncRecord { try await withState { try SyncRecord.read($0) ?? SyncRecord() } }
+    public func change(syncRecord change: SyncRecord.Change) async throws { try await withState { try SyncRecord.apply(change, in: $0) } }
+
+    private static let sentName = "sync/push.json"
+    /// What the engine wrote down of a commit before it sent it, until it is known what became of that.
+    public func sentNote() async throws -> Data? { try await withState { try $0.bytes(Self.sentName) } }
+    /// The disk has it when this returns.
+    public func write(sentNote: Data?) async throws {
+        try await withState { state in
+            if let sentNote { try PullPlan.replaceDurably(state, Self.sentName, with: sentNote) } else { BookFiles.remove(state.path + "/" + Self.sentName) }
+        }
+    }
+
+    /// For a book that `open` refuses with `unfinishedSync`: what is lacking to finish a pull of this Mac's own; nil when it is something else. Whoever has the remote
+    /// puts the files into `LostFiles.staging` and opens the book again.
+    public static func lostFiles(of folder: URL, locations: BookLocations) async throws -> LostFiles? {
+        try await offMain {
+            let path = try BookFiles.realPath(folder.path)
+            guard let (state, _) = try BookClaim.existing(path, locations), let plan = try PullPlan.marked(in: state) else { return nil }
+            return try LostFiles(plan, in: state, folder: path)
+        }
+    }
+    /// Writes a file that is staged for a pull: only bytes that have the digest.
+    public static func stage(_ bytes: Data, as digest: String, in staging: URL) async throws {
+        try await offMain {
+            guard BookFiles.digest(bytes) == digest else { throw SyncRefusal.notStaged([digest]) }
+            try BookFiles.makeFolder(staging.path, mode: 0o700)
+            let place = staging.path + "/" + digest, staged = staging.path + "/" + BookFiles.newName() + ".tmp"
+            try BookFiles.writeDurably(bytes, to: staged)
+            let code = try BookFiles.move(staged, place)
+            guard code == 0 else { throw BookFiles.failure("Staging", place, code) }
+        }
+    }
+}

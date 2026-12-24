@@ -21,7 +21,7 @@ let package = Package(
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
         .target(name: "ImageFlowTemplateCompiler", dependencies: ["ImageFlowBookCore"], path: "Sources/TemplateCompiler"),
         .target(name: "ImageFlowBookTemplate", dependencies: ["ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Sources/BookTemplate"),
-        .target(name: "ImageFlowSync", dependencies: ["ImageFlowBookCore"], path: "Sources/Sync", exclude: ["CloudKit"]),
+        .target(name: "ImageFlowSync", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Sync", exclude: ["CloudKit"]),
         .target(name: "ImageFlowSyncCloudKit", dependencies: ["ImageFlowSync"], path: "Sources/Sync/CloudKit"),
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents", resources: [.copy("Resources")]),
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
@@ -37,7 +37,7 @@ let package = Package(
         .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests"),
         .testTarget(name: "BookTemplateTests", dependencies: ["ImageFlowBookTemplate", "ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Tests/BookTemplateTests"),
         .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["service-bundles.mjs", "service-packages.mjs", "service-types.mjs"]),
-        .testTarget(name: "SyncTests", dependencies: ["ImageFlowSync", "ImageFlowSyncCloudKit"], path: "Tests/SyncTests", exclude: ["Fixtures"]),
+        .testTarget(name: "SyncTests", dependencies: ["ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Tests/SyncTests", exclude: ["Fixtures"]),
         .testTarget(name: "AgentsTests", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentsTests", exclude: ["Fixtures", "Generator"]),
         .testTarget(name: "AgentLinkTests", dependencies: ["ImageFlowAgentLink", "ImageFlowAgents", "ImageFlowBookCore"], path: "Tests/AgentLinkTests"),
     ]

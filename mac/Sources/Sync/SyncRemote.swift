@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// The storage that books sync through, over any `SyncStore`: `StoreRemote` of desktop/sync-remote.ts, with the layout of
 /// docs/decisions/0012-sync-backend-and-library.md, section 4. Commits and blobs are immutable, each book under its own prefix, and the heads are
@@ -37,12 +38,12 @@ public actor SyncRemote {
     /// The identity of the remote, a UUID written at first use. Two Macs that begin with an empty remote at once agree on it.
     public func identity() async throws -> String {
         if let found = try await readIdentity() { return know(found) }
-        _ = try await store.putIfAbsent(RemoteKey.identity, .bytes(RemoteIdentity(remoteID: UUID().uuidString.lowercased()).encoded()))
+        _ = try await store.putIfAbsent(RemoteKey.identity, .bytes(RemoteIdentity(remoteID: UUID().uuidString.lowercased()).stored()))
         // Always read back: whichever Mac wrote first wins, also where a store cannot say for sure whether the object existed.
         guard let adopted = try await readIdentity() else { throw SyncRemoteError.unreadableIdentity }
         return know(adopted)
     }
-    private func readIdentity() async throws -> String? { try await store.get(RemoteKey.identity).flatMap(RemoteIdentity.read)?.remoteID }
+    private func readIdentity() async throws -> String? { try await store.get(RemoteKey.identity).flatMap(RemoteIdentity.read(stored:))?.remoteID }
     private func know(_ identity: String) -> String {
         // What is known of another remote says nothing about this one.
         if let knownIdentity, knownIdentity != identity { (indexes, refreshed, confirmed, written) = ([:], [:], [], [:]) }
@@ -65,8 +66,8 @@ public actor SyncRemote {
     ///
     /// A commit that is there already and is the same is a success: the reply to an earlier request was lost, by the store or by whoever calls this
     /// again. After an error it is not known whether the commit landed; send the same commit again, not a new one.
-    public func put(_ commit: CommitRecord, state: Data? = nil) async throws {
-        let bytes = try commit.encoded(), key = try RemoteKey.commit(commit.bookID, commit.commitID)
+    public func put(_ commit: CommitHeader, state: Data? = nil) async throws {
+        let bytes = try commit.stored(), key = try RemoteKey.commit(commit.bookID, commit.commitID)
         try refuseDeleted(commit.bookID)
         if let state {
             let blob = try BlobKey.content(commit.bookID, digest: commit.stateDigest)
@@ -91,7 +92,7 @@ public actor SyncRemote {
             written[key] = bytes
             return
         }
-        guard try await store.get(key).flatMap(CommitRecord.read) == commit else { throw SyncRemoteError.differentCommit }
+        guard try await store.get(key).flatMap(CommitHeader.read(stored:)) == commit else { throw SyncRemoteError.differentCommit }
     }
     /// Runs a request to its end, also when the task that waits for it is cancelled.
     private func sent<Answer: Sendable>(_ request: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
@@ -100,12 +101,12 @@ public actor SyncRemote {
     }
 
     /// nil when the remote does not have the commit, or not whole.
-    public func commit(_ bookID: String, _ commitID: String) async throws -> CommitRecord? {
-        try await store.get(try RemoteKey.commit(bookID, commitID)).flatMap(CommitRecord.read)
+    public func commit(_ bookID: String, _ commitID: String) async throws -> CommitHeader? {
+        try await store.get(try RemoteKey.commit(bookID, commitID)).flatMap(CommitHeader.read(stored:))
     }
 
     /// Every commit of a book. One that is damaged or not whole is left out; one that a newer version wrote is an error (`newerFormat`).
-    public func commits(_ bookID: String) async throws -> [CommitRecord] {
+    public func commits(_ bookID: String) async throws -> [CommitHeader] {
         let prefix = try RemoteKey.snapshots(bookID)
         // What a sync service put beside the commits (its conflict copy `<id> (1).json`) holds an immutable commit too, and is read like one.
         let listed = (store.features.contains(.changes) ? try await bookKeys(bookID).filter { StoreKey.has($0.key, prefix: prefix) } : try await store.list(prefix)).filter { $0.key.hasSuffix(".json") }
@@ -128,13 +129,13 @@ public actor SyncRemote {
                 readNext()
             }
         }
-        var commits: [CommitRecord] = [], kept: [String: CachedCommit] = [:]
+        var commits: [CommitHeader] = [], kept: [String: CachedCommit] = [:]
         var isNewer = false
         for entry in listed {
             guard let bytes = bodies[entry.key] else { continue }
             do {
                 // One that is not whole is not kept, so it is read again.
-                guard let commit = try CommitRecord.read(bytes) else { continue }
+                guard let commit = try CommitHeader.read(stored: bytes) else { continue }
                 if commit.bookID == bookID { commits.append(commit) }
             } catch SyncRemoteError.newerFormat { isNewer = true }
             kept[entry.key] = CachedCommit(object: StoreObject(size: entry.size, lastModified: entry.lastModified), bytes: bytes)
@@ -145,7 +146,7 @@ public actor SyncRemote {
     }
 
     /// The commits of a book that no other names as a parent, oldest first.
-    public func tips(_ bookID: String) async throws -> [CommitRecord] { CommitRecord.tips(of: try await commits(bookID)) }
+    public func tips(_ bookID: String) async throws -> [CommitHeader] { CommitHeader.tips(of: try await commits(bookID)) }
 
     // MARK: - Blobs
 
@@ -290,7 +291,7 @@ public actor SyncRemote {
     public func books() async throws -> [Book] {
         async let prefixes = store.listPrefixes(RemoteKey.books)
         async let markers = store.list(RemoteKey.deleted)
-        let marked = Set(try await markers.compactMap { RemoteKey.bookID(ofDeletionMarker: $0.key) })
+        let marked = Set(try await markers.compactMap { RemoteKey.bookID(ofDeletedMarker: $0.key) })
         var books: [Book] = []
         for bookID in try await prefixes.compactMap(RemoteKey.bookID(ofPrefix:)) {
             guard marked.contains(bookID) else { books.append(Book(bookID: bookID, state: .synced)); continue }
@@ -302,8 +303,8 @@ public actor SyncRemote {
 
     public struct Listing: Equatable, Sendable {
         /// The state of the book, and its tips, of which the last is the latest. None unless the book is `synced`.
-        public let book: Book, tips: [CommitRecord]
-        public var title: String { tips.last?.title ?? "" }
+        public let book: Book, tips: [CommitHeader]
+        public var title: String { tips.last?.title.text ?? "" }
         public var updatedAt: String {
             if case .deleted(let tombstone) = book.state { return tombstone.deletedAt }
             return tips.last?.createdAt ?? ""
@@ -343,7 +344,7 @@ public actor SyncRemote {
         let key = try RemoteKey.tombstone(bookID)
         if check != .fresh, !mayHaveTombstone(bookID) { return nil }
         if check == .listedOnly, !store.features.contains(.changes) { return nil }
-        let found = try await store.get(key).flatMap(BookTombstone.read).flatMap { $0.bookID == bookID ? $0 : nil }
+        let found = try await store.get(key).flatMap(BookTombstone.read(stored:)).flatMap { $0.bookID == bookID ? $0 : nil }
         if found == nil, store.features.contains(.changes) { confirmed.insert(bookID) }
         return found
     }
@@ -356,16 +357,15 @@ public actor SyncRemote {
     }
     /// The marker of a deletion. A book with one and without commits is deleted or was being deleted; one with commits is not deleted.
     public func deletionMarker(_ bookID: String) async throws -> BookTombstone? {
-        try await store.get(try RemoteKey.deletionMarker(bookID)).flatMap(BookTombstone.read).flatMap { $0.bookID == bookID ? $0 : nil }
+        try await store.get(try RemoteKey.deletedMarker(bookID)).flatMap(BookTombstone.read(stored:)).flatMap { $0.bookID == bookID ? $0 : nil }
     }
 
     /// Deletes a book for every Mac: its marker, its commits, its tombstone, then the rest. From the start this remote stores nothing more for the
     /// book. Throws `deletionFailed`; deleting again finishes what stopped halfway.
     @discardableResult
     public func deleteBook(_ bookID: String, now: Date = Date()) async throws -> BookTombstone {
-        let key = try RemoteKey.tombstone(bookID), book = try RemoteKey.book(bookID), marker = try RemoteKey.deletionMarker(bookID)
-        guard RecordText.isUUID(bookID) else { throw SyncRemoteError.invalidKey("Not a sync book ID: \(bookID)") }
-        let record = StoreSource.bytes(BookTombstone(bookID: bookID, deletedAt: RecordText.time(now)).encoded())
+        let key = try RemoteKey.tombstone(bookID), book = try RemoteKey.book(bookID), marker = try RemoteKey.deletedMarker(bookID)
+        let record = StoreSource.bytes(try BookTombstone(bookID: bookID, deletedAt: SyncTime.text(now)).stored())
         // The marker goes first: over a book with commits it means nothing yet, and a tombstone then always has its marker.
         do { _ = try await store.putIfAbsent(marker, record) } catch { throw SyncRemoteError.deletionFailed(started: false, reason: error.localizedDescription) }
         deleted.insert(bookID)

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 /// Why something could not be done with what a remote holds. What the store itself could not do is a `SyncStoreError`.
 public enum SyncRemoteError: Error, Equatable, LocalizedError {
@@ -12,7 +13,6 @@ public enum SyncRemoteError: Error, Equatable, LocalizedError {
     case notDeleted
     /// Another commit has this ID.
     case differentCommit
-    case invalidCommit
     /// The bytes of a blob are not the ones its key or record names. For a store that is whole this does not happen.
     case damaged(key: String)
     /// A proxy is named by its original, so whoever reads or stores one has to say its own SHA-256.
@@ -29,7 +29,6 @@ public enum SyncRemoteError: Error, Equatable, LocalizedError {
             return (started ? "The book was not fully deleted from sync. Delete it from sync again to finish. " : "Nothing was deleted: the book could not be deleted from sync. ") + reason
         case .notDeleted: return "Only what is left of a book deleted from sync is removed whole."
         case .differentCommit: return "A different commit with this ID exists."
-        case .invalidCommit: return "This is not a commit that can be synced."
         case .damaged(let key): return "A synced file does not have the content it should have: \(key)"
         case .digestNeeded(let key): return "The SHA-256 of a preview has to be given with it: \(key)"
         case .unreadableIdentity: return "The identity of the sync remote (\(RemoteKey.identity)) cannot be read."

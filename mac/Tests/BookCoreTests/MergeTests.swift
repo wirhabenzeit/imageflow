@@ -95,7 +95,7 @@ final class MergeReplay {
         guard run["ok"]?.bool == true else { return "merged, not refused with \(run.string("reason") ?? run.string("throws") ?? "")" }
         let project = JSONText.file(merged.project), photos = JSONText.file(merged.photos)
         let (expectedProject, expectedPhotos) = (try file("projectMerged", run["project"]), try file("photosMerged", run["photos"]))
-        if project != expectedProject { return "project.json differs at \(difference(project, expectedProject))" }
+        if project != expectedProject, try withoutOrder(project) != withoutOrder(expectedProject) { return "project.json differs at \(difference(project, expectedProject))" }
         if photos != expectedPhotos { return "photos.json differs at \(difference(photos, expectedPhotos))" }
 
         // The content files, but for those that nobody changed.
@@ -121,6 +121,16 @@ final class MergeReplay {
         }
         let line = summary(of: merged.conflicts)
         return sameBytes(line, run.string("summary") ?? "") ? nil : "the summary is \(line)"
+    }
+    /// The file with what the spreads have set aside in one order: when both sides added to it, TypeScript has the other side's first (KnownDifferenceTests).
+    private func withoutOrder(_ project: [UInt8]) throws -> [UInt8] {
+        let project = try XCTUnwrap(JSONParser.parse(project).object)
+        for spread in (project.array("spreads")?.items ?? []).compactMap(\.object) {
+            guard let displaced = spread.array("displaced") else { continue }
+            func text(_ item: JSON) -> String { String(decoding: JSONText.compact(Value(item)), as: UTF8.self) }
+            displaced.items.sort { text($0) < text($1) }
+        }
+        return JSONText.file(project)
     }
     private func texts(_ value: JSON?) -> [ExactString] { (value?.array?.strings ?? []).map(ExactString.init) }
 }

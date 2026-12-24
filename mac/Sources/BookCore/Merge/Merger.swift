@@ -2,14 +2,15 @@
 /// and the result, and `stripDeletedReferences` changes them in place: `mergeBooks` hands copies over.
 final class Merger {
     let prefer: MergeSide
-    let byID: [ExactString: MergeSide]
+    let byID: [ExactString: MergeSide], isStrict: Bool
     var conflicts: [MergeConflict] = []
     var removedPhotos = Set<ExactString>(), removedTexts = Set<ExactString>(), removedFiles = Set<ExactString>()
-    init(prefer: MergeSide, byID: [ExactString: MergeSide]) { self.prefer = prefer; self.byID = byID }
+    init(prefer: MergeSide, byID: [ExactString: MergeSide], isStrict: Bool = false) { self.prefer = prefer; self.byID = byID; self.isStrict = isStrict }
 
     func conflictID(_ kind: MergeConflict.Kind, _ path: [String]) -> String { kind.rawValue + ":" + path.joined(separator: "/") }
     func chooseSide(_ kind: MergeConflict.Kind, _ path: [String], _ fallback: MergeSide? = nil) -> MergeSide {
-        byID.isEmpty ? fallback ?? prefer : byID[ExactString(conflictID(kind, path))] ?? fallback ?? prefer
+        let otherwise = isStrict ? prefer : fallback ?? prefer
+        return byID.isEmpty ? otherwise : byID[ExactString(conflictID(kind, path))] ?? otherwise
     }
     func record(_ kind: MergeConflict.Kind, _ path: [String], _ location: String, label: String? = nil, _ local: String, _ remote: String, _ winner: MergeSide) {
         conflicts.append(MergeConflict(id: conflictID(kind, path), kind: kind, path: path, location: location, label: label ?? location, localSummary: local, remoteSummary: remote, winner: winner))
