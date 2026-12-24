@@ -72,16 +72,19 @@ final class Mac: @unchecked Sendable {
     func open() async throws {
         await session?.abandon()
         store.step = { _, _ in }
+        (session, engine, remote) = try await opened()
+    }
+    /// A session of its own of the book, and what syncs it.
+    func opened() async throws -> (BookSession, SyncEngine, SyncRemote) {
         var saving = BookSaving.onRequest
         saving.watches = false
-        session = try await BookSession.open(folder, locations: locations, rules: rules, saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, saving: saving)
         // A copied folder: the user says that it is the same book.
         if await session.question != nil { try await session.answer(.same) }
-        remote = SyncRemote(store)
-        let clock = clock
+        let remote = SyncRemote(store), clock = clock
         var options = SyncEngine.Options(mac: name)
         options.now = { clock.now }
-        engine = SyncEngine(session, remote, pictures: pictures, options: options)
+        return (session, SyncEngine(session, remote, pictures: pictures, options: options), remote)
     }
 
     func edit(_ json: String) async throws { _ = try await session.apply(Data(json.utf8), basedOn: session.current.snapshot.revision) }

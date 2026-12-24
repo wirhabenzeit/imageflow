@@ -63,6 +63,21 @@ public actor SyncEngine {
     }
     /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
     public func stop() async throws { try await session.change(syncRecord: .stop) }
+    /// Deletes the book from the remote, for every Mac, and stops its sync here. The books on the Macs stay, each with the originals it has: what is only on the remote is gone, so the
+    /// app asks before, and offers `fetchOriginals`. After `deletionFailed(started: true)` it is called again to finish; when nothing was deleted, the book syncs as before.
+    @discardableResult
+    public func deleteFromRemote() async throws -> BookTombstone {
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        let record = try await session.syncRecord()
+        guard let remoteID = record.remoteID, record.hasHistory, let bookID = await session.bookID, try await remote.identity() == remoteID else { throw SyncEngineError.notSynced }
+        // First, so that no sync after a crash takes what is left on the remote for a version to go on with.
+        try await session.change(syncRecord: .stop)
+        do { return try await remote.deleteBook(bookID, now: options.now()) } catch SyncRemoteError.deletionFailed(started: false, let reason) {
+            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID)) }
+            throw SyncRemoteError.deletionFailed(started: false, reason: reason)
+        }
+    }
 
     /// Joins the versions of a divergence with the user's choices. `keepingCopy`: this Mac's version is kept beside the book first. If the book or the remote has
     /// changed since, or a conflict has no choice, nothing is done and the outcome has the divergence as it is now.
