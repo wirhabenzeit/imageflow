@@ -15,7 +15,7 @@ public actor ClosedBookSyncs {
     }
     public enum State: Sendable {
         case waiting, syncing
-        /// Conflicts, for one, wait here until the user opens the book.
+        /// Conflicts, for one, wait here until the user opens the book. `off` for one that does not sync on this Mac.
         case ended(SyncOutcome)
         case failed(any Error)
     }
@@ -29,14 +29,21 @@ public actor ClosedBookSyncs {
         fileprivate let key: String, id = UUID()
     }
 
-    private let open: @Sendable (URL) async throws -> Opened, limit: Duration
+    private let open: @Sendable (URL) async throws -> Opened, limit: Duration, changed: @Sendable (URL, State?) -> Void
     private let turns = Turns()
     private var tasks: [String: (id: UUID, task: Task<Void, Never>)] = [:], states: [String: State] = [:]
     private var reserved: [String: Set<UUID>] = [:]
     private var isShut = false
 
     /// `open` opens a book for editing, with the rules, the pictures and the remote that it has with a window. `limit` is for one book, its originals included.
-    public init(limit: Duration = .seconds(600), open: @escaping @Sendable (URL) async throws -> Opened) { (self.limit, self.open) = (limit, open) }
+    /// `changed` is told each new `state(of:)`, one after the other, with the folder that `sync` or `stop` was given.
+    public init(limit: Duration = .seconds(600), changed: @escaping @Sendable (URL, State?) -> Void = { _, _ in }, open: @escaping @Sendable (URL) async throws -> Opened) {
+        (self.limit, self.changed, self.open) = (limit, changed, open)
+    }
+    private func set(_ state: State?, _ key: String, _ folder: URL) {
+        states[key] = state
+        changed(folder, state)
+    }
 
     /// The folder itself, which keeps it when it gets another name or place. The path for one that is not there.
     private static func key(_ folder: URL) -> String {
@@ -49,11 +56,12 @@ public actor ClosedBookSyncs {
     public func sync(_ folder: URL) {
         let key = Self.key(folder), id = UUID()
         guard !isShut, tasks[key] == nil, reserved[key] == nil else { return }
-        states[key] = .waiting
+        set(.waiting, key, folder)
         tasks[key] = (id, Task {
             let end = await self.run(folder, key)
             guard self.tasks[key]?.id == id else { return }
-            (self.tasks[key], self.states[key]) = (nil, end)
+            self.tasks[key] = nil
+            self.set(end, key, folder)
         })
     }
     /// What a book's sync is doing, or what came of the last one; nil when there is nothing to say.
@@ -68,7 +76,7 @@ public actor ClosedBookSyncs {
         reserved[key, default: []].insert(reservation.id)
         running?.cancel()
         await running?.value
-        states[key] = nil
+        set(nil, key, folder)
         return reservation
     }
     /// The app does not have the book any more. It may call `sync` next.
@@ -76,11 +84,16 @@ public actor ClosedBookSyncs {
         reserved[reservation.key]?.remove(reservation.id)
         if reserved[reservation.key]?.isEmpty == true { reserved[reservation.key] = nil }
     }
-    /// When the app quits: ends them all, and none begins after.
+    /// Ends those that wait or run, as when the remote is another one now, and returns when their books are let go of. Others may begin.
+    public func stopAll() async {
+        let running = tasks.values.map(\.task)
+        for task in running { task.cancel() }
+        for task in running { await task.value }
+    }
+    /// When the app quits: ends them all, and none begins after. A commit that is being sent is waited for, so whoever quits waits for this only so long.
     public func shutDown() async {
         isShut = true
-        for (_, task) in tasks.values { task.cancel() }
-        for (_, task) in tasks.values { await task.value }
+        await stopAll()
     }
 
     private func run(_ folder: URL, _ key: String) async -> State? {
@@ -88,7 +101,7 @@ public actor ClosedBookSyncs {
             try await turns.wait(for: "")
             defer { turns.end("") }
             try Task.checkCancellation()
-            states[key] = .syncing
+            set(.syncing, key, folder)
             // Opening and closing are not cut short by `stop`: a session gives its lock back only when it has come to its end.
             let opened = try await Task { [open] in try await open(folder) }.value
             let outcome: Result<SyncOutcome, any Error>
@@ -99,7 +112,6 @@ public actor ClosedBookSyncs {
             // Nobody has edited it here, so nothing is lost when it cannot be closed in the usual way.
             await Task { if await opened.session.close() != .closed { await opened.session.abandon() } }.value
             let ended = try outcome.get()
-            if case .off = ended.result { return nil }
             return Task.isCancelled ? nil : .ended(ended)
         } catch {
             // Whoever has it open syncs it.

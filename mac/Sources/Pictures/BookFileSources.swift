@@ -89,6 +89,19 @@ actor BookFileSources {
         }
     }
 
+    /// The photos that are there, each with the digest of what is in its file. One that has changed since it was read is left out, until it has been read again.
+    func digests() async -> [String: PicturesForSync.File] {
+        let (originals, memory) = (originals, memory)
+        return await Self.offMain {
+            var found: [String: PicturesForSync.File] = [:]
+            for (id, file) in originals {
+                guard let known = memory[id], known.path == file.path, FileStamp(file)?.text == known.stamp else { continue }
+                found[id] = .init(digest: known.digest, url: file)
+            }
+            return found
+        }
+    }
+
     // MARK: The book
 
     /// The files of the book and where it is, on opening and whenever they may be others. Returns when each was looked for; what has to be read comes in the background.

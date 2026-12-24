@@ -305,6 +305,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift. The app does not use it yet (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
+| `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI. The app does not use it yet (see [When books sync](#when-books-sync)). |
 | `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](#the-agent-contract)). |
 | `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](#agent-access)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
@@ -1579,7 +1580,7 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 
 `Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: sync without Node
 ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
-does not use or link it yet**, and nothing decides when a book syncs. The storage imports Foundation, CryptoKit and `ImageFlowBookCore`; only [the engine](#the-sync-engine) in `Engine/` knows an open book. The iCloud store is a library of its own
+does not use or link it yet**, and [the scheduler](#when-books-sync), which decides when a book syncs, is not wired to it either. The storage imports Foundation, CryptoKit and `ImageFlowBookCore`; only [the engine](#the-sync-engine) in `Engine/` knows an open book. The iCloud store is a library of its own
 beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one builds without CloudKit; a build that takes all of `Sources/Sync` as one module has to leave that folder out.
 
 | | |
@@ -1783,14 +1784,91 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - A cover that is out of date is not sent, also when the remote has none. Electron notes which covers it has offered; here nothing is noted.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
-**Not here:** when to sync; beginning a new history for a book that was deleted from sync, or with another remote (duplicate the book and start that: the copy has an ID of its own); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
+**Not here:** when to sync ([the scheduler](#when-books-sync)); beginning a new history for a book that was deleted from sync, or with another remote (duplicate the book and start that: the copy has an ID of its own); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
 A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in, also not for a downloaded book. Previews of one picture made by the two apps
 differ, and are not matched.
 
 One engine per book and session: two would send the same edits twice.
 
+For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last
+returns it without reading or merging anything again; the ID names all it was made of. `leftError` says why originals were left, as an error and not only as text.
+
 `SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
 (`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
+
+## When books sync
+
+`Sources/SyncSchedule` (`ImageFlowSyncSchedule`) is `desktop/sync-auto.ts` and the parts of `sync-service.ts` and `sync-closed.ts` around it. The app has one `SyncScheduler`, an actor, for as long as it runs. It decides when a book syncs, carries out what the user asks for, and says how everything stands, as values. It draws nothing and decides nothing in the user's place,
+and imports neither AppKit nor CloudKit nor Network. **The app does not create it yet.**
+
+| | |
+| --- | --- |
+| `SyncScheduler` | Open books, closed books, signals, status. `SyncActions.swift` has what the user does. |
+| `SyncPlan` | When one book is due: what has happened goes in, `next` comes out. A value without a timer. |
+| `SyncClock`, `SyncTiming` | The time, and all numbers below. |
+| `BookSyncStatus`, `SyncOverview` | What there is to show. |
+| `AppPictures`, `AppPreviews` | `SyncPictures` over `OpenBookPictures`, and over the previews alone for a download. |
+
+### The triggers
+
+| What happens | When it syncs |
+| --- | --- |
+| The book was opened | at once |
+| It came to the front (`becameActive`) | at once, unless its last sync ended less than 5 s ago |
+| The Mac woke; the network is back | at once, and what had failed is no longer put off |
+| The remote changed | 1 s later; several within that second are one |
+| It was saved (heard from the session) | after 8 s without another save, at the latest 60 s after the first |
+| An agent has finished | 1.5 s after |
+| Nothing | 60 s after the last sync, 15 s for the book in front. With a divergence, a question or a remote that is behind always 60 s. Not while a save waits. |
+
+What comes together is one sync, and there are never two of a book. What comes while one runs leads to one more. After a save, the book is first compared with the version last synced: if it is the same, as after a pull, nothing is asked of the remote.
+
+**After an error** the next try is 30 s later, then 60 s, doubling up to 15 min, or when the store says (`retryAfter`). Only the network, waking and the user end that. A **full** remote is left alone for 15 min, or until the book is saved or comes to the front. **Originals** that were left have the same waits on a count of their own, which edits do not wait for; without room for them they wait for Sync Now or the next opening.
+A book that was deleted from sync, needs an update, does not sync here or belongs to another remote rests until the user asks. Without a network nothing is tried but Sync Now. While `BookSession.question` is open, only the session is looked at.
+
+A pull waits in `BookSession.takeIn` while the user is in the middle of an edit. The sync goes on for as long (`isSyncing`), and nothing is sent meanwhile.
+
+**Closing:** `willClose` sends what is not sent yet and takes at most 5 s. If that was not enough, or originals are left, the book goes on as a closed one. **Quitting:** `shutDown` takes at most 5 s; a commit that is on its way then may arrive or not, and the next sync sees which.
+
+Differences from Electron: a save does not wait longer than 60 s and puts off the poll, which there could send a version every 15 s while the user types; the poll counts from the end of the last sync; nothing is pushed while a pull waits for the user; closed books that failed are tried again when the network is back or the Mac wakes; a full remote is tried again after 15 min.
+
+### The status
+
+`statuses(of:)` for a window and `overviews()` for the app give the present value and then each change; whoever is slow gets the latest. `BookSyncStatus.state` is one of `BookSyncState`, and stays what it was while a sync runs (`isSyncing`):
+
+| | |
+| --- | --- |
+| `unavailable(reason)` | There is no storage, and the reason the app gave. |
+| `off` | `neverStarted`, `stopped`, `otherRemote`, `otherAccount`. |
+| `notYetKnown`, `inSync` | With `lastSynced`, and `hasEdits` when something was saved since. |
+| `waitingForNetwork`, `failed(text)` | Tried again at `retriesAt`. |
+| `signInNeeded`, `storageFull`, `needsUpdate`, `templateMissing` | The user has to do something elsewhere. |
+| `question` | Which book this is. Then `questionAnswered`. |
+| `diverged` | The `SyncDivergence`: conflicts with both values, versions with title, date and, where known, Mac. `resolve` or `keepBoth`. |
+| `deleted(at)`, `remoteBehind`, `stuck(cause, repairs)` | As the engine says. |
+
+Beside it: the progress of originals sent and fetched, originals and previews left and why, the conflict copies made since the opening, and `notice`, which is shown once. `SyncOverview.summary` is one line for all books.
+
+### Another account
+
+`sync.json` keeps the identity of the remote, not the account. That protects the book: each account's storage has an identity of its own, so with another one the book is `off(.otherRemote)` and nothing of it goes there. While the app runs, the scheduler also remembers the account each book synced with, says `otherAccount` and asks nothing. After a new launch it cannot tell another account from other storage. For that `SyncRecord` would need an `account` beside `remoteID`, written by `.start`.
+
+### What the app has to wire
+
+1. **One scheduler**, with `SyncStorage`: `.ready(SyncRemote(store, beforeCommit: store.accountCheck(for: user)), account: user)` when the build has the entitlement and an account is there, else `.none(reason:)`. Call `use` again after each `accountChanges()`.
+2. **`SyncSignals`:** the window in front (`becameActive`, `resignedActive`), wake and unlock (`woke`), `NWPathMonitor` (`networkChanged`; also once at launch if there is no network), `CloudKitSyncStore.isNotification` (`remoteChanged`, after `subscribe()`), and the end of an agent's edits (`agentFinished`). Saves need no signal.
+3. **Opening:** `willOpen` before `BookSession.open`, and then `opened`, or `failedToOpen`, which gives the repairs to offer. `fetchLostFiles` is called between the two. The session needs rules with `stagedStates`.
+4. **Closing:** `willClose`, close the session, `closed`; or `closeWasCancelled`. All are awaited, in this order.
+5. **`open` for books without a window:** the session with the same rules, facts and pictures. What else was opened for it ends with the session (`waitBeforeClosing`).
+6. **Launch and quit:** `syncClosed` with the books that sync, which the app has to remember (nothing lists them; any other is opened once for nothing). `shutDown` after the windows have closed.
+7. **Editing:** `beginEdit` or `holdBackSync(while:)` around whatever a pull must not interrupt: text editors, drags, exports, agents.
+8. **Pictures:** `AppPictures(pictures, cover:)`. The cover has to be drawn and kept with the revision it is of. **After a pull the open pictures have to learn the facts that came with it** (`assets-meta.json`): `OpenBookPictures` reads them only when it is opened, and has nothing for that yet.
+9. **Questions:** for `.unseen`, `isKnown(bookID)`: if the storage does not have the book, the app answers `.same` itself, else the user is asked. Then `questionAnswered`.
+10. **Before deleting:** `deletionWarning` lists originals that this Mac lacks, with `fetchOriginals` to get them, and versions that are only on the remote.
+11. **While `SyncOverview.isWorking`** the app keeps App Nap away (`ProcessInfo.beginActivity`).
+12. **`build.sh`** has to build `ImageFlowSync` (without `CloudKit/`), `ImageFlowSyncCloudKit` and `ImageFlowSyncSchedule` as modules; it has none of them now.
+
+`SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
 ## The edit queue
 

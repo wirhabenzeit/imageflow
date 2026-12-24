@@ -26,14 +26,14 @@ extension BookTombstone {
     func stored() throws -> Data { Data(try encoded()) }
 }
 
-enum SyncTime {
+public enum SyncTime {
     /// `toISOString`.
     static func text(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
-    static func date(_ text: String) -> Date? {
+    public static func date(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = formatter.date(from: text) { return date }

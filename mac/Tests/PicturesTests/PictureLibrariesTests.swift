@@ -73,6 +73,48 @@ final class PictureLibrariesTests: PicturesTestCase {
         libraries.stop()
     }
 
+    /// What a sync of the book is told: of files what is in them, of a library's photos what they show and how they are marked.
+    func testWhatASyncIsTold() async throws {
+        let book = Book(), libraries = try libraries(library), plugin = await plugin()
+        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)]?.rating = 4 }
+        try await libraries.start()
+        try await plugin.connect()
+        let pictures = libraries.open(facts: nil, record: book.record), place = folder.appendingPathComponent("Book.imageflow"), bytes = testPicture(300, 200)
+        try FileManager.default.createDirectory(at: place.appendingPathComponent("photos"), withIntermediateDirectories: true)
+        try bytes.write(to: place.appendingPathComponent("photos/a.jpg"))
+        await pictures.follow(photos: photos(), at: PicturesPlace(folder: place, approvals: nil, state: folder))
+        await eventually("all previews") { await pictures.reports().values.allSatisfy { $0.state == .available } }
+        var told = await pictures.forSync()
+        XCTAssertEqual(book.ids, ["l1", "l2", "l3", "p1", "file"], "the book has it all when the sync reads it")
+        XCTAssertEqual(told.files.mapValues(\.digest), ["file": PictureHash.sha256(bytes)])
+        XCTAssertEqual(Set(told.keys.keys), ["l1", "l2", "l3", "p1"])
+        XCTAssertEqual(Set(told.marks.keys), ["l1", "l2", "l3", "p1"])
+        // As `declaredProperties` has it.
+        XCTAssertEqual(told.marks["l1"]?.digest, PictureHash.sha256(#"{"lightroom:rating":{"kind":"stars","value":4}}"#))
+        XCTAssertEqual(told.marks["l1"].map { String(decoding: $0.values, as: UTF8.self) }, #"{"rating":4}"#)
+        XCTAssertEqual(told.marks["l2"]?.digest, PictureHash.sha256(""))
+        XCTAssertTrue(libraries.previews.has(PictureHash.sha256(bytes)))
+
+        // A file that is another one now is not known before it has been read, and no library that is gone says anything.
+        try testPicture(30, 20).write(to: place.appendingPathComponent("photos/a.jpg"))
+        told = await pictures.forSync()
+        XCTAssertNotEqual(told.files["file"]?.digest, PictureHash.sha256(bytes))
+        await plugin.quit()
+        await eventually("Lightroom is gone") { await pictures.reports()["l1"]?.state == .offline }
+        told = await pictures.forSync()
+        XCTAssertEqual(Set(told.keys.keys), ["p1"])
+        XCTAssertEqual(Set(told.marks.keys), ["p1"])
+        await pictures.close()
+        libraries.stop()
+    }
+    func testTheMarksAreNamedAsElectronDoes() throws {
+        let extra: [String: PictureJSON] = ["rating": .number(9), "flag": .string("pick"), "color": .string("red"), "colorLabel": .string(" To print "), "other": .bool(true)]
+        let marks = try PicturesForSync.Marks(extra, .lightroom)
+        XCTAssertEqual(marks.digest, PictureHash.sha256(#"{"lightroom:color":{"kind":"color","label":"To print","value":"red"},"lightroom:flag":{"kind":"flag","value":"pick"}}"#))
+        XCTAssertEqual(String(decoding: marks.values, as: UTF8.self), #"{"color":"red","colorLabel":"To print","flag":"pick"}"#)
+        XCTAssertEqual(try PicturesForSync.Marks(["favorite": .bool(true)], .photos).digest, PictureHash.sha256(#"{"photos:favorite":{"kind":"heart"}}"#))
+    }
+
     /// What an import puts into the book.
     func testTheChosenPhotosAreNamed() async throws {
         var one = FakePhotosLibrary.Asset(local: "L1", cloud: "C1")

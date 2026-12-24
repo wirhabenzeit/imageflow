@@ -1,0 +1,164 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowSync
+
+/// What goes when a book is deleted from the remote, for the app to say before.
+public struct SyncDeletionWarning: Sendable {
+    /// The photos, by ID, whose original this Mac does not have. `SyncScheduler.fetchOriginals` gets them; those that no other Mac has are lost else.
+    public let originalsNotHere: [String]
+    /// Versions of other Macs that are not in the book here.
+    public let versionsNotHere: [SyncDivergence.Version]
+}
+
+/// What the user asks for. Each of these ends or waits for a sync that is under way, and none begins by itself meanwhile. What fails throws, for the app to say; how the book stands
+/// is in its status.
+extension SyncScheduler {
+    private func perform<Answer: Sendable>(_ id: OpenBookID, cuttingOff: Bool = false, _ body: (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
+        guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
+        guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
+        book.requests += 1
+        book.timer?.cancel()
+        book.status.isSyncing = true
+        change(book)
+        defer {
+            book.requests -= 1
+            book.status.isSyncing = book.requests > 0 || book.run != nil
+            change(book)
+            if books[id] === book { schedule(book) }
+        }
+        if cuttingOff {
+            book.cutOff()
+            follow(book)
+        }
+        await book.before?.value
+        await book.run?.value
+        return try await body(book, engine)
+    }
+    /// The same, for what ends like a sync.
+    private func sync(_ id: OpenBookID, cuttingOff: Bool = false, _ body: @escaping @Sendable (SyncEngine) async throws -> SyncOutcome) async throws -> SyncOutcome {
+        try await perform(id, cuttingOff: cuttingOff) { book, engine in
+            do {
+                let outcome = try await body(engine)
+                guard book.engine === engine, !book.isClosing else { return outcome }
+                // It ends what had stopped the book, too.
+                book.plan.asked()
+                book.plan.wasDone()
+                take(outcome, book)
+                return outcome
+            } catch {
+                book.plan.wasCutOff()
+                throw error
+            }
+        }
+    }
+
+    /// Sync Now: also after something had stopped the book's syncs or put them off. The status says what comes of it.
+    public func syncNow(_ id: OpenBookID) {
+        guard let book = books[id] else { return }
+        book.plan.asked()
+        book.status.originalsHaveNoRoom = false
+        schedule(book)
+    }
+    /// The app has settled which book this is (`BookSession.answer`).
+    public func questionAnswered(_ id: OpenBookID) async {
+        guard let book = books[id] else { return }
+        await connect(book)
+    }
+    /// Whether the storage has this book, or had it: what `BookQuestion.Kind.unseen` depends on.
+    public func isKnown(_ bookID: String) async throws -> Bool { try await SyncEngine.isKnown(bookID, to: remote()) }
+
+    /// The book syncs from now on, on this Mac. `off(.otherRemote)` for one that has its history with other storage: nothing is done then.
+    @discardableResult
+    public func turnOn(_ id: OpenBookID) async throws -> SyncOutcome { try await sync(id, cuttingOff: true) { try await $0.start() } }
+    /// It does not any more, on this Mac. The book stays here and on the remote.
+    public func turnOff(_ id: OpenBookID) async throws {
+        try await perform(id, cuttingOff: true) { book, engine in
+            do { try await engine.stop() } catch {
+                book.plan.wasCutOff()
+                throw error
+            }
+            book.plan.stop()
+            book.status.state = .off(.stopped)
+        }
+    }
+
+    /// Decides a divergence (`SyncEngine.resolve`). If the book or the remote has changed since, nothing is done, and the outcome and the status have the divergence as it is now.
+    @discardableResult
+    public func resolve(_ id: OpenBookID, _ divergence: SyncDivergence.ID, choices: MergeChoices, keepingCopy: Bool = false) async throws -> SyncOutcome {
+        try await sync(id) { try await $0.resolve(divergence, choices: choices, keepingCopy: keepingCopy) }
+    }
+    /// `SyncEngine.keepBoth`. The copies are in the outcome and in the status.
+    @discardableResult
+    public func keepBoth(_ id: OpenBookID, _ divergence: SyncDivergence.ID, goingOnWith version: SyncDivergence.Version.ID? = nil) async throws -> SyncOutcome {
+        try await sync(id) { try await $0.keepBoth(divergence, goingOnWith: version) }
+    }
+    public func noticeWasShown(_ id: OpenBookID) async throws {
+        guard let book = books[id] else { return }
+        try await book.book.session.change(syncRecord: .toldOfAbandoned)
+        book.status.notice = nil
+        change(book)
+    }
+
+    /// Gets originals that this Mac lacks, of these photos or of the whole book. Beside any sync. The progress is in the status, and the end of the asking task ends it.
+    public func fetchOriginals(_ id: OpenBookID, of photos: Set<String>? = nil) async throws -> FetchedOriginals {
+        guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
+        guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
+        let own = UUID(), fetch = Task { [weak self] in try await engine.fetchOriginals(of: photos) { progress in await self?.fetching(progress, id, own) } }
+        book.fetches[own] = fetch
+        defer {
+            book.fetches[own] = nil
+            if book.fetches.isEmpty { book.status.fetching = nil }
+            change(book)
+        }
+        return try await withTaskCancellationHandler { try await fetch.value } onCancel: { fetch.cancel() }
+    }
+    private func fetching(_ progress: SyncProgress, _ id: OpenBookID, _ own: UUID) {
+        guard let book = books[id], book.fetches[own] != nil else { return }
+        book.status.fetching = progress
+        change(book)
+    }
+
+    /// Asked for before `deleteFromRemote`.
+    public func deletionWarning(_ id: OpenBookID) async throws -> SyncDeletionWarning {
+        guard let book = books[id] else { throw SyncScheduleError.notOpen }
+        guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
+        var versions: [SyncDivergence.Version] = []
+        if case .diverged(let divergence) = book.status.state { versions = divergence.versions }
+        return SyncDeletionWarning(originalsNotHere: try await engine.originalsNotHere(), versionsNotHere: versions)
+    }
+    /// Deletes the book from the remote, for every Mac, and turns its sync off here. After `SyncRemoteError.deletionFailed(started: true)` it is called again to finish.
+    public func deleteFromRemote(_ id: OpenBookID) async throws {
+        try await perform(id, cuttingOff: true) { book, engine in
+            do { try await engine.deleteFromRemote() } catch {
+                // The next sync says how it stands now.
+                book.plan.wasCutOff()
+                throw error
+            }
+            book.plan.stop()
+            book.status.state = .off(.stopped)
+        }
+    }
+
+    // MARK: - What is on the remote
+
+    private func remote() throws -> SyncRemote {
+        guard case .ready(let remote, _) = storage else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
+        return remote
+    }
+    public func remoteBooks() async throws -> [SyncRemote.Listing] { try await remote().library() }
+    public func cover(of listing: SyncRemote.Listing) async throws -> Data? { try await remote().cover(of: listing) }
+    /// The Mac that sent the latest version, where that is known.
+    public func mac(of listing: SyncRemote.Listing) async throws -> String? { try await remote().mac(of: listing) }
+    /// Makes a book of one that is only on the remote, at `folder`, and the app opens it like any other. `staging` is a folder of the app's own that outlives a failure, after which the
+    /// same call goes on. The errors are those of `BookDownload`.
+    public func download(_ bookID: String, to folder: URL, staging: URL, previews: (any SyncPictures)? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws {
+        try await BookDownload(from: remote(), locations: locations, staging: staging).download(bookID, to: folder, previews: previews, progress: progress)
+    }
+    /// `SyncRepair.fetchLostFiles`, for a book that did not open. True when it opens now. Called before `failedToOpen`, or between a `willOpen` and its end.
+    public func fetchLostFiles(of folder: URL) async throws -> Bool { try await SyncEngine.fetchLostFiles(of: folder, locations: locations, from: remote()) }
+
+    /// Deletes nothing.
+    public func planCleanUp() async throws -> CleanUpPlan { try await remote().planCleanUp() }
+    public func cleanUp(_ plan: CleanUpPlan) async throws -> (bytes: Int, objects: Int) { try await remote().cleanUp(plan) }
+}
