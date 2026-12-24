@@ -88,6 +88,12 @@ enum DocumentMenu {
         file.insertItem(.separator(), at: 0)
         fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w"), ("Save", #selector(NSDocument.save(_:)), "s"),
                     ("Rename…", #selector(NSDocument.rename(_:)), ""), ("Move To…", #selector(NSDocument.move(_:)), "")])
+        // After Edit, as in the Electron app; the messages about packages name this path.
+        let book = NSMenu(title: "Book"), template = NSMenu(title: "Template"), item = NSMenuItem(title: "Book", action: nil, keyEquivalent: "")
+        template.addItem(withTitle: "Rebuild Template Dependencies", action: #selector(BookDocument.rebuildTemplateDependencies(_:)), keyEquivalent: "")
+        book.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
+        item.submenu = book
+        menu.insertItem(item, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
     }
 
     /// The menu bar while no book is open.

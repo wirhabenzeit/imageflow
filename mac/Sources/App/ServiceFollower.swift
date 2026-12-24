@@ -47,7 +47,7 @@ final class ServiceFollower: BookPanels {
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
     /// How often the service has read again what is not in the app's book: pictures, linked files, the sites the template may reach.
-    private var loads = 0
+    private(set) var loads = 0
     private var isSending = false, isDue = false
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
     /// The pictures that are others now than the service was told, and what tells it; nil for a service that has not opened the book.

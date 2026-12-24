@@ -54,8 +54,9 @@ final class ResolverTests: XCTestCase {
         let sources = repository.appendingPathComponent("mac/Sources/TemplateCompiler")
         for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name.hasSuffix(".swift") {
             let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
-            if ["ChildProcess.swift", "EsbuildTemplateCompiler.swift", "NativeTypeChecker.swift"].contains(name) { XCTAssertTrue(text.hasPrefix("#if os(macOS)\n") && text.hasSuffix("#endif\n")); continue }
-            for line in text.split(separator: "\n") where line.hasPrefix("import ") { XCTAssertTrue(["import Foundation", "import CryptoKit"].contains(line), "\(name): \(line)") }
+            if ["ChildProcess.swift", "EsbuildTemplateCompiler.swift", "NativeTypeChecker.swift",
+                "ExternalProgram.swift", "NpmInstall.swift", "NpmTemplatePackages.swift", "PackageTypes.swift"].contains(name) { XCTAssertTrue(text.hasPrefix("#if os(macOS)\n") && text.hasSuffix("#endif\n")); continue }
+            for line in text.split(separator: "\n") where line.hasPrefix("import ") { XCTAssertTrue(["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains(line), "\(name): \(line)") }
             XCTAssertFalse(text.contains("Process()"), name)
         }
     }

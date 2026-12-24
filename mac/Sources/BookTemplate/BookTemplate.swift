@@ -46,7 +46,9 @@ public actor BookTemplate {
     private let session: BookSession
     private let compiler: any TemplateCompiler
     private let checker: (any TemplateTypeChecker)?
+    private let packages: (any TemplatePackages)?
     private let cache: TemplateBundleCache
+    private var rebuild: Task<PackageBuild, any Error>?
     private var run: Run?
     private var typeRun: TypeRun?
     private var following: Task<Void, Never>?
@@ -56,8 +58,8 @@ public actor BookTemplate {
     /// The same of the type check.
     public private(set) var typesChecked = 0, typesReused = 0
 
-    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, cache: TemplateBundleCache) {
-        (self.session, self.compiler, self.checker, self.cache) = (session, compiler, checker, cache)
+    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, packages: (any TemplatePackages)? = nil, cache: TemplateBundleCache) {
+        (self.session, self.compiler, self.checker, self.packages, self.cache) = (session, compiler, checker, packages, cache)
     }
 
     /// Begins at once, and with every change from then on, so that a bundle is there when somebody asks.
@@ -213,6 +215,32 @@ public actor BookTemplate {
             default: return .failure(.refused("The template could not be read. " + error.localizedDescription))
             }
         }
+    }
+
+    // MARK: Packages
+
+    /// Whether this app can rebuild the packages of a template, and is not doing so.
+    public var canRebuildPackages: Bool { packages != nil && rebuild == nil && !isEnded }
+
+    /// Makes the saved bundle of the template's packages anew and puts it into the book, which is one change of the template: it is compiled again once, if anything
+    /// in it is different. Whoever asks while a rebuild is under way gets the result of that one. It may take minutes, and the book can be edited meanwhile.
+    public func rebuildPackages() async throws -> PackageBuild {
+        if let rebuild { return try await rebuild.value }
+        guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot install template packages.") }
+        let task = Task { [session] in
+            let build = try await packages.build(for: session.current.snapshot.url(of: "template"))
+            // The book may have been moved meanwhile, or closed: then nothing is written.
+            guard await session.takesEdits() else { throw BookError.closed }
+            let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template)
+            do { try await session.replaceResources { try staged.install(in: $0.appendingPathComponent("template")) } } catch {
+                staged.discard(in: template)
+                throw error
+            }
+            return build
+        }
+        rebuild = task
+        defer { rebuild = nil }
+        return try await task.value
     }
 
     /// A program that saves a file may have it away for a moment.
