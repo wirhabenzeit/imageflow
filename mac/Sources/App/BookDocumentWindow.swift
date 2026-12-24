@@ -23,7 +23,8 @@ final class BookDocumentWindow: NSWindow {
 
     /// What the text of a sheet on this window, or of the page, does with `undo:` or `redo:`. False when no text is being typed there.
     private func passOn(_ action: Selector, _ sender: Any?) -> Bool {
-        if let key = NSApp.keyWindow, key !== self { return key.tryToPerform(action, with: sender) }
+        // Only as the main window: a command sent to a book while another book's window has the keys is for this book.
+        if isMainWindow, let key = NSApp.keyWindow, key !== self { return key.tryToPerform(action, with: sender) }
         guard typingInPage else { return false }
         return NSApp.sendAction(action, to: firstResponder, from: sender)
     }
