@@ -9,6 +9,8 @@ public struct BookStep: Sendable {
     public let undo: [String: FileEdit]
     /// What puts them as the step left them.
     public let redo: [String: FileEdit]
+    /// `BookChange.takesSourcesBack`
+    public internal(set) var takesSourcesBack = false
     /// The rules' own states on both sides of the step, for the snapshot that Undo or Redo returns to.
     var before: RulesState?
     var after: RulesState?

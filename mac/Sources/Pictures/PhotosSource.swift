@@ -10,6 +10,8 @@ public protocol PhotosSource: AnyObject, Sendable {
     var status: String { get }
     /// Asks the system (its prompt, once) while the status is `notDetermined`; answers the status after it.
     func requestAccess() async -> String
+    /// What names each photo on every Mac of the library, or nil.
+    func cloudIdentifiers(_ locals: [String]) async throws -> [String?]
     func localIdentifiers(_ clouds: [String]) async throws -> [String?]
     func rows(_ locals: [String]) async throws -> [PhotosRow?]
     /// Writes the photo as it is now to the JPEG `file`: 1400 px on its long edge, or full size. Cancelling the task stops it.
@@ -27,12 +29,20 @@ public enum PhotosSourceChange: Equatable, Sendable {
 }
 
 public struct PhotosSourceFailure: Error, Equatable {
-    let message: String
+    public let message: String
     /// `<domain>:<code>` of the NSError: `PHPhotosErrorDomain:3169` for a network error, `ImageFlowPhotos:3311` without access.
     var code: String? = nil
     /// The network error a download from iCloud failed with.
     var underlying: String? = nil
     public init(message: String, code: String? = nil, underlying: String? = nil) { (self.message, self.code, self.underlying) = (message, code, underlying) }
+}
+
+/// A photo chosen in the system's picker, as a book names it.
+public struct PickedPhoto: Equatable, Sendable {
+    public let cloud: String
+    public let local: String
+    /// Its original file name.
+    public let name: String?
 }
 
 /// What the library says of a photo. Times are in ms since 1970.

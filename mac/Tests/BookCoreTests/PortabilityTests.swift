@@ -10,7 +10,9 @@ final class PortabilityTests: XCTestCase {
         source.split { $0.isNewline || $0 == ";" }.compactMap { line in
             let words = line.split { !$0.isLetter && !$0.isNumber && $0 != "_" && $0 != "@" && $0 != "#" && $0 != "/" }.map(String.init)
             if words.first?.hasPrefix("//") == true { return nil }
-            if let at = words.firstIndex(of: "import") {
+            // Only attributes and an access level stand before it: anywhere else it is a word of a text.
+            let before = ["public", "package", "internal", "fileprivate", "private"]
+            if let at = words.firstIndex(of: "import"), words[..<at].allSatisfy({ $0.hasPrefix("@") || before.contains($0) }) {
                 // `import Foundation`, also as `@preconcurrency import` or `import struct Foundation.Data`.
                 let kinds = ["struct", "class", "enum", "protocol", "typealias", "func", "var", "let"]
                 let module = words[(at + 1)...].first { !kinds.contains($0) }
@@ -29,10 +31,10 @@ final class PortabilityTests: XCTestCase {
         XCTAssertTrue(package.contains(#".target(name: "ImageFlowBookCore", path: "Sources/BookCore"),"#))
     }
     func testTheCheckFindsAnImport() {
-        for line in ["import AppKit", "  import CoreServices", "@preconcurrency import AppKit", "import struct CoreGraphics.CGRect", "@testable import ImageFlowBook", "import class AppKit.NSImage", "#if os(macOS)", "let p = Process()", "import Foundation; import AppKit"] {
+        for line in ["import AppKit", "  import CoreServices", "@preconcurrency import AppKit", "import struct CoreGraphics.CGRect", "@testable import ImageFlowBook", "import class AppKit.NSImage", "public import AppKit", "#if os(macOS)", "let p = Process()", "import Foundation; import AppKit"] {
             XCTAssertFalse(Self.problems(in: "import Foundation\n" + line).isEmpty, line)
         }
-        XCTAssertEqual(Self.problems(in: "import Foundation\nimport struct Foundation.Data\n// import AppKit\nlet important = 1"), [])
+        XCTAssertEqual(Self.problems(in: "import Foundation\nimport struct Foundation.Data\n// import AppKit\nlet important = 1\nlet words = \"nothing to import\""), [])
     }
 
     /// The same sources for an iPad: compiled as far as their types, which takes seconds. Only in the full run, and left out where no iOS SDK is installed.

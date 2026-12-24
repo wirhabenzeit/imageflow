@@ -28,6 +28,48 @@ final class BookDifferenceTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    /// The service has to read a new photo, but no sheet shows it yet.
+    func testAnImportDrawsNoSheetAgain() async throws {
+        let book = try await open(EditGolden("everything")), books = book.queue.follow(), start = try await books.book()
+        let photos: [LibraryPhoto] = [.photos(cloud: "CLOUD-0001:001:x", local: "LOCAL-1/L0/001", name: "one.HEIC"), .lightroom(catalog: "C0FFEE00-0000-4000-8000-000000000001", uuid: "6A0D2D52-0D4E-4B1E-9B9B-000000000001", name: nil)]
+        let outcome = await book.ask(.addPhotos(photos), label: "Import assets")
+        XCTAssertEqual(outcome.edit?.messages, ["Imported 2 photos."])
+        XCTAssertEqual(outcome.edit?.history.undo, "Import assets")
+        let imported = try await books.book(), there = await book.queue.difference(from: start, to: imported)
+        XCTAssertTrue(imported.needsReload)
+        XCTAssertEqual(there?.sheets, [])
+        XCTAssertEqual(there?.concernsSources, true)
+        guard case .unchanged(_, _, let messages) = await book.ask(.addPhotos(photos)) else { return XCTFail("they are in the book") }
+        XCTAssertEqual(messages, ["2 files are already in this book; nothing new to import."])
+        _ = await book.ask(.undo)
+        let back = try await books.book(), away = await book.queue.difference(from: imported, to: back)
+        XCTAssertEqual(back.photos, start.photos)
+        XCTAssertEqual(away?.sheets, [])
+        await book.session.abandon()
+    }
+
+    /// Another program lists a photo that a sheet names already.
+    func testAPhotoThatASheetNamedBeforeItCame() async throws {
+        let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, books = book.queue.follow()
+        _ = try await books.book()
+        func test(_ what: String) throws -> EditOperation { EditOperation(Record(try XCTUnwrap(JSONParser.parse(Data((#"{"op":"test","# + what + "}").utf8)).object))) }
+        let hero = EditOperation(Record(JObject([("op", .string("assign_source")), ("spread", .string("title")), ("box", .string("hero")), ("kind", .string("photo")), ("source", .string("late"))])))
+        // It comes, is placed and goes from the list without the sheet being told.
+        _ = await book.ask(try test(#""photos":{"late":{"path":"photos/late.jpg"}}"#))
+        let listed = try await books.book()
+        let placed = await book.ask(hero)
+        XCTAssertNotNil(placed.edit, "\(placed)")
+        let shown = try await books.book(), there = await book.queue.difference(from: listed, to: shown)
+        XCTAssertTrue(there?.sheets?.contains("title") == true)
+        _ = await book.ask(try test(#""photos":{"late":null}"#))
+        let gone = try await books.book()
+        for (from, to) in [(shown, gone), (gone, shown)] {
+            let difference = await book.queue.difference(from: from, to: to)
+            XCTAssertEqual(difference?.sheets, ["title"])
+        }
+        await book.session.abandon()
+    }
+
     /// The asset strip is asked for again only after an edit that may change what it says.
     func testWhichEditsConcernTheSources() async throws {
         let book = try await open(EditGolden("everything")), books = book.queue.follow()

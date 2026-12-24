@@ -19,7 +19,11 @@ extension EditQueue {
     public func difference(from old: FollowerBook, to new: FollowerBook) async -> BookDifference? {
         guard let (before, after) = try? await rules.books(old.snapshot, new.snapshot) else { return nil }
         let change = LiveChange(from: before, to: after)
-        return BookDifference(change: String(decoding: JSONText.compact(.record(change.record(with: after))), as: UTF8.self), sheets: change.sheets(from: before, to: after),
+        // What is in a text or in the template shows on sheets that are the same in both.
+        func others(_ book: BookSnapshot) -> [String: Data] { book.documents.filter { $0.key != "project.json" && $0.key != "photos.json" } }
+        let isElsewhere = new.needsReload && (others(old.snapshot) != others(new.snapshot) || old.snapshot.resources != new.snapshot.resources)
+        let sheets = isElsewhere ? nil : change.sheets(from: before, to: after)
+        return BookDifference(change: String(decoding: JSONText.compact(.record(change.record(with: after))), as: UTF8.self), sheets: sheets,
                               concernsSources: change.concernsSources(from: before, to: after))
     }
 }
@@ -27,8 +31,9 @@ extension EditQueue {
 extension LiveChange {
     /// The changed sheets, those with other page numbers, and those a text runs through that a changed sheet has or had.
     func sheets(from old: LiveBook, to new: LiveBook) -> Set<String>? {
-        // Any sheet may show the title, a parameter of the document or a photo's description.
-        if isDocumentWide || !fields.isEmpty || !sources.isEmpty { return nil }
+        // Any sheet may show the title, a parameter of the document or a photo's description. A photo that comes or goes shows only where the sheet names it.
+        let isOther = sources.contains { source in source.kind != .photos || source.entry != nil && old.photos[source.id] != nil }
+        if isDocumentWide || !fields.isEmpty || isOther { return nil }
         let ids = new.spreads.map(\.id)
         var found = Set(spreads.map(\.id))
         if cover { found.insert(coverID) }
@@ -38,9 +43,12 @@ extension LiveChange {
         case .replaced(let start, _, _): found.formUnion(ids[min(start, ids.count)...])
         }
         let before = Dictionary(old.spreads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var texts = old.spreads.filter { new.position(of: $0.id) == nil }.reduce(into: Set<ExactString>()) { $0.formUnion($1.texts) }
-        for id in found { texts.formUnion((new.sheet(id)?.texts ?? []).union(before[id]?.texts ?? [])) }
-        if !texts.isEmpty { for sheet in new.spreads where !sheet.texts.isDisjoint(with: texts) { found.insert(sheet.id) } }
+        var texts = old.spreads.filter { new.position(of: $0.id) == nil }.reduce(into: Set<ExactString>()) { $0.formUnion($1.named("text")) }
+        for id in found { texts.formUnion((new.sheet(id)?.named("text") ?? []).union(before[id]?.named("text") ?? [])) }
+        if !texts.isEmpty { for sheet in new.spreads where !sheet.named("text").isDisjoint(with: texts) { found.insert(sheet.id) } }
+        // One that another program listed or took out may be named by a sheet that is as it was.
+        let photos = Set(sources.map(\.id))
+        if !photos.isEmpty { for sheet in new.spreads + (new.cover.map { [$0] } ?? []) where !sheet.named("photo").isDisjoint(with: photos) { found.insert(sheet.id) } }
         return Set(found.map(\.text))
     }
 
@@ -98,9 +106,9 @@ extension LiveChange {
 }
 
 private extension Sheet {
-    /// The texts in its boxes.
-    var texts: Set<ExactString> {
-        func inBoxes(_ state: Record?) -> [ExactString] { (state?["boxes"]?.record?.entries ?? []).compactMap { $0.value.record?["text"]?.text } }
+    /// The texts or photos in its boxes: `key` is `text` or `photo`.
+    func named(_ key: ExactString) -> Set<ExactString> {
+        func inBoxes(_ state: Record?) -> [ExactString] { (state?["boxes"]?.record?.entries ?? []).compactMap { $0.value.record?[key]?.text } }
         let pages = record["pages"]?.record?.entries.flatMap { inBoxes($0.value.record) } ?? []
         return Set(inBoxes(record) + pages)
     }

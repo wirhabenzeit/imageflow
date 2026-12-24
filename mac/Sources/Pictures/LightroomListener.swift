@@ -31,10 +31,10 @@ public struct LightroomPlugin: Equatable, Sendable {
 }
 
 /// The photos of File → Plug-in Extras → Send to ImageFlow.
-struct LightroomSent: Equatable, Sendable {
-    struct Photo: Equatable, Sendable { var uuid: String; var name: String? }
-    var catalog: String
-    var photos: [Photo]
+public struct LightroomSent: Equatable, Sendable {
+    public struct Photo: Equatable, Sendable { public var uuid: String; public var name: String? }
+    public var catalog: String
+    public var photos: [Photo]
 }
 
 public enum LightroomError: LocalizedError, Equatable {

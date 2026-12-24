@@ -22,8 +22,8 @@ public struct LiveEdit: Sendable {
     public let created: [ExactString]
     /// The IDs of new spreads by the names the operations gave them (`ref`), in the order of a JavaScript object.
     public let references: Record
-    /// Photos, texts or files were taken out of the book, which Undo has to bring back (`LiveSession.record`).
-    public let removesSources: Bool
+    /// Photos, texts or files were added to the book's lists or taken out, which Undo has to take back (`LiveSession.record`).
+    public let changesSources: Bool
     let written: [ParameterAddress]
 }
 

@@ -132,7 +132,10 @@ public actor SwiftBookRules: BookRules {
         var book = edit.book
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
         let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
-        return BookChange(edits: edits, label: label, reply: reply(edit), rulesState: state)
+        var change = BookChange(edits: edits, label: label, reply: reply(edit), rulesState: state)
+        // The commands add photos of libraries only (`add_sources`).
+        change.takesSourcesBack = SourceMembership(removedBetween: edit.book, and: before) != SourceMembership()
+        return change
     }
 
     /// New contents for a text in the book's folder. The manifests stay as they are.
@@ -166,8 +169,8 @@ public actor SwiftBookRules: BookRules {
 
     /// The files of a step whose book moved on since, as `ProjectSession.undo` of desktop/project-session.ts puts them
     /// together: photos, texts and files listed since stay listed, and all are where they are now. What the step itself took
-    /// out of the book goes again when it is repeated. (What it added stays when it is taken back, as the store wants it;
-    /// `ProjectSession.undo` takes it out.) Files are only written where the book lists a text (`textEdits`).
+    /// out of the book goes again when it is repeated. What it added goes when it is taken back only if the step says so
+    /// (`BookStep.takesSourcesBack`). Files are only written where the book lists a text (`textEdits`).
     public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await prepare(for: snapshot)
         let wanted = direction == .undo ? step.undo : step.redo
@@ -178,8 +181,9 @@ public actor SwiftBookRules: BookRules {
         let now = try book(snapshot)
         let then = try book(project: bytes("project.json", otherwise: snapshot.project), photos: bytes("photos.json", otherwise: snapshot.photos))
         var removed = SourceMembership()
-        if direction == .redo {
-            func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = step.undo[path] { data } else { current } }
+        if direction == .redo || step.takesSourcesBack {
+            let start = direction == .undo ? step.redo : step.undo
+            func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = start[path] { data } else { current } }
             removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
         }
         let next = try then.restored(over: now, membership: removed), change = LiveChange(from: now, to: next)

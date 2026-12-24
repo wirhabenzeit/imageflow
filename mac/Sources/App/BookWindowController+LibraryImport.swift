@@ -1,0 +1,46 @@
+import AppKit
+import ImageFlowEditing
+import ImageFlowPictures
+
+/// Photos of Lightroom Classic and Apple Photos into a book that the app edits: the library names those that were chosen, and one edit puts them on the
+/// book's list. Their previews and facts come as those of all other pictures do (`DocumentPictures`).
+extension BookWindowController {
+    /// Import Selected from Lightroom Classic….
+    func importFromLightroom() {
+        guard let editing, let libraries = editing.pictures?.libraries else { return refuseUnsupported() }
+        guard libraries.plugin != nil else { return offerLightroom() }
+        Task { [weak self] in
+            let answer: Result<LightroomSent, any Error>
+            do { answer = .success(try await libraries.selectedInLightroom()) } catch { answer = .failure(error) }
+            guard let self, self.editing === editing else { return }
+            switch answer {
+            case .failure(let error): alertSheet(error.localizedDescription, detail: nil)
+            case .success(let selection):
+                askToImport(selected: selection.photos.count) { [weak self] in
+                    self?.add(selection.photos.map { .lightroom(catalog: selection.catalog, uuid: $0.uuid, name: $0.name) })
+                }
+            }
+        }
+    }
+
+    /// Import from Photos…, once the user has picked: `locals` are the identifiers of this Mac's library.
+    func importPicked(_ locals: [String]) {
+        guard let editing, let libraries = editing.pictures?.libraries else { return refuseUnsupported() }
+        report("Importing \(locals.count) photo\(locals.count == 1 ? "" : "s")…")
+        editing.begin { [weak self] in
+            do {
+                let photos = try await libraries.named(picked: locals)
+                guard let self, self.editing === editing else { return }
+                guard !photos.isEmpty else { return alertSheet("Only still photos can be linked from Photos.", detail: nil) }
+                if let words = await editing.add(photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }) { report(words) }
+            } catch let failure as PhotosSourceFailure { self?.alertSheet(failure.message, detail: nil) } catch { self?.alertSheet(error.localizedDescription, detail: nil) }
+        }
+    }
+
+    private func add(_ photos: [LibraryPhoto]) {
+        guard let editing else { return }
+        editing.begin { [weak self] in
+            if let words = await editing.add(photos) { self?.report(words) }
+        }
+    }
+}

@@ -21,6 +21,7 @@ public final class PictureLibraries: @unchecked Sendable {
     let renditions: PictureRenditions
     let providers: [any PictureProvider]
     private let photos: PhotosProvider
+    private let photosSource: PhotosSource
     private let lightroom: LightroomProvider
     private let listener: LightroomListener
     private let staging: URL
@@ -38,6 +39,7 @@ public final class PictureLibraries: @unchecked Sendable {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
         renditions = try PictureRenditions(folder: PictureRenditions.folder(userData: options.userData))
         listener = LightroomListener(listening)
+        photosSource = source
         photos = PhotosProvider(library: source)
         lightroom = LightroomProvider(listener: listener, places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil)
         providers = [photos, lightroom]
@@ -67,6 +69,22 @@ public final class PictureLibraries: @unchecked Sendable {
     public func askPlugin(_ job: String, _ payload: Data, timeout: TimeInterval) async throws -> Data {
         guard let fields = (try? PictureJSON(parsing: payload))?.object else { throw LightroomError.failed("The job for Lightroom Classic is no JSON object.") }
         return try await listener.request(job, fields, timeout: timeout).data()
+    }
+
+    /// The photos selected in Lightroom now. Fails with `LightroomError`.
+    public func selectedInLightroom() async throws -> LightroomSent { try await lightroom.selection() }
+
+    // MARK: Apple Photos
+
+    /// The photos picked, by their identifiers on this Mac, as a book names them. Those that the library cannot name are left out.
+    public func named(picked locals: [String]) async throws -> [PickedPhoto] {
+        let clouds = try await photosSource.cloudIdentifiers(locals)
+        // The name is only shown until the library has been read: without it a photo is as good.
+        let rows = (try? await photosSource.rows(locals)) ?? []
+        return zip(locals, clouds).enumerated().compactMap { at, photo in
+            guard let cloud = photo.1, !cloud.isEmpty else { return nil }
+            return PickedPhoto(cloud: cloud, local: photo.0, name: rows.indices.contains(at) ? rows[at]?.filename : nil)
+        }
     }
 
     // MARK: Books

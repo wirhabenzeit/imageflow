@@ -311,7 +311,7 @@ final class EditQueueTests: EditingTestCase {
     func testWhatChangesNothing() async throws {
         let book = try await open(EditGolden("everything")), start = await book.revision
         for edit in [EditRequest.Edit.undo, .redo, .operations([count(5)])] {
-            guard case .unchanged(let revision, let history) = await book.ask(edit) else { XCTFail("\(edit)"); continue }
+            guard case .unchanged(let revision, let history, _) = await book.ask(edit) else { XCTFail("\(edit)"); continue }
             XCTAssertEqual(revision, start)
             XCTAssertEqual(history, BookHistoryState(undo: nil, redo: nil))
             XCTAssertFalse(history.canUndo || history.canRedo)
@@ -514,7 +514,7 @@ final class EditQueueTests: EditingTestCase {
         let before = try await follower.book()
         XCTAssertTrue(before.history.canUndo)
         let undo = await book.ask(.undo)
-        guard case .unchanged(_, let history) = undo else { return XCTFail("\(undo)") }
+        guard case .unchanged(_, let history, _) = undo else { return XCTFail("\(undo)") }
         let after = try await follower.book()
         XCTAssertEqual(after.history, history)
         XCTAssertFalse(after.history.canUndo)

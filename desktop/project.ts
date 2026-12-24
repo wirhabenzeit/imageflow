@@ -863,7 +863,7 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
  * Adds photos that are not files to `files`, by their locators. A photo the book holds already, by its locator's key, is
  * counted as existing and named again in `imported`; a new one gets no title, so it inherits its provider's.
  */
-function addProvided({ project, photoIndex }: ProjectFiles, locators: readonly PhotoLocator[], counts: ImportCounts, imported: string[]) {
+export function addProvided({ project, photoIndex }: ProjectFiles, locators: readonly PhotoLocator[], counts: ImportCounts, imported: string[]) {
   if (!locators.length) return;
   const keyOf = (locator: PhotoLocator) => locator.provider + '\0' + locatorKindOf(locator).key(locator);
   const held = new Map(sourceEntries({ project, photoIndex }).flatMap((entry) => entry.kind === 'photo' ? [[keyOf(entry.locator), entry.id] as const] : []));
@@ -881,7 +881,7 @@ function addProvided({ project, photoIndex }: ProjectFiles, locators: readonly P
 }
 
 /** A new source ID: `ph-`, `tx-` or `fl-` and twelve hex digits. */
-const newSourceId = (kind: 'photo' | 'markdown' | 'file') => ({ photo: 'ph-', markdown: 'tx-', file: 'fl-' }[kind] + randomUUID().slice(0, 12));
+const newSourceId = (kind: 'photo' | 'markdown' | 'file') => ({ photo: 'ph-', markdown: 'tx-', file: 'fl-' }[kind] + crypto.randomUUID().slice(0, 12));
 
 /**
  * The host step every import ends in, whatever the sources came from (ADR 0011): the new entries are in `files`

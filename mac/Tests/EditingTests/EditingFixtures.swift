@@ -36,7 +36,7 @@ class EditingTestCase: XCTestCase {
         func ask(_ operations: EditOperation..., label: String? = nil) async -> EditOutcome { await ask(.operations(operations), label: label) }
         func ask(_ edit: EditRequest.Edit, label: String? = nil, context: RulesContext = RulesContext()) async -> EditOutcome {
             let request = EditRequest(basedOn: await revision, edit: edit, label: label, context: context)
-            return (try? await soon("the edit") { await queue.request(request) }) ?? .unchanged(BookRevision(id: "none"), BookHistoryState(undo: nil, redo: nil))
+            return (try? await soon("the edit") { await queue.request(request) }) ?? .unchanged(BookRevision(id: "none"), BookHistoryState(undo: nil, redo: nil), messages: [])
         }
         func file(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
     }
@@ -146,7 +146,11 @@ struct TestRules: BookRules {
         for (file, bytes) in [("project", book.project), ("photos", book.photos)] {
             guard let changes = test.object(file) else { continue }
             let content = Record(try XCTUnwrap(JSONParser.parse(bytes).object))
-            let new = changes.entries.reduce(content) { $0.setting($1.key.split(separator: ".").map { ExactString(String($0)) }, Value($1.value)) }
+            let new = changes.entries.reduce(content) { record, change in
+                let path = change.key.split(separator: ".").map { ExactString(String($0)) }
+                if case .null = change.value { return record.removing(path) }
+                return record.setting(path, Value(change.value))
+            }
             edits[file + ".json"] = .write(Data(JSONText.file(new)))
         }
         return BookChange(edits: edits, label: "Test")

@@ -1013,6 +1013,26 @@ final class TestControl {
             let mode = command["mode"] as? String ?? "copy"
             book.report("Importing files…")
             reply(await Self.changeOutcome(book, .importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) })
+        case "lightroom":
+            book.importSelectedFromLightroom()
+            reply(["asked": true])
+        case "picked":
+            // What the system's picker hands over; no check can choose in it.
+            book.importPicked(command["ids"] as? [String] ?? [])
+            await book.editing?.whenDone()
+            reply(["status": book.status.stringValue])
+        case "sheet":
+            // The question on the window, and with `press` the answer.
+            guard let sheet = book.window.attachedSheet, let content = sheet.contentView else { return reply(["buttons": [String](), "texts": [String]()]) }
+            func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+            let views = all(content), buttons = views.compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty }
+            if let title = command["press"] as? String {
+                guard let button = buttons.first(where: { $0.title == title }) else { return reply(["error": "the sheet has no button " + title]) }
+                button.performClick(nil)
+                for _ in 0..<100 where book.window.attachedSheet === sheet { try? await Task.sleep(for: .milliseconds(20)) }
+                await book.editing?.whenDone()
+            }
+            reply(["buttons": buttons.map(\.title), "texts": views.compactMap { ($0 as? NSTextField)?.stringValue }, "status": book.status.stringValue])
         case "drop":
             let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
