@@ -33,15 +33,26 @@ final class AgentAccess {
         if isOn { listen() }
         onChange()
     }
-    /// Turning it on while it cannot listen tries again. Throws when the choice cannot be kept, and then nothing changes.
+    /// Turning it on while it cannot listen tries again. Throws when the choice cannot be kept: then it is not turned on, but off it is, whatever happens.
     func set(_ on: Bool) throws {
+        guard !on else {
+            try keep(true)
+            isOn = true
+            listen()
+            return onChange()
+        }
+        stop()
+        isOn = false
+        onChange()
+        do { try keep(false) } catch {
+            throw EditorError("Agent access is off, but ImageFlow could not save that. It may be on again the next time ImageFlow opens. " + error.localizedDescription)
+        }
+    }
+    private func keep(_ on: Bool) throws {
         var values = read()
         values["agentAccess"] = on
         try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]).write(to: settings, options: .atomic)
-        isOn = on
-        if on { listen() } else { stop() }
-        onChange()
     }
     /// Closes the connections and removes the connection file.
     func stop() {

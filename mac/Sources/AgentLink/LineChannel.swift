@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// One end of a connected socket: JSON objects, each on a line of its own. Lines are read on a thread of the channel, and written in turn on a queue.
-/// It lives until the socket is closed, by the other end or by `close`.
+/// It lives until the socket is closed: by `close`, or once the other end sends no more, or takes nothing for `stall`.
 final class LineChannel: @unchecked Sendable {
     /// The longest line taken, with its end. Only `line` may change it once the channel has started.
     var longestLine: Int
@@ -13,18 +13,23 @@ final class LineChannel: @unchecked Sendable {
     /// Guarded by `lock`.
     private var isOpen = true, isEnding = false, waiting = 0
 
-    init(_ socket: Int32, longestLine: Int, longestReply: Int) { (self.socket, self.longestLine, self.longestReply) = (socket, longestLine, longestReply) }
+    init(_ socket: Int32, longestLine: Int, longestReply: Int, stall: TimeInterval) {
+        (self.socket, self.longestLine, self.longestReply) = (socket, longestLine, longestReply)
+        UnixSocket.limitWrites(socket, stall)
+    }
 
-    /// `line` says whether to go on; if not, what still comes is thrown away until the other end has closed. `broken`: a line was too long. `closed` comes last,
-    /// once. All of them on the channel's thread.
+    /// `line` says whether to go on; if not, what still comes is thrown away until the other end has closed. `broken`: a line was too long. Both on the
+    /// channel's thread. `closed` comes last, once, when the socket is closed and nothing is being written any more.
     func start(line: @escaping ([UInt8]) -> Bool, broken: @escaping () -> Void, closed: @escaping () -> Void) {
         let thread = Thread {
             self.read(line, broken)
+            // The other end may still be there: it can end its own half and never take what is written to it.
+            self.end()
             self.writes.async {
                 self.lock.withLock { self.isOpen = false }
                 Darwin.close(self.socket)
+                closed()
             }
-            closed()
         }
         // Reading JSON calls itself for each level of nesting.
         thread.stackSize = 4 << 20
@@ -85,7 +90,11 @@ final class LineChannel: @unchecked Sendable {
         writes.async { self.shutDown(SHUT_WR) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [weak self] in self?.close() }
     }
-    func close() { shutDown(SHUT_RDWR) }
+    func close() {
+        // Not SHUT_RDWR, which does nothing at all once the other end has ended its half.
+        shutDown(SHUT_RD)
+        shutDown(SHUT_WR)
+    }
     /// Ends a read or a write that waits. The number of a socket that was closed may be another file's by now.
     private func shutDown(_ how: Int32) { lock.withLock { if isOpen { shutdown(socket, how) } } }
 }

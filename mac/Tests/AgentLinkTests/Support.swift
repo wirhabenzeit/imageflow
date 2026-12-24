@@ -54,6 +54,8 @@ final class RawClient {
             at += count
         }
     }
+    /// Says that nothing more comes, as `shutdown` does, and stays.
+    func endOwnHalf() { shutdown(socket, SHUT_WR) }
     func greet(_ token: String) throws -> JObject {
         send(#"{"type":"hello","token":"\#(token)","name":" Raw "}"#)
         return try XCTUnwrap(next())
@@ -83,12 +85,21 @@ final class Box<Element>: @unchecked Sendable {
     var value: Element { lock.withLock { held } }
     func change(_ body: (inout Element) -> Void) { lock.withLock { body(&held) } }
 }
-func eventually(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ test: () -> Bool) async throws {
-    for _ in 0..<500 {
+func eventually(_ what: String, within seconds: Int = 5, file: StaticString = #filePath, line: UInt = #line, _ test: () -> Bool) async throws {
+    for _ in 0..<(seconds * 100) {
         if test() { return }
         try await Task.sleep(for: .milliseconds(10))
     }
     XCTFail("Not in time: " + what, file: file, line: line)
+}
+/// The descriptors of this process that belong to the listener at `path`: its own, and one for each connection it has.
+func served(at path: String) -> Int {
+    (0..<Int32(2048)).filter { descriptor in
+        var address = sockaddr_un(), size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let isSocket = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &size) } } == 0
+        guard isSocket, address.sun_family == sa_family_t(AF_UNIX) else { return false }
+        return withUnsafeBytes(of: address.sun_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } == path
+    }.count
 }
 func failure(_ body: () async throws -> some Any) async -> LinkError? {
     do { _ = try await body(); return nil } catch { return error as? LinkError ?? LinkError("OTHER", String(describing: error)) }

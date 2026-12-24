@@ -210,6 +210,26 @@ try {
     assert.equal(await exists(dirname(before.socket)), false);
     assert.equal((await call(claude, 'list_books')).structuredContent.projects.length, 1);
   });
+  await check('turned off while that cannot be saved: agents are cut off all the same, and the user is told', async () => {
+    const settings = join(userData, 'native-settings.json'), kept = await readFile(settings);
+    await rm(settings);
+    // No file can be written in the place of a folder.
+    await mkdir(join(settings, 'in the way'), { recursive: true });
+    try {
+      const { on, switch: shown } = await app.agents(false);
+      const { sheets } = await until('the message', async () => { const now = await app.agents(); return now.sheets.length === 1 && now; });
+      await app.request({ cmd: 'press', title: 'OK' });
+      assert.deepEqual({ on, shown }, { on: false, shown: false });
+      assert.ok(sheets[0].some(text => text.startsWith('Agent access is off, but')), sheets[0].join('|'));
+      assert.equal(await exists(connection), false);
+      assert.equal(code(await call(claude, 'list_books')), 'CONNECTION_UNAVAILABLE');
+    } finally {
+      await rm(settings, { recursive: true });
+      await writeFile(settings, kept);
+    }
+    assert.equal((await app.agents(true)).on, true);
+    assert.notEqual((await call(claude, 'list_books')).isError, true);
+  });
   await check('turned off: agents are cut off, and nothing is left', async () => {
     const { socket } = JSON.parse(await readFile(connection, 'utf8'));
     assert.equal((await app.agents(false)).on, false);

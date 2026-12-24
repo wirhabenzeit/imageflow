@@ -1498,7 +1498,7 @@ agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private
 ```
 
 - `AgentHelper` is the helper, a SwiftPM package of its own, so that the MCP Swift SDK and what it depends on stay out of the app. `Package.swift` names the
-  SDK's exact version, `Package.resolved` those of the others; `mac/build.sh` builds with these, and puts the licences into `Resources/licenses`. It answers `initialize`,
+  SDK's exact version, `Package.resolved` those of the others; `mac/build.sh` builds with these, and puts the licences into `Resources/licenses`. Of the packages it resolves, swift-log, swift-system, swift-crypto (Apple's CryptoKit here) and Yams with libyaml are linked, and swift-nio, swift-atomics, swift-collections and swift-asn1 are not. It answers `initialize`,
   `tools/list` and the skills by itself, also while the app is closed, and connects for each call.
 - `Sources/AgentLink` (`ImageFlowAgentLink`) is both ends of the connection, without AppKit. The connection file and the messages are those of `desktop/mcp-connection.ts`:
   bridges of the Electron app reach this app too, and the helper that one. Once connected, the helper serves the tools as the app describes them, and
@@ -1511,8 +1511,12 @@ So `ArgumentReader` takes the arguments out of each `tools/call` before the SDK 
 
 **Who may connect.** Whoever can read the connection file, which is for the user only (0600), as is the folder of the socket (0700, in the user's own temporary folder,
 under a new name each time). Both ends check that the other runs as the same user, and the app compares the token in constant time before it takes any call.
-The app never replaces the file while the app it names still answers; what a crashed app left it removes. A client has 5 s and 4 KiB to say who it is, then 1 MiB per
-message, 4 calls at a time and 180 s for each. These limits hold before a message is parsed.
+An app that listens holds a lock on `mcp-connection.json.lock`, which macOS releases when the app ends in any way, so a busy app is not taken for one that crashed. The
+Electron app has no such lock: the socket it names is tried for a second, and only one that is missing or refuses throughout counts as left behind. What a crashed app left is removed. A client has 5 s and 4 KiB to say who it is, then 1 MiB per
+message, 4 calls at a time and 180 s for each. These limits hold before a message is parsed. A connection counts among the 8 until its socket is closed,
+and one that takes nothing of what the app writes for 30 s is closed.
+
+**Off** closes the connections and cancels the calls that run, but does not wait for them: a tool that edits a book has to check for cancellation right before it commits.
 
 **Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
 exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.

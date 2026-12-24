@@ -121,7 +121,7 @@ final class DocumentTestControl {
                 content.cacheDisplay(in: content.bounds, to: picture)
                 try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: text("path")))
             }
-            return ["on": app.agents.isOn, "switch": toggle.state == .on, "texts": Self.texts(content), "clients": app.agents.clients.map(\.name)]
+            return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": toggle.state == .on, "texts": Self.texts(content), "clients": app.agents.clients.map(\.name)]
         case "print":
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.isForPrinting = true

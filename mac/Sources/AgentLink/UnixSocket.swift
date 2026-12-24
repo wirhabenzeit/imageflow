@@ -51,17 +51,77 @@ enum UnixSocket {
         guard fcntl(socket, F_SETFL, 0) == 0, isOwn(socket) else { close(socket); return nil }
         return socket
     }
+    /// Writing fails once the other end has taken nothing for `seconds`.
+    static func limitWrites(_ socket: Int32, _ seconds: TimeInterval) {
+        var limit = timeval(tv_sec: Int(seconds), tv_usec: Int32(seconds.truncatingRemainder(dividingBy: 1) * 1_000_000))
+        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private enum Reached {
+        case connected(Int32)
+        /// There is no socket, or it is another user's.
+        case nobody
+        /// Nobody listens, or whoever does is too busy to take one more.
+        case refused
+        /// Which says nothing about who listens.
+        case failed(LinkError)
+    }
+    private static func reach(_ path: String) -> Reached {
+        let socket: Int32
+        do { socket = try make() } catch { return .failed(error as? LinkError ?? .closed) }
+        guard withAddress(path, { Darwin.connect(socket, $0, $1) }) == 0 else {
+            let reason = errno, problem = failure("tell whether another ImageFlow accepts agents")
+            close(socket)
+            return reason == ENOENT ? .nobody : reason == ECONNREFUSED ? .refused : .failed(problem)
+        }
+        guard isOwn(socket) else { close(socket); return .nobody }
+        return .connected(socket)
+    }
     /// nil when nobody listens there, or who does is another user.
     static func connect(to path: String) -> Int32? {
-        guard let socket = try? make() else { return nil }
-        guard withAddress(path, { Darwin.connect(socket, $0, $1) }) == 0, isOwn(socket) else { close(socket); return nil }
-        return socket
+        if case .connected(let socket) = reach(path) { return socket }
+        return nil
+    }
+    /// Whether an app of this user listens there. One that refuses is asked again for as long as `patience`. Throws when it cannot be told.
+    static func isListening(at path: String, patience: TimeInterval) throws -> Bool {
+        let end = Date() + patience
+        while true {
+            switch reach(path) {
+            case .connected(let socket): close(socket); return true
+            case .nobody: return false
+            case .failed(let problem): throw problem
+            case .refused:
+                guard Date() < end else { return false }
+                usleep(50_000)
+            }
+        }
     }
     /// Whether the process at the other end runs as this user.
     private static func isOwn(_ socket: Int32) -> Bool {
         var user = uid_t(), group = gid_t()
         return getpeereid(socket, &user, &group) == 0 && user == geteuid()
     }
+}
+
+/// Held by the app that listens by a connection file, for as long as it does; macOS lets go of it when the app ends in any way. The file beside the connection
+/// file stays: whoever removed it could leave two apps with a lock each. The Electron app does not know of it.
+struct ListenerLock {
+    private let file: Int32
+    enum Taken { case held(ListenerLock), byAnother, unavailable }
+
+    /// `unavailable`: the disk has no locks, or the file cannot be opened.
+    static func take(for connectionFile: String) -> Taken {
+        let file = open(connectionFile + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return .unavailable }
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+            let isTaken = errno == EWOULDBLOCK
+            close(file)
+            return isTaken ? .byAnother : .unavailable
+        }
+        return .held(ListenerLock(file: file))
+    }
+    /// Once.
+    func release() { close(file) }
 }
 
 /// The folder of a listener's socket: new for each, with a name nobody can guess, and open to this user only.

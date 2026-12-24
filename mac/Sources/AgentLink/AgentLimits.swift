@@ -13,6 +13,8 @@ public struct AgentLimits: Sendable {
     public var handshake: TimeInterval = 5
     /// Longer than a stalled render and the check that gives it up, so that a stalled check answers with its own finding.
     public var call: TimeInterval = 180
+    /// How long the other end may take nothing of what is written to it.
+    public var stall: TimeInterval = 30
     public init() {}
 }
 

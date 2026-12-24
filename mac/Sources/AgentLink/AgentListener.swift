@@ -34,7 +34,7 @@ public final class AgentListener: @unchecked Sendable {
         var limit: DispatchWorkItem?
     }
 
-    private let path: String, file: ConnectionFile, folder: SocketFolder
+    private let path: String, file: ConnectionFile, folder: SocketFolder, lock: ListenerLock?
     private let contract: AgentContract, version: String?, limits: AgentLimits
     private let onClients: @Sendable ([AgentClient]) -> Void
     private let answer: Answer
@@ -50,21 +50,27 @@ public final class AgentListener: @unchecked Sendable {
     public init(connectionFile path: String, contract: AgentContract, version: String? = nil, limits: AgentLimits = AgentLimits(),
                 onClients: @escaping @Sendable ([AgentClient]) -> Void = { _ in }, answer: @escaping Answer) throws {
         (self.path, self.contract, self.version, self.limits, self.onClients, self.answer) = (path, contract, version, limits, onClients, answer)
-        if let previous = ConnectionFile.found(at: path) {
-            if let socket = UnixSocket.connect(to: previous.socket) {
-                Darwin.close(socket)
-                throw LinkError("CONNECTION_ALREADY_ENABLED", "Another ImageFlow that is running already accepts agents.")
-            }
-            SocketFolder(leftBy: previous)?.remove()
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let isRunning = LinkError("CONNECTION_ALREADY_ENABLED", "Another ImageFlow that is running already accepts agents.")
+        switch ListenerLock.take(for: path) {
+        case .held(let held): lock = held
+        case .byAnother: throw isRunning
+        case .unavailable: lock = nil
         }
-        folder = try SocketFolder()
-        file = ConnectionFile(socket: folder.socket, token: ConnectionFile.newToken())
         let socket: Int32
-        do { socket = try UnixSocket.listen(at: folder.socket) } catch { folder.remove(); throw error }
         do {
-            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try file.write(to: path)
-        } catch { Darwin.close(socket); folder.remove(); throw error }
+            if let previous = ConnectionFile.found(at: path) {
+                let left = SocketFolder(leftBy: previous)
+                // With the lock, what an app like this one left is from one that is gone. The Electron app has no lock, and refuses while it is busy.
+                let patience: TimeInterval = lock != nil && left != nil ? 0 : 1
+                if try UnixSocket.isListening(at: previous.socket, patience: patience) { throw isRunning }
+                left?.remove()
+            }
+            folder = try SocketFolder()
+        } catch { lock?.release(); throw error }
+        file = ConnectionFile(socket: folder.socket, token: ConnectionFile.newToken())
+        do { socket = try UnixSocket.listen(at: folder.socket) } catch { folder.remove(); lock?.release(); throw error }
+        do { try file.write(to: path) } catch { Darwin.close(socket); folder.remove(); lock?.release(); throw error }
         listening = DispatchSource.makeReadSource(fileDescriptor: socket, queue: queue)
         listening.setCancelHandler { Darwin.close(socket) }
         listening.setEventHandler { [weak self] in
@@ -86,6 +92,7 @@ public final class AgentListener: @unchecked Sendable {
         listening.cancel()
         file.remove(from: path)
         folder.remove()
+        lock?.release()
         for one in attached { one.channel.close(); giveUp(one) }
         let hadClients = attached.contains { $0.client != nil }
         attached = []
@@ -96,7 +103,7 @@ public final class AgentListener: @unchecked Sendable {
 
     private func attach(_ socket: Int32) {
         guard !isStopped, attached.count < limits.clients else { Darwin.close(socket); return }
-        let channel = LineChannel(socket, longestLine: limits.greetingBytes, longestReply: limits.responseBytes), one = Attached(channel)
+        let channel = LineChannel(socket, longestLine: limits.greetingBytes, longestReply: limits.responseBytes, stall: limits.stall), one = Attached(channel)
         attached.append(one)
         queue.asyncAfter(deadline: .now() + limits.handshake) { [weak one] in if let one, one.client == nil { one.channel.close() } }
         channel.start(line: { [weak self] line in

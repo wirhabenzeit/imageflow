@@ -35,7 +35,7 @@ public actor AgentLink {
         guard let socket = UnixSocket.connect(to: file.socket) else {
             throw LinkError("CONNECTION_UNAVAILABLE", "ImageFlow is not accepting agents. Open ImageFlow and turn on agent access again.")
         }
-        let channel = LineChannel(socket, longestLine: limits.responseBytes, longestReply: limits.requestBytes), new = Connection(file, channel)
+        let channel = LineChannel(socket, longestLine: limits.responseBytes, longestReply: limits.requestBytes, stall: limits.stall), new = Connection(file, channel)
         let (lines, source) = AsyncStream<[UInt8]?>.makeStream()
         channel.start(line: { source.yield($0); return true }, broken: { source.yield(nil) }, closed: { source.finish() })
         Task {
