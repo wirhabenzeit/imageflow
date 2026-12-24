@@ -1357,6 +1357,36 @@ IMAGEFLOW_REAL_BOOK=<book> IMAGEFLOW_EDITING_MEASURE=<cases>/edits/<name> swift 
 IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStress
 ```
 
+## The agent contract
+
+`Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP, for the time when this app serves it. **Nothing uses it yet**: there is no
+server, no helper and no tool behind it. It needs Foundation and the document core only.
+
+`src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
+
+- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is byte for byte what the
+  Electron app answers to `tools/list`.
+- `Resources/mcp-rules.json`: the schemas of the arguments as the Swift check reads them.
+- `AgentContract.generated.swift`: the types of every tool's arguments and results. A field a result has beyond its schema goes into `more`. The commands
+  of a batch stay JSON, which is what the document core reads.
+
+`npm run build`, `mac/build.sh` and `tests/mac-agent-contract.test.ts` fail while one of them is out of date.
+
+`AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an `ArgumentError` with the message
+`parseMcpArguments` gives. The MCP Swift SDK does not check arguments. The order of the checks and their words are Zod's; an update of `zod`
+that changes them shows in the fixtures. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
+their message and refuses one it does not know; a changed function under the same message shows in the fixtures, if a case reaches the difference.
+
+The Swift tests replay calls TypeScript took or refused (`Tests/AgentsTests/Generator`). After changing the contract:
+
+```sh
+npm run generate:mcp-contract
+node mac/Tests/AgentsTests/Generator/generate.mjs
+swift test --package-path mac --filter AgentsTests
+```
+
+The app that `mac/build.sh` builds has neither the library nor its two files yet.
+
 ## How the pieces work together
 
 `src/service-protocol.ts` is the one place the messages between the app and the service are written: requests with their

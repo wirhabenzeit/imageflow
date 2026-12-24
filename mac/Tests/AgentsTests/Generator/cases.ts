@@ -56,7 +56,7 @@ const lines = (items: unknown[]) => items.length ? '[\n' + items.map((item) => J
 
 export function fixtureFiles(): { path: string; text: string; report: object }[] {
   const folder = 'mac/Tests/AgentsTests/Fixtures/';
-  const files = mcpTools.map(({ name }) => {
+  const files = mcpTools.map(({ name }): { path: string; text: string; report: object } => {
     const written = calls[name], cases: object[] = [];
     for (const [call, { args, vary }] of written.entries()) {
       cases.push({ call, ...answer(name, args) });
