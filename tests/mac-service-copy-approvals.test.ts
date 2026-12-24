@@ -32,7 +32,7 @@ const info = {
   format: printFormat({ label: 'Square', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), pageCount: { min: 2, max: 100, step: 2 } }),
   coverFormats: { square: wrap }, formatId: 'square', formats: { square: 'Square' },
 } as unknown as TemplateInfo;
-const templates: TemplateReader = { info: async () => info, defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {} };
+const templates: TemplateReader = { info: async () => info, titles: async () => ({}), close: async () => {} };
 
 type Summary = { value: { sources: Record<string, { state: string }> } };
 const registry = async (directory: string) => Object.fromEntries(await Promise.all((await readdir(directory).catch(() => [])).sort()

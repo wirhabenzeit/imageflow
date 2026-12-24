@@ -1,7 +1,7 @@
 // Runs the app with `--swift-document` on copies of the starter book: edits from the window's
 // controls and the page (swift-document-edits.mjs), the template (swift-template.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|template|documents] [--step WORDS]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/swift-document.mjs [--book PATH] [--only edits|template|documents] [--step WORDS]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -15,13 +15,12 @@ import { connect } from './service-client.mjs';
 import { checkEdits, checkEmptyBook } from './swift-document-edits.mjs';
 import { checkTemplate } from './swift-template.mjs';
 
-const webkit = process.argv.includes('--webkit');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 /** Only the steps with these words in their names (`a|b` for several), and the first of all, while one is being written. */
 const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1].split('|') : undefined;
 /** `edits`, `template` or `documents`: only that part. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
-const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
+const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
 const copies = join(work, 'copies'), userData = join(work, 'home/Library/Application Support/ImageFlow');
 await mkdir(join(copies, 'books'), { recursive: true });
@@ -65,7 +64,7 @@ class App {
   constructor(more = {}) {
     this.environment = { ...environment, ...more };
     this.arguments = ['--work', join(work, 'app-' + ++apps), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
-      '--user-data', userData, '--copies', copies, ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])];
+      '--user-data', userData, '--copies', copies, '--use-mock-keychain', '--disable-background-networking'];
     // After a crash macOS would ask about reopening windows, and the app would wait for the answer.
     this.quiet = ['-ApplePersistenceIgnoreState', 'YES'];
   }
@@ -182,7 +181,7 @@ try {
   for (const name of await readdir(join(copies, 'books')).catch(() => [])) await block(join(copies, 'books', name), false).catch(() => {});
   await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
-console.log(`${passed} of ${passed + failures.length} (${webkit ? 'WebKit' : 'CEF'})`);
+console.log(`${passed} of ${passed + failures.length}`);
 process.exit(failures.length ? 1 : 0);
 
 async function documents() {

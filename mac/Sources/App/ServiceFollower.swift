@@ -1,6 +1,5 @@
 import Foundation
 import ImageFlowBook
-import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
 import ImageFlowPictures
@@ -16,8 +15,6 @@ final class ServiceFollower: BookPanels {
     var onProblem: ((String) -> Void)?
     /// The book is shown again after `onProblem` had this to say of it: a broken template that is mended.
     var onMended: ((String) -> Void)?
-    /// The rules have the declarations of another template.
-    var onTemplate: (() -> Void)?
     private var refused: String?
     /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
     var onMoved: (() -> Void)?
@@ -27,8 +24,7 @@ final class ServiceFollower: BookPanels {
 
     private let session: BookSession
     private let queue: EditQueue
-    private let rules: SwiftBookRules
-    private let declarations: ServiceDeclarations
+    private let declarations: TemplatePages
     private let pictures: DocumentPictures?
     private let template: BookTemplate
     /// Why the service bundles the template itself, once the log says so.
@@ -43,7 +39,6 @@ final class ServiceFollower: BookPanels {
     private var latest: FollowerBook?
     private var sheets: [String] = []
     private var approvals: Data?
-    private var templateHash: String?
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
     /// How often the service has read again what is not in the app's book: pictures, linked files, the sites the template may reach.
@@ -59,8 +54,8 @@ final class ServiceFollower: BookPanels {
     /// Why the service does not show the newest book.
     var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
 
-    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations, template: BookTemplate, pictures: DocumentPictures?) {
-        (self.session, self.queue, self.rules, self.declarations, self.template, self.pictures) = (session, queue, rules, declarations, template, pictures)
+    init(session: BookSession, queue: EditQueue, declarations: TemplatePages, template: BookTemplate, pictures: DocumentPictures?) {
+        (self.session, self.queue, self.declarations, self.template, self.pictures) = (session, queue, declarations, template, pictures)
         pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
         pictures?.onLinkedChange = { [weak self] _ in self?.linkedChanged() }
     }
@@ -90,7 +85,6 @@ final class ServiceFollower: BookPanels {
         guard self.service === service else { throw CancellationError() }
         let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, pictures: handed, templateBundle: bundle)))
         guard self.service === service else { throw CancellationError() }
-        declarations.serve(from: service) { [weak self] in self?.templateHash = $0 }
         (order, latest) = (FollowOrder(opened: first.number), first)
         guard case .send(let send) = order.next() else { throw CancellationError() }
         let shown = try await self.send(send, first, to: service)
@@ -99,6 +93,7 @@ final class ServiceFollower: BookPanels {
         listen(to: books)
         Task { await sendWhatIsDue() }
         Task { await tellPictures() }
+        lookAtTemplate()
         return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
                           revision: shown.drawing, history: opened.history, info: opened.info)
     }
@@ -110,7 +105,6 @@ final class ServiceFollower: BookPanels {
         service = nil
         (isSending, isTellingPictures, hasPictures, tellings) = (false, false, false, 0)
         plugin = nil
-        declarations.stop()
         settle(all: true)
     }
 
@@ -177,22 +171,35 @@ final class ServiceFollower: BookPanels {
                     guard self.service === service else { return }
                     onBook?(shown)
                     if let words = refused { refused = nil; onMended?(words) }
+                    if send.reload { lookAtTemplate() }
                     settle()
                 } catch {
                     guard self.service === service else { return }
                     order.refused(send, Self.words(error))
                     settle()
                     // One that ended says so itself.
-                    if (error as? ServiceFailure)?.isServiceStop != true {
-                        refused = Self.words(error)
-                        onProblem?(Self.words(error))
-                    }
+                    if (error as? ServiceFailure)?.isServiceStop != true { refuse(await problem(send) ?? Self.words(error)) }
                 }
             }
         }
     }
 
     // MARK: The template
+
+    /// What the app itself found wrong with the template's declarations, of which the service has a word too. The user is told once.
+    private func problem(_ send: FollowOrder.Send) async -> String? { send.reload ? await declarations.problem() : nil }
+    /// The service took the template. The app reads its declarations at the same time, and may not be able to.
+    private func lookAtTemplate() {
+        let service = service
+        Task {
+            guard let words = await declarations.problem(), self.service === service, service != nil, refused != words else { return }
+            refuse(words)
+        }
+    }
+    private func refuse(_ words: String) {
+        refused = words
+        onProblem?(words)
+    }
 
     /// The file with the compiled template, for the service to draw the book from. Nil when the service has to bundle the template itself, which the log says.
     private func templateBundle() async throws -> String? {
@@ -211,7 +218,7 @@ final class ServiceFollower: BookPanels {
         }
     }
 
-    /// What the Book check says of a template that cannot be compiled, which the service never gets to see. Nil when it can be.
+    /// What the Book check says of a template that cannot be compiled or whose declarations cannot be read, so that the service has no book to check. Nil when they can be.
     func templateReport() async -> CheckReport? {
         switch await template.current() {
         case .fault(let error):
@@ -222,6 +229,7 @@ final class ServiceFollower: BookPanels {
             return CheckReport(state: "error", issues: [CheckFinding(code: "template-compiler-failed", stage: "template", severity: "error",
                 message: failure.localizedDescription, suggestion: "This says nothing about the template. Check the book again.")])
         case .bundle, .unavailable:
+            if let report = await declarations.report() { return report }
             if compilerFailed {
                 // The service was not sent the book for it.
                 compilerFailed = false
@@ -262,7 +270,6 @@ final class ServiceFollower: BookPanels {
         if answer.reloaded { loads += 1 }
         shown = book.revision
         sheets = state.sidebar.ids
-        lookAtTemplate(answer.templateHash)
         return ShownBook(number: send.number, drawing: state.revision, previews: state.previews, sheets: state.sidebar)
     }
 
@@ -273,7 +280,6 @@ final class ServiceFollower: BookPanels {
         if let followed = change.followed, let number = order.number(of: followed) { order.drew(drawing, number) }
         guard order.isCurrent(drawing) else { return false }
         if let ids = change.sidebar?.ids { sheets = ids }
-        lookAtTemplate(change.templateHash)
         return true
     }
     /// Whether an answer of the service about this drawing is not older than what the window shows.
@@ -374,18 +380,6 @@ final class ServiceFollower: BookPanels {
         plugin.map { .init(catalog: .init(id: $0.catalog, name: $0.catalogName), version: $0.version) } ?? .init()
     }
 
-    private func lookAtTemplate(_ hash: String?) {
-        guard let hash, let known = templateHash, hash != known else { return }
-        templateHash = hash
-        // An edit that comes before the answer is judged by the template before, as one a moment earlier was.
-        Task {
-            do {
-                await rules.use(template: try await declarations.read())
-                onTemplate?()
-            } catch { onProblem?(Self.words(error)) }
-        }
-    }
-
     private static func words(_ error: Error) -> String { (error as? ServiceFailure)?.message ?? error.localizedDescription }
 
     /// Everything a Book check depends on: the book, and what the service has read besides. Not of a later book than the check, if asked for before it.
@@ -414,48 +408,4 @@ final class ServiceFollower: BookPanels {
         guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet, let book = reply.followed else { return nil }
         return PanelAnswer(state: reply.inspector, revision: BookRevision(id: book))
     }
-}
-
-/// The template's declarations for the rules, which are made before there is a service: whoever asks waits for one.
-@MainActor
-final class ServiceDeclarations: TemplateDeclarationsSource {
-    private var service: DocumentService?
-    private var read: ((String?) -> Void)?
-    private var waiting: [CheckedContinuation<DocumentService?, Never>] = []
-    private var isClosed = false
-
-    nonisolated init() {}
-
-    func serve(from service: DocumentService, read: @escaping (String?) -> Void) {
-        (self.service, self.read, isClosed) = (service, read, false)
-        for one in waiting { one.resume(returning: service) }
-        waiting = []
-    }
-    func stop() { service = nil }
-    /// Nobody will open the book any more.
-    func close() {
-        (service, isClosed) = (nil, true)
-        for one in waiting { one.resume(returning: nil) }
-        waiting = []
-    }
-
-    func read() async throws -> DefaultFormatDeclarations {
-        while !isClosed {
-            guard let service = service != nil ? service : await withCheckedContinuation({ waiting.append($0) }) else { break }
-            do {
-                let answer = try await service.ask(GetDefaultDeclarationsRequest())
-                read?(answer.templateHash)
-                return try DefaultFormatDeclarations(readFor: answer.readFor, defaultFormatID: answer.defaultFormatId, declarations: answer.declarations)
-            } catch let failure as ServiceFailure {
-                // The next service is asked.
-                if failure.isServiceStop {
-                    if self.service === service { self.service = nil }
-                    continue
-                }
-                throw TemplateDeclarationsError.unreadable(reason: failure.message, detail: failure.message)
-            }
-        }
-        throw BookError.closed
-    }
-    nonisolated func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { try await read() }
 }

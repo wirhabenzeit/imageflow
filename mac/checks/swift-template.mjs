@@ -3,7 +3,7 @@
 // can only come from the bundle that Swift made. The types are checked by the TypeScript in the app; the service has no checker.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
@@ -68,6 +68,13 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     const window = windowOf(command => app.request({ cmd: 'window', book, command }), until);
     return Object.assign(window, {
       counts: async () => { const { compiled, reused } = await app.request({ cmd: 'editing', book }); return [compiled, reused]; },
+      /** How many pages were opened to read what the template declares. */
+      declared: async () => (await app.request({ cmd: 'editing', book })).declared,
+      /** What the app answers to an edit of a document parameter that its page asks for. */
+      edit: async (key, value) => {
+        const { revision } = await app.request({ cmd: 'editing', book }), operations = JSON.stringify([{ op: 'set_parameter', scope: 'document', key, value }]);
+        return window.evaluate(`window.__imageflowChannel.request('requestEdit', ${JSON.stringify({ operationId: randomUUID(), basedOn: revision, operations })}).then(one => JSON.stringify(one))`);
+      },
       /** How often the types were checked, and how often what was found before was taken. */
       types: async () => (await app.request({ cmd: 'editing', book })).types,
       status: async () => (await window.tell({ cmd: 'chrome' })).status,
@@ -214,6 +221,37 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.match(await window.status(), /^Rebuilt/);
     assert.deepEqual([[await window.counts(), await loads()], (await npm.asked()).length], [before, 2]);
   });
+  const parameters = 'const documentParameters = {', probe = parameters + "\n  probe: p.string({ label: 'Probe', default: '' }),";
+  let now;
+  await check('template: a parameter that a template file adds can be set, and no edit of the book reads the template again', async () => {
+    now = await readFile(index, 'utf8');
+    const before = await window.declared();
+    assert.equal((await window.edit('probe', 'x')).outcome, 'refused');
+    await writeFile(index, now.replace(parameters, probe));
+    await until('the new parameter is accepted', async () => (await window.edit('probe', 'x')).outcome === 'applied', 30);
+    assert.equal((await window.edit('probe', 'y')).outcome, 'applied');
+    await window.settled();
+    assert.equal(await window.declared(), before + 1, 'read once for this state of the template');
+  });
+  await check('template: declarations that are not valid are said, the Book check lists them, and edits are judged by those before', async () => {
+    const before = await until('the live sheet', window.drawn, 30), version = /\n  version: '[^']*',/.exec(now)[0];
+    await writeFile(index, now.replace(parameters, probe).replace(version, "\n  version: '',"));
+    const said = await until('the error', async () => { const status = await window.status(); return /version/.test(status) && status; }, 30);
+    assert.match(said, /Template → version: /);
+    assert.equal(await window.drawn(), before, 'the sheet of before is still there');
+    assert.equal((await window.edit('probe', 'z')).outcome, 'applied');
+    const { state, findings } = await report();
+    assert.equal(state, 'error');
+    assert.deepEqual(findings.filter(one => one.code.startsWith('template-')).map(one => [one.code, one.severity]), [['template-declaration-invalid', 'error']], JSON.stringify(findings));
+    // One that throws when it is loaded.
+    await writeFile(index, now.replace(parameters, "throw new Error('no such map');\n" + probe));
+    await until('the other error', async () => /no such map/.test(await window.status()), 30);
+    assert.deepEqual((await report()).findings.map(one => one.code), ['template-load-failed']);
+    await writeFile(index, now);
+    await until('the message is gone', async () => await window.status() === 'Loaded the book as it changed on disk.', 60);
+    await until('the parameter is gone', async () => (await window.edit('probe', 'x')).outcome === 'refused', 30);
+    assert.deepEqual((await report()).findings.filter(one => one.severity === 'error' && one.code.startsWith('template-')), []);
+  });
   await check('template: another book with the same template compiles nothing', async () => {
     await app.open(twin);
     await app.page('Twin');
@@ -221,8 +259,18 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.deepEqual(await of('Twin').counts(), [0, 1]);
     assert.equal(await serviceCompiled(), '', 'the service bundled no template');
     assert.doesNotMatch(app.log, /The document service bundles the template/);
+  });
+  await check('template: one that never ends loading holds up neither an edit nor quitting', async () => {
+    const file = join(twin, 'template/index.tsx'), other = of('Twin'), before = await other.declared();
+    await writeFile(file, code.replace(parameters, 'for (;;) {}\n' + parameters));
+    await until('the page that loads it', async () => await other.declared() === before + 1, 30);
+    assert.equal((await other.edit('textSize', 11)).outcome, 'applied');
+    await app.saved('Twin');
+    const from = Date.now();
     await app.request({ cmd: 'quit' });
     await app.exited();
+    assert.ok(Date.now() - from < 10_000, `the app took ${Date.now() - from} ms to end`);
+    await writeFile(file, code);
   });
 
   await check('template: without its helper the document service bundles the template, says so, and has the same words for an error', async () => {

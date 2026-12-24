@@ -6,14 +6,15 @@ import ImageFlowPictures
 /// The app with `--swift-document`: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app without it.
 @MainActor
 final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
-    private let engine: EditorEngine
+    /// Only an engine with hidden pages: the templates of the books say in one what they declare.
+    private let engine: any EditorEngine & HiddenPageProviding
     private let options: LaunchOptions
     private let launch: DocumentLaunch
     private var controller: BookDocumentController!
     private var testControl: DocumentTestControl?
     private var pictures: PictureLibraries?
 
-    init(engine: EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
+    init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])

@@ -209,7 +209,7 @@ const format = printFormat({ label: 'Square', trim: { width: mm(100), height: mm
 const origin = 'https://tiles.example';
 const info = { id: 'isolation', version: '1', parameters: {}, formatId: 'default', formats: { default: 'Square' }, format,
   network: [origin], spreads: { one: { label: 'One', span: 'spread', parameters: {}, boxes: {}, elements: {} } } };
-const declarations = JSON.stringify({ info, defaultFormatId: 'default' });
+const declarations = JSON.stringify({ info });
 const bookStatus = ready({ template: info, units: [{ side: 'spread', spread: 'named', where: 'Spread 1' }] });
 
 // The starter book (no folder given) has a built-in template, which alone reaches what it declares.

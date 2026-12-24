@@ -76,7 +76,7 @@ async function book(t: TestContext) {
   await writeFile(join(folder, '.imageflow/persistence/pending-save.json'), '{"not": "ours"}');
   const follow = { folder, approvals: JSON.stringify({ 'markdown:notes': { path: linked } }) };
   // A test may have the template answer late, or differently.
-  const templates = { info: async (_of: { project: { title?: string } }) => info, defaults: async (_of: { templateHash?: string }) => ({ info, defaultFormatId: 'square' }), titles: async () => ({}), close: async () => {} };
+  const templates = { info: async (_of: { project: { title?: string } }) => info, titles: async () => ({}), close: async () => {} };
   const open = (more: Partial<BackendOptions> = {}) => createNodeBackend({ userData: join(work, 'user-data'), follow, templates, ...more });
   const cleanups: (() => Promise<unknown>)[] = [];
   t.after(async () => { for (const clean of cleanups) await clean(); await rm(work, { recursive: true, force: true }); });
@@ -163,7 +163,7 @@ test('only a source the loaded book has not read asks for a load', () => {
 });
 
 test('a followed book answers what is listed and refuses anything else', () => {
-  for (const [method, op] of [['currentProject'], ['renderData'], ['editorNetwork'], ['requestBookStatus'], ['assets'], ['bookInfo'], ['defaultDeclarations'], ['export', 'render'],
+  for (const [method, op] of [['currentProject'], ['renderData'], ['editorNetwork'], ['requestBookStatus'], ['assets'], ['bookInfo'], ['export', 'render'],
     ['check', 'run'], ['follow'], ['sidebar', 'state'], ['layouts', 'state'], ['inspector', 'state'], ['source', 'lightroom-state'], ['source', 'launch']]) {
     assert.equal(followerRefusal(method, [op ? { op } : 'id']), undefined, method + ' ' + op);
   }
@@ -500,41 +500,6 @@ test('asking Lightroom Classic and following do not wait for each other', async 
   assert.deepEqual((await within(call('source', { op: 'lightroom-state' }), 'Lightroom’s state')).value, { changed: false });
   loaded.open();
   assert.equal((await following).error, undefined);
-});
-
-test('the declarations in the default format are of the template as the last follow left it', async (t) => {
-  const reached = gate('the page asked for the sheet'), drawn = gate('the drawn sheet');
-  const { ask, stored, follow, folder, templates } = await windowed(t, () => ({ openSpread: async () => { reached.open(); await drawn.reached(); return undefined; } }));
-  const first = await ask('getDefaultDeclarations');
-  assert.deepEqual({ ...first, templateHash: '' }, { readFor: 'defaultFormat', defaultFormatId: 'square', declarations: JSON.stringify(info), templateHash: '' });
-  assert.match(first.templateHash, /./);
-  const edited = await follow({ ...stored, project: { ...stored.project, title: 'An edit' } });
-  assert.equal(edited.templateHash, first.templateHash, 'an edit leaves the template');
-
-  // Asked right behind the follow that brings another template, while a sheet is opening.
-  const opening = ask('openSheet', { sheet: 0, spread: 'first' });
-  await reached.reached();
-  await writeFile(join(folder, 'template/index.tsx'), 'export default { changed: true };\n');
-  const of: (string | undefined)[] = [];
-  templates.defaults = async ({ templateHash }) => { of.push(templateHash); return { info, defaultFormatId: 'square' }; };
-  const [changed, second] = await Promise.all([follow(stored, { reload: true }), ask('getDefaultDeclarations')]);
-  assert.notEqual(changed.templateHash, first.templateHash);
-  assert.equal(second.templateHash, changed.templateHash);
-  assert.deepEqual(of, [changed.templateHash]);
-  drawn.open();
-  await opening;
-
-  templates.defaults = async () => { throw new Error('Template → spreads: what is wrong with it'); };
-  await assert.rejects(ask('getDefaultDeclarations'), /^Error: Template → spreads: what is wrong with it$/);
-  // A template that never ends is given up on in the time one has to load.
-  const asked = gate('the template read');
-  templates.defaults = () => { asked.open(); return new Promise(() => {}); };
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const unanswered = assert.rejects(ask('getDefaultDeclarations', {}, 60_000), /Timed out loading the template/);
-  await asked.reached();
-  t.mock.timers.tick(30_000);
-  await unanswered;
-  t.mock.timers.reset();
 });
 
 test('a Book check says that a save was cut off, and a PDF is of the book as it was last followed', async (t) => {

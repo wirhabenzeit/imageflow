@@ -21,7 +21,6 @@ import { createNodeBackend } from './backend';
 import type { BookMutation, JobEvent } from './backend';
 import type { Follow } from './follower';
 import { appLightroom, HandedPictures } from './handed-pictures';
-import { declarationsLoadMs, declarationsTimeout, within } from './pages';
 
 export { createNodeBackend };
 export { readLines } from './channel';
@@ -530,15 +529,6 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       const assets = await assetsForReply(revision);
       return { ...(assets ? { assets } : {}), ...(revision ? { revision } : {}) };
     }),
-    // Not in turn, as `followBook`; the page or the follow it waits for may take longer than the app was told to wait.
-    async getDefaultDeclarations(_params, context) {
-      requireBook(context);
-      const before = follows;
-      return await within((async () => {
-        await before;
-        return await ask<ServiceResult<'getDefaultDeclarations'>>('defaultDeclarations');
-      })(), declarationsLoadMs, declarationsTimeout());
-    },
     getBookInfo: onBook(async () => ({ info: await bookInfoForReply() })),
     importFiles: importing('files'),
     importPhotos: importing('provided'),

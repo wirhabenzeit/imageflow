@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A bundle as one file, which is how the cache keeps it and how whoever draws the book takes it (`readTemplateBundle` in mac/service/follower.ts):
+/// A bundle as one file, which is how the cache keeps it and how whoever runs the template takes it (`DeclarationsPage`, and `readTemplateBundle` in mac/service/follower.ts):
 /// a line with the SHA-256 of all that follows, a line of JSON that says what is in it, and the bytes of the files one after the other.
 extension TemplateBundle {
     private struct Contents: Codable {
@@ -26,7 +26,7 @@ extension TemplateBundle {
     }
 
     /// Nil for anything but a whole file.
-    init?(encoded data: Data) {
+    public init?(encoded data: Data) {
         guard Self.isWhole(data) else { return nil }
         let body = data.dropFirst(digestLength + 1)
         guard let end = body.firstIndex(of: newline), let contents = try? JSONDecoder().decode(Contents.self, from: Data(body[..<end])) else { return nil }

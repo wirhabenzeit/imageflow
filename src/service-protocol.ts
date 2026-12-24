@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 11;
+export const protocolVersion = 12;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -363,7 +363,7 @@ const followedBook = named('FollowedBook', z.object({
   previews: z.array(string),
   /** The book's files were read again, rather than only its two manifests taken over. */
   reloaded: boolean,
-  /** Another one than before: the template changed, and with it what `getDefaultDeclarations` answers. */
+  /** Another one than before: the template changed. */
   templateHash: string.optional(),
 }));
 /** How the book stands after a command that can change it. */
@@ -400,15 +400,6 @@ const exportResult = named('ExportResult', z.object({
 }));
 const savedExport = named('SavedExport', z.object({ saved: string }));
 const discardedExport = named('DiscardedExport', z.object({ discarded: boolean }));
-const defaultDeclarations = named('DefaultDeclarations', z.object({
-  readFor: z.literal('defaultFormat'),
-  /** Which format that is, by the template itself: "default" where it declares only one. */
-  defaultFormatId: string,
-  /** The JSON of the declarations (`TemplateInfo`, src/desktop.ts), as a text: the order of the layouts counts. */
-  declarations: string,
-  /** The template they are of, as `FollowedBook` and `bookChanged` name it. */
-  templateHash: string.optional(),
-}));
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
 
@@ -567,7 +558,6 @@ export const serviceOperations = {
   /** What the book's template declares in its default format, whatever format the book chose. It answers for the follows
    * sent before it and does not wait for a sheet that is opening. It fails with what is wrong with the template, or after
    * the time a template has to load (30 s, `declarationsLoadMs` in mac/service/pages.ts). */
-  getDefaultDeclarations: onBook({}, defaultDeclarations),
   getBookInfo: onBook({}, bookInfoResult),
   importFiles: onBook({ sheet, paths: z.array(string), mode: z.enum(['copy', 'link']).optional(),
     kind: z.enum(['photo', 'markdown', 'file']).optional(), accept: z.array(string).optional() }, bookEdit),
