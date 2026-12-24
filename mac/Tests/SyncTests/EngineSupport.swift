@@ -7,8 +7,14 @@ import XCTest
 /// The core's rules, with edits that say what files are to hold: `{"texts": {"texts/a.md": "…"}, "project": {"title": "…"}, "photos": {"segla.caption": "…"}}`.
 private struct EngineRules: BookRules {
     let rules: SwiftBookRules
+    /// Done once, before the next book is found valid: the last thing before a version goes into a book.
+    let once: Locked<(@Sendable () throws -> Void)?>
     var stagedStates: (any StagedStateReader)? { rules.stagedStates }
-    func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+    func validate(_ book: BookSnapshot) async throws {
+        let body = once.change { body in defer { body = nil }; return body }
+        try body?()
+        try await rules.validate(book)
+    }
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         try await rules.replay(step, direction, on: book, context: context)
     }
@@ -29,7 +35,13 @@ private struct EngineRules: BookRules {
 /// What an app would know of the pictures on one Mac.
 actor TestPictures: SyncPictures {
     var known = SyncPicturesHere(), previews: [String: SyncPreview] = [:]
-    func here() -> SyncPicturesHere { known }
+    /// Done whenever the engine is about to read the book.
+    var onLook: (@Sendable () -> Void)?
+    func here() -> SyncPicturesHere {
+        onLook?()
+        return known
+    }
+    func onLook(_ body: (@Sendable () -> Void)?) { onLook = body }
     func preview(of digest: String) -> SyncPreview? { previews[digest] }
     func keep(_ preview: SyncPreview, of digest: String) { previews[digest] = preview }
     func withoutPreview(_ digests: Set<String>) -> Set<String> { digests.filter { previews[$0] == nil } }
@@ -80,6 +92,14 @@ final class Mac: @unchecked Sendable {
     func text(_ path: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(path), encoding: .utf8) }
     func json(_ path: String, in folder: URL? = nil) throws -> NSDictionary { try object(Data(contentsOf: (folder ?? self.folder).appendingPathComponent(path))) }
     func title(in folder: URL? = nil) throws -> String? { try json("project.json", in: folder)["title"] as? String }
+    /// The IDs of the spreads.
+    func spreads() throws -> [String] { try XCTUnwrap(json("project.json")["spreads"] as? [NSDictionary]).compactMap { $0["id"] as? String } }
+    func removeLastSpread() async throws {
+        try await session.save()
+        let left = try XCTUnwrap(json("project.json")["spreads"] as? [NSDictionary]).dropLast()
+        try await edit(String(decoding: JSONSerialization.data(withJSONObject: ["project": ["spreads": Array(left)]]), as: UTF8.self))
+        try await session.save()
+    }
     func caption(_ photo: String) throws -> String? { (try json("photos.json")[photo] as? NSDictionary)?["caption"] as? String }
     var record: SyncRecord { get async throws { try await session.syncRecord() } }
 
@@ -99,6 +119,7 @@ class EngineTestCase: XCTestCase {
     var store: any SyncStore = MemoryStore()
     private(set) var clock = TestClock()
     private var macs: [Mac] = []
+    let beforeTaking = Locked<(@Sendable () throws -> Void)?>(nil)
     private var golden: (project: String, photos: String, rules: any BookRules)!
     static let bookID = "11111111-2222-4333-8444-555555555555"
 
@@ -116,7 +137,7 @@ class EngineTestCase: XCTestCase {
         // As the app writes it, the lowest that has what is left.
         project["schemaVersion"] = .number(3)
         project["spreads"] = .array(JArray(Array(spreads.prefix(2))))
-        golden = (String(decoding: JSONText.file(project), as: UTF8.self), try XCTUnwrap(book.string("savedPhotos")), EngineRules(rules: SwiftBookRules(template: declarations)))
+        golden = (String(decoding: JSONText.file(project), as: UTF8.self), try XCTUnwrap(book.string("savedPhotos")), EngineRules(rules: SwiftBookRules(template: declarations), once: beforeTaking))
     }
     private func end() async throws {
         for mac in macs { await mac.session?.abandon() }
@@ -182,6 +203,17 @@ class EngineTestCase: XCTestCase {
         clock.wait(1)
         let count = try await tips().count
         XCTAssertEqual(count, 2)
+    }
+    /// `one` does something, and `other` does something else in the moment before `one` sends what it made: as if they had no network while they decided.
+    func together(_ one: Mac, _ first: () async throws -> SyncOutcome, _ other: @escaping @Sendable () async throws -> SyncOutcome) async throws -> (SyncOutcome, SyncOutcome) {
+        let theirs = Locked<SyncOutcome?>(nil)
+        try await at(one, .before, "/snapshots/") {
+            let outcome = try await other()
+            theirs.change { $0 = outcome }
+        }
+        let mine = try await first()
+        one.store.step = { _, _ in }
+        return (mine, try XCTUnwrap(theirs.value))
     }
     /// Does something once, as a Mac puts something.
     func at(_ mac: Mac, _ moment: WatchedStore.Moment, _ request: String, _ body: @escaping @Sendable () async throws -> Void) async throws {

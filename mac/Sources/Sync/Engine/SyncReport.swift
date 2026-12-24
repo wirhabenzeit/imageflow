@@ -14,9 +14,6 @@ public struct SyncOutcome: Sendable {
         /// The remote does not have the version that this Mac last synced, or one that lies between two it has: another Mac's files are still arriving, or it was put back
         /// from a backup. Nothing is sent, which would begin a second history.
         case remoteBehind
-        /// Several Macs have just sent versions. One of the others will most likely join them; if all did, there would be as many versions again. An automatic sync
-        /// is to be asked for again at this time.
-        case waiting(until: Date)
         /// It has to be settled first which book this is (`BookSession.answer`).
         case question(BookQuestion)
         /// A synced version is only partly in place, and why. The session goes on trying; the next sync, too.
@@ -31,7 +28,7 @@ public struct SyncOutcome: Sendable {
     public internal(set) var pulled: [String] = [], pushed: [String] = []
     /// The files of the book that pulls and merges have changed.
     public internal(set) var changed: Set<String> = []
-    /// This Mac's version, which was kept beside the book.
+    /// The versions that were kept beside the book: this Mac's, and those of the remote that could not be joined.
     public internal(set) var conflictCopies: [URL] = []
     /// Originals of this book that are not on the remote yet though this Mac has them, and previews of the version that this Mac could not get. The next sync tries again.
     public internal(set) var originalsLeft = 0, previewsLeft = 0

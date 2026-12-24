@@ -95,14 +95,14 @@ final class SyncEngineTests: EngineTestCase {
         try await third.write("texts/arrival.md", "One, from the living room.\n\nTwo.\n\nThree.\n")
         try await third.session.replaceResources { try Data("new\n".utf8).write(to: $0.appendingPathComponent("template/new.txt")) }
 
-        try await inSync(one.engine.sync(automatic: true))
+        try await inSync(one.engine.sync())
         clock.wait(5)
-        let joined = try await inSync(other.engine.sync(automatic: true))
+        let joined = try await inSync(other.engine.sync())
         XCTAssertEqual([joined.pulled.count, joined.pushed.count], [1, 1])
         XCTAssertEqual(joined.conflictCopies, [])
         clock.wait(5)
-        try await inSync(third.engine.sync(automatic: true))
-        for mac in [one, other] { try await inSync(mac.engine.sync(automatic: true)) }
+        try await inSync(third.engine.sync())
+        for mac in [one, other] { try await inSync(mac.engine.sync()) }
         try await assertSame(one, other, third)
         XCTAssertEqual(try one.title(), "From the studio")
         XCTAssertEqual(try one.caption("segla"), "From the laptop")
@@ -123,8 +123,8 @@ final class SyncEngineTests: EngineTestCase {
         try await one.session.save()
         let before = (try one.text("project.json"), try one.text("photos.json"), try one.text("texts/arrival.md"), try await commits().count, try await one.record)
 
-        for automatic in [true, false] {
-            let divergence = try diverged(await one.engine.sync(automatic: automatic))
+        for _ in 0..<2 {
+            let divergence = try diverged(await one.engine.sync())
             let conflicts = divergence.conflicts
             XCTAssertEqual(Set(conflicts.map(\.kind)), [.bookField, .textContent])
             let title = try XCTUnwrap(conflicts.first { $0.kind == .bookField })
@@ -227,16 +227,9 @@ final class SyncEngineTests: EngineTestCase {
         let two = try await tips()
         XCTAssertEqual(two.count, 2)
 
-        // One of the two will do it.
-        let waits = try await third.engine.sync(automatic: true)
-        guard case .waiting(let until) = waits.result else { return XCTFail("\(waits.result)") }
-        XCTAssertLessThanOrEqual(until.timeIntervalSince(clock.now), 15)
-        XCTAssertEqual(waits.pulled + waits.pushed, [])
-        // Neither did.
-        clock.wait(20)
-        let joined = try await inSync(third.engine.sync(automatic: true))
+        let joined = try await inSync(third.engine.sync())
         XCTAssertEqual([joined.pulled.count, joined.pushed.count], [2, 1])
-        for mac in [one, other] { try await inSync(mac.engine.sync(automatic: true)) }
+        for mac in [one, other] { try await inSync(mac.engine.sync()) }
         try await assertSame(one, other, third)
         XCTAssertEqual(try third.title(), "From the studio")
         XCTAssertEqual(try third.caption("segla"), "From the laptop")
@@ -530,7 +523,7 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertNil(shown)
         XCTAssertNotNil(record.abandoned)
 
-        let divergence = try diverged(await one.engine.sync(automatic: true))
+        let divergence = try diverged(await one.engine.sync())
         guard case .noCommonVersion = divergence.reason else { return XCTFail("\(divergence.reason)") }
         XCTAssertEqual(try one.title(), "Half theirs, and mine")
         // Choices decide nothing where nothing is compared.
@@ -552,7 +545,7 @@ final class SyncEngineTests: EngineTestCase {
         try await one.session.save()
         let half = try await LocalBook(one.session.savedBook(ownedFiles: LocalBook.ownedFiles), id: Self.bookID, pictures: SyncPicturesHere()).revision
         try await giveUp(one, on: tips()[0], revision: half)
-        let outcome = try await inSync(one.engine.sync(automatic: true))
+        let outcome = try await inSync(one.engine.sync())
         XCTAssertEqual(outcome.conflictCopies, [])
         XCTAssertEqual(try copies(one), [])
         try await assertSame(one, other)

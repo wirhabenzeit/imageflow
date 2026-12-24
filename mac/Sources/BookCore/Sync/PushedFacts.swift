@@ -47,6 +47,28 @@ public enum PushedFacts {
     public static func areTimesAhead(here: JObject, of snapshot: JObject) -> Bool {
         here.entries.contains { id, fact in CaptureTime.isAhead(fact.object, of: snapshot.object(id)) }
     }
+    /// The facts of two versions together, by photo, each compared with what both began with (`before`: every version that is their past). What only one side changed counts,
+    /// whenever it was seen; of what both changed, the one verified later. The keys of `extra`, a library's marks among them, are compared one by one.
+    public static func joined(_ a: JObject, _ b: JObject, since before: [JObject]) -> JObject {
+        let facts = JObject()
+        for id in unionKeys(a, b) {
+            guard let mine = a.object(id), let theirs = b.object(id) else { facts[id] = a[id] ?? b[id]; continue }
+            func core(_ fact: JObject) -> JObject { JObject(fact.entries.filter { !["verified", "extra"].contains($0.key) }) }
+            let earlier = before.compactMap { $0.object(id) }
+            /// Whether the first of two is the one to take.
+            func takesMine(_ value: (JObject) -> JSON?) -> Bool {
+                func isOld(_ fact: JObject) -> Bool { earlier.contains { same(value($0), value(fact)) } }
+                return isOld(mine) == isOld(theirs) ? !precedes(mine.string("verified") ?? "", theirs.string("verified") ?? "") : isOld(theirs)
+            }
+            let isMine = takesMine { .object(core($0)) }, (one, other) = isMine ? (mine, theirs) : (theirs, mine)
+            let fact = one.shallowCopy(), extra = JObject()
+            for key in unionKeys(one.object("extra"), other.object("extra")) { extra[key] = (takesMine { $0.object("extra")?[key] } ? mine : theirs).object("extra")?[key] }
+            fact["extra"] = extra.isEmpty ? nil : .object(extra)
+            let isSame = sameBytes(one.string("digest") ?? "", other.string("digest") ?? "")
+            facts[id] = .object(isSame ? CaptureTime.merged(fact, with: other) : fact)
+        }
+        return facts
+    }
     public static func digests(_ facts: JObject) -> [ExactString: String] {
         Dictionary(facts.entries.compactMap { id, fact in fact.object?.string("digest").map { (ExactString(id), $0) } }) { one, _ in one }
     }
@@ -60,6 +82,13 @@ public enum PushedFacts {
             if SyncSchema.isExtension(ext) { found[ExactString(id)] = ext }
         }
         return found
+    }
+
+    /// Where in the book's folder the original of a photo belongs; nil for one that is elsewhere, or whose path leads out of `photos`.
+    public static func place(of photo: JObject?) -> String? {
+        guard case .package(let path)? = photo.flatMap(SourceLocator.init), path.hasPrefix("photos/"), !path.contains("\0"),
+              path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8) }) else { return nil }
+        return path
     }
 
     /// `combineDerivedBlobs`: what several snapshots that one commit follows say together. Of two facts the one verified later counts; the first of these is the book.

@@ -141,15 +141,13 @@ extension SyncEngine {
         return (originals, named)
     }
 
-    /// The snapshot of a merge. All of `parents` are on the remote whole, `own` is what this Mac sent of it. `changed`: the photos of which this Mac's facts go first.
-    func makeSnapshot(of version: BookVersion, following parents: [StateBlob], own: StateBlob?, _ local: LocalBook, _ changed: (originals: Set<ExactString>, marks: Set<ExactString>)) throws -> (state: SyncState, blob: StateBlob, bytes: Data, digest: String) {
-        let state = try SyncState(version), all = PushedFacts.combined(parents)
-        let marks = Dictionary(local.pictures.marks.map { (ExactString($0.key), $0.value) }) { one, _ in one }
-        let facts = PushedFacts.merged(photos: state.photos, here: own?.facts ?? JObject(), before: all.facts, changed: changed.originals, marks: marks, changedMarks: own == nil ? [] : changed.marks)
+    /// The snapshot of a merge. It is made of `parents` alone, all of which are on the remote whole: nothing in it may depend on this Mac or on the time.
+    func makeSnapshot(of version: BookVersion, following parents: [StateBlob], _ said: JObject) throws -> (state: SyncState, blob: StateBlob, bytes: Data, digest: String) {
+        let state = try SyncState(version), all = PushedFacts.combined(parents), facts = JObject(said.entries.filter { state.photos.has($0.key) })
         var originals = OrderedMap<OriginalBlob>(), named = OrderedMap<NamedOriginal>(), previews = OrderedMap<PreviewBlob>()
         for id in PushedFacts.ownOriginals(state.photos).keys.map(\.text).sorted() {
             let digest = facts.object(id)?.string("digest")
-            guard let original = ([own].compactMap { $0 } + parents).lazy.compactMap({ $0.originals[id] }).first(where: { $0.digest == digest }) ?? all.originals[id] else { continue }
+            guard let original = parents.lazy.compactMap({ $0.originals[id] }).first(where: { $0.digest == digest }) ?? all.originals[id] else { continue }
             originals[id] = original
             named[id] = parents.compactMap { $0.named?[id] }.filter { $0.digest == original.digest }.min { $0.at < $1.at }
         }

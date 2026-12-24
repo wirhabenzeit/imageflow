@@ -1,15 +1,15 @@
-extension Merger {
-    /// A list of items with unique, non-empty string IDs.
-    func idItems(_ value: JSON?) -> [(id: String, item: JObject)]? {
-        guard let a = value?.array else { return nil }
-        var seen = Set<ExactString>(), out: [(id: String, item: JObject)] = []
-        for item in a.items {
-            guard let o = item.object, let id = o.string("id"), !id.isEmpty, seen.insert(ExactString(id)).inserted else { return nil }
-            out.append((id, o))
-        }
-        return out
+/// A list of items with unique, non-empty string IDs.
+func idItems(_ value: JSON?) -> [(id: String, item: JObject)]? {
+    guard let a = value?.array else { return nil }
+    var seen = Set<ExactString>(), out: [(id: String, item: JObject)] = []
+    for item in a.items {
+        guard let o = item.object, let id = o.string("id"), !id.isEmpty, seen.insert(ExactString(id)).inserted else { return nil }
+        out.append((id, o))
     }
+    return out
+}
 
+extension Merger {
     /// List items and spreads: records by ID, of which one side may have deleted some, and their order.
     func mergeByID(_ base: [(id: String, item: JObject)], _ local: [(id: String, item: JObject)], _ remote: [(id: String, item: JObject)],
                    deleteKind: MergeConflict.Kind, orderKind: MergeConflict.Kind, path: [String], location: (String) -> String,

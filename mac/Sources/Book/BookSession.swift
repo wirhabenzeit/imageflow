@@ -1154,6 +1154,11 @@ public actor BookSession {
         await editsAskedFor()
         try await withFiles { try await writeCopy(to: url) }
     }
+    /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. Nothing in it was approved by the user.
+    public func makeBook(of folder: URL, at url: URL) async throws {
+        let locations = self.locations
+        try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, approvals: nil, locations) }
+    }
 
     private func writeCopy(to url: URL) async throws {
         if let pull { throw pull.problem }

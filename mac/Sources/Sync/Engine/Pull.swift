@@ -4,8 +4,8 @@ import ImageFlowBookCore
 import ImageFlowBookRules
 
 extension SyncEngine {
-    /// Makes the book the version of `tip`. This Mac's version is that one, or the one last synced, or lies beside the book as a copy.
-    func pull(_ tip: CommitHeader, _ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Step {
+    /// Makes the book the version of `tip`; false when it is another one by now, and this has to be decided again. This Mac's version is that one, or the one last synced, or lies beside the book as a copy.
+    func pull(_ tip: CommitHeader, _ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Bool {
         let (blob, revision) = try await snapshot(tip)
         let changedHere = changedHere(local, synced, photos: blob.photos)
         var version = StagedVersion(try SyncedSnapshot(blob.book), basedOn: local.revision,
@@ -13,9 +13,9 @@ extension SyncEngine {
         try addFacts(blob.facts, photos: blob.photos, local, changedHere.originals, to: &version)
         version.previousCommit = synced?.commitId
         try await stage(blob.content, [:], local)
-        guard try await take(version, &outcome) else { return .again }
+        guard try await take(version, &outcome) else { return false }
         if outcome.pulled.last != tip.commitID, !outcome.pushed.contains(tip.commitID) { outcome.pulled.append(tip.commitID) }
-        return .again
+        return true
     }
 
     /// The photos of which this Mac's own view goes before the version's, until it was sent.
