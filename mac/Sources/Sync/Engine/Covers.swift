@@ -38,6 +38,6 @@ extension SyncEngine {
             let key = try BlobKey.cover(local.id, digest: named)
             guard try await !there([key], local.id, .covers).contains(key.key) else { return }
             if digest == named { try await remote.put(key, .bytes(bytes)) } else { lostCover = named }
-        } catch { outcome.leftBecause = error.localizedDescription }
+        } catch { outcome.leftError = error }
     }
 }

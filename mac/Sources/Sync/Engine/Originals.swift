@@ -16,7 +16,8 @@ public struct FetchedOriginals: Sendable {
     /// At their place is another file, which is this Mac's own. It was not touched.
     public internal(set) var keptOther: [String] = []
     /// What failed, and why for the last of them. Trying again goes on with what was downloaded.
-    public internal(set) var left: [String] = [], leftBecause: String?
+    public internal(set) var left: [String] = [], leftError: (any Error)?
+    public var leftBecause: String? { leftError?.localizedDescription }
 }
 public struct SyncProgress: Equatable, Sendable {
     public let done: Int, total: Int
@@ -56,8 +57,8 @@ extension SyncEngine {
         do {
             let fetched = try await fetch(only: nil, olderOnly: true, progress: nil)
             outcome.replacedOriginals = fetched.placed
-            if let because = fetched.leftBecause { outcome.leftBecause = because }
-        } catch { outcome.leftBecause = error.localizedDescription }
+            if let because = fetched.leftError { outcome.leftError = because }
+        } catch { outcome.leftError = error }
     }
 
     /// The keys of a part of the book that are on the remote now. Asked each time, since another Mac may have cleaned up.
@@ -80,7 +81,7 @@ extension SyncEngine {
             let there = try await there(all.map(\.key), bookID, .originals)
             missing = all.filter { !there.contains($0.key.key) }
         } catch {
-            (outcome.originalsLeft, outcome.leftBecause) = (all.count, error.localizedDescription)
+            (outcome.originalsLeft, outcome.leftError) = (all.count, error)
             return
         }
         guard !missing.isEmpty else { return }
@@ -93,7 +94,7 @@ extension SyncEngine {
             try await remote.put(item.key, .file(item.file), sha256: item.digest)
         }
         outcome.originalsLeft = left.count
-        if let because { outcome.leftBecause = because.localizedDescription }
+        if let because { outcome.leftError = because }
     }
 
     /// Does the same with many, the first alone, then a few at once. Goes on after an error that is about one of them, and stops at one that the others would meet as well.
@@ -151,7 +152,7 @@ extension SyncEngine {
                 try await remote.put(key, .bytes(mine.bytes), sha256: preview.sha256)
             }
             try await checkPreviews(named, times, tip)
-        } catch { outcome.leftBecause = error.localizedDescription }
+        } catch { outcome.leftError = error }
     }
 
     /// A preview that was gone and is stored anew has other bytes, and if the Mac that did it was cut off before its commit, the latest version still names the old ones. Then nobody can
@@ -264,8 +265,18 @@ extension SyncEngine {
         fetched.placed = all.filter { $0.value == .placed }.keys.sorted()
         fetched.keptOther = all.filter { $0.value == .keptOther }.keys.sorted()
         fetched.left = left.flatMap { $0.places.map(\.photo) }.filter { all[$0] == nil }.sorted()
-        fetched.leftBecause = because?.localizedDescription
+        fetched.leftError = because
         return fetched
+    }
+    /// The photos, by ID, whose original belongs into the book's folder and is not there: it goes for good when the book is deleted from the remote, unless another Mac has it. As the version
+    /// last synced has it; nothing is asked of the remote but that version, if it is not known.
+    public func originalsNotHere() async throws -> [String] {
+        guard let synced = try await session.syncRecord().lastSynced, let bookID = await session.bookID else { throw SyncEngineError.notSynced }
+        let blob = try await snapshot(synced.stateDigest, of: bookID), book = await session.current.snapshot
+        let index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
+        return blob.originals.keys.filter { photo in
+            PushedFacts.place(of: index.object(photo)).map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
+        }.sorted()
     }
     /// Whether any version of the book says that a photo had this original. The latest are read first, and each only once: what it names does not change.
     /// nil when none does of those that can be read, and there are others.

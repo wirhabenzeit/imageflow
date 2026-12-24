@@ -38,7 +38,8 @@ public struct SyncOutcome: Sendable {
     /// The photos whose original another Mac has replaced, and that have the new one in `photos/` now.
     public internal(set) var replacedOriginals: [String] = []
     /// Why, for the last of these.
-    public internal(set) var leftBecause: String?
+    public internal(set) var leftError: (any Error)?
+    public var leftBecause: String? { leftError?.localizedDescription }
 }
 
 /// Two versions of a book that this Mac does not join by itself, for the user or an agent to decide.

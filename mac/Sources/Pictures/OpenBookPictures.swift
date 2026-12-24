@@ -147,6 +147,23 @@ public final class OpenBookPictures: Sendable {
         return details
     }
 
+    /// For a sync that is about to read the book, which has all that was learned when this returns.
+    public func forSync() async -> PicturesForSync {
+        await flush()
+        var all = PicturesForSync()
+        all.files = await files.digests()
+        let states = await pictures.states
+        for picture in references.lock.withLock({ references.all }) {
+            // One whose newer preview is on its way has an older fact, which says nothing of what the library shows.
+            guard case .shown(let shown)? = states[picture.id], !shown.isOutOfDate, let fact = facts.fact(picture.id) else { continue }
+            all.marks[picture.id] = try? PicturesForSync.Marks(shown.fact.facts.extra, picture.locator.provider)
+            guard let key = shown.fact.revisions?.contentKey, fact.revisions?.contentKey == key, store.path(fact.digest) != nil else { continue }
+            all.keys[picture.id] = PictureHash.sha256(key)
+        }
+        return all
+    }
+    public var previews: PicturePreviews { PicturePreviews(store: store) }
+
     /// For one consumer. Ends with `close`.
     public var events: AsyncStream<OpenBookEvent> {
         let events = pictures.events

@@ -62,7 +62,7 @@ final class TestClock: Sendable {
 final class Mac: @unchecked Sendable {
     let name: String, folder: URL, locations: BookLocations, store: WatchedStore, pictures = TestPictures(), clock: TestClock
     private(set) var session: BookSession!, engine: SyncEngine!, remote: SyncRemote!
-    private let rules: any BookRules
+    let rules: any BookRules
 
     init(_ name: String, _ folder: URL, _ local: URL, _ store: any SyncStore, _ clock: TestClock, _ rules: any BookRules) {
         (self.name, self.folder, locations, self.store) = (name, folder, BookLocations(books: local), WatchedStore(store))

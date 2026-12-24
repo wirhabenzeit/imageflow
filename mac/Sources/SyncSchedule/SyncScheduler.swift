@@ -1,0 +1,596 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowSync
+
+/// Where books sync to, as the app found it. The app says so again whenever it is something else: another account, signed out, back again.
+public enum SyncStorage: Sendable {
+    /// Nothing syncs, and why, for the user: this build has no iCloud, or nobody is signed in.
+    case none(reason: String)
+    /// One remote for all books. `account` names whose it is, as the store does, and is only compared.
+    case ready(SyncRemote, account: String?)
+}
+
+/// What the scheduler hears of the Mac and of the app. The books' saves it hears from their sessions.
+public enum SyncSignal: Sendable {
+    /// The window of this book is in front, in the app that is active.
+    case becameActive(OpenBookID)
+    /// No book's window is, or the app is not active.
+    case resignedActive
+    /// The Mac woke or was unlocked.
+    case woke
+    /// The network is another one, or gone.
+    case networkChanged(isOnline: Bool)
+    /// The store was told that something in it changed.
+    case remoteChanged
+    /// An agent has finished changing this book, and its changes are saved.
+    case agentFinished(OpenBookID)
+}
+public protocol SyncSignals: Sendable {
+    /// Asked for once.
+    func signals() -> AsyncStream<SyncSignal>
+}
+
+/// A book that was opened, with what the app knows of its pictures. The session has rules with `stagedStates`: without them it cannot finish a pull that was cut off.
+public struct SyncableBook: Sendable {
+    public let session: BookSession, pictures: (any SyncPictures)?
+    public init(session: BookSession, pictures: (any SyncPictures)?) { (self.session, self.pictures) = (session, pictures) }
+}
+
+public enum SyncScheduleError: Error, Equatable, LocalizedError {
+    case unavailable(reason: String)
+    case notOpen
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable(let reason): return reason
+        case .notOpen: return "The book is not open any more."
+        }
+    }
+}
+
+/// Decides when the app's books sync (desktop/sync-auto.ts, desktop/sync-service.ts), carries out what the user asks for, and says how all of it stands. The app has one, for as long
+/// as it runs. It draws nothing, answers nothing in the user's place, and knows neither AppKit nor CloudKit nor the network. mac/README.md has the times and what the app has to do.
+///
+/// - Opening and closing: `willOpen`, then `opened` or `failedToOpen`; `willClose`, then `closed` or `closeWasCancelled`. In this order, and awaited.
+/// - What the user does: SyncActions.swift.
+public actor SyncScheduler {
+    let locations: BookLocations, mac: String?, timing: SyncTiming, clock: SyncClock
+    var storage: SyncStorage
+    var books: [OpenBookID: Book] = [:]
+    var overview = SyncOverview()
+    var isOnline = true, isQuitting = false
+    /// Whose remote each book synced with, by its ID. For as long as the app runs: `sync.json` does not say.
+    var accounts: [String: String] = [:]
+    private var overviewListeners: [UUID: AsyncStream<SyncOverview>.Continuation] = [:]
+    private var listening: [Task<Void, Never>] = []
+
+    private(set) var closedBooks: ClosedBookSyncs!
+    /// Folders to sync without a window: once there is a storage and a network, and again after a failure.
+    private(set) var closedFolders: Set<URL> = []
+    /// Ends when the syncs of the storage before have.
+    private var closedBefore: Task<Void, Never>?
+
+    /// `open` opens a book without a window, for editing, with rules, facts and pictures as it has them with one; whoever keeps something open beside the session
+    /// lets go of it when that closes (`BookSession.waitBeforeClosing`). `mac` is what the user calls this Mac.
+    public init(_ storage: SyncStorage, locations: BookLocations, mac: String?, signals: any SyncSignals, timing: SyncTiming = SyncTiming(), clock: SyncClock = .system,
+                open: @escaping @Sendable (URL) async throws -> SyncableBook) {
+        (self.storage, self.locations, self.mac, self.timing, self.clock) = (storage, locations, mac, timing, clock)
+        if case .none(let reason) = storage { overview.unavailable = reason }
+        let (changes, change) = AsyncStream<(URL, ClosedBookSyncs.State?)>.makeStream(), scheduler = Weak()
+        closedBooks = ClosedBookSyncs(changed: { change.yield(($0, $1)) }) { folder in
+            guard let engine = await scheduler.value?.engineMaker else { throw CancellationError() }
+            let make = try engine.get(), book = try await open(folder)
+            return ClosedBookSyncs.Opened(session: book.session, engine: make(book, true))
+        }
+        let heard = signals.signals()
+        scheduler.value = self
+        Task { [weak self] in
+            await self?.listen([
+                Task { [weak self] in for await signal in heard { await self?.receive(signal) } },
+                Task { [weak self] in for await (folder, state) in changes { await self?.closed(folder, is: state) } },
+            ])
+        }
+    }
+    private final class Weak: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var held: SyncScheduler?
+        var value: SyncScheduler? { get { lock.withLock { held } } set { lock.withLock { held = newValue } } }
+    }
+    private func listen(_ tasks: [Task<Void, Never>]) { listening += tasks }
+    deinit { for task in listening { task.cancel() } }
+
+    /// Makes what syncs a book with the storage there is now.
+    private var engineMaker: Result<@Sendable (SyncableBook, _ movesOriginals: Bool) -> SyncEngine, any Error> {
+        guard case .ready(let remote, _) = storage else { return .failure(SyncScheduleError.unavailable(reason: overview.unavailable ?? "")) }
+        var options = SyncEngine.Options(mac: mac)
+        options.now = clock.date
+        return .success { [options] book, movesOriginals in
+            var options = options
+            options.movesOriginals = movesOriginals
+            return SyncEngine(book.session, remote, pictures: book.pictures, options: options)
+        }
+    }
+
+    // MARK: - An open book
+
+    final class Book {
+        let id: OpenBookID, book: SyncableBook, reservation: ClosedBookSyncs.Reservation
+        var plan: SyncPlan, status: BookSyncStatus
+        /// nil without a storage.
+        var engine: SyncEngine?
+        /// Until then something of the book's last engine may be under way.
+        var before: Task<Void, Never>?
+        var run: Task<Void, Never>?, originals: Task<Void, Never>?, timer: Task<Void, Never>?
+        /// Which `run` and which `originals` these are: one that was cut off has nothing to say any more.
+        var runNumber = 0, originalsNumber = 0
+        /// How many syncs have begun by themselves.
+        var begun = 0
+        var following: Task<Void, Never>?, saves: Task<Void, Never>?
+        var fetches: [UUID: Task<FetchedOriginals, any Error>] = [:]
+        /// How many of the user's requests are under way, during which nothing begins by itself.
+        var requests = 0
+        var isClosing = false, isAllSent = false
+        var listeners: [UUID: AsyncStream<BookSyncStatus>.Continuation] = [:]
+
+        init(_ id: OpenBookID, _ book: SyncableBook, _ reservation: ClosedBookSyncs.Reservation, _ timing: SyncTiming) {
+            (self.id, self.book, self.reservation) = (id, book, reservation)
+            (plan, status) = (SyncPlan(timing), BookSyncStatus(.notYetKnown))
+        }
+        /// Cancels what runs, and has it end before anything else begins.
+        func cutOff() {
+            let running = [before, run, originals, following].compactMap { $0 }
+            for task in [run, originals, following, timer] { task?.cancel() }
+            for fetch in fetches.values { fetch.cancel() }
+            before = Task { for task in running { await task.value } }
+            (run, originals, following, timer) = (nil, nil, nil, nil)
+            (runNumber, originalsNumber) = (runNumber + 1, originalsNumber + 1)
+            (status.isSyncing, status.sending) = (requests > 0, nil)
+        }
+    }
+    /// A folder that is being opened, and that nothing here opens meanwhile.
+    public struct Opening: Sendable { public let folder: URL; let wasWaiting: Bool, reservation: ClosedBookSyncs.Reservation }
+
+    /// Before the app opens a book: ends a sync that has it open without a window, and returns when the book is free.
+    public func willOpen(_ folder: URL) async -> Opening {
+        let wasWaiting = closedFolders.remove(Self.plain(folder)) != nil
+        return Opening(folder: folder, wasWaiting: wasWaiting, reservation: await closedBooks.stop(Self.plain(folder)))
+    }
+    /// What can be done about it, the best first (`SyncRepair`); empty for an error that has nothing to do with sync.
+    @discardableResult
+    public func failedToOpen(_ opening: Opening, _ error: any Error) async -> [SyncRepair] {
+        await closedBooks.release(opening.reservation)
+        if opening.wasWaiting { closedFolders.insert(Self.plain(opening.folder)) }
+        return SyncRepair.after(error)
+    }
+    /// The book has a window now, and syncs from here on if it does on this Mac.
+    public func opened(_ opening: Opening, _ syncable: SyncableBook) async -> OpenBookID {
+        let id = OpenBookID(), book = Book(id, syncable, opening.reservation, timing), session = syncable.session
+        books[id] = book
+        book.status.notice = (try? await session.syncRecord())?.abandoned.flatMap { $0.atOpen == true ? $0 : nil }
+        await connect(book)
+        book.saves = Task { [weak self] in
+            // The first says how the book is now.
+            var durable: BookRevision??
+            for await now in session.durability {
+                if let before = durable, let saved = now.durable, saved != before { await self?.saved(id) }
+                durable = .some(now.durable ?? durable ?? nil)
+            }
+        }
+        return id
+    }
+
+    /// Before the app closes a book: sends what was edited last, if that takes no longer than `SyncTiming.closing`, and ends the book's syncs. What is left goes on after `closed`.
+    public func willClose(_ id: OpenBookID) async {
+        guard let book = books[id], !book.isClosing else { return }
+        book.isClosing = true
+        book.timer?.cancel()
+        let (run, engine, before) = (book.run, book.engine, book.before), canSend: Bool
+        if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell }
+        guard let engine, canSend else { return book.cutOff() }
+        let sent = Shared(false), last = Task {
+            await before?.value
+            await run?.value
+            if await book.book.session.question != nil { return }
+            if (try? await engine.hasEdits()) != false { guard case .inSync? = try? await engine.sync().result else { return } }
+            if let moved = await engine.moveOriginals(), moved.originalsLeft > 0 || moved.leftError != nil { return }
+            sent.set(true)
+        }
+        let isInTime = await clock.within(timing.closing) { await last.value }
+        if !isInTime { last.cancel() }
+        book.isAllSent = sent.value && book.originals == nil && book.status.originalsLeft == 0
+        book.cutOff()
+        let ending = book.before
+        book.before = Task { await ending?.value; await last.value }
+        change(book)
+    }
+    /// The book was not closed after all: the user cancelled, or it could not be saved.
+    public func closeWasCancelled(_ id: OpenBookID) {
+        guard let book = books[id], book.isClosing else { return }
+        book.isClosing = false
+        // The storage has changed meanwhile.
+        guard book.engine != nil else { Task { await connect(book) }; return }
+        book.plan.wasCutOff()
+        follow(book)
+        schedule(book)
+        change(book)
+    }
+    /// The session is closed and has let go of the folder. What is left to send goes without a window.
+    public func closed(_ id: OpenBookID) async {
+        guard let book = books.removeValue(forKey: id) else { return }
+        let folder = await book.book.session.current.snapshot.folder
+        book.cutOff()
+        book.saves?.cancel()
+        for listener in book.listeners.values { listener.finish() }
+        overview.open[id] = nil
+        switch book.status.state {
+        // Without the user nothing comes of a sync. What needs them is shown on.
+        case .off: break
+        case .deleted, .needsUpdate, .question, .diverged, .templateMissing: overview.closed[Self.plain(folder)] = book.status
+        default: if !book.isAllSent { closedFolders.insert(Self.plain(folder)) }
+        }
+        tell()
+        await closedBooks.release(book.reservation)
+        if closedFolders.contains(Self.plain(folder)) { syncClosed(folder, after: book.before) }
+    }
+
+    /// Whenever the storage is another one: what runs with the one before ends, and every book goes on with this.
+    public func use(_ storage: SyncStorage) {
+        switch (self.storage, storage) {
+        case (.none(let old), .none(let new)) where old == new: return
+        case (.ready(let old, let oldAccount), .ready(let new, let account)) where old === new && oldAccount == account: return
+        default: break
+        }
+        self.storage = storage
+        if case .none(let reason) = storage { overview.unavailable = reason } else { overview.unavailable = nil }
+        let before = closedBefore
+        closedBefore = Task { [closedBooks] in
+            await before?.value
+            await closedBooks!.stopAll()
+        }
+        tell()
+        for book in books.values {
+            book.cutOff()
+            book.engine = nil
+            Task { await connect(book) }
+        }
+        syncClosedAgain()
+    }
+
+    /// Gives a book what syncs it with the storage there is.
+    func connect(_ book: Book) async {
+        let session = book.book.session, bookID = await session.bookID?.lowercased(), record = try? await session.syncRecord(), question = await session.question
+        guard books[book.id] === book, !book.isClosing else { return }
+        // The storage may be another one again.
+        book.cutOff()
+        book.engine = nil
+        let state = book.status, fresh = SyncPlan(timing)
+        (book.plan, book.status) = (fresh, BookSyncStatus(.notYetKnown))
+        (book.status.notice, book.status.conflictCopies, book.status.missingInCopies) = (state.notice, state.conflictCopies, state.missingInCopies)
+        book.plan.isOnline = isOnline
+        book.plan.isActive = active == book.id
+        switch (engineMaker, storage) {
+        case (.success(let make), .ready(_, let account)):
+            book.engine = make(book.book, false)
+            follow(book)
+            if let account, let known = bookID.flatMap({ accounts[$0] }), known != account {
+                book.status.state = .off(.otherAccount)
+                book.plan.stop()
+            } else if let question {
+                // Looked for again now and then, in the session alone.
+                (book.status.state, book.plan.isSlow) = (.question(question), true)
+                book.plan.opened()
+            } else if let record, record.isEnabled == false || (record.remoteID == nil && record.lastSynced == nil && record.abandoned == nil) {
+                book.status.state = .off(record.isEnabled == false ? .stopped : .neverStarted)
+                book.plan.stop()
+            } else { book.plan.opened() }
+        default:
+            book.status.state = .unavailable(reason: overview.unavailable ?? "")
+            book.plan.stop()
+        }
+        if !isOnline { showOffline(book) }
+        change(book)
+        schedule(book)
+    }
+    func follow(_ book: Book) {
+        guard let engine = book.engine else { return }
+        let id = book.id
+        book.following = Task { [weak self] in for await status in await engine.statuses() { await self?.sending(status.originals, id, engine) } }
+    }
+    private func sending(_ progress: SyncProgress?, _ id: OpenBookID, _ engine: SyncEngine) {
+        guard let book = books[id], book.engine === engine, book.status.sending != progress, !book.isClosing else { return }
+        book.status.sending = progress
+        change(book)
+    }
+
+    // MARK: - Signals
+
+    private var active: OpenBookID?
+
+    /// The same as from `SyncSignals`.
+    public func receive(_ signal: SyncSignal) {
+        let now = clock.now()
+        switch signal {
+        case .becameActive(let id):
+            active = id
+            for book in books.values {
+                if book.id == id { book.plan.becameActive(now) } else { book.plan.isActive = false }
+            }
+        case .resignedActive:
+            active = nil
+            for book in books.values { book.plan.isActive = false }
+        case .woke: resume()
+        case .networkChanged(let isOnline):
+            self.isOnline = isOnline
+            for book in books.values {
+                book.plan.isOnline = isOnline
+                if !isOnline { showOffline(book) }
+            }
+            if isOnline { resume() }
+        case .remoteChanged: for book in books.values { book.plan.remoteChanged(now) }
+        case .agentFinished(let id): books[id]?.plan.agentFinished(now)
+        }
+        for book in books.values { schedule(book) }
+    }
+    private func resume() {
+        for book in books.values { book.plan.resumed() }
+        syncClosedAgain()
+    }
+    private func showOffline(_ book: Book) {
+        switch book.status.state {
+        case .inSync, .notYetKnown, .failed, .remoteBehind: book.status.state = .waitingForNetwork
+        default: return
+        }
+        change(book)
+    }
+    private func saved(_ id: OpenBookID) {
+        guard let book = books[id] else { return }
+        book.plan.saved(clock.now())
+        if case .off = book.status.state {} else if !book.status.hasEdits, !book.plan.isStopped, book.run == nil {
+            book.status.hasEdits = true
+            change(book)
+        }
+        schedule(book)
+    }
+
+    // MARK: - One sync of an open book
+
+    private enum End: Sendable { case outcome(SyncOutcome), failed(any Error), question(BookQuestion), nothingToSend }
+
+    /// Begins the next sync, or waits for its time. After everything that may have changed that.
+    func schedule(_ book: Book) {
+        book.timer?.cancel()
+        book.timer = nil
+        guard !isQuitting, !book.isClosing, book.run == nil, book.requests == 0, let engine = book.engine, let next = book.plan.next else { return }
+        let id = book.id, now = clock.now()
+        guard next.at <= now else {
+            book.timer = Task { [weak self, clock] in
+                do { try await clock.sleep(next.at) } catch { return }
+                await self?.timerEnded(id)
+            }
+            return
+        }
+        book.plan.began(next, now)
+        (book.status.isSyncing, book.status.hasEdits) = (true, false)
+        change(book)
+        book.runNumber += 1
+        book.begun += 1
+        let (before, session, number) = (book.before, book.book.session, book.runNumber)
+        book.run = Task {
+            await before?.value
+            let end: End
+            do {
+                try Task.checkCancellation()
+                if let question = await session.question { end = .question(question) } else {
+                    // An error the sync will say.
+                    let isEdited = next.isForSave ? (try? await engine.hasEdits()) ?? true : true
+                    end = isEdited ? .outcome(try await engine.sync()) : .nothingToSend
+                }
+            } catch { end = .failed(error) }
+            self.ended(id, number, end)
+        }
+    }
+    private func timerEnded(_ id: OpenBookID) {
+        // One that was cancelled as it ended does no harm: the plan says what is due.
+        if let book = books[id] { schedule(book) }
+    }
+    private func ended(_ id: OpenBookID, _ number: Int, _ end: End) {
+        guard let book = books[id], book.runNumber == number else { return }
+        book.run = nil
+        book.status.isSyncing = book.requests > 0
+        switch end {
+        case .nothingToSend: break
+        case .question(let question):
+            book.plan.succeeded(clock.now())
+            (book.plan.isSlow, book.status.state) = (true, .question(question))
+        case .outcome(let outcome): take(outcome, book)
+        case .failed(let error): take(error, book)
+        }
+        change(book)
+        schedule(book)
+    }
+
+    /// What a sync says, whoever asked for it.
+    func take(_ outcome: SyncOutcome, _ book: Book) {
+        let now = clock.now()
+        book.plan.succeeded(now)
+        book.status.take(outcome, at: clock.date())
+        book.status.retriesAt = nil
+        book.plan.isSlow = true
+        switch outcome.result {
+        case .inSync:
+            book.plan.isSlow = false
+            if case .ready(_, let account?) = storage { Task { await self.note(account, of: book) } }
+            moveOriginals(book)
+        case .deleted, .off: book.plan.stop()
+        case .diverged, .remoteBehind, .question, .stuck: break
+        }
+    }
+    private func note(_ account: String, of book: Book) async {
+        guard let id = await book.book.session.bookID?.lowercased(), case .ready(_, account) = storage else { return }
+        accounts[id] = account
+    }
+    private func take(_ error: any Error, _ book: Book) {
+        let now = clock.now(), retryAfter = (error as? SyncStoreError)?.retryAfter
+        // For a request of the user's, after which it is made up for.
+        if error is CancellationError, book.requests > 0 || book.isClosing { return book.plan.wasCutOff() }
+        let state = BookSyncState(error)
+        switch state {
+        case .needsUpdate, .deleted, .off: book.plan.stop()
+        case .storageFull: book.plan.hasNoRoom(now)
+        default: book.plan.failed(now, retryAfter: retryAfter)
+        }
+        book.status.state = state
+        book.status.retriesAt = book.plan.retriesAt.map { clock.date().addingTimeInterval($0 - now) }
+    }
+
+    /// Beside the syncs, one at a time, and once more for a version that came meanwhile.
+    func moveOriginals(_ book: Book) {
+        guard book.originals == nil, !book.isClosing, book.plan.mayMoveOriginals, let engine = book.engine else { return }
+        book.originalsNumber += 1
+        let (id, number) = (book.id, book.originalsNumber)
+        book.originals = Task {
+            var moved: SyncOutcome?
+            while !Task.isCancelled, let next = await engine.moveOriginals() {
+                moved = next
+                if next.leftError != nil { break }
+            }
+            self.moved(id, number, moved)
+        }
+    }
+    private func moved(_ id: OpenBookID, _ number: Int, _ moved: SyncOutcome?) {
+        guard let book = books[id], book.originalsNumber == number else { return }
+        book.originals = nil
+        guard let moved else { return }
+        let error = moved.leftError as? SyncStoreError, isFull = error?.kind == .full
+        if moved.originalsLeft > 0 || moved.leftError != nil { book.plan.originalsFailed(clock.now(), isFull: isFull, retryAfter: error?.retryAfter) } else { book.plan.originalsMoved() }
+        book.status.takeOriginals(moved)
+        book.status.originalsHaveNoRoom = isFull
+        change(book)
+        schedule(book)
+    }
+
+    // MARK: - Books that are not open
+
+    /// At launch, the books of this app that sync, as far as it knows them; any others are opened once to find out that they do not. One at a time, and none that is open.
+    public func syncClosed(_ folders: [URL]) { for folder in folders { syncClosed(folder, after: nil) } }
+
+    private func syncClosed(_ folder: URL, after before: Task<Void, Never>?) {
+        guard !isQuitting else { return }
+        let folder = Self.plain(folder)
+        closedFolders.insert(folder)
+        guard overview.unavailable == nil, isOnline else { return }
+        let others = closedBefore
+        Task { [closedBooks] in
+            await before?.value
+            await others?.value
+            await closedBooks!.sync(folder)
+        }
+    }
+    /// One URL for a folder, however it was written.
+    private static func plain(_ folder: URL) -> URL { URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true) }
+    private func syncClosedAgain() { for folder in closedFolders { syncClosed(folder, after: nil) } }
+
+    private func closed(_ folder: URL, is state: ClosedBookSyncs.State?) {
+        var status = overview.closed[folder] ?? BookSyncStatus(.notYetKnown)
+        status.isSyncing = false
+        switch state {
+        case nil:
+            // Stopped, or open somewhere.
+            overview.closed[folder] = nil
+            return tell()
+        case .waiting?, .syncing?: status.isSyncing = true
+        case .ended(let outcome)?:
+            status.take(outcome, at: clock.date())
+            status.takeOriginals(outcome)
+            status.originalsHaveNoRoom = (outcome.leftError as? SyncStoreError)?.kind == .full
+            switch outcome.result {
+            case .inSync: if outcome.originalsLeft == 0 { closedFolders.remove(folder) }
+            case .remoteBehind, .stuck: break
+            case .off:
+                closedFolders.remove(folder)
+                overview.closed[folder] = nil
+                return tell()
+            case .diverged, .deleted, .question: closedFolders.remove(folder)
+            }
+        case .failed(let error)?: status.state = BookSyncState(error)
+        }
+        overview.closed[folder] = status
+        tell()
+    }
+
+    /// Before the app ends, after its windows have closed: ends everything, and returns when that has ended or `SyncTiming.quitting` is over. False when something was left under way:
+    /// the next launch goes on.
+    @discardableResult
+    public func shutDown() async -> Bool {
+        isQuitting = true
+        for task in listening { task.cancel() }
+        for book in books.values { book.cutOff() }
+        let open = books.values.compactMap(\.before), closedBooks = closedBooks!
+        let isInTime = await clock.within(timing.quitting) {
+            for task in open { await task.value }
+            await closedBooks.shutDown()
+        }
+        for book in books.values { for listener in book.listeners.values { listener.finish() } }
+        for listener in overviewListeners.values { listener.finish() }
+        overviewListeners = [:]
+        return isInTime
+    }
+
+    // MARK: - How it stands
+
+    public func status(of id: OpenBookID) -> BookSyncStatus? { books[id]?.status }
+    /// The status, now and whenever it changes, until the book is closed. Whoever is slow gets the latest.
+    public func statuses(of id: OpenBookID) -> AsyncStream<BookSyncStatus> {
+        let (stream, listener) = AsyncStream<BookSyncStatus>.makeStream(bufferingPolicy: .bufferingNewest(1)), own = UUID()
+        guard let book = books[id] else { listener.finish(); return stream }
+        listener.yield(book.status)
+        book.listeners[own] = listener
+        listener.onTermination = { [weak self] _ in Task { await self?.forget(own, id) } }
+        return stream
+    }
+    private func forget(_ listener: UUID, _ id: OpenBookID) { books[id]?.listeners[listener] = nil }
+    public var current: SyncOverview { overview }
+    /// All of it, now and whenever something changes, until `shutDown`.
+    public func overviews() -> AsyncStream<SyncOverview> {
+        let (stream, listener) = AsyncStream<SyncOverview>.makeStream(bufferingPolicy: .bufferingNewest(1)), own = UUID()
+        listener.yield(overview)
+        overviewListeners[own] = listener
+        listener.onTermination = { [weak self] _ in Task { await self?.forget(own) } }
+        return stream
+    }
+    private func forget(_ listener: UUID) { overviewListeners[listener] = nil }
+
+    func change(_ book: Book) {
+        guard books[book.id] === book else { return }
+        for listener in book.listeners.values { listener.yield(book.status) }
+        overview.open[book.id] = book.status
+        tell()
+    }
+    private func tell() { for listener in overviewListeners.values { listener.yield(overview) } }
+}
+
+final class Shared<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Value
+    init(_ value: Value) { held = value }
+    var value: Value { lock.withLock { held } }
+    func set(_ value: Value) { lock.withLock { held = value } }
+}
+
+extension SyncClock {
+    /// Whether it ended within this time. Else it goes on, and nobody waits.
+    func within(_ limit: TimeInterval, _ body: @escaping @Sendable () async -> Void) async -> Bool {
+        let end = now() + limit, (results, result) = AsyncStream<Bool>.makeStream()
+        let alarm = Task {
+            do { try await sleep(end) } catch { return }
+            result.yield(false)
+        }
+        Task {
+            await body()
+            result.yield(true)
+        }
+        defer { alarm.cancel() }
+        // Not by whoever is cancelled: a window closes all the same.
+        return await Task { for await isInTime in results { return isInTime }; return false }.value
+    }
+}
