@@ -1170,6 +1170,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
@@ -1287,6 +1288,8 @@ uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src
 conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
 writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
 declarations from `Fixtures/template/`, so `main.ts` writes those first.
+What the panels show is compared with what the document service itself answers: `Generator/sheet-list.ts` lets `service/backend.ts` follow each book through
+many states, and tells it what the template declares, so no template runs and no browser starts. `Fixtures/sheet-list/<book>.json` holds the states and the answers.
 
 The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
 `Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the

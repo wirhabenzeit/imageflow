@@ -13,6 +13,7 @@ import { mergeFamilies } from './merge';
 import { mergeFixtures } from './merge/cases';
 import { mergeRuleFixtures } from './merge-rules';
 import { readBook } from './shared';
+import { sheetListFixtures } from './sheet-list';
 import { templateFixtures } from './template';
 import type { Book, Fixture } from './shared';
 
@@ -58,6 +59,7 @@ if (option('large')) {
   await writeMerges(fixtures, starter, 24);
   await writeAll(join(fixtures, 'template'), await templateFixtures(root));
   await writeAll(join(fixtures, 'inspector'), await inspectorFixtures(root, fixtures, [all, quirks(starter)]));
+  await writeAll(join(fixtures, 'sheet-list'), await sheetListFixtures(root));
 }
 console.log('bytes written:', total);
 process.exit(0);
