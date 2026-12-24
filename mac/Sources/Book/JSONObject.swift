@@ -41,6 +41,13 @@ struct JSONObject {
     /// Every member, as its bytes are.
     var values: [String: Data] { Dictionary(members.map { ($0.key, Data(bytes[$0.value])) }) { $1 } }
 
+    /// The same in the order of the file, each name once.
+    var ordered: [(key: String, value: Data)] {
+        let values = values
+        var seen: Set<String> = []
+        return members.compactMap { seen.insert($0.key).inserted ? ($0.key, values[$0.key]!) : nil }
+    }
+
     /// A string as JSON.
     static func quoted(_ text: String) -> Data {
         let encoder = JSONEncoder()

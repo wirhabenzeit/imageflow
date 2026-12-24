@@ -115,6 +115,21 @@ public struct EditOperation: Equatable, Sendable {
     public static func addPhotos(_ photos: [LibraryPhoto]) -> EditOperation {
         EditOperation("add_sources", [("kind", .text("photo")), ("sources", .list(photos.map(\.entry)))])
     }
+    /// Puts what an import found on the book's lists: photos of a library, then files that are copied into the book or approved already. `existing`, `skipped` and `failed`
+    /// are how many files the book had, cannot take and cannot read, for the words of the import.
+    public static func add(_ files: [ImportedFile], _ photos: [LibraryPhoto] = [], existing: Int = 0, skipped: Int = 0, failed: Int = 0) -> EditOperation {
+        var counts = Record()
+        for (key, count) in [("existing", existing), ("skipped", skipped), ("failed", failed)] as [(ExactString, Int)] where count > 0 { counts.set(key, .number(Double(count))) }
+        return EditOperation("add_sources", (photos.isEmpty ? [] : [("sources", .list(photos.map(\.entry)))]) + [("files", .list(files.map(\.entry))), ("passedOver", .record(counts))])
+    }
+    /// Says where the originals of sources are now. Undo leaves that as it is, so it is a batch by itself.
+    public static func relocate(_ sources: [(kind: SourceListKind, id: String, path: String)]) -> EditOperation {
+        EditOperation("relocate_sources", [("sources", .list(sources.map { source in
+            var entry = Record()
+            for (key, value) in [("kind", source.kind.rawValue), ("id", source.id), ("path", source.path)] as [(ExactString, String)] { entry.set(key, .text(ExactString(value))) }
+            return .record(entry)
+        }))])
+    }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Leaves one page of a spread blank. What it held stays in the spread.
@@ -169,6 +184,29 @@ public struct EditOperation: Equatable, Sendable {
     }
 }
 
+/// Which of the book's lists a source is on.
+public enum SourceListKind: String, Sendable { case photo, text, file }
+
+/// A file for the book's lists.
+public struct ImportedFile: Equatable, Sendable {
+    public let kind: SourceListKind, id: String
+    /// In the book's folder, or of one that `isLinked` where it is.
+    public let path: String, isLinked: Bool
+    /// Of a photo.
+    public let title: String?
+    /// Of a text, what it is written in besides Markdown.
+    public let dialect: String?
+    public init(_ kind: SourceListKind, id: String, path: String, isLinked: Bool, title: String? = nil, dialect: String? = nil) {
+        (self.kind, self.id, self.path, self.isLinked, self.title, self.dialect) = (kind, id, path, isLinked, title, dialect)
+    }
+    fileprivate var entry: Value {
+        var entry = Record()
+        for (key, value) in [("kind", kind.rawValue), ("id", id), ("path", path), ("title", title), ("dialect", dialect)] as [(ExactString, String?)] { if let value { entry.set(key, .text(ExactString(value))) } }
+        if isLinked { entry.set("linked", .bool(true)) }
+        return .record(entry)
+    }
+}
+
 /// A photo that is no file, by what names it in its library.
 public enum LibraryPhoto: Equatable, Sendable {
     /// `cloud` names it on every Mac of the library, `local` on this one.
@@ -185,21 +223,6 @@ public enum LibraryPhoto: Equatable, Sendable {
         for (key, value) in fields { if let value { place.set(key, .text(ExactString(value))) } }
         entry.set(library, .record(place))
         return .record(entry)
-    }
-}
-
-extension ParameterAddress {
-    /// What a template calls a parameter it marks (`resolveEditPath` of src/editing.ts): `key` of the layout, `document.key`, `boxes.box.key`, where the box may be
-    /// an item of a photo set, or `elements.element.key`. nil for anything else.
-    public init?(path: String, sheet: ExactString, page: PageSide?) {
-        let parts = path.split(separator: ".", omittingEmptySubsequences: false).map { ExactString(String($0)) }
-        switch (parts.count, parts[0]) {
-        case (1, _) where !path.isEmpty: self.init(sheet: sheet, page: page, key: parts[0])
-        case (2, "document"): self.init(sheet: nil, key: parts[1])
-        case (3, "boxes"): self.init(sheet: sheet, page: page, owner: .box(parts[1]), key: parts[2])
-        case (3, "elements"): self.init(sheet: sheet, page: page, owner: .element(parts[1]), key: parts[2])
-        default: return nil
-        }
     }
 }
 

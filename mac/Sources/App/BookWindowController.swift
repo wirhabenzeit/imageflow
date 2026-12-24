@@ -779,6 +779,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return
         }
         report("Importing files…")
+        if editing != nil {
+            // Read before anything else is dragged.
+            let dragged = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
+            return changeSources { try await $0.importFiles(paths, mode: mode, dragged: dragged) }
+        }
         runBookChange(.importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) }
     }
 
@@ -973,7 +978,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.runBookChange(.source) { LocateSourceRequest(sheet: $0, key: Self.assetKey(kind, id), path: url.path) }
+            self.locateAsset(Self.assetKey(kind, id), at: url.path)
         }
     }
 
@@ -988,8 +993,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         panel.treatsFilePackagesAsDirectories = true
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.report("Looking for the originals…")
-            self.runBookChange(.source) { LocateSourcesInFolderRequest(sheet: $0, folder: url.path) }
+            self.locateMissing(in: url.path)
         }
     }
 
@@ -1065,13 +1069,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// The menu's Locate…, for the strip's selection: one asset, or none to disable the item.
-    @objc private func locateChosenAsset() {
+    @objc func locateChosenAsset() {
         let selected = assetStrip.selectedIDs
         guard selected.count == 1 else { NSSound.beep(); return }
         if let state = assets, let photo = state.photos.first(where: { $0.id == selected[0] }) {
             locateAsset(kind: .photo, id: photo.id)
         } else if let state = assets, let text = state.texts.first(where: { $0.id == selected[0] }) {
             locateAsset(kind: .text, id: text.id)
+        } else if let state = assets, let file = state.fileList.first(where: { $0.id == selected[0] }) {
+            locateAsset(kind: .file, id: file.id)
         }
     }
 
@@ -1862,6 +1868,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let state = assets else { return false }
             return state.photos.contains { $0.sourceState != nil && $0.sourceState != "available" }
                 || state.texts.contains { $0.sourceState != nil && $0.sourceState != "available" }
+                || state.fileList.contains { $0.sourceState != nil && $0.sourceState != "available" }
         }
         if menuItem.action == #selector(locateChosenAsset) {
             guard let state = assets else { return false }
@@ -1874,6 +1881,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             if let text = state.texts.first(where: { $0.id == selected[0] }) {
                 guard text.sourceState != nil, text.sourceState != "available" else { return false }
                 return (text.repairs ?? ["locate", "locate-folder"]).contains("locate")
+            }
+            if let file = state.fileList.first(where: { $0.id == selected[0] }) {
+                guard file.sourceState != nil, file.sourceState != "available" else { return false }
+                return (file.repairs ?? ["locate", "locate-folder"]).contains("locate")
             }
             return false
         }

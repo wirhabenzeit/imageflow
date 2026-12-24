@@ -11,16 +11,16 @@ enum PictureFactsFile {
     static let maximumSize = 16 << 20
     static let version = 1
 
-    /// The file with `facts`, by picture. Everything else in it stays, also what this version does not know. nil when a newer version wrote it.
+    /// The file with `facts`, by picture, and without those that are nil. Everything else in it stays, also what this version does not know. nil when a newer version wrote it.
     /// One that is damaged begins anew.
-    static func merging(_ facts: [String: Data], into file: Data?) -> Data? {
+    static func merging(_ facts: [String: Data?], into file: Data?) -> Data? {
         var members: [String: Data] = [:], assets: [String: Data] = [:]
         if let root = file.flatMap(JSONObject.init) {
             let found = root.number("version")
             if let found, found != Double(version) { return nil }
             if found != nil, let known = root.object("assets") { (members, assets) = (root.values, known.values) }
         }
-        assets.merge(facts) { $1 }
+        for (id, fact) in facts { assets[id] = fact }
         members["assets"] = object(assets)
         members["version"] = Data("\(version)".utf8)
         return JSONObject.indented(object(members)) + Data("\n".utf8)
@@ -45,7 +45,7 @@ enum PictureFactsFile {
 
     /// Puts `facts` into the file of the book in `folder`, in one step, and never over what another program wrote meanwhile: that is read again
     /// first. False when there was nothing to write.
-    static func write(_ facts: [String: Data], in folder: String) throws -> Bool {
+    static func write(_ facts: [String: Data?], in folder: String) throws -> Bool {
         let path = folder + "/" + name
         for _ in 0..<5 {
             let before = try stamp(path)

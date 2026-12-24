@@ -132,8 +132,7 @@ public actor SwiftBookRules: BookRules {
         var book = edit.book
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
         let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
-        var change = BookChange(edits: edits, label: label, reply: reply(edit), rulesState: state)
-        // The commands add photos of libraries only (`add_sources`).
+        var change = BookChange(edits: edits, label: label, undoable: !edit.relocates, reply: reply(edit), rulesState: state)
         change.takesSourcesBack = SourceMembership(removedBetween: edit.book, and: before) != SourceMembership()
         return change
     }

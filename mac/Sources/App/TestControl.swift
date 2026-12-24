@@ -17,7 +17,7 @@ import ScreenCaptureKit
 ///                                                                       path, bypassing the Import… panel
 ///   {"cmd":"import","op":"drop","paths":["/…"],"option":false}   drives the strip's own file-drop handler, the
 ///                                                                       Option convention included
-///   {"cmd":"source","op":"retry"|"locate"|"locate-folder"|…}   drives a repair without its panel: retry
+///   {"cmd":"source","op":"retry"|"offered"|"locate"|"locate-folder"|…}   drives a repair without its panel: retry
 ///                                                                       re-reads the sources, locate and
 ///                                                                       locate-folder take the chosen path directly
 ///   {"cmd":"layouts","op":"state"|"switch"|"toggle", ...}   inspects and drives the layout picker
@@ -925,6 +925,10 @@ final class TestControl {
                 providers[text.id] = text.provider ?? NSNull()
                 sourceStates[text.id] = text.sourceState ?? NSNull()
             }
+            for file in state.fileList {
+                providers[file.id] = file.provider ?? NSNull()
+                sourceStates[file.id] = file.sourceState ?? NSNull()
+            }
         }
         let tiles = strip.tileFrames
         var value: [String: Any] = [
@@ -1003,6 +1007,16 @@ final class TestControl {
         }
     }
 
+    /// The same for a book that the app edits.
+    private static func sourceOutcome(_ book: BookWindowController, _ editing: BookEditing, _ change: () -> Void) async -> [String: Any] {
+        let before = editing.refusals.count
+        change()
+        await editing.whenDone()
+        let state = await editing.assets.state(), isRefused = editing.refusals.count > before
+        return ["photos": state?.photos.count ?? 0, "texts": state?.texts.count ?? 0, "files": state?.fileList.count ?? 0, "status": book.status.stringValue,
+                "error": isRefused ? editing.refusals.words : NSNull(), "message": isRefused ? NSNull() : editing.sourceWords]
+    }
+
     /// `{"cmd":"import",…}`: the real import path without the panel — `files` queues the command itself, `drop`
     /// runs the strip's own file-drop handler with the Option convention.
     private func imports(_ command: [String: Any], _ book: BookWindowController) async {
@@ -1011,6 +1025,7 @@ final class TestControl {
             let paths = command["paths"] as? [String] ?? []
             guard !paths.isEmpty else { return reply(["error": "import needs paths"]) }
             let mode = command["mode"] as? String ?? "copy"
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.importFiles(paths: paths, mode: mode) }) }
             book.report("Importing files…")
             reply(await Self.changeOutcome(book, .importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) })
         case "lightroom":
@@ -1037,6 +1052,7 @@ final class TestControl {
             let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
             book.assetStrip.performFileDrop(files, optionHeld: command["option"] as? Bool ?? false)
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) {}) }
             reply(["dropped": true])
         default:
             reply(["error": "unknown import op"])
@@ -1048,12 +1064,19 @@ final class TestControl {
     private func source(_ command: [String: Any], _ book: BookWindowController) async {
         switch command["op"] as? String {
         case "retry":
+            if book.editing != nil { book.retrySources(); return reply(["status": book.status.stringValue]) }
             book.report("Reading the sources again…")
             reply(await Self.changeOutcome(book, .source) { RetrySourcesRequest(sheet: $0) })
+        case "offered":
+            // Which repairs the Assets menu offers now.
+            func isOffered(_ action: Selector) -> Bool { book.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
+            reply(["retry": isOffered(#selector(BookWindowController.retrySources)), "folder": isOffered(#selector(BookWindowController.locateMissingAssets)),
+                   "locate": isOffered(#selector(BookWindowController.locateChosenAsset))])
         case "locate":
             guard let key = command["key"] as? String, let path = command["path"] as? String, !key.isEmpty, !path.isEmpty else {
                 return reply(["error": "locate needs a key and a path"])
             }
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.locateAsset(key, at: path) }) }
             book.report("Looking for the original…")
             reply(await Self.changeOutcome(book, .source) { LocateSourceRequest(sheet: $0, key: key, path: path) })
         case "remove":
@@ -1070,6 +1093,7 @@ final class TestControl {
             guard let folder = command["folder"] as? String, !folder.isEmpty else {
                 return reply(["error": "locate-folder needs a folder"])
             }
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.locateMissing(in: folder) }) }
             book.report("Looking for the originals…")
             reply(await Self.changeOutcome(book, .source) { LocateSourcesInFolderRequest(sheet: $0, folder: folder) })
         case "lightroom-state":
