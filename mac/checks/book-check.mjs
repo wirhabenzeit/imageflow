@@ -1,7 +1,7 @@
 // The Book check that runs by itself, in a window of the document service and in one with `--swift-document`: an edit while it runs ends it, and one of
-// the new state follows; where the app edits the book, Undo and Redo to a state that was checked show its report without a check; one by hand runs all the same.
+// the new state follows; where the app edits the book, Undo and Redo to a state that was checked show its report without a check; one by hand runs all the same. Checks cancelled while they start never end the service.
 // A check is seen by its hidden page, so this is of the CEF build.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs [--only document|service]    (opens windows; a locked screen is enough)
+// Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs [--only cancel|document|service]    (opens windows; a locked screen is enough)
 //        node mac/checks/book-check.mjs --measure --book PATH [--previews PATH]    CPU of all processes while a copy of that book is edited
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -11,9 +11,10 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { connect } from './service-client.mjs';
 
 const measuring = process.argv.includes('--measure');
-/** `document` or `service`: only that window. */
+/** `document` or `service`: only that window; `cancel`: only the checks cancelled without a window. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : measuring ? 'document' : undefined;
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 /** A folder of the service's state that has the previews of the book's photos: used as a copy. */
@@ -221,10 +222,43 @@ async function measure(app) {
   usage.stop();
 }
 
+/** Checks cancelled at every moment of their start, while the book's files are read: each is answered, and the service stays. Without the app, whose
+ *  own cancels cannot be timed this finely. No check gets as far as its page. */
+async function cancelled() {
+  const env = { ...process.env, IMAGEFLOW_BOOK: await copyOf('Cancelled'), IMAGEFLOW_PREVIEW_CACHE: join(work, 'cancelled-cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'cancelled-user') };
+  delete env.IMAGEFLOW_EDIT;
+  const worker = spawn(process.execPath, [resolve('mac/service/worker.mjs'), join(work, 'cancelled')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const ended = new Promise(done => worker.on('exit', done));
+  let log = '';
+  worker.stderr.on('data', chunk => { log += chunk; });
+  const service = connect(worker, { diagnostics: () => log.slice(-3000) });
+  try {
+    const opened = await service.open();
+    assert.equal(opened.error, undefined, opened.error);
+    let stopped = 0;
+    for (let run = 0; run < 120; run += 1) {
+      const cancel = new AbortController(), reply = service.request('checkBook', {}, 60000, cancel.signal);
+      reply.catch(() => {});
+      await sleep(run % 30);
+      cancel.abort();
+      const { error } = await reply;
+      if (error === 'The Book check was stopped.') stopped += 1;
+      else assert.equal(error, undefined);
+    }
+    assert.ok(stopped > 100, 'the checks were stopped: ' + stopped);
+    assert.equal(worker.exitCode, null);
+    console.log('ok   a check cancelled at any moment of its start is answered, and the service goes on (' + stopped + ' of 120 stopped)');
+  } finally {
+    worker.stdin.end();
+    await ended;
+  }
+}
+
 const apps = [];
 try {
+  if (!measuring && (!only || only === 'cancel')) await cancelled();
   for (const swift of [true, false]) {
-    if (only && swift !== (only === 'document')) continue;
+    if (only && only !== (swift ? 'document' : 'service')) continue;
     const app = new App();
     apps.push(app);
     console.log(swift ? 'A window whose book the app edits' : 'A window of the document service');
