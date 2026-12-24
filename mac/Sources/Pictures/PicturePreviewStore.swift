@@ -66,11 +66,12 @@ final class PicturePreviewStore: Sendable {
     func bytes(_ digest: String) -> Data? { path(digest).flatMap { try? Data(contentsOf: $0) } }
 
     /// Removes the least recently used previews until at most `maximumBytes` remain, and files a crash left half-written.
-    func prune(maximumBytes: Int = maximumStoreBytes) {
+    /// Those of the digests that `isKept` names stay, and do not count.
+    func prune(maximumBytes: Int = maximumStoreBytes, keeping isKept: (_ digest: String) -> Bool = { _ in false }) {
         let day = Date().addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
         PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".proxy-") && $0.hasSuffix(".tmp") }, before: day) { name in
             let parts = name.components(separatedBy: "-preview-v1.")
-            return parts.count == 2 && PictureHash.isDigest(parts[0]) && (parts[1] == "jpg" || parts[1] == "png")
+            return parts.count == 2 && PictureHash.isDigest(parts[0]) && (parts[1] == "jpg" || parts[1] == "png") && !isKept(parts[0])
         }
     }
 }
@@ -122,6 +123,8 @@ enum PictureCacheFolder {
         guard bytes > maximumBytes else { return }
         for file in files.sorted(by: { $0.used < $1.used }) {
             if bytes <= maximumBytes { break }
+            // A book may have been opened since the list was made.
+            guard ours(URL(fileURLWithPath: file.path).lastPathComponent) else { bytes -= file.size; continue }
             unlink(file.path)
             bytes -= file.size
         }

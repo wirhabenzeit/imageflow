@@ -368,9 +368,13 @@ answer from it; the Book check is of the last save.
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
 
-What the service learns of photos without a file (Apple Photos, Lightroom Classic) it hands to the app in `photoFacts`
-events, each as its entry of `assets-meta.json`, and `BookSession.record(pictureFacts:)` writes it there. So a picture is
-fetched once, and again only when the library has another content revision of it than the recorded one.
+**Pictures.** With `pictures` in `follow` the app owns the photo libraries, and says there how each picture of Apple Photos and Lightroom
+Classic is: its state, its entry of `assets-meta.json`, whose digest names its preview in the shared store, and what is wrong with it. The service then has no
+bridge to Lightroom, tracks nothing in Photos, and fetches and evicts no preview. `showPictures` hands over the pictures that are others now:
+the service reads those alone again (`withPhotosReadAgain`), not the book or its template, and its `bookChanged` names the sheets that show them.
+`mac/service/handed-pictures.ts` answers the desktop modules in the place of the two providers. For the originals of an export it asks the
+app (`photosImage`, and `lightroomJob` for a job of the plugin). Without `pictures`, as in tests, the service has the libraries
+itself and hands over what it learns in `photoFacts` events.
 
 Known gaps: facts of photos that are files, and `mirror/`, are not updated in this mode, so those and copies of linked texts
 are not recorded for other Macs, and nobody drops the facts of photos that left the book. The Mac's sync record is
@@ -410,6 +414,9 @@ load again when the provider becomes available or reports a change (see [Photos 
 Pictures that are not files (Apple Photos, Lightroom Classic) are read through their providers and travel to the editor
 as files, never as bytes on the protocol.
 
+With `--swift-document` the app reads the libraries itself, one set for all its windows: see
+[Pictures in Swift](#pictures-in-swift). What follows about previews and changes is the app without that flag.
+
 - **PhotoKit runs in the app.** The service is a plain Node process without a bundle, so the addon reports
   `unsupported-build` there. The app answers the service's `photos*` requests instead (`Sources/Photos/`: `PhotosBridge`
   over a small `PhotosLibrary` protocol, `PhotoKitLibrary` for the real one). It is a Swift port of the PhotoKit calls
@@ -442,12 +449,24 @@ as files, never as bytes on the protocol.
   (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
   four access scenarios. No automated check reads the real library; the PhotoKit path is tried by hand.
 
-## Pictures in Swift (not used by the app yet)
+## Pictures in Swift
 
-`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does today for pictures that are
-not files, and makes the editor's renditions. The app does not use it yet: `mac/build.sh` compiles and links it. It knows neither AppKit nor the canvas,
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for pictures that are
+not files, and makes the editor's renditions, which the app does not use yet. It knows neither AppKit nor the canvas,
 so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
+
+**In the app**, with `--swift-document`: `PictureLibraries` is made at launch and shared by all books. It writes `lightroom-bridge.json`, which the
+plugin looks for, and removes it at the end. Each open book has a `DocumentPictures` (`Sources/App/`): it follows the photos of the book, writes what
+is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `ServiceFollower` hands the pictures on to the
+document service (see [Following a book](#following-a-book-the-app-edits)), one message at a time, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
+once a book is open. Opening Lightroom Classic and installing its plugin is `LightroomApp`; the app offers it where Import Selected from Lightroom Classic… finds no plugin.
+`checks/picture-facts.mjs` drives all of it with a simulated plugin and a fake Photos library.
+
+**Two apps at once.** The flag is of a whole run, so windows of both kinds are two processes. The one started last writes the bridge file. The plugin stays
+with the app it is connected to until that ends, and then reads the file again. An app removes only a file of its own. If the one that wrote it last
+ends first, the other keeps its connection, but Lightroom, once restarted, does not find it. A service without the flag, and
+Electron, evict previews at their start without knowing which books are open here.
 
 | Part | Replaces |
 | --- | --- |
@@ -530,15 +549,11 @@ through unchanged. HEIC is decoded by macOS already, at twice the size needed. I
 choice of chroma sampling, so either libvips is linked, or a comparison of printed pages decides that vImage is good
 enough.
 
-### To use it in the app
+### What is left
 
-Add the folder to `mac/build.sh`; implement `PictureFactStore` over the session's `assets-meta.json`; make one
-`PhotosProvider` over `PhotosLibraries.shared` and one `LightroomListener`
-(`~/Library/Application Support/ImageFlow/lightroom-bridge.json`) for the app; call `checkStatus()` when the app becomes
-active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at start; take `sameContent` into
-sync first.
-Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
-are still Electron's and the service's.
+With `--swift-document` the service still does: pictures that are files, the asset strip with its thumbnails and states, imports and repairs (refused so
+far), serving pictures to the page, and copies of originals for an export (`desktop/materialized-photos.ts`). For the strip, hand it
+`PictureRenditions.thumbnails` and prune that cache too. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
 
@@ -748,9 +763,12 @@ not after a parameter that names no source, nor after a crop.
   rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
+- **What a layout set aside** is listed in the Inspector (`InspectorKept`, `KeptContentView`), in the sections "Set aside" and "Replaced" as in Electron. The list comes from the book (`EditQueue.keptContent`), not from the
+  service. *Place in…* sends `place_kept` and is refused if the box no longer holds what the menu said (`.applyIf`), so a box filled meanwhile is not overwritten; *Discard* sends `discard_kept`, which names the photo or text
+  and is refused once that is gone (`.apply`). Not there: dragging an item of the list onto the page, and the line that names element settings kept for other layouts.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
-  (`DocumentCoordinator.hasSheets`). A template whose opening spreads include a pair of two blank pages offers only the layouts: `insert_page_pair` refuses such a pair. The content export is off meanwhile.
+  (`DocumentCoordinator.hasSheets`). The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
 
 ### The automatic Book check
@@ -798,6 +816,8 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
+| Placing what a layout set aside | `.applyIf` the page still has that layout and the box what the menu said: nothing, or the photo or text to exchange. |
+| Discarding it | `.apply`: it names the photo or text and where it is stored. |
 | The contents of a text | `.refuse`: the whole text is replaced, and with it what the newer book has there. |
 | Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
 

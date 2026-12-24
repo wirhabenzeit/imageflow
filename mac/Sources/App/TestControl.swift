@@ -1198,6 +1198,14 @@ final class TestControl {
         reply(value)
     }
 
+    /// Operations that reach the book before the control's own edit. Says what is wrong with them.
+    private func submitMeanwhile(_ command: [String: Any], _ book: BookWindowController) -> String? {
+        guard let editing = book.editing, let others = command["meanwhile"] as? [[String: Any]] else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: others), let list = try? JSONParser.parse(data).array else { return "meanwhile needs operations" }
+        editing.queue.submit(EditRequest(basedOn: editing.panels.shown ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
+        return nil
+    }
+
     /// `{"cmd":"inspector", …}`: the parameter inspector's state for checks, plus the actions that drive it. A
     /// `set` runs the real commit path — the form's own `onChangeParameter`, which routes through the
     /// coordinator like a sidebar edit — for the key, value and scope named. `foldContents` and
@@ -1232,18 +1240,21 @@ final class TestControl {
                 return reply(["error": "setSelected: no such selected-photo field"])
             }
             // Another writer whose edits come just before: the section still shows the book without them.
-            if let editing = book.editing, let others = command["meanwhile"] as? [[String: Any]] {
-                guard let data = try? JSONSerialization.data(withJSONObject: others), let list = try? JSONParser.parse(data).array else {
-                    return reply(["error": "meanwhile needs operations"])
-                }
-                editing.queue.submit(EditRequest(basedOn: editing.panels.shown ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
-            }
+            if let problem = submitMeanwhile(command, book) { return reply(["error": problem]) }
             selected.onChangeParameter?(editPath, value, selected.basis)
         case "replacePhoto":
             guard let photo = command["photo"] as? String else { return reply(["error": "replacePhoto needs a photo id"]) }
             selected.onReplacePhoto?(photo)
         case "caption":
             selected.onOpenCaption?()
+        case "placeKept", "discardKept":
+            // A choice in the sections with what is set aside, by its row and the title in the menu. `meanwhile`: as for `setSelected`.
+            let view = command["replaced"] as? Bool == true ? inspector.kept.replaced : inspector.kept.aside
+            guard let row = command["row"] as? Int, view.rows.indices.contains(row), view.isEnabled else { return reply(["error": "no such content set aside"]) }
+            let target = view.rows[row].targets.first { $0.title == command["target"] as? String }
+            if command["op"] as? String == "placeKept", target == nil { return reply(["error": "no such box: " + view.rows[row].targets.map(\.title).joined(separator: ", ")]) }
+            if let problem = submitMeanwhile(command, book) { return reply(["error": problem]) }
+            if let target { view.onPlace?(row, target.index) } else { view.onDiscard?(row) }
         case "foldContents":
             contents.collapsed = command["collapsed"] as? Bool ?? !contents.collapsed
         case "foldParameters":
@@ -1292,6 +1303,11 @@ final class TestControl {
             "contentsFolded": contents.collapsed,
             "contentsHidden": contents.isHidden,
             "parametersFolded": form.collapsed,
+            "kept": [inspector.kept.aside, inspector.kept.replaced].map { view -> [String: Any] in
+                ["title": view.title, "hidden": view.isHidden, "enabled": view.isEnabled, "height": view.isHidden ? 0 : view.frame.height, "rows": view.rows.map { row -> [String: Any] in
+                    ["name": row.name, "place": row.place, "targets": row.targets.map(\.title), "photo": row.photo ?? NSNull()]
+                }]
+            },
             "revision": book.currentRevision ?? "",
             "status": book.status.stringValue,
             "paneHeight": inspector.pane.bounds.height,

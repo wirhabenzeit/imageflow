@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowPictures
 
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
@@ -10,6 +11,8 @@ struct DocumentSetup {
     let locations: (URL) -> BookLocations
     /// The books are disposable copies.
     let areCopies: Bool
+    /// Apple Photos, Lightroom Classic and the previews, one set for all books.
+    let pictures: PictureLibraries?
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
 }
@@ -59,7 +62,9 @@ final class BookDocument: NSDocument {
 
     /// The document of an open session. `current` is the session's.
     static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup) async -> BookDocument {
-        let document = BookDocument(), editing = BookEditing(session, parts, isCopy: setup.areCopies)
+        let folder = await session.current.snapshot.folder
+        let facts = await Task.detached { try? Data(contentsOf: folder.appendingPathComponent(DocumentPictures.factsFile)) }.value
+        let document = BookDocument(), editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts)
         (document.session, document.setup, document.editing, document.history) = (session, setup, editing, editing)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
         await session.setPresenter(BookPresenter(document))

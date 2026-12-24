@@ -2,10 +2,10 @@ import Foundation
 
 // What `PhotosProvider` needs of a Photos library, in types of its own: nothing here knows PhotoKit, AppKit or the document
 // service, so the module also builds for iOS. Whoever has a library hands it over as a `PhotosSource`; in the tests that is
-// the app's fake library (Tests/PicturesTests/PhotosLibrarySource.swift).
+// the app’s adapter (Sources/Photos/PhotosLibrarySource.swift) over its fake library.
 
 /// A Photos library. Failures are `PhotosSourceFailure`s.
-protocol PhotosSource: AnyObject, Sendable {
+public protocol PhotosSource: AnyObject, Sendable {
     /// 'authorized', 'notDetermined', 'denied', 'restricted', 'limited', 'unsupported-system' or 'unsupported-build'.
     var status: String { get }
     /// Asks the system (its prompt, once) while the status is `notDetermined`; answers the status after it.
@@ -20,22 +20,23 @@ protocol PhotosSource: AnyObject, Sendable {
 }
 
 /// What happened in the library, told on any thread.
-enum PhotosSourceChange: Equatable, Sendable {
+public enum PhotosSourceChange: Equatable, Sendable {
     case status
     /// Tracked photos (their local identifiers) changed; `*` stands for all of them.
     case changed([String])
 }
 
-struct PhotosSourceFailure: Error, Equatable {
+public struct PhotosSourceFailure: Error, Equatable {
     let message: String
     /// `<domain>:<code>` of the NSError: `PHPhotosErrorDomain:3169` for a network error, `ImageFlowPhotos:3311` without access.
     var code: String? = nil
     /// The network error a download from iCloud failed with.
     var underlying: String? = nil
+    public init(message: String, code: String? = nil, underlying: String? = nil) { (self.message, self.code, self.underlying) = (message, code, underlying) }
 }
 
 /// What the library says of a photo. Times are in ms since 1970.
-struct PhotosRow: Codable, Equatable, Sendable {
+public struct PhotosRow: Codable, Equatable, Sendable {
     let width: Int
     let height: Int
     var created: Double? = nil
@@ -50,4 +51,11 @@ struct PhotosRow: Codable, Equatable, Sendable {
     var filename: String? = nil
     var type: String? = nil
     var favorite: Bool? = nil
+
+    public init(width: Int, height: Int, created: Double? = nil, latitude: Double? = nil, longitude: Double? = nil, offsetMinutes: Double? = nil, offsetGuessed: Bool? = nil,
+                adjusted: Double? = nil, base: String? = nil, caption: String? = nil, keywords: [String]? = nil, filename: String? = nil, type: String? = nil, favorite: Bool? = nil) {
+        (self.width, self.height, self.created, self.latitude, self.longitude) = (width, height, created, latitude, longitude)
+        (self.offsetMinutes, self.offsetGuessed, self.adjusted, self.base) = (offsetMinutes, offsetGuessed, adjusted, base)
+        (self.caption, self.keywords, self.filename, self.type, self.favorite) = (caption, keywords, filename, type, favorite)
+    }
 }

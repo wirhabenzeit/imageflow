@@ -66,7 +66,7 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
 });
 
 test('the Swift tests run on a pull request exactly when the Swift package, or what decides the job, changed', async () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
   assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/service.mjs', 'mac/service/backend.ts', 'docs/decisions/0018-x.md']), false);

@@ -1,6 +1,6 @@
 # The commands of the document core, and what is still to port
 
-`src/project-commands.ts` has 26 operations; the tables say which are ported. The editor's drop, `drag_content`, is a command here that
+`src/project-commands.ts` has 28 operations; the tables say which are ported. The editor's drop, `drag_content`, is a command here that
 the TypeScript rules do not have. An operation that is not ported is refused as `UNSUPPORTED_OPERATION`.
 How to add one: [mac/README.md](README.md#adding-a-command).
 
@@ -51,7 +51,7 @@ group needs beyond them goes into a file of its own.
 | `clear_box` | yes | spreads, cover | own | |
 | `set_crop` | yes | spreads, cover | own | |
 | `add_set_items`, `remove_set_item`, `move_set_item` | yes | spreads | own | |
-| `place_kept_content`, `discard_kept_content` (new) | no | spreads | own | Nothing shared: `storedBoxes` of `LayoutPlan.swift` finds every box a spread stores, shown or not |
+| `place_kept`, `discard_kept` | yes | spreads, cover | own | |
 
 ## Sources: `SourceCommands.swift`
 

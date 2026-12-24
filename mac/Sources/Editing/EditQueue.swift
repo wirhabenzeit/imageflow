@@ -132,6 +132,12 @@ public final class EditQueue: @unchecked Sendable {
         })
     }
 
+    /// What a layout change set aside on a sheet, and of which book that is; nil if the sheet is gone.
+    public func keptContent(of sheet: ExactString) async throws -> (content: KeptContent, revision: BookRevision)? {
+        let now = await session.current.snapshot
+        return try await rules.loaded(now).keptContent(of: sheet).map { ($0, now.revision) }
+    }
+
     private func editsSubmitted() async {
         let before = lock.withLock { last }
         _ = await before?.value

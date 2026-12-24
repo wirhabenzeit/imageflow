@@ -11,11 +11,11 @@ import Network
 // host name (a web page that rebinds a name to 127.0.0.1 sends its own), there is no CORS, and bodies are bounded.
 
 /// The connected plugin and the catalog it has open.
-struct LightroomPlugin: Equatable, Sendable {
-    var catalog: String
-    var catalogName: String?
-    var version: String
-    var lightroom: String?
+public struct LightroomPlugin: Equatable, Sendable {
+    public var catalog: String
+    public var catalogName: String?
+    public var version: String
+    public var lightroom: String?
 
     /// Whether the plugin is at least this version; false for a version that cannot be read.
     func isAtLeast(_ wanted: String) -> Bool {
@@ -37,7 +37,7 @@ struct LightroomSent: Equatable, Sendable {
     var photos: [Photo]
 }
 
-enum LightroomError: LocalizedError, Equatable {
+public enum LightroomError: LocalizedError, Equatable {
     /// The plugin is not there, or went away before it answered.
     case offline(String)
     case timedOut
@@ -45,7 +45,7 @@ enum LightroomError: LocalizedError, Equatable {
     case failed(String)
 
     static let notConnected = LightroomError.offline("Lightroom Classic is not running, or the ImageFlow plugin is not connected.")
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .offline(let text), .failed(let text): return text
         case .timedOut: return "Lightroom Classic did not answer in time."
@@ -204,6 +204,14 @@ final class LightroomListener: @unchecked Sendable {
                 shut(.offline("ImageFlow is closing."))
                 continuation.resume()
             }
+        }
+    }
+
+    /// The same for an app that is ending, which waits for nothing: done when this returns.
+    func stopNow() {
+        queue.sync {
+            isWanted = false
+            shut(.offline("ImageFlow is closing."))
         }
     }
 

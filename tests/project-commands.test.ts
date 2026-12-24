@@ -427,6 +427,23 @@ test('page commands isolate duplicate IDs, validate values and remain atomic', (
   assert.equal(initial.files.project.title, original.project.title);
 });
 
+test('a page pair may have two blank pages, each of which can take a layout later', () => {
+  const info: TemplateInfo = { ...template, spreads: { ...template.spreads, page: { ...template.spreads.main, span: 'page' } } };
+  const empty = { params: {}, boxes: {}, elements: {} };
+  for (const pages of [{ left: {}, right: {} }, { left: {} }, { right: {} }]) {
+    const { files: { project }, references } = applyProjectCommands(files(), info, [{ op: 'insert_page_pair', ref: 'pair', pages }]);
+    // The spread's own layout, from which a merge starts, is the template's first, as in openingSpreadStates.
+    assert.deepEqual(project.spreads.at(-1), { id: references.pair, definition: 'main', ...empty, split: true, pages: Object.fromEntries(Object.keys(pages).map((side) => [side, empty])) });
+    assert.equal(projectSchema.safeParse(project).success, true);
+    const laidOut = applyProjectCommands({ ...files(), project }, info, [{ op: 'switch_layout', spread: references.pair, page: 'right', definition: 'page' }]).files.project.spreads.at(-1)!;
+    assert.deepEqual([laidOut.pages!.left?.definition, laidOut.pages!.right?.definition], [undefined, 'page']);
+  }
+  const refused = (pages: object, message: RegExp) => assert.throws(() => applyProjectCommands(files(), info, [{ op: 'insert_page_pair', pages }]), (error) =>
+    error instanceof ProjectCommandError && error.code === 'INVALID_OPERATION' && message.test(error.message));
+  refused({}, /^Declare at least one page/);
+  refused({ left: {}, right: { params: { heading: 'x' } } }, /^Initial content needs a page layout/);
+});
+
 test('reset removes an undeclared saved element parameter from just the addressed split page', () => {
   const before = files();
   const inserted = applyProjectCommands(before, { ...template, spreads: {

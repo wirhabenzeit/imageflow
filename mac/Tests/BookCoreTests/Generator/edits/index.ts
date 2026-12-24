@@ -28,8 +28,10 @@ import { add_set_items } from './add_set_items';
 import { assign_source } from './assign_source';
 import { box_histories } from './boxes';
 import { clear_box } from './clear_box';
+import { discard_kept } from './discard_kept';
 import { drag_content } from './drag_content';
 import { move_set_item } from './move_set_item';
+import { place_kept } from './place_kept';
 import { remove_set_item } from './remove_set_item';
 import { set_crop } from './set_crop';
 import { swap_content } from './swap_content';
@@ -63,8 +65,10 @@ export const editFiles: Record<string, MakeCases> = {
   assign_source,
   box_histories,
   clear_box,
+  discard_kept,
   drag_content,
   move_set_item,
+  place_kept,
   remove_set_item,
   set_crop,
   swap_content,

@@ -22,7 +22,7 @@ import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData, withProjectFiles } from '../../desktop/project';
+import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData, withPhotosReadAgain, withProjectFiles } from '../../desktop/project';
 import type { CompiledTemplate, OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
@@ -65,6 +65,8 @@ import type { PageHost, RenderJob, Serve } from './pages';
 import { DrawnSources } from './drawn-sources';
 import { followerRefusal, givenTypes, missingFileCame, namesUnreadSource, readFollow, readTemplateBundle } from './follower';
 import type { Follow, FollowRequest, GivenTypes, Manifests } from './follower';
+import { showsOtherwise } from './handed-pictures';
+import type { PictureReport } from './handed-pictures';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
@@ -231,7 +233,7 @@ async function carryApprovals(from: string, to: string) {
 }
 
 export async function createNodeBackend({ userData, photos, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), follow, ...options }: BackendOptions = {}) {
-  if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, photos, closeWhenEmpty: true });
+  if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, photos, pictures: follow?.pictures, closeWhenEmpty: true });
   return await oneBook.openBook({ ...(follow ? { follow } : { book, edit }), ...options });
 }
 
@@ -317,7 +319,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (follow) {
       await replaceSourceAccess(bookFolder, follow.approvals);
       // What providers report of the photos is the app's to write into the book.
-      await AssetFacts.keptBy(await realpath(bookFolder), handOver);
+      await AssetFacts.keptBy(await realpath(bookFolder), host.pictures ? () => {} : handOver);
+      host.pictures?.recordIn(await AssetFacts.forBook(await realpath(bookFolder)));
     }
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
@@ -544,6 +547,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
   /** Previews a load of this book wants; those of the load that opened it are handed in once the book is open. */
   function wantPreviews(previews: readonly WantedPreview[]) {
+    // The app fetches them.
+    if (host.pictures) return;
     // After the load that wanted them, so the book it loads is the one they are fetched for.
     if (previewRequests.want(previews) && previewsReady) setImmediate(() => void fetchPreviews());
   }
@@ -635,7 +640,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   /** Access to the Photos library was given or taken (ADR 0013): the book's photos from Photos are read again, as
    *  Electron's `photosAccessGiven` does for every open book that holds some. */
   function photosAccessChanged() {
-    if (closed || !sourceEntries(session.book).some((entry) => entry.kind === 'photo' && entry.locator.provider === 'photos')) return;
+    if (closed || host.pictures || !sourceEntries(session.book).some((entry) => entry.kind === 'photo' && entry.locator.provider === 'photos')) return;
     retryPreviews();
     reloadProvided();
   }
@@ -740,6 +745,22 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     followedBefore.add(revision);
     if (statusListener) emitProjectChanged();
     return { revision: activeId, ...templateOf(next), reloaded, sheets: await sheetIds(next) };
+  }
+
+  /** Shows photos of the libraries as the app has them now. The book is not loaded again: what is read is their previews. */
+  async function picturesCommand({ reports }: { reports: Record<string, PictureReport> }) {
+    if (!host.pictures) throw new Error('The app does not hand over the photos of this book.');
+    const before = session.book, taken = host.pictures.take(reports);
+    host.pictures.recordIn(await AssetFacts.forBook(before.folder), taken);
+    const ids = new Set(taken.filter((id) => Object.hasOwn(before.photoIndex, id)));
+    if (closed || !ids.size) return {};
+    const next = await withPhotosReadAgain(before, ids);
+    if (![...ids].some((id) => showsOtherwise(before, next, id))) return {};
+    session.inputs.providedChanged();
+    session.adoptExternal(next);
+    activate(next);
+    publishOutsideChange({ value: summary() });
+    return {};
   }
 
   function originsFor(book: OpenProject) {
@@ -2629,6 +2650,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           // On the mutation queue, so every state read is of one revision, and in the order the app sent them.
           try {
             return { value: await serializedMutation(() => followCommand(args[0] as FollowRequest)) };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
+        }
+        case 'pictures': {
+          // On the mutation queue, as a load is: a photo is not shown in a book that is being replaced.
+          try {
+            return { value: await serializedMutation(() => picturesCommand(args[0] as { reports: Record<string, PictureReport> })) };
           } catch (error) {
             return { error: errorMessage(error) };
           }

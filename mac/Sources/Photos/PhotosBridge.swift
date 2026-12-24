@@ -27,11 +27,14 @@ final class PhotosBridge {
     private var subscription: PhotosSubscription?
     private var activation: NSObjectProtocol?
     private var stopped = false
+    private let isWatched: Bool
     /// The status the service was last told of: at its `hello`, or by `photosStatus`.
     private var announced: String?
     private var appliedGeneration = -1
 
-    init(library: PhotosLibraryPort, channel: ServiceChannel) {
+    /// `isWatched`: the service watches the photos of its book. Without, the app does (`PictureLibraries`), and the bridge leaves the library's tracking alone.
+    init(library: PhotosLibraryPort, channel: ServiceChannel, isWatched: Bool = true) {
+        self.isWatched = isWatched
         self.library = library
         self.channel = channel
         register(on: channel)
@@ -68,7 +71,7 @@ final class PhotosBridge {
         subscription = nil
         if let activation { NotificationCenter.default.removeObserver(activation) }
         activation = nil
-        library.track([])
+        if isWatched { library.track([]) }
     }
 
     // MARK: What the library tells the service
@@ -78,7 +81,7 @@ final class PhotosBridge {
         switch event {
         case .status(let status): report(status: status)
         case .changed(let locals):
-            guard !locals.isEmpty else { return }
+            guard isWatched, !locals.isEmpty else { return }
             activity.changesSent.append(locals)
             channel?.send(PhotosChangedRequest(locals: locals)) { _ in }
         }
@@ -135,7 +138,7 @@ final class PhotosBridge {
             guard let self else { return PhotosDone() }
             self.note("photosTrack")
             // Requests answered out of order: a later set is never replaced by an earlier one.
-            guard request.generation >= self.appliedGeneration, !self.stopped else { return PhotosDone() }
+            guard self.isWatched, request.generation >= self.appliedGeneration, !self.stopped else { return PhotosDone() }
             self.appliedGeneration = request.generation
             self.activity.generation = request.generation
             self.activity.tracked = request.locals

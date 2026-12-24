@@ -12,12 +12,15 @@ import { fileSourceOf, sourceEntries } from '../../src/source-locations';
 import type { ProjectFiles } from '../../src/project';
 import type { ServiceParams } from '../../src/service-protocol';
 import type { Typecheck } from '../../desktop/typecheck';
+import type { HandedPictures } from './handed-pictures';
 
 /** What `openBook` opens such a book with. */
 export type Follow = {
   folder: string;
   /** What the user allowed the book on this Mac, as the app keeps it (`approvals.json`). Without it, nothing. */
   approvals?: string;
+  /** The photos of the libraries, where the app owns the libraries and hands them over. */
+  pictures?: HandedPictures;
   /** The template as the app compiled it (`readTemplateBundle`). Without it the service bundles the one in the folder. */
   templateBundle?: string;
 };
@@ -98,7 +101,7 @@ const placeOf = (entry: ReturnType<typeof sourceEntries>[number]) =>
 // What a followed book answers. Anything else is refused, so an operation added later does not write by default.
 const reads: Record<string, true | readonly string[]> = {
   currentProject: true, renderData: true, editorNetwork: true, requestBookStatus: true,
-  assets: true, bookInfo: true, defaultDeclarations: true, export: true, check: true, follow: true,
+  assets: true, bookInfo: true, defaultDeclarations: true, export: true, check: true, follow: true, pictures: true,
   sidebar: ['state'], layouts: ['state'], inspector: ['state'],
   // Asking Lightroom Classic or opening it changes nothing.
   source: ['lightroom-state', 'lightroom-selection', 'show-lightroom', 'launch'],

@@ -92,6 +92,24 @@ final class PhotosBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.activity.answered["photosFacts"], 1)
     }
 
+    func testLeavesTheTrackingToTheAppWhereTheAppWatches() async throws {
+        let link = Link(), fake = library()
+        fake.track(["L1"])
+        let bridge = PhotosBridge(library: fake, channel: link.app, isWatched: false)
+        var heard: [String] = []
+        link.service.answer(PhotosChangedRequest.self) { heard += $0.locals; return PhotosDone() }
+        link.service.answer(PhotosStatusRequest.self) { heard.append($0.status); return PhotosDone() }
+        _ = bridge.hello(protocolVersion: 1, hiddenPages: nil)
+        bridge.helloAnswered()
+        _ = try await ask(link, PhotosTrackRequest(locals: [], generation: 1)).get()
+        fake.emitChange(["L1"])
+        fake.setStatus("denied")
+        await until("the status arrived") { !heard.isEmpty }
+        XCTAssertEqual(heard, ["denied"], "a change is not for the service")
+        bridge.stop()
+        XCTAssertEqual(fake.trackedSets, [["L1"]])
+    }
+
     func testImageIsWrittenToTheFileTheServiceNames() async throws {
         let link = Link(), fake = library()
         _ = PhotosBridge(library: fake, channel: link.app)

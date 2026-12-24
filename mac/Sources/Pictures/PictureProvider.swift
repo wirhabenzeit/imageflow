@@ -21,7 +21,7 @@ struct PictureProblem: Error, Equatable, Sendable {
 }
 
 /// Whether a library can be read at all.
-enum PictureProviderStatus: Equatable, Sendable {
+public enum PictureProviderStatus: Equatable, Sendable {
     case ready
     /// Access is the user's to give: `canAsk` while the system still shows its prompt, else in System Settings.
     case needsPermission(canAsk: Bool)
@@ -75,11 +75,11 @@ enum PictureProviderEvent: Equatable, Sendable {
 enum PictureRepair: Sendable { case allowAccess, launch }
 
 /// Ends with `cancel()` or when it is dropped.
-final class PictureWatch: @unchecked Sendable {
+public final class PictureWatch: @unchecked Sendable {
     private let lock = NSLock()
     private var end: (() -> Void)?
-    init(_ end: @escaping () -> Void) { self.end = end }
-    func cancel() { lock.withLock { let end = self.end; self.end = nil; return end }?() }
+    public init(_ end: @escaping () -> Void) { self.end = end }
+    public func cancel() { lock.withLock { let end = self.end; self.end = nil; return end }?() }
     deinit { cancel() }
 }
 

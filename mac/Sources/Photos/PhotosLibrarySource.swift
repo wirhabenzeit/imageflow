@@ -1,8 +1,7 @@
 import Foundation
-@testable import ImageFlowCanvas
-@testable import ImageFlowPictures
+import ImageFlowPictures
 
-/// The app's end of the Photos library (`PhotosLibraryPort`, here the fake one) as the pictures module reads one.
+/// The app’s Photos library (`PhotosLibraryPort`) as the pictures module reads one.
 final class PhotosLibrarySource: PhotosSource {
     private let library: PhotosLibraryPort
     init(_ library: PhotosLibraryPort) { self.library = library }

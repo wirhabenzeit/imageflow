@@ -5,6 +5,7 @@ import ImageFlowBookDocument
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
 /// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
@@ -16,6 +17,8 @@ final class BookEditing: DocumentHistory {
     let panels: BookPanels
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
+    /// Those of Apple Photos and Lightroom Classic; nil where the app could not set up its libraries.
+    let pictures: DocumentPictures?
     /// The template, compiled.
     let template: BookTemplate
     /// The state of the book is that of a disposable copy.
@@ -38,15 +41,16 @@ final class BookEditing: DocumentHistory {
     /// For checks: when the page last said that it shows a book.
     private(set) var pageTook: (number: Int, at: TimeInterval)?
 
-    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool) {
+    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?) {
         self.session = session
         queue = EditQueue(session, rules: parts.rules)
+        pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
         let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
         // Before there is a service to show the book.
         Task { await template.follow() }
-        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template)
+        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template, pictures: pictures)
         panels = follower
         self.isCopy = isCopy
         close = parts.declarations.close
@@ -62,6 +66,7 @@ final class BookEditing: DocumentHistory {
     func end() {
         following?.cancel()
         follower.stop()
+        pictures?.close()
         Task { [template] in await template.end() }
         close()
         settle(all: true)

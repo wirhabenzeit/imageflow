@@ -336,6 +336,57 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await edit('undo of the blank page', () => menu('undoBook:'));
     assert.deepEqual(await project(), start);
   });
+  await check('edits: what a layout set aside is placed and discarded in the Inspector, and a box filled meanwhile is not overwritten', async () => {
+    // The page of the starter with nine photos.
+    const start = await project(), { ids } = await window.settled(), sheet = ids.indexOf('frames'), page = 'left';
+    if (sheet < 0) return console.log('     (only the starter has a page with many photos at a known place)');
+    await window.select(sheet);
+    const lists = async () => (await window.inspector('state')).kept;
+    /** The list once it shows this many photos, and takes a choice. */
+    const listed = count => until(count + ' photos set aside', async () => { const [aside] = await lists(); return aside.enabled && aside.rows.length === count && aside; }, 15);
+    const boxes = async () => sheetOf(await project(), 'frames').pages[page].boxes, photoOf = async box => (await boxes())[box]?.photo;
+    assert.deepEqual((await lists()).map(one => [one.rows.length, one.hidden]), [[0, true], [0, true]]);
+    const definition = (await window.layouts('state')).allowedChoices.find(one => one.startsWith('photo'));
+    await edit('one photo', () => window.layouts('switch', { definition }));
+    const aside = await listed(8), was = await boxes(), row = photo => aside.rows.findIndex(one => one.photo === photo);
+    assert.deepEqual([aside.title, aside.hidden], ['Set aside · 8 photos', false]);
+    assert.deepEqual(aside.rows.map(one => one.photo).sort(), Object.keys(was).filter(box => box !== 'hero').map(box => was[box].photo).sort());
+    assert.ok(aside.rows.every(one => one.place.endsWith(' · on the left page') && one.targets.length === 1 && one.targets[0].includes(' · swap with ')), JSON.stringify(aside.rows));
+    if (process.env.IMAGEFLOW_CHECK_PICTURES) await tell({ cmd: 'panels', op: 'snapshot', panel: 'window', path: join(process.env.IMAGEFLOW_CHECK_PICTURES, 'set-aside.png') });
+
+    // Discarding counts whatever else has changed: here somebody empties the first box just before.
+    const { refused } = await state();
+    await window.inspector('discardKept', { row: row(was.ninth.photo), meanwhile: [{ op: 'clear_box', spread: 'frames', page, box: 'hero' }] });
+    const left = await listed(7), empty = left.rows[0].targets.find(title => !title.includes('swap with'));
+    const discarded = await agreed('discard');
+    assert.deepEqual([await photoOf('ninth'), await photoOf('hero')], [undefined, undefined]);
+    assert.match(discarded.undo, / removed from this spread$/);
+    assert.ok(empty, JSON.stringify(left.rows));
+
+    // Into the empty box, and back.
+    const at = left.rows.findIndex(one => one.photo === was.fifth.photo), before = await project();
+    const placed = await edit('place', () => window.inspector('placeKept', { row: at, target: empty }));
+    assert.deepEqual([await photoOf('hero'), await photoOf('fifth')], [was.fifth.photo, undefined]);
+    assert.match(placed.undo, / placed in /);
+    await listed(6);
+    await edit('undo of place', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+    await listed(7);
+
+    // The box is filled while the menu still says that it is empty.
+    await window.inspector('placeKept', { row: at, target: empty, meanwhile: [{ op: 'assign_source', kind: 'photo', spread: 'frames', page, box: 'hero', source: was.hero.photo }] });
+    await until('refused', async () => (await state()).refused.count === refused.count + 1, 10);
+    assert.match((await state()).refused.words, /holds another photo/);
+    await agreed('a stale place');
+    assert.deepEqual([await photoOf('hero'), await photoOf('fifth')], [was.hero.photo, was.fifth.photo]);
+
+    // Exchanged with what the box holds, which the menu says.
+    const full = await until('the list says that the box is filled', async () => { const now = await listed(7); return now.rows[0].targets.every(title => title.includes('swap with')) && now; }, 15);
+    await edit('exchange', () => window.inspector('placeKept', { row: at, target: full.rows[at].targets[0] }));
+    assert.deepEqual([await photoOf('hero'), await photoOf('fifth')], [was.fifth.photo, was.hero.photo]);
+    for (const what of ['exchange', 'other photo', 'discard', 'emptied box', 'layout']) await edit('undo of the ' + what, () => menu('undoBook:'));
+    assert.deepEqual(await project(), start);
+  });
   await check('edits: a spread moves in the sidebar, and stays selected', async () => {
     const { ids, movable } = await window.settled(), before = await project();
     const sheet = movable.findIndex((can, index) => can && movable[index + 1]);
@@ -883,6 +934,12 @@ export async function checkEmptyBook({ app, copyOf, check, until }) {
       // The starter's format has a cover; the calendar's has none.
       const book = cover ? 'Covered' : 'Short', folder = await copyOf(book, ...cover ? [] : [resolve('sample/calendar')]), path = join(folder, 'project.json');
       const start = JSON.parse(await readFile(path, 'utf8'));
+      if (cover) {
+        // Among the opening spreads of this template is a pair of two blank pages.
+        const template = join(folder, 'template/index.tsx'), source = await readFile(template, 'utf8'), changed = source.replace(/openingSpreads: \[\n\s*\{ layout: 'cover' \},/, '$& { pages: { left: {}, right: {} } },');
+        assert.notEqual(changed, source);
+        await writeFile(template, changed);
+      }
       await writeFile(path, JSON.stringify({ ...start, spreads: start.spreads.slice(0, 1) }, null, 2) + '\n');
       await app.open(folder);
       await app.page(book);
@@ -930,6 +987,7 @@ export async function checkEmptyBook({ app, copyOf, check, until }) {
       assert.equal(all.undo, "Added the template's opening spreads");
       const saved = await spreads();
       assert.equal(saved.length, count);
+      if (cover) assert.deepEqual([saved[1].split, Object.values(saved[1].pages).map(page => page.definition ?? 'blank')], [true, ['blank', 'blank']]);
       assert.equal(all.ids[all.requested], saved[0].id);
       await window.settled();
       await app.request({ cmd: 'action', book, action: 'undoBook:' });

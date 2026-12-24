@@ -7,7 +7,7 @@ enum PictureEvent: Equatable, Sendable {
     /// The previews on their way, over all libraries; nil once there are none.
     case progress(PictureProgress?)
 }
-struct PictureProgress: Equatable, Sendable { var done: Int; var total: Int }
+public struct PictureProgress: Equatable, Sendable { public var done: Int; public var total: Int }
 
 /// The pictures to look at again, by their ID in the book. Several changes are told as one.
 struct PictureChanges: Equatable, Sendable {

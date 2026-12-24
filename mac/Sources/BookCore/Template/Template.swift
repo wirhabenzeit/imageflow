@@ -127,9 +127,7 @@ public struct Template: Sendable {
         structures = try declarations(info["structures"], PrintFormat.Structure.init)
         coverFormats = Set((info.object("coverFormats")?.keys ?? []).map(ExactString.init))
         coverLayouts = try declarations(info["coverLayouts"], Layout.init)
-        // All or none: a book is not started with some of them.
-        let opening = info.array("openingSpreads")?.items.map { $0.object.flatMap(LiveBook.opening) } ?? []
-        openingSpreads = opening.contains { $0 == nil } ? [] : opening.compactMap { $0 }
+        openingSpreads = (info.array("openingSpreads")?.items ?? []).compactMap(\.object).map(LiveBook.opening)
     }
     public init(json bytes: [UInt8]) throws {
         do { try self.init(JSONParser.parse(bytes)) } catch let error as JSONError { throw TemplateError(problem: error.localizedDescription) }
