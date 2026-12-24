@@ -66,14 +66,15 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
 });
 
 test('the Swift tests run on a pull request exactly when the Swift package, or what decides the job, changed', async () => {
-  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/service.mjs', 'mac/service/backend.ts', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/service.mjs', 'mac/service/backend.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
   const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);
   assert.match(workflow, /if: needs\.changes\.outputs\.swift == 'true'[^\n]*\n(?:.*\n)*?      - run: swift test --package-path mac\n/);
+  assert.match(workflow, /\n      - run: swift test --package-path mac\/AgentHelper\n/);
 });
 
 const run = (over: Record<string, unknown>) => ({ head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/run', ...over });
