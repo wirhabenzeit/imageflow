@@ -51,7 +51,7 @@ final class BookDocument: NSDocument {
     /// Set before the document is given to AppKit, and never changed.
     nonisolated(unsafe) private(set) var session: BookSession!
     private var setup: DocumentSetup!
-    private var editing: BookEditing!
+    private(set) var editing: BookEditing!
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
@@ -224,10 +224,14 @@ final class BookDocument: NSDocument {
     // MARK: - Commands
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
         guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }
         return offer.isEnabled
     }
+    /// The packages of the template are being installed and bundled (BookDocument+Packages.swift).
+    var isRebuildingPackages = false
+
     func undo() { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
     func redo() { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
 

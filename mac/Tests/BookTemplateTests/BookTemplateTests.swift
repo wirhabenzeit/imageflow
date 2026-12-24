@@ -239,4 +239,78 @@ final class BookTemplateTests: XCTestCase {
         try await expect("one", BookTemplate(session, compiler: compiler, cache: cache))
         XCTAssertEqual(compiler.asked, ["one", "one"])
     }
+
+    // MARK: Packages
+
+    /// Saves what it is told, and waits while it is told to.
+    private final class Packages: TemplatePackages, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _asked = 0, _build = PackageBuild(), _waits = false
+        var asked: Int { lock.withLock { _asked } }
+        var build: PackageBuild { get { lock.withLock { _build } } set { lock.withLock { _build = newValue } } }
+        var waits: Bool { get { lock.withLock { _waits } } set { lock.withLock { _waits = newValue } } }
+        func build(for template: URL) async throws -> PackageBuild {
+            lock.withLock { _asked += 1 }
+            while waits { try await Task.sleep(nanoseconds: 5_000_000) }
+            return build
+        }
+    }
+
+    func testARebuildOfThePackagesIsOneChangeOfTheTemplate() async throws {
+        let packages = Packages(), (session, _, index) = try await open("one"), folder = index.deletingLastPathComponent()
+        let template = BookTemplate(session, compiler: compiler, packages: packages, cache: cache)
+        await template.follow()
+        try await expect("one", template)
+        let updates = session.updates
+        _ = await updates.next()
+        (packages.waits, packages.build) = (true, PackageBuild(vendor: ["manifest.json": Data("1".utf8), "modules/m0.js": Data("1".utf8)], lockfile: Data("lock".utf8), editorConfiguration: Data("{}".utf8)))
+        async let first = template.rebuildPackages(), second = template.rebuildPackages()
+        try await until("the rebuild is under way") { packages.asked == 1 }
+        let isOffered = await template.canRebuildPackages
+        XCTAssertFalse(isOffered)
+        // The book can be edited meanwhile.
+        _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
+        packages.waits = false
+        _ = try await (first, second)
+        XCTAssertEqual(packages.asked, 1)
+        XCTAssertEqual(try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted(),
+                       ["index.tsx", "package-lock.json", "tsconfig.json", "vendor", "vendor/manifest.json", "vendor/modules", "vendor/modules/m0.js"])
+        // The session has it already when the rebuild is done: one change, compiled once.
+        try await expect("one", template)
+        XCTAssertEqual(compiler.asked, ["one", "one"])
+
+        // The same version of a package with other code.
+        packages.build = PackageBuild(vendor: ["manifest.json": Data("1".utf8), "modules/m0.js": Data("2".utf8)])
+        _ = try await template.rebuildPackages()
+        try await expect("one", template)
+        XCTAssertEqual(compiler.asked.count, 3)
+        // Nothing is different: the bundle of before is good.
+        _ = try await template.rebuildPackages()
+        try await expect("one", template)
+        XCTAssertEqual(compiler.asked.count, 3)
+        packages.build = PackageBuild()
+        _ = try await template.rebuildPackages()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path + "/vendor"))
+        try await expect("one", template)
+        XCTAssertEqual(compiler.asked.count, 4)
+
+        // The first is the book as it was when `updates` was asked, or later.
+        let last = await updates.next(), changes = (last?.steps ?? []).map { $0.paths.filter { $0.hasPrefix("template/") }.count }.filter { $0 > 0 }
+        XCTAssertEqual(changes.count, 3, "each rebuild that brought something was one change")
+    }
+
+    func testAnAppWithoutPackagesSaysSoAndAClosedBookGetsNone() async throws {
+        let (session, plain, index) = try await open("one"), packages = Packages()
+        do { _ = try await plain.rebuildPackages(); XCTFail("rebuilt") } catch { XCTAssertEqual(error as? TemplatePackagesFailure, .unavailable("This app cannot install template packages.")) }
+        let isOffered = await plain.canRebuildPackages
+        XCTAssertFalse(isOffered)
+        let template = BookTemplate(session, compiler: compiler, packages: packages, cache: cache)
+        (packages.waits, packages.build) = (true, PackageBuild(vendor: ["manifest.json": Data()]))
+        let waiting = Task { try await template.rebuildPackages() }
+        try await until("the rebuild is under way") { packages.asked == 1 }
+        await session.abandon(within: 5)
+        packages.waits = false
+        do { _ = try await waiting.value; XCTFail("rebuilt") } catch {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: index.deletingLastPathComponent().path), ["index.tsx"])
+    }
 }

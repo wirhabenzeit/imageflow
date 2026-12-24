@@ -4,10 +4,36 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { windowOf } from './swift-document-edits.mjs';
+
+/** An `npm` that brings the starter's packages out of its own saved bundle, and one more: no check asks the registry. */
+async function fakeNpm(folder, starter) {
+  const [registry, bin, asked] = [join(folder, 'registry'), join(folder, 'bin'), join(folder, 'asked')], vendor = join(starter, 'vendor');
+  const manifest = JSON.parse(await readFile(join(vendor, 'manifest.json'), 'utf8'));
+  const linked = Object.entries(JSON.parse(await readFile(join(starter, 'package.json'), 'utf8')).dependencies).filter(([, spec]) => spec.startsWith('file:')).map(([name]) => name);
+  await cp(join(vendor, 'types/packages'), registry, { recursive: true });
+  await cp(join(vendor, 'modules'), join(registry, '.saved'), { recursive: true });
+  for (const name of linked) await rm(join(registry, name), { recursive: true, force: true });
+  for (const [name, version] of Object.entries(manifest.packages)) {
+    const { js, exports } = manifest.modules[name], from = JSON.stringify('../.saved/' + js.slice('modules/'.length));
+    await mkdir(join(registry, name), { recursive: true });
+    await writeFile(join(registry, name, 'saved.js'), `export * from ${from};\n` + (exports.includes('default') ? `export { default } from ${from};\n` : ''));
+    await writeFile(join(registry, name, 'package.json'), JSON.stringify({ name, version, type: 'module', main: 'saved.js', types: manifest.types[name].split('/packages/' + name + '/')[1] }));
+  }
+  for (const [name, { css }] of Object.entries(manifest.modules)) if (css) await cp(join(vendor, css), join(registry, name));
+  await mkdir(join(registry, 'blue-paper'));
+  await writeFile(join(registry, 'blue-paper/package.json'), JSON.stringify({ name: 'blue-paper', version: '1.0.0' }));
+  await writeFile(join(registry, 'blue-paper/paper.css'), '.field-book .paper { background: #0000ff !important; }\n');
+  await mkdir(bin);
+  const script = (after) => writeFile(join(bin, 'npm'), `#!/bin/sh\necho "$@" >> '${asked}'\n${after}\n`).then(() => chmod(join(bin, 'npm'), 0o755));
+  return { bin, linked, asked: async () => (await readFile(asked, 'utf8').catch(() => '')).split('\n').filter(Boolean),
+    /** Links the packages that are folders of the template, as npm does. */
+    installs: (template) => script(`cp -R '${registry}' node_modules` + linked.map(name => ` && ln -s '${join(template, 'packages', name)}' 'node_modules/${name}'`).join('')),
+    fails: () => script("echo 'npm error code E404' >&2\nexit 1") };
+}
 
 const broken = '\nexport const broken = ;\n';
 
@@ -30,7 +56,8 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
   const cache = join(work, 'template-cache');
   const entries = async () => (await readdir(join(cache, 'templates')).catch(() => [])).filter(name => name.endsWith('.templatebundle'));
 
-  const app = launch({ ESBUILD_BINARY_PATH: fake, IMAGEFLOW_PREVIEW_CACHE: cache });
+  const npm = await fakeNpm(join(work, 'npm'), 'sample/starter/template');
+  const app = launch({ ESBUILD_BINARY_PATH: fake, IMAGEFLOW_PREVIEW_CACHE: cache, PATH: npm.bin + ':/usr/bin:/bin' });
   const [folder, twin] = [await copyOf('Templates'), await copyOf('Twin')];
   const styles = join(folder, 'template/styles.css'), index = join(folder, 'template/index.tsx');
   const [style, code] = [await readFile(styles, 'utf8'), await readFile(index, 'utf8')];
@@ -141,6 +168,51 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     const [checked, reused] = await window.types();
     assert.deepEqual([checked, reused > 0], [before + 1, true], 'a template checked before is not checked again');
     assert.doesNotMatch(await readFile('mac/service/backend.generated.mjs', 'utf8'), /typecheck-worker/, 'the service has no type checker');
+  });
+  const rebuild = 'rebuildTemplateDependencies:';
+  const offered = async () => (await app.request({ cmd: 'validate', book: 'Templates', actions: [rebuild] })).offers[rebuild].enabled;
+  const loads = async () => (await app.request({ cmd: 'editing', book: 'Templates' })).loads;
+  await check('template: packages that npm cannot install are said, and the book stays as it is', async () => {
+    assert.ok((await app.state()).menus.includes('Book'));
+    await npm.fails();
+    const [before, manifest] = [await window.counts(), await readFile(join(folder, 'template/vendor/manifest.json'), 'utf8')];
+    assert.equal((await app.request({ cmd: 'action', book: 'Templates', action: rebuild })).done, true);
+    const sheet = await app.sheet('Templates', 30);
+    assert.ok(sheet.texts.some(text => text === 'npm install failed (exit 1):\nnpm error code E404'), JSON.stringify(sheet));
+    await app.press('Templates', 'OK');
+    await until('the command is offered again', offered);
+    assert.deepEqual([await window.counts(), await readFile(join(folder, 'template/vendor/manifest.json'), 'utf8')], [before, manifest]);
+  });
+  await check('template: Rebuild Template Dependencies runs the npm of the user once, and the page loads the new packages once', async () => {
+    await npm.installs(join(folder, 'template'));
+    // The template cannot be compiled until its new package is there.
+    await writeFile(index, code + "\nimport 'blue-paper/paper.css';\n");
+    await until('the missing package is said', async () => /blue-paper\/paper\.css, which is not in its saved dependency bundle/.test(await window.status()), 30);
+    // Somebody ran npm in the template.
+    await mkdir(join(folder, 'template/node_modules'));
+    const [compiled] = await window.counts(), before = await loads();
+    assert.equal((await app.request({ cmd: 'action', book: 'Templates', action: rebuild })).done, true);
+    assert.equal(await offered(), false, 'not twice at once');
+    const said = await until('the result', async () => { const now = await window.status(); return /^Rebuilt/.test(now) && now; }, 60);
+    assert.equal(said, 'Rebuilt the template’s dependencies: 5 imports bundled into template/vendor.');
+    await until('the sheets on blue paper', async () => await window.paper() === '#0000ff', 60);
+    await window.settled();
+    assert.deepEqual([(await window.counts())[0], await loads()], [compiled + 1, before + 1], 'compiled once, loaded once');
+    assert.deepEqual(await npm.asked(), Array(2).fill('install --ignore-scripts --no-audit --no-fund --loglevel=error'));
+    assert.deepEqual((await app.sheet('Templates')).buttons, ['Move to Trash', 'Keep']);
+    await app.press('Templates', 'Keep');
+    await until('no sheet', async () => (await app.document('Templates')).sheets.length === 0);
+    assert.ok(await stat(join(folder, 'template/node_modules')));
+    await rm(join(folder, 'template/node_modules'), { recursive: true });
+    assert.deepEqual((await readdir(join(folder, 'template'))).filter(name => name.startsWith('.vendor')), []);
+    assert.deepEqual((await report()).findings.filter(one => one.severity === 'error' && /^(template|typescript)-/.test(one.code)), []);
+  });
+  await check('template: the same packages again are bundled without npm, and the page is left alone', async () => {
+    const before = [await window.counts(), await loads()];
+    await app.request({ cmd: 'action', book: 'Templates', action: rebuild });
+    await until('done', offered, 60);
+    assert.match(await window.status(), /^Rebuilt/);
+    assert.deepEqual([[await window.counts(), await loads()], (await npm.asked()).length], [before, 2]);
   });
   await check('template: another book with the same template compiles nothing', async () => {
     await app.open(twin);

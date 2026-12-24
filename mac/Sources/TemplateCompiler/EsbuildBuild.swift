@@ -98,19 +98,22 @@ struct EsbuildBuild {
     // MARK: The result
 
     func bundle(_ response: EsbuildValue) throws -> TemplateBundle {
-        // A mistake in the request itself, which has no messages.
-        if case .string(let error) = response["error"] { throw TemplateCompileError(Self.failed + error) }
-        let errors = response["errors"].array
-        if !errors.isEmpty { throw Self.error(errors) }
+        try Self.check(response)
         let outputs = response["outputFiles"].array.map { (baseName($0["path"].string), $0["contents"].bytes) }
         guard let metafile = try? JSONDecoder().decode(Metafile.self, from: response["metafile"].bytes), outputs.contains(where: { $0.0 == "template.js" }) else { throw TemplateCompilerFailure.stopped }
         return BundleAssembly(template: template, resolver: resolver).bundle(outputs: Dictionary(outputs) { _, last in last }, metafile: metafile)
     }
 
-    private static let failed = "Template could not be bundled. "
+    /// Throws what the build ended with, if that is no bundle.
+    static func check(_ response: EsbuildValue, _ failed: String = "Template could not be bundled. ") throws {
+        // A mistake in the request itself, which has no messages.
+        if case .string(let error) = response["error"] { throw TemplateCompileError(failed + error) }
+        let errors = response["errors"].array
+        if !errors.isEmpty { throw error(errors, failed) }
+    }
 
     /// The message is esbuild's own (`failureErrorWithLog` in its lib/main.js).
-    private static func error(_ errors: [EsbuildValue]) -> TemplateCompileError {
+    private static func error(_ errors: [EsbuildValue], _ failed: String) -> TemplateCompileError {
         let lines = errors.prefix(6).enumerated().map { i, error in
             if i == 5 { return "\n..." }
             let at = error["location"], plugin = error["pluginName"].string

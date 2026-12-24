@@ -48,6 +48,7 @@ final class BookEditing: DocumentHistory {
         queue = EditQueue(session, rules: parts.rules)
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
         let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
+                                    packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
         // Before there is a service to show the book.
