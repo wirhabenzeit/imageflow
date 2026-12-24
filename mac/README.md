@@ -368,9 +368,13 @@ answer from it; the Book check is of the last save.
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
 
-What the service learns of photos without a file (Apple Photos, Lightroom Classic) it hands to the app in `photoFacts`
-events, each as its entry of `assets-meta.json`, and `BookSession.record(pictureFacts:)` writes it there. So a picture is
-fetched once, and again only when the library has another content revision of it than the recorded one.
+**Pictures.** With `pictures` in `follow` the app owns the photo libraries, and says there how each picture of Apple Photos and Lightroom
+Classic is: its state, its entry of `assets-meta.json`, whose digest names its preview in the shared store, and what is wrong with it. The service then has no
+bridge to Lightroom, tracks nothing in Photos, and fetches and evicts no preview. `showPictures` hands over the pictures that are others now:
+the service reads those alone again (`withPhotosReadAgain`), not the book or its template, and its `bookChanged` names the sheets that show them.
+`mac/service/handed-pictures.ts` answers the desktop modules in the place of the two providers. For the originals of an export it asks the
+app (`photosImage`, and `lightroomJob` for a job of the plugin). Without `pictures`, as in tests, the service has the libraries
+itself and hands over what it learns in `photoFacts` events.
 
 Known gaps: facts of photos that are files, and `mirror/`, are not updated in this mode, so those and copies of linked texts
 are not recorded for other Macs, and nobody drops the facts of photos that left the book. The Mac's sync record is
@@ -410,6 +414,9 @@ load again when the provider becomes available or reports a change (see [Photos 
 Pictures that are not files (Apple Photos, Lightroom Classic) are read through their providers and travel to the editor
 as files, never as bytes on the protocol.
 
+With `--swift-document` the app reads the libraries itself, one set for all its windows: see
+[Pictures in Swift](#pictures-in-swift). What follows about previews and changes is the app without that flag.
+
 - **PhotoKit runs in the app.** The service is a plain Node process without a bundle, so the addon reports
   `unsupported-build` there. The app answers the service's `photos*` requests instead (`Sources/Photos/`: `PhotosBridge`
   over a small `PhotosLibrary` protocol, `PhotoKitLibrary` for the real one). It is a Swift port of the PhotoKit calls
@@ -442,12 +449,24 @@ as files, never as bytes on the protocol.
   (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
   four access scenarios. No automated check reads the real library; the PhotoKit path is tried by hand.
 
-## Pictures in Swift (not used by the app yet)
+## Pictures in Swift
 
-`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does today for pictures that are
-not files, and makes the editor's renditions. The app does not use it yet: `mac/build.sh` compiles and links it. It knows neither AppKit nor the canvas,
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for pictures that are
+not files, and makes the editor's renditions, which the app does not use yet. It knows neither AppKit nor the canvas,
 so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
+
+**In the app**, with `--swift-document`: `PictureLibraries` is made at launch and shared by all books. It writes `lightroom-bridge.json`, which the
+plugin looks for, and removes it at the end. Each open book has a `DocumentPictures` (`Sources/App/`): it follows the photos of the book, writes what
+is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `ServiceFollower` hands the pictures on to the
+document service (see [Following a book](#following-a-book-the-app-edits)), one message at a time, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
+once a book is open. Opening Lightroom Classic and installing its plugin is `LightroomApp`; the app offers it where Import Selected from Lightroom Classic… finds no plugin.
+`checks/picture-facts.mjs` drives all of it with a simulated plugin and a fake Photos library.
+
+**Two apps at once.** The flag is of a whole run, so windows of both kinds are two processes. The one started last writes the bridge file. The plugin stays
+with the app it is connected to until that ends, and then reads the file again. An app removes only a file of its own. If the one that wrote it last
+ends first, the other keeps its connection, but Lightroom, once restarted, does not find it. A service without the flag, and
+Electron, evict previews at their start without knowing which books are open here.
 
 | Part | Replaces |
 | --- | --- |
@@ -530,15 +549,11 @@ through unchanged. HEIC is decoded by macOS already, at twice the size needed. I
 choice of chroma sampling, so either libvips is linked, or a comparison of printed pages decides that vImage is good
 enough.
 
-### To use it in the app
+### What is left
 
-Add the folder to `mac/build.sh`; implement `PictureFactStore` over the session's `assets-meta.json`; make one
-`PhotosProvider` over `PhotosLibraries.shared` and one `LightroomListener`
-(`~/Library/Application Support/ImageFlow/lightroom-bridge.json`) for the app; call `checkStatus()` when the app becomes
-active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at start; take `sameContent` into
-sync first.
-Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
-are still Electron's and the service's.
+With `--swift-document` the service still does: pictures that are files, the asset strip with its thumbnails and states, imports and repairs (refused so
+far), serving pictures to the page, and copies of originals for an export (`desktop/materialized-photos.ts`). For the strip, hand it
+`PictureRenditions.thumbnails` and prune that cache too. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
 

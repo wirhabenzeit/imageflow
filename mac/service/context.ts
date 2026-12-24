@@ -14,6 +14,7 @@ import { registerProvider } from '../../desktop/providers';
 import { lightroomProvider } from '../../desktop/providers/lightroom';
 import { photosProvider } from '../../desktop/providers/photos';
 import type { PhotosPort } from '../../desktop/providers/photos';
+import type { HandedPictures } from './handed-pictures';
 import { LightroomBridge } from '../../desktop/lightroom/bridge';
 import { photosLibrary } from '../../desktop/photos-library';
 import type { PhotoPriority } from '../../desktop/photos';
@@ -51,9 +52,16 @@ function canonicalFolder(path: string): string {
 // app reads the library for the service (photos-remote.ts) and picks and names photos for the import
 // (BookWindowController). Without an app that does (the headless checks), the photos show as unreadable. When the app says (`hello`) that it reads the library for the service (photos-remote.ts),
 // `photos` is that library, and the pictures are read there.
+//
+// With `pictures` the app owns both libraries: nothing here connects to them, and the providers answer with what the app hands over
+// (handed-pictures.ts).
 let unregisterProviders: (() => void)[] = [];
-function registerSourceProviders(userData: string, photos: PhotosPort | undefined) {
+function registerSourceProviders(userData: string, photos: PhotosPort | undefined, pictures: HandedPictures | undefined) {
   for (const unregister of unregisterProviders) unregister();
+  if (pictures) {
+    unregisterProviders = [registerProvider(pictures.provider(lightroomProvider(pictures.lightroom))), registerProvider(pictures.provider(photosProvider(photos ?? photosLibrary())))];
+    return undefined;
+  }
   // The bridge file the plugin reads (resources/ImageFlow.lrplugin/Bridge.lua): the fixed place the Electron app writes.
   const lightroom = new LightroomBridge({ file: join(userData, 'lightroom-bridge.json'), version: 'native' });
   unregisterProviders = [registerProvider(lightroomProvider(lightroom)), registerProvider(photosProvider(photos ?? photosLibrary()))];
@@ -108,8 +116,10 @@ export type BookShare = {
 
 /** What a context gives the book it is opening. */
 export type BookHost = {
-  /** The bridge the Lightroom provider reads through. */
-  lightroom: LightroomBridge;
+  /** The way to the plugin in Lightroom Classic: the bridge, or the app that has one. */
+  lightroom: Pick<LightroomBridge, 'connection' | 'request'>;
+  /** The photos of the libraries, where the app owns the libraries. */
+  pictures?: HandedPictures;
   join(): BookShare;
   /** Pages for a book whose app has none (chromium.ts): the same browsers for all books, loaded when first asked for, so
    *  that a service with the app's pages never loads Playwright. */
@@ -124,6 +134,8 @@ export type ContextOptions = {
   /** The Photos library the app reads for the service (photos-remote.ts). Without it the addon is used, which in a plain
    *  Node process cannot read the library. */
   photos?: PhotosPort;
+  /** The app owns the libraries and hands over their photos, of the one book the process serves. */
+  pictures?: HandedPictures;
   /** Closes the context with its last book, for one made to serve a single book (createNodeBackend). */
   closeWhenEmpty?: boolean;
 };
@@ -132,7 +144,7 @@ let openContext: { folder: string; busy: () => boolean } | undefined;
 
 /** The process's context, with `open` to open each book from it. */
 export function serviceContext<Options, Book extends Closable>(open: (host: BookHost, options: Options) => Promise<Book>,
-  { userData = electronUserData(), closeWhenEmpty = false, photos }: ContextOptions = {}) {
+  { userData = electronUserData(), closeWhenEmpty = false, photos, pictures }: ContextOptions = {}) {
   const folder = canonicalFolder(userData);
   if (openContext) {
     throw new Error(openContext.folder === folder ? 'This process already has a document service context: open the book from it.'
@@ -145,11 +157,12 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
   // document editor opens in the embedded page, over the sheet. Set before any book loads, so that render frames
   // (`book.without`), the status pass (backend.ts), and the embedded page (editor-server.mjs hands it to the bridge) agree.
   setHostWithout(['picker-components']);
-  const lightroom = registerSourceProviders(resolve(userData), photos);
+  const bridgeToPlugin = registerSourceProviders(resolve(userData), photos, pictures);
   // Sync proxies of photos whose originals are not on this Mac (ADR 0010), kept with the other caches, never in books:
   // the previews of photos without a file (Apple Photos, Lightroom Classic) are stored there too, so a book finds those
-  // the desktop app stored, and the next open needs no fetch. Pruned as the desktop app does at its start.
-  void configureProxyStore(join(resolve(userData), 'Cache', 'proxies')).then((store) => store.prune(1024 * 1024 * 1024))
+  // the desktop app stored, and the next open needs no fetch. Pruned as the desktop app does at its start,
+  // unless the app does that: it knows which previews its open books show.
+  void configureProxyStore(join(resolve(userData), 'Cache', 'proxies')).then((store) => pictures ? undefined : store.prune(1024 * 1024 * 1024))
     .catch((error) => console.error('ImageFlow document service could not open the preview cache:', errorMessage(error)));
   let playwright: Promise<PageHost & Closable> | undefined;
 
@@ -163,14 +176,16 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
   openContext = { folder, busy: () => joined > 0 };
 
   function bridge(action: 'start' | 'stop') {
-    bridgeWork = bridgeWork.then(() => lightroom[action]())
+    if (!bridgeToPlugin) return Promise.resolve();
+    bridgeWork = bridgeWork.then(() => bridgeToPlugin[action]())
       .catch((error) => console.error('ImageFlow document service could not ' + action + ' the Lightroom bridge:', errorMessage(error)));
     return bridgeWork;
   }
 
   function host(handle: string): BookHost {
     return {
-      lightroom,
+      lightroom: bridgeToPlugin ?? pictures!.lightroom,
+      ...(pictures ? { pictures } : {}),
       playwright: () => playwright ??= import('./chromium').then(({ playwrightPages }) => playwrightPages()),
       join() {
         // Not again beside an open book: configuring source access drops the approvals it has read.

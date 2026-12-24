@@ -1,0 +1,151 @@
+import Foundation
+
+/// The libraries whose pictures are no files, one set for all books of the app: Apple Photos, the connection to Lightroom Classic, and the store of
+/// previews. This is the module's front: `open` gives each open book its own pictures.
+public final class PictureLibraries: @unchecked Sendable {
+    public struct Options: Sendable {
+        /// The app's data folder (`~/Library/Application Support/ImageFlow`): the Electron app and the plugin find the previews and the bridge file there.
+        public var userData: URL
+        /// For what is being fetched; emptied by whoever made it.
+        public var staging: URL
+        /// This app's version, which the plugin may show.
+        public var version: String
+        /// Whether the time zone of a place may be asked of Apple (`PlaceZones`), which needs the network.
+        public var looksUpPlaces: Bool
+        public init(userData: URL, staging: URL, version: String, looksUpPlaces: Bool) {
+            (self.userData, self.staging, self.version, self.looksUpPlaces) = (userData, staging, version, looksUpPlaces)
+        }
+    }
+
+    let store: PicturePreviewStore
+    let providers: [any PictureProvider]
+    private let photos: PhotosProvider
+    private let lightroom: LightroomProvider
+    private let listener: LightroomListener
+    private let staging: URL
+    private let lock = NSLock()
+    private var books: [ObjectIdentifier: WeakBook] = [:]
+    private struct WeakBook { weak var book: OpenBookPictures? }
+
+    /// Fails only where the folder of the previews cannot be made.
+    public convenience init(_ options: Options, photos: PhotosSource) throws {
+        try self.init(options, photos: photos, listener: .init(file: Self.bridgeFile(in: options.userData), version: options.version))
+    }
+    init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
+        store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
+        listener = LightroomListener(listening)
+        photos = PhotosProvider(library: source)
+        lightroom = LightroomProvider(listener: listener, places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil)
+        providers = [photos, lightroom]
+        staging = options.staging
+    }
+
+    /// Where the plugin looks for the running app (resources/ImageFlow.lrplugin/Bridge.lua).
+    static func bridgeFile(in userData: URL) -> URL { userData.appendingPathComponent("lightroom-bridge.json") }
+
+    /// From now on the plugin finds this app. It is with the app that wrote the bridge file last, and stays there until that one ends.
+    public func start() async throws { try await listener.start() }
+    /// For an app that is ending: the bridge file is gone when this returns, unless another run has written its own.
+    public func stop() { listener.stopNow() }
+
+    /// The app is in front again: PhotoKit does not tell of access given or taken in System Settings.
+    public func checkAccess() { photos.checkStatus() }
+
+    // MARK: Lightroom
+
+    /// The connected plugin with its catalog, or nil.
+    public var plugin: LightroomPlugin? { listener.plugin }
+    /// `report` is called on any thread whenever `plugin` is another one.
+    public func watchPlugin(_ report: @escaping @Sendable () -> Void) -> PictureWatch {
+        listener.subscribe { event in if case .connection = event { report() } }
+    }
+    /// Has the plugin do a job, for a part of the app that has no Swift of its own yet. `payload` and the answer are JSON objects. Fails with `LightroomError`.
+    public func askPlugin(_ job: String, _ payload: Data, timeout: TimeInterval) async throws -> Data {
+        guard let fields = (try? PictureJSON(parsing: payload))?.object else { throw LightroomError.failed("The job for Lightroom Classic is no JSON object.") }
+        return try await listener.request(job, fields, timeout: timeout).data()
+    }
+
+    // MARK: Books
+
+    /// The pictures of a book that is being opened. `facts` is its `assets-meta.json`; what is learned goes to `record`, some at a time, by picture, each as
+    /// its entry in that file.
+    public func open(facts: Data?, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
+        let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
+        let book = OpenBookPictures(BookPictures(providers: providers, store: store, facts: own, staging: staging), own, store)
+        lock.withLock {
+            books = books.filter { $0.value.book != nil }
+            books[ObjectIdentifier(book)] = WeakBook(book: book)
+        }
+        return book
+    }
+
+    /// Evicts the previews used longest ago, down to the store's limit. Those of the open books stay, and do not count.
+    public func prune(maximumBytes: Int? = nil) {
+        store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
+            let open = lock.withLock { books.values.compactMap(\.book) }
+            return open.contains { $0.shows(digest) }
+        }
+    }
+}
+
+/// The facts of an open book: read at its opening, and handed on as they come.
+final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var facts: [String: PictureFact]
+    private var digests: [String: Int] = [:]
+    private var due: [String: PictureFact] = [:]
+    private var writing: Task<Void, Never>?, handing: Task<Void, Never>?
+    private let hand: @Sendable ([String: Data]) async -> Void
+    private let pause: Duration
+
+    /// `pause`: many come one after the other, and each time a whole file is written.
+    init(_ facts: [String: PictureFact], pause: Duration = .milliseconds(500), record: @escaping @Sendable ([String: Data]) async -> Void) {
+        (self.facts, self.pause, hand) = (facts, pause, record)
+        for fact in facts.values { digests[fact.digest, default: 0] += 1 }
+    }
+
+    /// The entries of an `assets-meta.json`; none of a file that is damaged or a newer version's.
+    static func read(_ file: Data?) -> [String: PictureFact] {
+        guard let json = file.flatMap({ try? PictureJSON(parsing: $0) }), json["version"]?.integer == 1 else { return [:] }
+        return (json["assets"]?.object ?? [:]).compactMapValues(PictureFact.init(json:))
+    }
+
+    func fact(_ id: String) -> PictureFact? { lock.withLock { facts[id] } }
+    func has(_ digest: String) -> Bool { lock.withLock { digests[digest] != nil } }
+
+    func record(_ fact: PictureFact, for id: String) {
+        lock.withLock {
+            keep(fact, id)
+            due[id] = fact
+            guard writing == nil else { return }
+            writing = Task { [weak self, pause] in
+                try? await Task.sleep(for: pause)
+                await self?.handOver()
+            }
+        }
+    }
+    /// Its picture is another one now.
+    func forget(_ id: String) { lock.withLock { keep(nil, id); due[id] = nil } }
+
+    private func keep(_ fact: PictureFact?, _ id: String) {
+        if let old = facts[id]?.digest { digests[old] = digests[old].flatMap { $0 > 1 ? $0 - 1 : nil } }
+        if let new = fact?.digest { digests[new, default: 0] += 1 }
+        facts[id] = fact
+    }
+
+    /// One batch after the other: of two facts about a picture the later one counts.
+    private func handOver() async {
+        await lock.withLock { () -> Task<Void, Never> in
+            let batch = due.compactMapValues { try? $0.json.data() }
+            (due, writing) = ([:], nil)
+            let task = Task { [handing, hand] in
+                await handing?.value
+                if !batch.isEmpty { await hand(batch) }
+            }
+            handing = task
+            return task
+        }.value
+    }
+    /// Returns when everything recorded so far has been handed on.
+    func flush() async { await handOver() }
+}

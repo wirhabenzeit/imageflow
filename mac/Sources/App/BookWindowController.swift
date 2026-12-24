@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowPictures
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
@@ -394,6 +395,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let before = reportedEditing.map { $0.service == id && $0.active } ?? false
         guard active != before else { return }
         reportedEditing = (id, active)
+        editing?.pictures?.setEditing(active)
         _ = service.send(EditingRequest(active: active)) { _ in }
     }
 
@@ -899,6 +901,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             case .failure(let failure): self.alertSheet(failure.message, detail: nil)
             case .success(let status):
                 guard status.lightroom != nil else {
+                    if self.editing != nil { return self.offerLightroom() }
                     self.alertSheet("Lightroom Classic is not connected",
                         detail: "Open Lightroom Classic with the ImageFlow plugin installed (Settings → Sources), select the photos to add, and choose Import Selected from Lightroom Classic… again.",
                         buttons: [("Open Lightroom Classic", { self.launchLightroomClassic() })])
@@ -937,6 +940,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
     @objc func retrySources() {
+        if let pictures = editing?.pictures {
+            pictures.retry()
+            // Files and texts are the service's, which does not repair a book that the app edits yet.
+            let isFile = { (photo: String?) in photo == nil || photo == "file" }
+            guard let assets, assets.photos.contains(where: { isFile($0.provider) && $0.sourceState != nil && $0.sourceState != "available" })
+                || assets.texts.contains(where: { $0.sourceState != nil && $0.sourceState != "available" }) else { return }
+        }
         report("Reading the sources again…")
         runBookChange(.source) { RetrySourcesRequest(sheet: $0) }
     }
@@ -987,9 +997,37 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Open Lightroom Classic, the repair while its photos are offline: the plugin connects by itself, the
     /// provider's watch reports the photos and the book observes them again (ADR 0011).
     func launchLightroomClassic() {
+        if editing != nil, let lightroom = Self.lightroom {
+            Task {
+                do {
+                    try await lightroom.launch()
+                    report("Opening Lightroom Classic. Its photos come back once the ImageFlow plugin connects.")
+                } catch { alertSheet(error.localizedDescription, detail: nil) }
+            }
+            return
+        }
         callService(LaunchLightroomRequest()) { [weak self] result in
             self?.lightroomNotice(result)
         }
+    }
+
+    /// Lightroom Classic on this Mac, with the plugin that the app brings. No check opens it or installs anything.
+    private static let lightroom = BookJobs.automated ? nil : Bundle.main.resourceURL.map(LightroomApp.init(resources:))
+
+    /// The plugin is not connected: opens Lightroom Classic, or first installs the plugin where that helps.
+    private func offerLightroom() {
+        let open = ("Open Lightroom Classic", { self.launchLightroomClassic() })
+        guard let lightroom = Self.lightroom, case let status = lightroom.pluginStatus(), status.canInstall else {
+            return alertSheet("Lightroom Classic is not connected",
+                              detail: "Open Lightroom Classic, select the photos to add, and choose Import Selected from Lightroom Classic… again.", buttons: [open])
+        }
+        alertSheet("Lightroom Classic is not connected",
+                   detail: "ImageFlow reads Lightroom’s photos through a plugin, which is \(status.state == .missing ? "not installed" : "not the one of this version"). It is copied into Lightroom’s Modules folder.",
+                   buttons: [(status.state == .missing ? "Install Plugin" : "Update Plugin", {
+                       Task {
+                           do { self.alertSheet(try await lightroom.installPlugin(), detail: nil, buttons: [open]) } catch { self.alertSheet(error.localizedDescription, detail: nil) }
+                       }
+                   }), open])
     }
 
     private func lightroomNotice(_ result: Result<ServiceNotice, ServiceFailure>) {
@@ -1031,7 +1069,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// An alert as a sheet on the book window, with optional detail and a first button that does more than
+    /// An alert as a sheet on the book window, with optional detail and buttons that do more than
     /// dismiss; the service's errors and the Lightroom questions both read here.
     func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
         let alert = NSAlert()
@@ -1039,10 +1077,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let detail { alert.informativeText = detail }
         for (title, _) in buttons { alert.addButton(withTitle: title) }
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == NSApplication.ModalResponse.alertFirstButtonReturn else { return }
-            guard let self, let first = buttons.first else { return }
-            first.1()
+        alert.beginSheetModal(for: window) { response in
+            let chosen = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            if buttons.indices.contains(chosen) { buttons[chosen].1() }
         }
     }
 
@@ -1515,9 +1552,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         inspector?.refreshPhotoChoices()
     }
 
+    /// For checks: what the service told of the book by itself, each time "load" or the sheets it draws again.
+    private(set) var changesHeard: [Any] = []
+
     func receive(_ event: ServiceEvent) {
         switch event {
         case .bookChanged(let change):
+            if BookJobs.automated { changesHeard.append(change.building == true ? "load" : change.redraw.map { $0 as Any } ?? change.error ?? "all") }
             // Before the window has the book: its first previews are to be of this one.
             guard sidebar.state != nil else {
                 if change.previews != nil { changeBeforeOpen = change }

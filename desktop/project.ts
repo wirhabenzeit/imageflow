@@ -283,6 +283,24 @@ const fileName = (path: string) => basename(path).replace(/^fl-[0-9a-f-]{12}-/, 
 export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover'; manifests?: Record<ManifestName, Buffer> | 'as-stored'; template?: CompiledTemplate | null };
 
 /**
+ * An open book with some of its photos read again, as a load would show them now. Nothing else is read: not the template, nor any other source. For a
+ * book another process writes, whose facts that process hands over (mac/service/handed-pictures.ts).
+ */
+export async function withPhotosReadAgain(book: OpenProject, ids: ReadonlySet<string>): Promise<OpenProject> {
+  if (!book.readOnly) throw new Error('A book this process writes is loaded as a whole.');
+  const read = await readContent(book, false, { previews: 'background', manifests: book.manifests }, ids);
+  const photos = new Map(book.photos), unavailablePhotos = { ...book.unavailablePhotos };
+  for (const id of ids) {
+    if (!read.photos.has(id)) photos.delete(id);
+    delete unavailablePhotos[id];
+  }
+  for (const [id, photo] of read.photos) photos.set(id, photo);
+  Object.assign(unavailablePhotos, read.unavailablePhotos);
+  const { unavailablePhotos: _before, ...rest } = book;
+  return { ...rest, photos, sources: { ...book.sources, ...read.sources }, ...(Object.keys(unavailablePhotos).length ? { unavailablePhotos } : {}) };
+}
+
+/**
  * Loads a book. `pinSources` is an export's load: every photo is read from a private copy in `fallback`'s
  * `pinned-sources`, and the placed photos without a file are materialized first (`options` reports progress and
  * cancels that; a cancelled load still returns, drawing those photos from their previews).
@@ -309,12 +327,13 @@ export async function loadProject(path: string, fallback: string, readOnly = fal
   return readContent({ folder, viewKey: createHash('sha256').update(await sourceBookKey(folder)).digest('hex'), assets, cache, readOnly, project: withBookFormat(project, photoIndex), photoIndex, ...(hash ? { templateHash: hash } : {}), ...(template ? { templateGiven: true as const } : {}), manifests: { 'project.json': projectFile, 'photos.json': photoFile } }, pinSources, options);
 }
 
-async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>, pinSources = false, options: LoadOptions = {}): Promise<OpenProject> {
+async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>, pinSources = false, options: LoadOptions = {}, only?: ReadonlySet<string>): Promise<OpenProject> {
   const photos = new Map<string, ProjectPhoto>();
   const texts: Record<string, string> = {};
   const files: Record<string, ProjectFile> = {};
   const sources: Record<string, SourceStatus> = {};
-  const entries = sourceEntries(book);
+  // `only`: these photos, and no other source.
+  const entries = only ? sourceEntries(book).filter((entry) => entry.kind === 'photo' && only.has(entry.id)) : sourceEntries(book);
   // Only a writable, unpinned load keeps derived facts up to date, and only that one registers them for the session
   // that owns the book; read-only, pinned and temporary loads just read the file. A book another process writes has them
   // registered by whoever follows it: what a load learns of photos without a file goes to that process (`AssetFacts.keptBy`).

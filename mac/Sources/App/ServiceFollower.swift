@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
+import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
 /// Keeps the document service showing the book the app edits, and answers from it what the window has no Swift for yet. The only place that knows
@@ -26,6 +27,7 @@ final class ServiceFollower: BookPanels {
     private let queue: EditQueue
     private let rules: SwiftBookRules
     private let declarations: ServiceDeclarations
+    private let pictures: DocumentPictures?
     private let template: BookTemplate
     /// Why the service bundles the template itself, once the log says so.
     private var noBundle: String?
@@ -44,11 +46,16 @@ final class ServiceFollower: BookPanels {
     private var loads = 0
     private var isSending = false, isDue = false
     private var waiting: [(number: Int, answer: CheckedContinuation<Void, Never>)] = []
+    /// The pictures that are others now than the service was told, and what tells it; nil for a service that has not opened the book.
+    private var changedPictures: Set<String> = []
+    private var isTellingPictures = false, hasPictures = false
+    private var plugin: PictureWatch?
     /// Why the service does not show the newest book.
     var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
 
-    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations, template: BookTemplate) {
-        (self.session, self.queue, self.rules, self.declarations, self.template) = (session, queue, rules, declarations, template)
+    init(session: BookSession, queue: EditQueue, rules: SwiftBookRules, declarations: ServiceDeclarations, template: BookTemplate, pictures: DocumentPictures?) {
+        (self.session, self.queue, self.rules, self.declarations, self.template, self.pictures) = (session, queue, rules, declarations, template, pictures)
+        pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
     }
 
     // MARK: Opening
@@ -71,13 +78,18 @@ final class ServiceFollower: BookPanels {
             throw error
         }
         guard self.service === service else { throw CancellationError() }
-        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, templateBundle: bundle)))
+        // The app has the libraries: also without any picture to hand over, the service is to connect to none.
+        let handed = await handOver(to: service)
+        guard self.service === service else { throw CancellationError() }
+        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, pictures: handed, templateBundle: bundle)))
         guard self.service === service else { throw CancellationError() }
         declarations.serve(from: service) { [weak self] in self?.templateHash = $0 }
         (order, latest) = (FollowOrder(opened: first.number), first)
         guard case .send(let send) = order.next() else { throw CancellationError() }
         let shown = try await self.send(send, first, to: service)
         listen(to: books)
+        hasPictures = true
+        Task { await tellPictures() }
         return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
                           revision: shown.drawing, history: opened.history, assets: opened.assets, info: opened.info)
     }
@@ -87,7 +99,8 @@ final class ServiceFollower: BookPanels {
         for task in following { task.cancel() }
         following = []
         service = nil
-        isSending = false
+        (isSending, isTellingPictures, hasPictures, tellings) = (false, false, false, 0)
+        plugin = nil
         declarations.stop()
         settle(all: true)
     }
@@ -261,6 +274,71 @@ final class ServiceFollower: BookPanels {
             await before?.value
             await session.record(pictureFacts: news.facts.mapValues { Data($0.utf8) })
         }
+    }
+
+    // MARK: Pictures
+
+    /// How the pictures are now, for a service that is about to open the book. From here on it can ask the plugin of Lightroom Classic for what it still does itself.
+    private func handOver(to service: DocumentService) async -> OpenBookRequest.Follow.Pictures {
+        guard let pictures else { return .init(reports: [:], lightroom: .init()) }
+        let libraries = pictures.libraries
+        service.answer(LightroomJobRequest.self) { request in
+            do {
+                let answer = try await libraries.askPlugin(request.job, Data(request.payload.utf8), timeout: Double(request.timeoutMs) / 1000)
+                return LightroomAnswer(result: String(decoding: answer, as: UTF8.self))
+            } catch let error as LightroomError {
+                if case .offline = error { throw ServiceFailure(message: error.localizedDescription, code: "LIGHTROOM_OFFLINE") }
+                throw ServiceFailure(message: error.localizedDescription)
+            }
+        }
+        plugin = libraries.watchPlugin { [weak self, weak service, weak libraries] in
+            Task { @MainActor in
+                guard let self, let service, let libraries, self.service === service, self.hasPictures else { return }
+                _ = service.send(LightroomChangedRequest(lightroom: Self.state(libraries.plugin))) { _ in }
+            }
+        }
+        await pictures.firstAnswer()
+        changedPictures = []
+        return .init(reports: await pictures.reports().mapValues(Self.report), lightroom: Self.state(libraries.plugin))
+    }
+
+    private func picturesChanged(_ ids: Set<String>) {
+        changedPictures.formUnion(ids)
+        Task { await tellPictures() }
+    }
+    /// One telling at a time. While previews come, soon for the first ones, then less often: each telling draws the sheets again that show them. The last
+    /// ones do not wait.
+    private var tellings = 0
+    private static let pauses: [Duration] = [.milliseconds(1500), .seconds(5), .seconds(10)]
+    private func tellPictures() async {
+        guard let service, let pictures, hasPictures, !isTellingPictures else { return }
+        isTellingPictures = true
+        defer { if self.service === service { isTellingPictures = false } }
+        while !changedPictures.isEmpty {
+            let next = ContinuousClock.now + Self.pauses[min(tellings, Self.pauses.count - 1)]
+            // A moment more: what belongs together comes as several changes. Nothing while the user edits: a sheet drawn again throws a crop away.
+            repeat { try? await Task.sleep(for: .milliseconds(300)) } while self.service === service && (pictures.isEditing || pictures.progress != nil && .now < next)
+            guard self.service === service else { return }
+            tellings = pictures.progress == nil ? 0 : tellings + 1
+            let ids = changedPictures
+            changedPictures = []
+            let reports = await pictures.reports(ids)
+            guard self.service === service else { return }
+            if !reports.isEmpty {
+                do { _ = try await service.ask(ShowPicturesRequest(reports: reports.mapValues(Self.report))) } catch {
+                    // A new service is told everything.
+                    if self.service === service, (error as? ServiceFailure)?.isServiceStop != true { onProblem?(Self.words(error)) }
+                }
+            }
+            guard self.service === service else { return }
+        }
+    }
+
+    private static func report(_ picture: PictureReport) -> LibraryPicture {
+        LibraryPicture(state: picture.state.rawValue, fact: picture.fact.map { String(decoding: $0, as: UTF8.self) }, problem: picture.problem, outOfDate: picture.isOutOfDate ? true : nil)
+    }
+    private static func state(_ plugin: LightroomPlugin?) -> LightroomPluginState {
+        plugin.map { .init(catalog: .init(id: $0.catalog, name: $0.catalogName), version: $0.version) } ?? .init()
     }
 
     private func lookAtTemplate(_ hash: String?) {
