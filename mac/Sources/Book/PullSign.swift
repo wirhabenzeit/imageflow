@@ -68,13 +68,13 @@ struct PullSign: Codable, Equatable, Sendable {
         return try ended.contains(marker) && !isMixture(folder)
     }
 
-    /// Whether each file is as before the pull or as after it, and there are some of both.
+    /// Whether each file is as before the pull or as after it, and there are some of both. One that is missing was moved aside and its successor had not come yet: the pull had begun.
     private func isMixture(_ folder: String) throws -> Bool {
         var (hasOld, hasNew) = (false, startsMixed == true)
         for file in files {
             let now = try Self.digest(file.path, in: folder, exactly: file.became == nil)
-            guard now == file.was || now == file.became else { return false }
-            if now != file.became { hasOld = true }
+            guard now == nil || now == file.was || now == file.became else { return false }
+            if now == file.was && now != file.became { hasOld = true }
             if now != file.was { hasNew = true }
         }
         return hasOld && hasNew

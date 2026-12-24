@@ -751,17 +751,75 @@ final class ElectronPullTests: XCTestCase {
         await again.close()
     }
 
-    /// Electron has a record of the folder at its new place, too. Neither is thrown away.
+    /// Electron has a record of the folder at its new place, too, and says there that nothing is unfinished. Neither is thrown away, and the mixture stays refused.
+    /// Also when this store was cut off after it had given its folder of the pull the new key: its plan is not of the new record.
     func testAMovedFolderThatElectronKnows() async throws {
-        let mac = try mac(fixtures.named("marked"))
-        cut(mac) { if case .pullPlaced = $0 { return true }; return false }
-        let moved = try move(mac)
-        try paint(fixtures.folders[fixtures.named("staged, and not marked").state], moved.electron)
-        let before = try look(moved.electron)
-        let error = try await refused(moved, "known to Electron", here: try !findsFolders())
-        XCTAssertEqual(error, .unfinishedSync)
-        XCTAssertEqual(try look(moved.electron), before)
-        XCTAssertEqual(try StateFolder(existing: mac.electron)?.sync()?.unfinished, true)
+        for isRenamed in [false, true] {
+            let mac = try mac(fixtures.named("marked"))
+            cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+            let moved = try move(mac), books = mac.locations.books.path
+            if isRenamed { try FileManager.default.moveItem(atPath: books + "/" + mac.ownWork[0], toPath: books + "/electron-pull-" + moved.electron.lastPathComponent) }
+            try paint(fixtures.folders[fixtures.named("staged, and not marked").state], moved.electron)
+            let before = try look(moved.electron)
+            for _ in 0..<2 {
+                let error = try await refused(moved, "known to Electron, \(isRenamed)", here: try !findsFolders())
+                XCTAssertEqual(error, .unfinishedSync)
+            }
+            XCTAssertNotNil(try PullSign.read(moved.folder.path))
+            XCTAssertEqual(try look(moved.electron), before)
+            XCTAssertEqual(try StateFolder(existing: mac.electron)?.sync()?.unfinished, true)
+        }
+    }
+
+    /// Electron brought the folder to the whole version at its new place. What is left under the old key does not lock it, nor come up again.
+    func testAMovedFolderThatElectronFinished() async throws {
+        let one = try fixtures.named("marked"), here = try !findsFolders()
+        for isRenamed in [false, true] {
+            let mac = try mac(one)
+            cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+            let moved = try move(mac), after = try fixtures.folders[one.after.book], books = mac.locations.books.path
+            if isRenamed { try FileManager.default.moveItem(atPath: books + "/" + mac.ownWork[0], toPath: books + "/electron-pull-" + moved.electron.lastPathComponent) }
+            for path in book(try look(moved.folder)).keys where after[path] == nil { try FileManager.default.removeItem(atPath: moved.folder.path + "/" + path) }
+            for (path, value) in after where value != "/" {
+                try? FileManager.default.removeItem(atPath: moved.folder.path + "/" + path)
+                try paint([path: value], moved.folder)
+            }
+            try paint(fixtures.folders[one.after.state], moved.electron)
+            let whole = book(try look(moved.folder)), old = try look(mac.electron), work = try mac.ownWork
+            for count in 0..<2 {
+                let session = try await moved.open(here: here && count == 0), question = await session.question
+                XCTAssertNil(question)
+                XCTAssertNil(try PullSign.read(moved.folder.path))
+                await session.close()
+            }
+            XCTAssertEqual(book(try look(moved.folder)), whole)
+            XCTAssertNotNil(try object(moved.own.bytes("sync/sync.json"))["lastSynced"])
+            XCTAssertEqual(try look(mac.electron), old)
+            XCTAssertEqual(try mac.ownWork, work)
+        }
+    }
+
+    /// Electron began a pull there and was cut off itself: that one is ended, as in any folder.
+    func testAMovedFolderInWhichElectronWasCutOff() async throws {
+        let one = try fixtures.named("marked"), here = try !findsFolders()
+        for isRenamed in [false, true] {
+            let mac = try mac(one)
+            cut(mac) { if case .pullPlaced = $0 { return true }; return false }
+            let moved = try move(mac), books = mac.locations.books.path
+            if isRenamed { try FileManager.default.moveItem(atPath: books + "/" + mac.ownWork[0], toPath: books + "/electron-pull-" + moved.electron.lastPathComponent) }
+            try paint(fixtures.folders[one.state], moved.electron)
+            try setRecordTime(moved, Date(timeIntervalSinceNow: 3))
+            let session = try await moved.open(here: here)
+            await session.close()
+            XCTAssertEqual(try StateFolder(existing: moved.electron)?.sync()?.unfinished, false)
+            XCTAssertNil(try PullSign.read(moved.folder.path))
+            XCTAssertNotNil(try object(moved.own.bytes("sync/sync.json"))["lastSynced"])
+            let expected = book(try fixtures.folders[one.after.book]).filter { $0.key != "assets-meta.json" }
+            let found = book(try look(moved.folder)).filter { $0.key != "assets-meta.json" }
+            XCTAssertEqual(found, expected)
+            let again = try await moved.open()
+            await again.close()
+        }
     }
 
     /// Without room for the version nothing is begun: no sign, and the book is as it was.

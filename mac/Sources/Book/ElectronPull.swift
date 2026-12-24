@@ -80,8 +80,9 @@ struct ElectronPull {
         try BookFiles.checkWritable(folder)
         let (old, new) = (try ElectronState(key: key, locations), try ElectronState(folder, locations))
         guard old.key != new.key, let record = old.state else { return }
-        // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one.
-        guard new.state == nil else { throw BookError.unfinishedSync }
+        // Electron has opened the folder here since, and may have changed it. Its two records cannot be made one: the new one says how the folder goes on, and then the sign is judged by the
+        // files. The old one stays, and says nothing of a folder without the sign.
+        guard new.state == nil else { return }
         guard try !old.isOpen(folder) else { throw BookError.alreadyOpen }
         let (from, to) = (place(key, locations), place(new.key, locations))
         if let work = try StateFolder(existing: from) {
@@ -115,6 +116,8 @@ struct ElectronPull {
         guard let record = electron.state, try record.sync()?.unfinished == true else {
             // Only a record that is there says that the pull has ended.
             guard let work = try StateFolder(existing: place), let bytes = try electron.state?.bytes(PullPlan.recordName) else { return ([], []) }
+            // Nor one that Electron made here after `follow` was cut off: the pull is of the record under the old key.
+            if let home = try BookHome.read(work), home.electronKey != electron.key { return ([], []) }
             try BookFiles.checkWritable(folder)
             let locks = try [BookClaim.existing(folder, locations)?.0, work].compactMap { $0 }.map(FileLock.writer)
             defer { withExtendedLifetime(locks) {} }
@@ -140,7 +143,13 @@ struct ElectronPull {
         // For whoever finds the book folder on another disk later (`begun`).
         var home = BookHome(path: folder, folder: try FolderIdentity(folder))
         home.electronKey = electron.key
-        if try BookHome.read(work) != home {
+        let known = try BookHome.read(work)
+        if known != home {
+            // A plan of the pull under the old key (`follow` was cut off, and then Electron began here): the version's manifests are staged there. It is planned anew.
+            if let known, known.electronKey != home.electronKey {
+                let plan = work.path + "/" + PullPlan.name
+                guard BookFiles.remove(plan) else { throw BookFiles.failure("Removing", plan) }
+            }
             try home.write(work.path)
             try BookFiles.syncDirectory(work.path)
         }

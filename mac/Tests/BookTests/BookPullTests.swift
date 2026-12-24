@@ -1155,6 +1155,34 @@ final class BookPullCrashTests: BookPullCase {
         }
     }
 
+    /// The backup is of the instant between the two renames of one file: the old one is aside, and nothing is in its place.
+    func testABackupFromBetweenTwoRenamesIsNoBook() async throws {
+        for isNewFolder in [false, true] {
+            let (folder, places, _, _, new) = try await cut(.pullMarked), backup = work.appendingPathComponent("backup-\(UUID())"), files = FileManager.default
+            let state = try XCTUnwrap(BookClaim.existing(folder.path, places)?.0), plan = try XCTUnwrap(PullPlan.kept(in: state))
+            let file = try XCTUnwrap(plan.resources.first { file in
+                guard file.before != nil, file.after != nil else { return false }
+                return (try? BookContent.digest(of: folder.path + "/" + file.path)) == file.before
+            })
+            try files.moveItem(atPath: folder.path + "/" + file.path, toPath: folder.path + "/" + file.aside)
+            let mixed = try book(folder)
+            try files.copyItem(at: folder, to: backup)
+            let first = try await open(folder, at: places)
+            XCTAssertEqual(try book(folder), new)
+            await first.close()
+            if isNewFolder {
+                try files.removeItem(at: folder)
+                try files.copyItem(at: backup, to: folder)
+            } else {
+                for name in try files.contentsOfDirectory(atPath: folder.path) { try files.removeItem(at: folder.appendingPathComponent(name)) }
+                for name in try files.contentsOfDirectory(atPath: backup.path) { try files.copyItem(at: backup.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
+            }
+            for access in [BookAccess.readOnly, .edit] { await assertThrows(.unfinishedSync) { try await self.open(folder, at: places, access) } }
+            XCTAssertEqual(try book(folder), mixed)
+            XCTAssertNotNil(try PullSign.read(folder.path))
+        }
+    }
+
     /// The same of a copy that was made during the pull, when the original is deleted later: this Mac knows that the pull of the original has ended, but not in this folder.
     func testACopyOfAMixtureWhoseOriginalIsGone() async throws {
         guard try findsFolders() else { throw XCTSkip("it cannot be told here that the old folder is gone") }
