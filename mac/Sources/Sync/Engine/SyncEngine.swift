@@ -24,16 +24,20 @@ public actor SyncEngine {
     }
     let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
 
-    private let turns = Turns()
-    public private(set) var status = SyncStatus()
+    let turns = Turns()
+    public internal(set) var status = SyncStatus()
     private var listeners: [UUID: AsyncStream<SyncStatus>.Continuation] = [:]
 
     /// Snapshots that were read or sent, by digest: the last few.
     private var snapshots: [(digest: String, blob: StateBlob)] = []
     /// Copies of this Mac's version, checked, by its state revision.
     var copies: [String: URL] = [:]
-    /// Originals known to be on the remote, by key.
-    var uploaded: Set<String> = []
+    /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
+    var originalsDue: (local: LocalBook, blob: StateBlob)?
+    var isMovingOriginals = false, fetching = 0
+    let originalTurns = Turns()
+    /// How often a long upload makes sure that the book still syncs with this remote.
+    var looksEvery = Duration.seconds(30)
     /// During one sync: what versions have in common that are the past of both sides of a merge, by their IDs; and texts that merges have joined, by digest.
     var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
     /// Take every file of a version from the remote, also one that seems to be here.
@@ -86,7 +90,7 @@ public actor SyncEngine {
         return stream
     }
     private func forget(_ id: UUID) { listeners[id] = nil }
-    private func tell() { for listener in listeners.values { listener.yield(status) } }
+    func tell() { for listener in listeners.values { listener.yield(status) } }
 
     // MARK: - Steps
 
@@ -105,6 +109,14 @@ public actor SyncEngine {
     enum Step { case again, done(SyncOutcome.Result) }
 
     private func run(_ request: Request) async throws -> SyncOutcome {
+        var (outcome, due) = try await runInTurn(request)
+        guard let due else { return outcome }
+        await moveOriginals(due.local, due.blob, &outcome)
+        status.outcome = outcome
+        tell()
+        return outcome
+    }
+    private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob)?) {
         // One at a time: two would each send what the other sends.
         try await turns.wait(for: "")
         defer { turns.end("") }
@@ -114,10 +126,11 @@ public actor SyncEngine {
             status.isRunning = false
             tell()
         }
+        originalsDue = nil
         do {
             let outcome = try await steps(request)
             (status.outcome, status.error) = (outcome, nil)
-            return outcome
+            return (outcome, originalsDue)
         } catch {
             if !(error is CancellationError) { status.error = error }
             throw error
@@ -187,6 +200,8 @@ public actor SyncEngine {
             return try await push(local, following: [tip], remoteID, synced, &outcome)
         case .inSync(let tip):
             let blob = try await snapshot(tip).blob
+            let cover = Self.cover(of: local)?.digest, coverIsAhead = cover != nil && cover != tip.coverDigest && Self.lacksCover(tip, commits)
+            if coverIsAhead { return try await push(local, following: [tip], remoteID, synced, &outcome) }
             if await isAhead(local, of: blob) { return try await push(local, following: [tip], remoteID, synced, &outcome) }
             return await finished(local, blob, &outcome)
         case .diverged(let tips):

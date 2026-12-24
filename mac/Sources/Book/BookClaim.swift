@@ -340,6 +340,32 @@ struct BookClaim: Sendable {
         let state = try StateFolder(existing: url(id, locations))!
         return (state, try FileLock.writer(state))
     }
+    /// The same for a book that is downloaded (`DownloadedBook`), which has its id already. Throws `stillThere` or `mayReturn` when this Mac has the book, or may have it
+    /// on a disk that is not connected. State of one that is gone is set aside, not removed: it may hold an unfinished save. `fill` writes what the state begins with.
+    static func beginDownload(_ id: String, at target: String, in staged: String, _ locations: BookLocations, _ fill: (StateFolder) throws -> Void) throws -> (StateFolder, FileLock) {
+        let turn = try turn(locations)
+        defer { withExtendedLifetime(turn) {} }
+        let claim = BookClaim(target, locations)
+        // Also what an earlier download left that was cut off.
+        try claim.tidy()
+        switch try claim.owner(of: id, try FolderIdentity(staged), ElectronState(staged, locations)) {
+        case .at(let place): throw BookError.stillThere(place)
+        case .unfound(let place, _, _): throw BookError.mayReturn(place ?? locations.books.appendingPathComponent(id))
+        case .gone(let state, _):
+            let lock = try FileLock.writer(state)
+            defer { withExtendedLifetime(lock) {} }
+            _ = try claim.putAside(state)
+        case .none: break
+        }
+        try claim.build(id) { folder in
+            try fill(StateFolder(existing: URL(fileURLWithPath: folder, isDirectory: true))!)
+            var home = BookHome(path: target, folder: try FolderIdentity(staged))
+            home.creating = staged
+            return home
+        }
+        let state = try StateFolder(existing: url(id, locations))!
+        return (state, try FileLock.writer(state))
+    }
 
     /// Removes what never became state, and copies whose making was cut short.
     private func tidy() throws {

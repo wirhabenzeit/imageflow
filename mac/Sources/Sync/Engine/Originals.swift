@@ -1,0 +1,275 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+
+/// What came of `SyncEngine.fetchOriginals`. The photos are given by ID.
+public struct FetchedOriginals: Sendable {
+    /// One that a version names and that the remote does not have yet: the Mac that has it is still to send it.
+    public struct Missing: Equatable, Sendable {
+        public let photo: String
+        /// The Mac that named it, and when, if that is known.
+        public let mac: String?, since: Date?
+    }
+    /// Those now in `photos/`, also where an older version was before.
+    public internal(set) var placed: [String] = []
+    public internal(set) var notArrived: [Missing] = []
+    /// At their place is another file, which is this Mac's own. It was not touched.
+    public internal(set) var keptOther: [String] = []
+    /// What failed, and why for the last of them. Trying again goes on with what was downloaded.
+    public internal(set) var left: [String] = [], leftBecause: String?
+}
+public struct SyncProgress: Equatable, Sendable {
+    public let done: Int, total: Int
+}
+
+/// The originals follow the book: a commit names them, and they are sent once it is there. What is still to be sent or fetched is never written down, but seen each time from the
+/// version last synced, a listing of the remote, and the files of `photos/`. So whatever cuts it off, the next time goes on.
+extension SyncEngine {
+    private struct ToSend: Sendable { let key: BlobKey, file: URL, digest: String }
+
+    /// After the book itself has synced, and without holding up the next sync: this Mac's originals go up, then what a clean-up took from under a push, and versions of
+    /// originals that other Macs have replaced are replaced here. An error is in the outcome, and what is left is for the next sync.
+    func moveOriginals(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
+        var wanted: [String: ToSend] = [:]
+        for (id, original) in blob.originals.entries {
+            // An older version than the one that is named is not sent, nor is one that was replaced since.
+            guard let file = local.pictures.files[id], file.digest == original.digest, let key = try? BlobKey.original(local.id, digest: original.digest, ext: original.ext) else { continue }
+            wanted[key.key] = ToSend(key: key, file: file.url, digest: original.digest)
+        }
+        // One sync at a time does this. Another says what it leaves.
+        guard !isMovingOriginals else {
+            for item in wanted.values where await !remote.lists(item.key) { outcome.originalsLeft += 1 }
+            return
+        }
+        isMovingOriginals = true
+        defer {
+            isMovingOriginals = false
+            status.originals = nil
+        }
+        await send(wanted.values.sorted { $0.key.key < $1.key.key }, of: local.id, &outcome)
+        guard !Task.isCancelled else { return }
+        await sendLostPreviews(local, blob, &outcome)
+        do {
+            let fetched = try await fetch(only: nil, olderOnly: true, progress: nil)
+            outcome.replacedOriginals = fetched.placed
+            if let because = fetched.leftBecause { outcome.leftBecause = because }
+        } catch { outcome.leftBecause = error.localizedDescription }
+    }
+
+    /// The keys of a part of the book that are on the remote now. Asked each time, since another Mac may have cleaned up.
+    private func there(_ keys: [BlobKey], _ bookID: String, _ folder: BookFolder) async throws -> Set<String> {
+        // Over a store with a change feed the sync has just brought the index up to date.
+        var isWhole = true
+        for key in keys where await !remote.lists(key) { isWhole = false; break }
+        return isWhole ? Set(keys.map(\.key)) : Set(try await remote.objects(bookID, in: folder).map(\.key))
+    }
+
+    private func send(_ all: [ToSend], of bookID: String, _ outcome: inout SyncOutcome) async {
+        guard !all.isEmpty else { return }
+        let missing: [ToSend]
+        do {
+            let there = try await there(all.map(\.key), bookID, .originals)
+            missing = all.filter { !there.contains($0.key.key) }
+        } catch {
+            (outcome.originalsLeft, outcome.leftBecause) = (all.count, error.localizedDescription)
+            return
+        }
+        guard !missing.isEmpty else { return }
+        let remoteID = await remote.knownIdentity
+        let (left, because) = await each(missing, progress: { [weak self] in await self?.tell(originals: $0) }, before: { [remote] in
+            // It can take hours. A book that was deleted meanwhile, or another remote in its place, gets nothing more.
+            guard try await remote.identity() == remoteID, try await remote.tombstone(bookID, .fresh) == nil else { throw SyncRemoteError.bookDeleted }
+        }) { [remote] item in
+            // The store compares the digest: a file that was replaced since is one for the next sync.
+            try await remote.put(item.key, .file(item.file), sha256: item.digest)
+        }
+        outcome.originalsLeft = left.count
+        if let because { outcome.leftBecause = because.localizedDescription }
+    }
+
+    /// Does the same with many, the first alone, then a few at once. Goes on after an error that is about one of them, and stops at one that the others would meet as well.
+    /// Returns those that are not done. `before` is asked now and then.
+    private func each<Item: Sendable>(_ items: [Item], progress: (@Sendable (SyncProgress) async -> Void)?, before: @escaping @Sendable () async throws -> Void = {},
+                                      _ body: @escaping @Sendable (Item) async throws -> Void) async -> (left: [Item], because: (any Error)?) {
+        var waiting = items[...], left: [Item] = [], because: (any Error)?, isStopped = false, running = 0, done = 0, looked = ContinuousClock.now
+        await progress?(SyncProgress(done: 0, total: items.count))
+        await withTaskGroup(of: (Item, (any Error)?).self) { group in
+            func next() {
+                guard !isStopped, let item = waiting.popFirst() else { return }
+                running += 1
+                group.addTask { do { try await body(item); return (item, nil) } catch { return (item, error) } }
+            }
+            next()
+            while let (item, error) = await group.next() {
+                running -= 1
+                if let error {
+                    left.append(item)
+                    if because == nil || !(error is CancellationError) { because = error }
+                    if Self.isForAll(error) { isStopped = true }
+                } else {
+                    done += 1
+                    await progress?(SyncProgress(done: done, total: items.count))
+                }
+                if Task.isCancelled { isStopped = true }
+                if !isStopped, !waiting.isEmpty, looked.duration(to: .now) >= looksEvery {
+                    do { try await before() } catch { (because, isStopped) = (error, true) }
+                    looked = .now
+                }
+                for _ in running..<max(running, 6) { next() }
+            }
+        }
+        return (left + waiting, because)
+    }
+    private static func isForAll(_ error: any Error) -> Bool {
+        if let error = error as? SyncStoreError { return error.isAccess || error.kind == .full }
+        return error is CancellationError || error as? SyncRemoteError == .bookDeleted || error as? BookError == .closed || error as? BookError == .diskFull
+    }
+    private func tell(originals: SyncProgress) {
+        status.originals = originals
+        tell()
+    }
+
+    /// Previews that the version names and the remote lacks, as a clean-up took one just before a push named it again. Only the very bytes that are named help.
+    private func sendLostPreviews(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
+        guard let pictures, !blob.previews.entries.isEmpty else { return }
+        let named = blob.previews.entries.compactMap { digest, preview in (try? BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)).map { ($0, digest, preview) } }
+        do {
+            let there = try await there(named.map(\.0), local.id, .proxies)
+            for (key, digest, preview) in named where !there.contains(key.key) {
+                guard let mine = await pictures.preview(of: digest), SyncDigest.of(mine.bytes) == preview.sha256 else { continue }
+                try await remote.put(key, .bytes(mine.bytes), sha256: preview.sha256)
+            }
+        } catch { outcome.leftBecause = error.localizedDescription }
+    }
+
+    // MARK: - Fetching
+
+    private struct ToFetch: Sendable {
+        let original: OriginalBlob
+        /// The photos that have it, with their places in the book, and the version of each that is there and gives way.
+        var places: [(photo: String, path: String, replaces: String?)]
+    }
+
+    /// Gets originals that this Mac lacks, of these photos or of the whole book, and puts them into `photos/`. Also a newer version of one this Mac has as it last synced it. The
+    /// bytes are compared with what the version last synced says of them before they get there; no other file that is at their place is touched.
+    ///
+    /// It does not hold up a sync, and may be asked for again for one photo while it runs for all. Throws when the remote cannot be asked at all; what fails for one
+    /// photo is in the answer.
+    public func fetchOriginals(of photos: Set<String>? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws -> FetchedOriginals {
+        try await fetch(only: photos, olderOnly: false, progress: progress)
+    }
+
+    private func fetch(only photos: Set<String>?, olderOnly: Bool, progress: (@Sendable (SyncProgress) async -> Void)?) async throws -> FetchedOriginals {
+        let record = try await session.syncRecord()
+        guard let synced = record.lastSynced, let remoteID = record.remoteID, let bookID = await session.bookID else { throw SyncEngineError.notSynced }
+        func isOlder(_ photo: String) -> Bool { synced.localDigests[photo].map { $0 != synced.photoDigests[photo] } ?? false }
+        if olderOnly, !synced.localDigests.keys.contains(where: isOlder) { return FetchedOriginals() }
+        guard try await remote.identity() == remoteID else { throw SyncEngineError.notSynced }
+        let blob = try await snapshot(synced.stateDigest, of: bookID), book = await session.current.snapshot
+        let index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
+        var wanted: [String: ToFetch] = [:], fetched = FetchedOriginals()
+        for (photo, original) in blob.originals.entries {
+            guard photos?.contains(photo) != false, let path = PushedFacts.place(of: index.object(photo)) else { continue }
+            var older: String?
+            if (try? FileManager.default.attributesOfItem(atPath: book.folder.appendingPathComponent(path).path)) != nil {
+                // What is there and is not the version this Mac last synced is its own, and goes up with the next sync.
+                guard isOlder(photo), synced.photoDigests[photo] == original.digest else { continue }
+                older = synced.localDigests[photo]
+            } else if olderOnly { continue }
+            wanted[original.digest, default: ToFetch(original: original, places: [])].places.append((photo, path, older))
+        }
+        guard !wanted.isEmpty else { return fetched }
+
+        let there = Set(try await remote.objects(bookID, in: .originals).map(\.key))
+        var ready: [ToFetch] = []
+        for item in wanted.values.sorted(by: { $0.original.digest < $1.original.digest }) {
+            if there.contains(try BlobKey.original(bookID, digest: item.original.digest, ext: item.original.ext).key) { ready.append(item); continue }
+            for (photo, _, _) in item.places {
+                let named = blob.named?[photo].flatMap { $0.digest == item.original.digest ? $0 : nil }
+                fetched.notArrived.append(.init(photo: photo, mac: named?.by?.text, since: named.flatMap { SyncTime.date($0.at) }))
+            }
+        }
+        let staging = try await session.originalsFolder()
+        if fetching == 0 { Self.sweep(staging, keeping: Set(blob.originals.entries.map(\.value.digest))) }
+        fetching += 1
+        defer { fetching -= 1 }
+        let mine = Dictionary((await pictures?.here().files ?? [:]).values.map { ($0.digest, $0.url) }) { one, _ in one }
+        let placed = Placed(), folder = book.folder
+        let (left, because) = await each(ready, progress: progress) { [session, remote, originalTurns] item in
+            let digest = item.original.digest
+            // Asked for twice at once, it is downloaded once.
+            try await originalTurns.wait(for: digest)
+            defer { originalTurns.end(digest) }
+            var places: [(photo: String, path: String, replaces: String?)] = []
+            for place in item.places {
+                guard let older = place.replaces else { places.append(place); continue }
+                let file = folder.appendingPathComponent(place.path), now = try? await SyncDigest.of(file: file)
+                if now == digest { placed.add(place.photo, .wasThere, digest); continue }
+                guard now == older else { placed.add(place.photo, .keptOther, digest); continue }
+                // The older version may be nowhere else, as it was replaced before it went up. The history of the book names it.
+                let key = try BlobKey.original(bookID, digest: older, ext: item.original.ext)
+                if !there.contains(key.key) { try await remote.put(key, .file(file), sha256: older) }
+                places.append(place)
+            }
+            guard !places.isEmpty else { return }
+            let staged = staging.appendingPathComponent(digest)
+            try await Self.stage(item.original, bookID, at: staged, mine[digest], remote)
+            for place in places { placed.add(place.photo, try await session.place(original: staged, digest: digest, at: place.path, replacing: place.replaces), digest) }
+            try? FileManager.default.removeItem(at: staged)
+        }
+        let all = placed.all, held = placed.digests
+        // Whatever becomes of the task: what is in the book is noted.
+        await Task { try? await self.note(held) }.value
+        try Task.checkCancellation()
+        fetched.placed = all.filter { $0.value == .placed }.keys.sorted()
+        fetched.keptOther = all.filter { $0.value == .keptOther }.keys.sorted()
+        fetched.left = left.flatMap { $0.places.map(\.photo) }.filter { all[$0] == nil }.sorted()
+        fetched.leftBecause = because?.localizedDescription
+        return fetched
+    }
+    private final class Placed: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [String: PlacedOriginal] = [:]
+        var all: [String: PlacedOriginal] { lock.withLock { held } }
+        private var known: [String: String] = [:]
+        /// Of those that have the version it was about, its digest.
+        var digests: [String: String] { lock.withLock { known } }
+        func add(_ photo: String, _ placed: PlacedOriginal, _ digest: String) {
+            lock.withLock {
+                held[photo] = placed
+                if placed != .keptOther { known[photo] = digest }
+            }
+        }
+    }
+
+    /// Downloads an original to `staged`, unless it is there from an earlier try, or this Mac has a file with the same contents.
+    private static func stage(_ original: OriginalBlob, _ bookID: String, at staged: URL, _ mine: URL?, _ remote: SyncRemote) async throws {
+        let files = FileManager.default
+        for source in [nil, mine] {
+            if let source { guard (try? files.copyItem(at: source, to: staged)) != nil else { continue } }
+            guard files.fileExists(atPath: staged.path) else { continue }
+            if try await SyncDigest.of(file: staged) == original.digest { return }
+            try files.removeItem(at: staged)
+        }
+        guard try await remote.download(.original(bookID, digest: original.digest, ext: original.ext), to: staged) else { throw SyncFormatError.incomplete }
+    }
+    /// Downloads that were cut off in the middle, and those of versions that the book has no more.
+    private static func sweep(_ staging: URL, keeping digests: Set<String>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? [] where !digests.contains(name) {
+            try? FileManager.default.removeItem(at: staging.appendingPathComponent(name))
+        }
+    }
+
+    /// What this Mac has of these photos now, by digest, is what was synced and no edit. If that is not written down, as after a crash, it is none all the same while the
+    /// version last synced has it (`LocalBook.changedOriginals`).
+    private func note(_ photos: [String: String]) async throws {
+        guard !photos.isEmpty else { return }
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        guard let synced = try await session.syncRecord().lastSynced else { return }
+        var noted = synced
+        // Another version may have been synced meanwhile. Then this one is the older one, and gives way next.
+        for (photo, digest) in photos where synced.photoDigests[photo] != nil { noted.localDigests[photo] = digest }
+        if noted != synced { try await session.change(syncRecord: .synced(noted)) }
+    }
+}

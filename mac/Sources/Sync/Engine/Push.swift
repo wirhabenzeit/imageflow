@@ -24,16 +24,16 @@ extension SyncEngine {
     func send(_ local: LocalBook, following tips: [CommitHeader], _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> (header: CommitHeader, record: SyncedRecord, blob: StateBlob) {
         var blobs: [StateBlob] = []
         for tip in tips { blobs.append(try await snapshot(tip).blob) }
-        let before = blobs.isEmpty ? nil : PushedFacts.combined(blobs)
-        let made = try await makeSnapshot(local, following: blobs, before, synced)
+        let made = try await makeSnapshot(local, following: blobs, blobs.isEmpty ? nil : PushedFacts.combined(blobs), synced)
+        let before = tips.compactMap(\.coverDigest).last, cover = try await sendCover(local) ?? before
         // Nothing the remote does not have: what seemed to be new cannot be sent, as a copy that is gone.
-        if tips.count == 1, made.digest == tips[0].stateDigest {
+        if tips.count == 1, made.digest == tips[0].stateDigest, cover == before {
             let record = made.record(tips[0], local, synced)
             try await session.change(syncRecord: .synced(record))
             return (tips[0], record, made.blob)
         }
         let header = try CommitHeader(commitID: UUID().uuidString.lowercased(), bookID: local.id, parents: tips.prefix(16).map(\.commitID), bookStateRevision: local.revision,
-                                      createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: tips.compactMap(\.coverDigest).last)
+                                      createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: cover)
         let record = made.record(header, local, synced)
         try Task.checkCancellation()
         try await send(header, made.bytes, record, remoteID, synced, &outcome)
@@ -125,7 +125,7 @@ extension SyncEngine {
 
         let observed = local.observed, marksChanged = observed.changedMarks(since: synced?.synced)
         let marks = Dictionary(local.pictures.marks.map { (ExactString($0.key), $0.value) }) { one, _ in one }
-        let facts = PushedFacts.merged(photos: state.photos, here: local.facts, before: before?.facts ?? JObject(), changed: observed.changedOriginals(since: synced?.synced), marks: marks, changedMarks: marksChanged)
+        let facts = PushedFacts.merged(photos: state.photos, here: local.facts, before: before?.facts ?? JObject(), changed: local.changedOriginals(since: synced), marks: marks, changedMarks: marksChanged)
         let (originals, named) = names(local, facts, before)
         let snapshot = try state.snapshot(following: parents, assetsMeta: JObject([("version", .number(1)), ("assets", .object(facts))]), originals: originals, named: named.isEmpty ? nil : named,
                                           previews: try await sendPreviews(local, facts, before), mirror: MirrorReadings.merged(local.mirror, before: before?.mirror, keys: keys, mine: mine))
@@ -196,31 +196,11 @@ extension SyncEngine {
 
     // MARK: - After the book
 
-    /// The book itself has synced. The originals of this Mac go up, and previews of pictures that are only elsewhere come down. What fails is tried again with the next sync.
+    /// The book itself has synced. Previews of pictures that are only elsewhere come down, and the originals follow (`moveOriginals`). What fails is tried again with the next sync.
     func finished(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async -> Step {
-        await sendOriginals(local, blob, &outcome)
         await fetchPreviews(local, blob, &outcome)
+        originalsDue = (local, blob)
         return .done(.inSync)
-    }
-
-    private func sendOriginals(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
-        var wanted: [(BlobKey, URL, String)] = []
-        for (id, original) in blob.originals.entries {
-            guard let file = local.pictures.files[id], file.digest == original.digest, let key = try? BlobKey.original(local.id, digest: original.digest, ext: original.ext),
-                  !uploaded.contains(key.key) else { continue }
-            wanted.append((key, file.url, original.digest))
-        }
-        guard !wanted.isEmpty else { return }
-        do { uploaded.formUnion(try await remote.objects(local.id, in: .originals).map(\.key)) } catch {
-            (outcome.originalsLeft, outcome.leftBecause) = (wanted.count, error.localizedDescription)
-            return
-        }
-        for (key, file, digest) in wanted where !uploaded.contains(key.key) {
-            do {
-                try await remote.put(key, .file(file), sha256: digest)
-                uploaded.insert(key.key)
-            } catch { (outcome.originalsLeft, outcome.leftBecause) = (outcome.originalsLeft + 1, error.localizedDescription) }
-        }
     }
 
     private func fetchPreviews(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
