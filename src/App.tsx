@@ -104,6 +104,7 @@ import { pageNumbers, pageLabel, pageSequence, pagesText, resolveFormat, sheetPa
 import type { ResolvedFormat } from './format';
 import type { ProjectFiles, SpreadState, Values } from './project';
 import type { FieldNode } from './inspector-model';
+import type { PageEvents } from './page-protocol';
 import { useListSelection } from './list-selection';
 import { insertionProblem, spreadOrder, spreadSelectionOrder } from './spread-order';
 import { spreadMime, useSpreadReorder } from './useSpreadReorder';
@@ -2718,6 +2719,14 @@ export function App() {
   const targetsKey = JSON.stringify(inspectorTargets(geometry?.targets ?? [], activeSheet?.id, activePage));
   const panelTargets: InspectorTarget[] = useMemo(() => JSON.parse(targetsKey), [targetsKey]);
   const targetsStale = !!activeSheet && (!sheetInteractive(activeSheet.id) || shownLayouts.current[activeSheet.id] !== layoutOf(activeSheet));
+  // The native app draws the Inspector itself, for whichever page of the sheet it likes. While the sheet is stale it keeps what it was told.
+  const marksKey = embeddedMode && activeSheet && geometry && !targetsStale ? JSON.stringify({ spread: activeSheet.id,
+    places: (activeSheet.split ? ['left', 'right'] as const : [undefined]).flatMap((side) => {
+      const layout = side ? activeSheet.pages?.[side]?.definition : activeSheet.definition;
+      return layout ? [{ ...(side ? { page: side } : {}), layout, targets: inspectorTargets(geometry.targets, activeSheet.id, side)
+        .map(({ edits, occurrence, order, owner }) => ({ edits, occurrence, order, ...(owner ? { owner: { type: owner.type, id: owner.id } } : {}) })) }] : [];
+    }) } satisfies PageEvents['marks']) : undefined;
+  useEffect(() => { if (marksKey) window.__imageflowChannel?.event('marks', JSON.parse(marksKey)); }, [marksKey]);
   const sourcesPanel = useMemo(() => (summary && <Sources view={sourcesView} summary={summary} tab={sourceTab} setTab={setSourceTab}
           selected={selectedSource ? { [selectedSource.kind]: selectedSource.id } : {}} choose={chooseSource}
           failure={setError} changed={adoptSource} sourceAction={runSourceAction} usage={usage} writable={writable} busy={!!busy} importSources={importSources} quickLook={setQuick}

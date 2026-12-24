@@ -1,0 +1,132 @@
+import Foundation
+
+/// A small file in the book folder that says, while a pull is carried out, that the folder may hold some files of one version and some of another.
+///
+/// The marker of a pull is in the state that this Mac keeps, and a book folder can leave that behind: it is moved to another disk, copied, or opened on
+/// another Mac. This file goes with it. It is there before the marker and goes after it, so a folder that a pull has touched has either this file or the
+/// whole version.
+///
+/// It has the digest of each file of the plan before and after. So whoever meets it without the state can tell a folder in which nothing was changed yet, or
+/// everything was, from one that is neither. Those files are in the remote under the digests in `became`, by which a sync could finish the book anywhere.
+struct PullSign: Codable, Equatable, Sendable {
+    struct File: Codable, Equatable, Sendable { let path: String, was: String?, became: String? }
+    var version = 1
+    /// `PullPlan.marker`.
+    let marker: String
+    let files: [File]
+
+    /// Not a `.tmp`, which iCloud Drive would leave out. Electron does not look at files it does not know beside the manifests.
+    static let name = ".imageflow-sync-unfinished.json"
+
+    /// What the folder is, as far as this file can say.
+    enum Standing: Equatable, Sendable {
+        /// The file is not there.
+        case unsigned
+        /// The state on this Mac has the plan and no marker: the pull never began, or has ended, and only this file was left.
+        case leftOver
+        /// Every file is as before the pull, or every one as after it.
+        case whole
+        /// Some of each, or something else since.
+        case mixed
+    }
+
+    /// For a plan whose files are still as they were.
+    init(_ plan: PullPlan, in folder: String) throws {
+        marker = plan.marker
+        // A file that lies where a new one goes was not known to the book, but it is what is there.
+        files = try (plan.resources + plan.documents).compactMap { file in
+            let now = try Self.digest(file.path, in: folder)
+            // It is another file than the one that was to go, and stays.
+            if file.after == nil && now != file.before { return nil }
+            return File(path: file.path, was: now, became: file.after)
+        }
+    }
+
+    /// nil when it is not there. One that says nothing, being damaged or of a newer version, has no files and stands for a mixture.
+    static func read(_ folder: String) throws -> PullSign? {
+        let bytes: Data
+        do { bytes = try BookFiles.read(folder + "/" + name, maximum: 64 << 20) } catch where BookFiles.isMissing(error) { return nil }
+        guard let sign = try? JSONDecoder().decode(PullSign.self, from: bytes), sign.version == 1 else { return PullSign(marker: "", files: []) }
+        return sign
+    }
+    private init(marker: String, files: [File]) { (self.marker, self.files) = (marker, files) }
+
+    /// `state`: that of this folder on this Mac, if it has any.
+    static func standing(of folder: String, state: StateFolder?) throws -> Standing {
+        guard let sign = try read(folder) else { return .unsigned }
+        if let state, let plan = try PullPlan.kept(in: state), plan.marker == sign.marker, try PullPlan.marker(in: state) == nil { return .leftOver }
+        guard !sign.files.isEmpty else { return .mixed }
+        // Nothing in it is taken on trust: only files of a book are looked at.
+        guard sign.files.allSatisfy({ BookPath.manifests.contains($0.path) || PullPlan.isContent($0.path) || PullPlan.isOriginal($0.path) }) else { return .mixed }
+        var (isBefore, isAfter) = (true, true)
+        for file in sign.files {
+            let now = try digest(file.path, in: folder)
+            if now != file.was { isBefore = false }
+            if now != file.became { isAfter = false }
+            if !isBefore && !isAfter { return .mixed }
+        }
+        return .whole
+    }
+
+    /// Throws `unfinishedSync` for a folder that must not be shown as a book: one that this Mac's state, or the file in the folder, says is half done.
+    static func check(_ folder: String, state: StateFolder?) throws {
+        if try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
+        if try standing(of: folder, state: state) == .mixed { throw BookError.unfinishedSync }
+    }
+
+    /// The disk has it when this returns.
+    func write(to folder: String) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let staged = folder + "/" + BookPath.staging(), path = folder + "/" + Self.name
+        try BookFiles.writeDurably(try encoder.encode(self), to: staged, mode: 0o644)
+        do {
+            let code = try BookFiles.move(staged, path)
+            guard code == 0 else { throw BookFiles.failure("Creating", path, code) }
+        } catch {
+            BookFiles.remove(staged)
+            throw error
+        }
+        try BookFiles.syncDirectory(folder)
+    }
+
+    static func remove(from folder: String) throws {
+        let path = folder + "/" + name
+        guard try BookFiles.infoIfPresent(path) != nil else { return }
+        guard BookFiles.remove(path) else { throw BookFiles.failure("Removing", path) }
+        try BookFiles.syncDirectory(folder)
+    }
+
+    /// nil where no plain file has just this name.
+    private static func digest(_ path: String, in folder: String) throws -> String? {
+        if BookPath.manifests.contains(path) { return try BookDisk.manifest(path, in: folder).map(BookFiles.digest) }
+        guard try PullRun.isListed(path, in: folder), let info = try BookFiles.infoIfPresent(folder + "/" + path), BookFiles.isRegular(info) else { return nil }
+        return try BookContent.digest(of: folder + "/" + path)
+    }
+}
+
+/// Which files of other programs a pull has kept in the book folder, until an opening or the session has told the user. Written before the file gets its name, so
+/// that neither a crash nor an opening that fails later makes the user the only one who does not know.
+struct KeptFiles: Codable, Sendable {
+    struct File: Codable, Equatable, Sendable { let path: String, name: String }
+    private(set) var files: [File] = []
+    static let name = "sync/pull-kept.json"
+
+    /// A damaged one begins anew.
+    static func read(_ state: StateFolder) throws -> KeptFiles {
+        try state.bytes(name).flatMap { try? JSONDecoder().decode(KeptFiles.self, from: $0) } ?? KeptFiles()
+    }
+    static func add(_ path: String, as kept: String, _ state: StateFolder) throws {
+        var all = try read(state)
+        let file = File(path: path, name: kept)
+        guard !all.files.contains(file) else { return }
+        all.files.append(file)
+        try PullPlan.replaceDurably(state, name, with: try JSONEncoder().encode(all))
+    }
+    /// Those that are there: a crash may have come before the file got its name, and the user may have moved it.
+    static func notices(_ state: StateFolder, in folder: String) throws -> [BookNotice] {
+        try read(state).files.filter { try BookPath.isKept($0.name) && BookFiles.infoIfPresent(folder + "/" + $0.name) != nil }
+            .map { .kept(path: $0.path, at: URL(fileURLWithPath: folder + "/" + $0.name)) }
+    }
+    static func forget(_ state: StateFolder) { BookFiles.remove(state.path + "/" + name) }
+}

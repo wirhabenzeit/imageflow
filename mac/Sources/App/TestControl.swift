@@ -270,7 +270,8 @@ final class TestControl {
                 guard let key = command["key"] as? String, let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
                     return reply(["error": "setAndKill needs a key and a scalar value"])
                 }
-                book.inspector.parameterInspector.onChangeParameter?(key, value, command["scope"] as? String ?? "spread", book.inspector.parameterInspector.basis)
+                let form = book.inspector.parameterInspector
+                form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value.value, form.basis)
             case "duplicateAndKill":
                 book.sidebar.list.onAction?("duplicate", command["sheet"] as? Int ?? book.requested)
             case "importAndKill":
@@ -738,8 +739,8 @@ final class TestControl {
             let section = list.bookSettings
             if let collapsed = command["collapsed"] as? Bool { section.setOpen(!collapsed) }
             if let key = command["set"] as? String, let raw = command["value"],
-               let value = ParameterValue(jsonObject: raw) {
-                section.onChangeParameter?(key, value, section.basis)
+               let value = Self.value(raw) {
+                section.onChangeParameter?(ParameterAddress(sheet: nil, key: ExactString(key)), value, section.basis)
             }
             if let format = command["format"] as? String { section.onChangeFormat?(format) }
         case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
@@ -788,7 +789,7 @@ final class TestControl {
                "width": list.frame.width, "hidden": list.isHidden, "focus": sidebar.hasFocus,
                "settingsOpen": list.bookSettings.isOpen,
                "settingsVisible": !list.compact && !list.isHidden,
-               "settingsFields": list.bookSettings.visibleFields.map(\.key),
+               "settingsFields": list.bookSettings.visibleFields.map(\.target.key.text),
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
                    && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
@@ -1207,6 +1208,8 @@ final class TestControl {
         case "state", nil:
             // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
             book.refreshLayouts()
+        // As it is on show, without asking for it.
+        case "read": break
         default:
             return reply(["error": "unknown layouts op"])
         }
@@ -1217,6 +1220,7 @@ final class TestControl {
             "spreadId": state.spreadId,
             "current": state.current ?? NSNull(),
             "previewKey": state.previewKey,
+            "drawable": !state.batchRenderURL.isEmpty,
             "choiceCount": state.choices.count,
             "renderedTileCount": picker.renderedTileCount,
             "choices": state.choices.map(\.id),
@@ -1238,6 +1242,41 @@ final class TestControl {
         }
         if let sheet = inspector.stateSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
         reply(value)
+    }
+
+    private static func address(_ key: String, _ scope: Any?, in form: InspectorForm) -> ParameterAddress {
+        scope as? String == "document" ? ParameterAddress(sheet: nil, key: ExactString(key)) : ParameterAddress(sheet: ExactString(form.spreadId), page: form.page.flatMap(PageSide.init), key: ExactString(key))
+    }
+    private static func value(_ raw: Any) -> Value? {
+        guard let data = try? JSONSerialization.data(withJSONObject: raw, options: .fragmentsAllowed) else { return nil }
+        return (try? JSONParser.parse(data)).map(Value.init)
+    }
+    private static func object(_ values: Record) -> [String: Any] {
+        Dictionary(uniqueKeysWithValues: values.entries.map { ($0.key.text, plain($0.value)) })
+    }
+    private static func plain(_ value: Value) -> Any {
+        switch value {
+        case .null: return NSNull()
+        case .bool(let flag): return flag
+        case .number(let number): return number
+        case .text(let text): return text.text
+        case .list(let items): return items.map(plain)
+        case .record(let record): return object(record)
+        }
+    }
+    /// The settings that show, with what is said about each.
+    private static func fields(_ fields: [InspectorModel.Field]) -> [[String: Any]] {
+        fields.map { field in
+            var shown: [String: Any] = ["path": field.target.editPath, "key": field.target.key.text, "label": field.label, "value": plain(field.value),
+                                        "caption": field.description ?? NSNull(), "about": field.parameter.description ?? NSNull()]
+            switch field.parameter.kind {
+            case .boolean: shown["options"] = [true, false]
+            case .options(let options): shown["options"] = options
+            case .string: shown["isText"] = true
+            default: break
+            }
+            return shown
+        }
     }
 
     /// Operations that reach the book before the control's own edit. Says what is wrong with them.
@@ -1265,25 +1304,24 @@ final class TestControl {
                   form.beginTyping(key: key, text: text) || book.sidebar.list.bookSettings.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
         case "set":
             guard let key = command["key"] as? String, let raw = command["value"],
-                  let value = ParameterValue(jsonObject: raw), !form.state.spreadId.isEmpty else {
-                return reply(["error": "set needs a key and a scalar value"])
+                  let value = Self.value(raw), !form.state.spreadId.isEmpty else {
+                return reply(["error": "set needs a key and a value"])
             }
-            form.onChangeParameter?(key, value, command["scope"] as? String ?? "spread", form.basis)
+            form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value, form.basis)
         case "setSelected":
             // The selected-photo section's own commit path for a box or attached field, named by its key (or path).
-            guard let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
-                return reply(["error": "setSelected needs a scalar value"])
+            guard let raw = command["value"], let value = Self.value(raw) else {
+                return reply(["error": "setSelected needs a value"])
             }
             let path = command["path"] as? String
             let key = command["key"] as? String
-            guard let field = (path.flatMap { wanted in selected.visibleFields.first { $0.path == wanted } })
-                ?? key.flatMap({ wanted in selected.visibleFields.first { $0.key == wanted } }),
-                let editPath = field.path else {
+            guard let field = (path.flatMap { wanted in selected.visibleFields.first { $0.target.editPath == wanted } })
+                ?? key.flatMap({ wanted in selected.visibleFields.first { $0.target.key.text == wanted } }) else {
                 return reply(["error": "setSelected: no such selected-photo field"])
             }
             // Another writer whose edits come just before: the section still shows the book without them.
             if let problem = submitMeanwhile(command, book) { return reply(["error": problem]) }
-            selected.onChangeParameter?(editPath, value, selected.basis)
+            selected.onChangeParameter?(field.target, value, selected.basis)
         case "replacePhoto":
             guard let photo = command["photo"] as? String else { return reply(["error": "replacePhoto needs a photo id"]) }
             selected.onReplacePhoto?(photo)
@@ -1318,6 +1356,10 @@ final class TestControl {
         case "state", nil:
             // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
             book.refreshInspector()
+        case "read": break
+        case "family":
+            // The option of a family axis, by the layout it leads to: the form's own path.
+            form.onChooseLayout?(command["definition"] as? String ?? "")
         default:
             return reply(["error": "unknown inspector op"])
         }
@@ -1330,8 +1372,13 @@ final class TestControl {
             "readOnly": state.readOnly,
             "familyChoiceCount": form.familyChoiceCount,
             "visibleFieldKeys": form.visibleFieldKeys,
-            "values": state.values.mapValues(\.jsonObject),
-            "documentValues": state.documentValues?.mapValues(\.jsonObject) ?? NSNull(),
+            "values": Self.object(state.sheet.values),
+            "documentValues": Self.object(state.book.values),
+            "held": state.isHeld,
+            "notice": state.notice ?? NSNull(),
+            "axes": state.axes.map { ["tag": $0.tag, "current": $0.current ?? NSNull(), "layouts": $0.options.map(\.layout)] as [String: Any] },
+            "fields": Self.fields(form.visibleFields),
+            "bookFields": Self.fields(book.sidebar.list.bookSettings.visibleFields),
             "busy": inspector.busy,
             "pickerHeight": inspector.layoutPicker.frame.height,
             "inspectorHeight": form.frame.height,
@@ -1358,14 +1405,14 @@ final class TestControl {
             "contentHeight": inspector.pane.contentHeight,
             "pickerContentHeight": inspector.layoutPicker.contentHeight(width: max(0, inspector.pane.bounds.width)),
         ]
-        let picked = selected.state
+        let picked = selected.state?.selectedPhoto
         var selectedPhoto: [String: Any] = [
             "visible": !selected.isHidden && !inspector.pane.isHidden,
             "active": inspector.selectionActive,
             "loaded": picked != nil,
             "label": picked?.label ?? NSNull(),
-            "spreadId": picked?.spreadId ?? NSNull(),
-            "page": picked?.page ?? NSNull(),
+            "spreadId": selected.state?.spreadId ?? NSNull(),
+            "page": selected.state?.page ?? NSNull(),
             "box": picked?.box ?? NSNull(),
             "photo": picked?.photo?.name ?? NSNull(),
             "photoId": picked?.photo?.id ?? NSNull(),
@@ -1376,7 +1423,7 @@ final class TestControl {
             "visibleFieldKeys": selected.visibleFieldKeys,
             "boxFieldKeys": selected.boxFieldKeys,
             "attachedFieldKeys": selected.attachedFieldKeys,
-            "values": picked?.values.mapValues(\.jsonObject) ?? [:],
+            "values": picked.map { Self.object($0.own.values) } ?? [:],
             "height": selected.isHidden ? 0 : selected.frame.height,
             "normalSectionsHidden": inspector.layoutPicker.isHidden,
         ]

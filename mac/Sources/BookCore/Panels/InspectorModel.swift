@@ -64,6 +64,10 @@ public struct InspectorModel: Equatable, Sendable {
         public let when: ControlCondition?
         /// nil where the choice is the bar's.
         public let bar: BarPlace?
+
+        public init(target: ParameterAddress, parameter: Parameter, label: String, description: String? = nil, value: Value, when: ControlCondition? = nil, bar: BarPlace? = nil) {
+            self.target = target; self.parameter = parameter; self.label = label; self.description = description; self.value = value; self.when = when; self.bar = bar
+        }
         /// `compactParameter`: whether the control fits a toolbar.
         public var isCompact: Bool {
             switch parameter.kind {
@@ -77,6 +81,9 @@ public struct InspectorModel: Equatable, Sendable {
         public let label: String, description: String?
         public let when: ControlCondition?
         public let items: [Item]
+        public init(label: String, description: String? = nil, when: ControlCondition? = nil, items: [Item]) {
+            self.label = label; self.description = description; self.when = when; self.items = items
+        }
     }
     public enum Item: Equatable, Sendable {
         case field(Field), group(Group)
@@ -114,12 +121,14 @@ public struct InspectorModel: Equatable, Sendable {
             public let value: String, label: String
             /// The layout to switch to, which keeps what is chosen along the other axes.
             public let layout: String
+            public init(value: String, label: String, layout: String) { self.value = value; self.label = label; self.layout = layout }
         }
         public struct Axis: Equatable, Sendable {
             public let label: String, tag: String
             /// The value the sheet's layout has; nil if it has none.
             public let current: String?
             public let options: [Option]
+            public init(label: String, tag: String, current: String?, options: [Option]) { self.label = label; self.tag = tag; self.current = current; self.options = options }
         }
         public let id: String, label: String
         /// Whether the template draws the picker itself; the axes are then for a window that cannot show it.

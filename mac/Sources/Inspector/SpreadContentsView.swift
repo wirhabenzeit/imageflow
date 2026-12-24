@@ -126,8 +126,8 @@ final class SpreadContentsView: NSView {
     /// Installs a state reply's contents: rows whose items keep their IDs only refresh in place (values,
     /// thumbnails, open sets), so a revision refresh never flashes or loses the scroll position. A sheet
     /// with nothing to list hides the section entirely, like Electron's guard on the whole PanelSection.
-    func apply(_ state: InspectorState, inlineTexts: [SpreadContentItem] = []) {
-        let next = inlineTexts + (state.contents ?? [])
+    func apply(_ state: InspectorForm, inlineTexts: [SpreadContentItem] = []) {
+        let next = inlineTexts + state.contents
         let sameItems = next.map(\.id) == items.map(\.id) && next.allSatisfy { item in
             item.items?.map(\.id) == items.first { $0.id == item.id }?.items?.map(\.id)
         }

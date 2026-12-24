@@ -68,7 +68,7 @@ enum BookPath {
     /// `ignoredName` in desktop/revisions.ts: what is in a book folder without being part of the book. Besides, `._name`,
     /// in which macOS keeps the attributes of a file on volumes that have none (exFAT, some network shares).
     static func ignores(_ name: String) -> Bool {
-        name.hasPrefix("._") || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
+        name.hasPrefix("._") || name == PullSign.name || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
             || name.hasSuffix(".tmp") || name.hasSuffix("~") || [".swo", ".swp", ".swx"].contains { name.hasSuffix($0) }
     }
 

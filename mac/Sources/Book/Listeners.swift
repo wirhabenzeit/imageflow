@@ -62,4 +62,7 @@ final class EditQueues: @unchecked Sendable {
     private var waits: [@Sendable () async -> Void] = []
     var all: [@Sendable () async -> Void] { lock.withLock { waits } }
     func add(_ wait: @escaping @Sendable () async -> Void) { lock.withLock { waits.append(wait) } }
+    private var asks: [@Sendable () -> Bool] = []
+    var isBusy: Bool { lock.withLock { asks }.contains { $0() } }
+    func add(isBusy ask: @escaping @Sendable () -> Bool) { lock.withLock { asks.append(ask) } }
 }

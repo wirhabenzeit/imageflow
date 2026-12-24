@@ -834,13 +834,14 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | | |
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
-| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
+| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, and with `onBook` the sidebar and the previews. `onNews` says that a panel must be asked for again although the book did not change. |
+| `SwiftPanels` | Implements `BookPanels`. The [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; the sheets and the previews still from `ServiceFollower`. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
-| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `ServiceFollower` | Has the sheets, the previews and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
-panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
+layout picker and the Inspector are made again at once, the sidebar follows when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
 
@@ -862,6 +863,20 @@ not after a parameter that names no source, nor after a crop.
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
   (`DocumentCoordinator.hasSheets`). The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+
+### The layout picker and the Inspector
+
+With `--swift-document` both are worked out in the app (`Sources/App/SwiftPanels.swift`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
+`LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit is in the book and when another sheet or photo is selected, and do not wait for the document service.
+Windows without the flag still get both from the service (`service/inspector-parts.ts`). `InspectorForm` is what the views draw in either case; the settings are drawn by `SettingsBox` (`Sources/Inspector/SettingControls.swift`).
+
+- **The page says what is marked on it** (event `marks` of `src/page-protocol.ts`), since only a drawn layout knows. The Inspector leaves out the settings that are edited on the page, and lists the marked texts.
+  `PageMarkMemory` keeps the answer for each layout. After a switch to a layout that the page has not drawn yet, the old settings stay, disabled, until it has, for 3 s at most.
+- **The pictures of the layout tiles come from the service**, by an address with the service's own ID of the drawing. Until the service has the book there is no address, and the tiles keep
+  the pictures they have. The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
+- **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
+
+`node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app, with the document service stopped while an edit must show.
 
 ### The automatic Book check
 
@@ -918,7 +933,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
 that came first would load the page again, and close what is open there. A frame that the page opens in between, for a sheet that is new, waits until the service has that book (`handedOver` in `backend.ts`). `order` counts the books in both, and what is not newer is left out.
 
-`checks/swift-document.mjs [--book PATH] [--only edits|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`checks/swift-document.mjs [--book PATH] [--only edits|panels|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
@@ -1106,7 +1121,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 | `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
 | `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
-| `…/sync/sync.json` with an unfinished pull | the book is refused: nothing in Swift can finish it yet |
+| `…/sync/sync.json` with an unfinished pull | the book is refused: the store finishes only its own ([Taking in a synced version](#taking-in-a-synced-version)) |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
 | the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
@@ -1132,6 +1147,73 @@ before them, instead of all. Undo restores bytes. The rules replay the step inst
 in between, and where Undo would take a photo or file out of the book's list: an imported file stays listed, since its
 copy stays in the folder. A photo of Lightroom or Apple Photos has no copy there, so Undo of its import takes it off the list again, as in 1.0
 (`BookChange.takesSourcesBack`). Revert to Last Opened keeps it listed.
+
+### Taking in a synced version
+
+`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
+puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/Editing`), the state revision of the book
+it was made from (`basedOn`), and what is then "last synced". The answers:
+
+| `SyncTaken` | the book | the marker |
+| --- | --- | --- |
+| `applied` | is the version, on disk and in memory, as one new revision | gone, `lastSynced` is written |
+| `mergeAgain` | is another one than the version was made from. It is saved and comes with the answer | never written |
+| `refused` | as before | never written |
+| `unfinished` | a disk error after the marker: half of each on disk, the old one in memory. No edit is taken, the session tries again, else the next opening finishes it | there |
+
+Only `CancellationError` is thrown, and only when nothing was changed.
+
+**The order.** In front of the marker (steps 1 to 4) nothing of the book changes; behind it, it only goes forward.
+
+1. Wait until no edit is open (`beginEdit()` gives a token that whoever shows a text, a crop or a field holds) and none is queued or computed. A sync never ends the user's typing.
+   From step 4 until the version is in place, `beginEdit()` throws `syncing`.
+2. With the turn for the folder: save; look for changes from outside; compare the state revision of the files with `basedOn`.
+3. Check the version: its paths, its `bookId`, that it gives the state revision it says, that the volume can hold its names, that there is room, that the rules accept it. Check and flush every
+   staged file, and copy the resources beside their places.
+4. With the turn for edits too: look again that nobody edits, that no edit came and that no file's stamp changed (else back to 1). Write `sync/pull-plan.json`, and then
+   the sign, `.imageflow-sync-unfinished.json`, into the book folder.
+5. **The marker:** `sync/sync.json` gets `pull`.
+6. Rename the resources into place; save the documents with the save journal (texts, `photos.json`, `project.json`, then texts that go); remove the resources that go.
+7. Read every file of the plan again. Each must have the digest of the version, or 6 is done once more. Flush.
+8. `sync/sync.json` gets `lastSynced` and loses `pull`, in one rename. Then the sign goes, then the plan and `sync/staged/`, and the new revision is published.
+
+**The folder without its state.** The marker is in the state on this Mac, which a book folder can leave behind. The sign (`PullSign`) goes with it, and has the digest of every file of the plan before and after. A folder with a
+sign opens, for editing or reading, only if that is safe:
+
+| The folder with the sign | Opening it for editing |
+| --- | --- |
+| is where the pull was begun | the pull is finished |
+| was moved to another disk, and the old folder is gone | the pull is finished there, and the state is that folder's from then on |
+| is a copy beside the original, is on another Mac, or it cannot be told whether the old folder is gone (its disk is not connected, or is exFAT or FAT): no file was changed yet, or every one was | it opens as any copy or unknown book does, and the sign goes |
+| the same, but with some files of each version | `unfinishedSync`, whatever is tried here. The Mac that began can finish its folder. Nothing is changed in this one |
+| the state has the plan and no marker | left over from a pull that never began or has ended: the sign goes |
+
+An open session looks for the sign, too, before it takes in what is in the folder or copies it. A copy that leaves hidden files out has no sign, and **shows the mixture**. In a folder that two Macs share, the files and the sign
+arrive in any order: such a folder is safe only when it is whole on both.
+
+A crash up to 4 leaves the old book. From 5 to 8 the next opening for editing finishes the pull (`PullRun.resume`, before `BookClaim` looks at the book), and reading it only is refused. It is the same work as 6 to 8 and
+may itself be cut off anywhere.
+
+**What it relies on**
+
+- *Whether it can be finished is decided before the marker.* The plan and all bytes are on the disk by then, so that finishing needs neither the document core nor the remote.
+- *When every file of the plan has its digest, the book has the version's state revision.* Step 3 computed it from just these digests and the files that stay.
+- *The plan belongs to one marker,* by the SHA-256 of the bytes of `pull`. A plan left alone means nothing, and a marker without its plan is Electron's: `unfinishedSync`, as before.
+- *What is in the way is never replaced after a look.* It is moved aside under a name nobody sweeps and then looked at. Only what the pull began with, or its own file, is deleted; what another program wrote is kept in the
+  book folder and reported (`BookNotice.kept`), also when it was written after a crash.
+  Its name is written down in the state (`sync/pull-kept.json`) before it gets it, until an opening that succeeded has reported it.
+- *A file is moved only when its successor is in hand,* and nothing is touched before every file that is still to come was found whole and the marker is on the disk.
+- *Missing is not deleted.* A text or file goes only if the version no longer refers to it. One it refers to without having it stays as it is here.
+  A local file that cannot be read stops the pull.
+- *What is derived does not hold it up:* `assets-meta.json` gets the new facts if it can.
+- *While a pull is unfinished the folder is neither version.* So the session does not look at it, save, copy or edit before it is finished.
+
+**The marker** is Electron's `pull` (`syncStateSchema` in `desktop/sync-pull.ts`), member for member. Its schema is strict, so what the store needs besides is in the plan. The rest of `sync.json` stays byte for byte.
+
+**Undo.** A pull is no step of Undo, and Revert to Last Opened does not take it back. Steps are forgotten as after a change from outside: those that touched a document it changed, and what is only reached through them.
+
+**Limits.** A version is refused if a folder of texts only changes the case of its name, if a text is over 5 MB or a file in `files/` over 20 MB, or if a name is one that a book ignores. If a staged file is lost after the marker, the book opens
+only when it is staged again. Behind a save that hangs, being cancelled takes effect only when that ends.
 
 ### What is known of the pictures
 
@@ -1205,7 +1287,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
-| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`). The app does not use it yet. |
+| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), and the Inspector (`LiveBook.inspector`). The app uses it only with `--swift-document`. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
@@ -1354,8 +1436,8 @@ opens copies of the books with `openBook` of `service/backend.ts`, hands it the 
 for every sheet, then again after layout switches, other edits and changes of the format. A photo's revision and the ID of a drawing are
 different in every run, so names stand for them. The tile key is TypeScript's byte for byte, except for a text whose front matter
 is YAML that Swift does not read (see above): the key then holds the header as it is written.
-`Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. Nothing in the app
-uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
+`Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. The app shows it only with
+`--swift-document` (see [The layout picker and the Inspector](#the-layout-picker-and-the-inspector)). `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
 conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
 writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
 declarations from `Fixtures/template/`, so `main.ts` writes those first.
@@ -1402,7 +1484,8 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 
 `Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: the first part of sync without Node
 ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
-does not use or link it yet**, and there is no CloudKit store, no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`.
+does not use or link it yet**, and there is no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`. The iCloud store is a library of its own
+beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one builds without CloudKit; a build that takes all of `Sources/Sync` as one module has to leave that folder out.
 
 | | |
 | --- | --- |
@@ -1418,7 +1501,27 @@ Differences from TypeScript:
 - A sync over a store without a change feed (a folder) lists what it needs each time; there is no one listing kept for the whole sync (`prepareSync`).
 - Half an emoji at the end of a title that TypeScript cut is read as U+FFFD.
 
-**Tests:** `swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
+### iCloud
+
+`CloudKitSyncStore` is `desktop/sync-store-cloudkit.ts` in Swift, over plain CloudKit operations. Zones, record names and fields are the same, so each app reads what the other wrote.
+
+| | |
+| --- | --- |
+| `CloudKitDatabase` | The calls the store needs, answered as CloudKit answers them. `FakeCloudKit` in the tests is one in memory. |
+| `SystemCloudKitDatabase` | The real one, and the only file that imports CloudKit. |
+| `CloudKitEntitlements` | Whether this process may use CloudKit, from its own entitlements. **A `CKContainer` in a process without them ends the process**, so `CloudKitSyncStore.iCloud()` and `SystemCloudKitDatabase.open()` look first and throw `unavailable`. |
+
+- *Account.* `SyncRemote(store, beforeCommit: store.accountCheck(for: user))` with the `userRecordID` that the sync began with. After `accountChanges`, compare `userRecordID`: CloudKit also says so when nothing changed.
+- *Retries.* `requestRateLimited`, `zoneBusy`, `serviceUnavailable` and `networkFailure` are sent again, five times in all, after the time CloudKit names. A wait of more than a minute is left to the caller (`retryAfter`).
+- *Lost replies.* If a put is retried and finds the object there with the SHA-256 it sent, it answers `created`. The Electron app answers that it existed.
+- *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
+- *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
+
+`Fixtures/cloudkit.json` holds the records that the Electron app's store writes (`node mac/Tests/SyncTests/Fixtures/make-cloudkit.mjs`). No test reaches the real CloudKit.
+
+### Tests of the storage
+
+`swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
 Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
 the repository's `node_modules` and is skipped without them.
 

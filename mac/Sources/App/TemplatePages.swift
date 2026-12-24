@@ -13,6 +13,9 @@ final class TemplatePages: TemplateDeclarationsSource {
     /// For checks: how many pages were opened.
     private(set) var opened = 0
 
+    /// The compiled template whose declarations the rules have. Its name says what is in it.
+    var bundle: URL? { given }
+
     /// The built editor app, which `build.sh` puts into the app.
     private static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
     private static let limitSeconds = 30, maximumLength = 8 * 1024 * 1024

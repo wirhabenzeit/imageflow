@@ -32,6 +32,7 @@ public final class EditQueue: @unchecked Sendable {
     public init(_ session: BookSession, rules: SwiftBookRules, maximumAnswers: Int = 100) {
         (self.session, self.rules, self.maximumAnswers) = (session, rules, maximumAnswers)
         session.waitBeforeClosing { [weak self] in await self?.editsSubmitted() }
+        session.holdBackSync { [weak self] in self?.isWorking ?? false }
     }
 
     // MARK: Editing
@@ -61,6 +62,9 @@ public final class EditQueue: @unchecked Sendable {
     }
 
     public func request(_ request: EditRequest) async -> EditOutcome { await submit(request).value }
+
+    /// Whether an edit that was submitted has no answer yet.
+    private var isWorking: Bool { lock.withLock { answers.count > answered.count } }
 
     private func finish(_ id: OperationID) {
         lock.withLock {
@@ -136,6 +140,12 @@ public final class EditQueue: @unchecked Sendable {
     public func keptContent(of sheet: ExactString) async throws -> (content: KeptContent, revision: BookRevision)? {
         let now = await session.current.snapshot
         return try await rules.loaded(now).keptContent(of: sheet).map { ($0, now.revision) }
+    }
+
+    /// The book as it is now, with what the template declares, for what a panel shows of it.
+    public func book() async throws -> (book: LiveBook, snapshot: BookSnapshot) {
+        let now = await session.current.snapshot
+        return (try await rules.loaded(now), now)
     }
 
     /// The photos, texts and files of the book as it is now, and where it uses them.

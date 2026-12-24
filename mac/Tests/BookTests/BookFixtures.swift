@@ -209,6 +209,9 @@ class BookTestCase: XCTestCase {
         return url
     }
 
+    /// A place for state besides that of the test: always on the startup disk.
+    func states(_ name: String) -> URL { local.appendingPathComponent(name) }
+
     /// What a crash leaves: the book and its state as they are now, as another book in places of their own.
     func afterACrash(of folder: URL, id: String, number: Int) throws -> (URL, BookLocations) {
         let copy = work.appendingPathComponent("crash-\(number).imageflow", isDirectory: true)
