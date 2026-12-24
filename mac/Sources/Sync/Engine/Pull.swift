@@ -14,7 +14,7 @@ extension SyncEngine {
         version.previousCommit = synced?.commitId
         try await stage(blob.content, [:], local)
         guard try await take(version, &outcome) else { return .again }
-        if outcome.pulled.last != tip.commitID { outcome.pulled.append(tip.commitID) }
+        if outcome.pulled.last != tip.commitID, !outcome.pushed.contains(tip.commitID) { outcome.pulled.append(tip.commitID) }
         return .again
     }
 

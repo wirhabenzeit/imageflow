@@ -1620,7 +1620,7 @@ and the app's pictures through `SyncPictures`; it knows neither AppKit nor Cloud
 | `sync(automatic:)` | Sends, takes in, or joins what both sides changed. Conflicts change nothing: the outcome is `diverged`, with both values of each, both titles and dates, and the Macs as far as they are known. |
 | `start()`, `stop()` | The book syncs on this Mac from now on, or no longer. A book that has a history with another remote is not started here (`off(.otherRemote)`). |
 | `resolve(id, choices:, keepingCopy:)` | Joins with the choice for each conflict, or one side for all. |
-| `keepBoth(id, goingOnWith:)` | This Mac's version becomes a book of its own beside this one, `<Book> (Conflict <date>).imageflow`, and this book the one of the remote. |
+| `keepBoth(id, goingOnWith:)` | This Mac's version becomes a book of its own beside this one, `<Book> (Conflict <date>).imageflow`, and this book the one of the remote. If the remote has others besides, they are joined with that one, or the outcome is a divergence about them. |
 | `openNotice()`, `openNoticeWasShown()` | A pull that was given up when the book was opened (`abandoned` with `atOpen`), to tell the user once. |
 | `status`, `statuses()` | Whether it runs, the last outcome, the last error, and `needsUpdate` when a newer ImageFlow writes to this remote. |
 | `SyncRepair.after(error)`, `fetchLostFiles` | What can be offered for a book that does not open as a sync was cut off, best first. |
@@ -1632,10 +1632,15 @@ a sync that was cut off anywhere is gone on with by the next. A book that never 
 
 **What must hold**
 
-- *A commit names as its parents only versions that the book here has in it,* and all the latest ones of the remote. So nothing another Mac sent falls out of the history.
-- *This Mac's version gives way only when it is elsewhere:* on the remote, in the merge, or in a conflict copy that was flushed, read again and found to have the same state revision. And `takeIn` compares the book once more.
+- *A commit names as its parents only versions that it has in it.* A version nobody chose stays one of the latest on the remote until somebody joins it. So nothing another Mac sent falls out of the book unseen.
+- *This Mac's version gives way only when it is elsewhere:* in the version that replaces it, in the merge, or in a conflict copy that was flushed, read again and found to have the same state revision. That it is on the remote as *another* version is not
+  enough. And `takeIn` compares the book once more. A copy the user asked for (`keepingCopy`) is always made.
+- *What a user takes back does not return by itself.* A merge compares both sides with what they began with. When two Macs have each joined the same versions, that is the merge of all versions they have in common, not one of them. When there is none, or
+  those Macs may have decided its conflicts differently, everything that differs is a conflict.
 - *A file that cannot be read stops the sync* (`SnapshotRefused.unreadable`). One the book refers to and that is gone comes back from the version last synced, as nobody removed it from the book.
 - *A pull that was given up is never a version to begin with.* Without `lastSynced` nothing is merged: the book counts as this Mac's own version and both are kept. Only if it still has the state it was given up in is it replaced without a copy.
+- *A template without a file is no edit* while the version last synced has one: `templateMissing`, and nothing is sent. A single file that is gone is an edit.
+- *Versions that only look like several are left alone:* while a commit names a parent that has not arrived, and that may be what lies between them, the outcome is `remoteBehind`.
 - *A remote that lacks the version last synced gets nothing* (`remoteBehind`), nor does one with a newer format, a deleted book, or another identity.
 
 ### What is written, in which order
@@ -1656,14 +1661,26 @@ If the commit of 3 arrives only after another push or merge, it is one more vers
 session or the next opening finishes. If a staged file is lost then, the next sync, or `fetchLostFiles` for a book that does not open, gets it again. The manifests are on no remote and are made again from the snapshot; only the same bytes count. Those of a *merge*
 may be nowhere else: then `copyUnfinished` is what is left.
 
-**A merge** is taken in first and sent afterwards, by an ordinary push. `lastSynced` is the remote's version then, and the merge an edit after it. *A crash in between:* the next sync pushes. With several versions on the remote only the last is
-recorded; the others are joined again, which finds the same changes on both sides, but may ask again about a conflict that was decided.
+**A merge with one version** of the remote is taken in first and sent afterwards, by an ordinary push. `lastSynced` is the remote's version then, and the merge an edit after it. *A crash in between:* the next sync pushes.
 
-**Keep both:** the version of the remote is staged and checked, then the copy is made and compared, then the version is taken in. *A crash after the copy:* the book is as it was, and is asked about again; a second copy may come of it.
+**A merge of several versions** is sent first and taken in afterwards, since no single one of them says what the book would have. The book stays as it is up to step 5.
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | `sync/staged/`: the files of the merge; the conflict copy, if one was asked for | Nothing has changed. The copy stays; a second may come of the next try. |
+| 2 | This Mac's edits, if it has some, as a version of their own after the one last synced: the push above, all its steps, with `lastSynced` | One more version on the remote, and the next sync joins them all. A choice the user made is asked for again. |
+| 3 | The texts that were joined, then `sync/push.json` with the merge, without a record for `sync.json` | The next sync sends the very same merge, with the choices in it, if the remote has the same versions still. Else it joins anew. |
+| 4 | The snapshot and the commit, which follows every version it has in it; the note goes | The next sync takes the merge in, as one that follows its own version. The same when the reply was lost. |
+| 5 | `takeIn`, with `lastSynced` the merge | As for any pull. |
+
+An edit the user makes anywhere in between is one after `lastSynced`, which is just what the book had when they made it. So it is joined with the merge, or is a conflict, and is never undone silently.
+
+**Keep both:** the chosen version of the remote is staged and checked, then the copy is made and compared, then the version is taken in, and `lastSynced` is that one alone. *A crash after the copy:* the book is as it was, and is asked about again; a second copy may come of it.
 
 ### Differences from Electron
 
-- The merge goes into the book before it goes to the remote. Electron stages the merge, sends its commit, and then pulls it.
+- A merge with one version of the remote goes into the book before it goes to the remote. Electron always sends it first. With several versions this app does, too, but sends this Mac's edits as a version of their own before.
+- "Keep both" with several versions on the remote drops none. Electron names all of them as parents of the chosen one, and the others are in no book then.
 - The commit is written down before it is sent. Electron recognizes a version whose reply was lost by its state, so after another edit it merges with its own.
 - Conflicts never have a provisional winner in the book, also not when the user asked for the sync.
 - An automatic sync leaves several versions that were just sent (15 s) to the Mac that sent the last, and says until when (`waiting`).

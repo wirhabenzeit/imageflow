@@ -499,7 +499,7 @@ public actor BookSession {
     /// The last answers: the same few versions are compared again and again, and each takes reading the whole file.
     private var kept: [(id: String, project: Data, result: Data)] = []
 
-    /// After `bookID` changed: edits that wait for a save get the new one. `always`: also when nothing waits, which is then saved.
+    /// After `bookID` changed: edits that wait for a save get the new one. `always`: also when nothing waits; `write(savingID:)` saves it then.
     private func renewID(always: Bool = false) {
         guard always || !unsaved.isEmpty, let project = snapshot.documents[BookPath.project], keepingID(project) != project else { return }
         var documents = snapshot.documents
@@ -708,9 +708,10 @@ public actor BookSession {
     }
 
     /// One save, with what follows from it. Needs a turn in `files`. Throws a `BookError`.
-    private func write() async throws -> BookRevision {
+    /// `savingID`: also when nothing but the id is lacking on the disk.
+    private func write(savingID: Bool = false) async throws -> BookRevision {
         do {
-            let saved = try await replaceFiles()
+            let saved = try await replaceFiles(savingID: savingID)
             (saveProblem, failures, reported) = (nil, 0, nil)
             if !imports.isEmpty {
                 let manifests = BookPath.manifests.compactMap { disk.documents[$0] }
@@ -735,7 +736,7 @@ public actor BookSession {
         }
     }
 
-    private func replaceFiles() async throws -> BookRevision {
+    private func replaceFiles(savingID: Bool) async throws -> BookRevision {
         // A second time only when what stood in the way turned out to be nothing.
         for attempt in 1... {
             if pull != nil { try await finishPull() }
@@ -769,7 +770,7 @@ public actor BookSession {
             guard !closed else { throw BookError.closed }
             // From here to its end the save is of this snapshot, whatever is edited meanwhile.
             let target = snapshot
-            let changes = unsaved
+            let changes = savingID && disk.documents[BookPath.project] != target.documents[BookPath.project] ? unsaved.union([BookPath.project]) : unsaved
             guard !changes.isEmpty else { return target.revision }
             await clearSign()
             // The manifests are one thing: neither is saved beside a version of the other the session has not seen.
@@ -1797,15 +1798,16 @@ public actor BookSession {
         guard access == .edit else { throw BookError.readOnly }
         await editsAskedFor()
         return try await withFiles {
-            for _ in 0..<5 {
-                do { _ = try await write() } catch {
+            for attempt in 0..<5 {
+                // Only when the look below found the file without it.
+                do { _ = try await write(savingID: attempt > 0) } catch {
                     told(error)
                     throw error
                 }
                 await look()
                 guard !closed else { throw BookError.closed }
                 if let problem = shown.problem ?? lastFailure { throw problem }
-                if let project = snapshot.documents[BookPath.project], keepingID(project) != project {
+                if let project = disk.documents[BookPath.project], keepingID(project) != project {
                     await edits.enter(self)
                     renewID(always: true)
                     edits.leave()

@@ -161,6 +161,38 @@ class EngineTestCase: XCTestCase {
         return (one, other)
     }
 
+    /// A photo whose original this Mac has, with its fact in the book.
+    func add(_ id: String, _ text: String, to mac: Mac, preview: Bool = true) async throws -> String {
+        let place = work.appendingPathComponent(mac.name + "/" + UUID().uuidString), bytes = Data(text.utf8), digest = SyncDigest.of(bytes)
+        try bytes.write(to: place)
+        await mac.pictures.set(id, .init(digest: digest, url: place), preview: preview ? Data(("preview of " + text).utf8) : nil)
+        let fact = #"{"width": 10, "height": 8, "digest": "\#(digest)", "verified": "2026-12-01T10:00:00.000Z"}"#
+        await mac.session.record(pictureFacts: [id: Data(fact.utf8)])
+        return digest
+    }
+    /// Two versions on the remote, neither of which follows the other: `other` sends its edit in the moment before `one` does.
+    func fork(_ one: Mac, _ other: Mac) async throws {
+        try await at(one, .before, "/snapshots/") {
+            let sent = try await other.engine.sync()
+            XCTAssertEqual(sent.pushed.count, 1)
+            self.clock.wait(1)
+        }
+        try await one.engine.sync()
+        one.store.step = { _, _ in }
+        clock.wait(1)
+        let count = try await tips().count
+        XCTAssertEqual(count, 2)
+    }
+    /// Does something once, as a Mac puts something.
+    func at(_ mac: Mac, _ moment: WatchedStore.Moment, _ request: String, _ body: @escaping @Sendable () async throws -> Void) async throws {
+        let isDone = Locked(false)
+        mac.store.step = { now, asked in
+            guard now == moment, asked.hasPrefix("put"), asked.contains(request), !isDone.value else { return }
+            isDone.change { $0 = true }
+            try await body()
+        }
+    }
+
     @discardableResult
     func inSync(_ outcome: SyncOutcome, line: UInt = #line) throws -> SyncOutcome {
         guard case .inSync = outcome.result else { throw XCTestError(.failureWhileWaiting, userInfo: [NSLocalizedDescriptionKey: "line \(line): \(outcome.result)"]) }

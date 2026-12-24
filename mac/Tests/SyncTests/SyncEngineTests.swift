@@ -218,20 +218,6 @@ final class SyncEngineTests: EngineTestCase {
 
     // MARK: - Sent at the same time
 
-    /// Two versions on the remote, neither of which follows the other: `other` sends its edit in the moment before `one` does.
-    private func fork(_ one: Mac, _ other: Mac) async throws {
-        let isDone = Locked(false)
-        one.store.step = { moment, request in
-            guard moment == .before, request.contains("/snapshots/"), request.hasPrefix("put") || request.hasPrefix("batch"), !isDone.value else { return }
-            isDone.change { $0 = true }
-            let sent = try await other.engine.sync()
-            XCTAssertEqual(sent.pushed.count, 1)
-            self.clock.wait(1)
-        }
-        try await one.engine.sync()
-        XCTAssertTrue(isDone.value)
-    }
-
     func testVersionsSentAtTheSameTimeAreJoined() async throws {
         let (one, other) = try await pair()
         let third = try await second("Living room", of: one)
@@ -276,9 +262,16 @@ final class SyncEngineTests: EngineTestCase {
         await assertThrows(.versionNeeded) { try await third.engine.keepBoth(divergence.id) }
         XCTAssertEqual(try copies(third), [])
         let studio = try XCTUnwrap(divergence.versions.first { $0.title == "From the studio" })
-        let kept = try await inSync(third.engine.keepBoth(divergence.id, goingOnWith: studio.id))
+        let kept = try await third.engine.keepBoth(divergence.id, goingOnWith: studio.id)
         XCTAssertEqual(try third.title(), "From the studio")
         XCTAssertEqual(try third.title(in: XCTUnwrap(kept.conflictCopies.first)), "From the living room")
+        // The laptop's is still to be decided, and nobody has said that it is in the book.
+        let rest = try diverged(kept)
+        XCTAssertEqual(rest.conflicts.count, 1)
+        let open = try await tips()
+        XCTAssertEqual(open.map(\.commitID), two.map(\.commitID))
+        try await inSync(third.engine.resolve(rest.id, choices: MergeChoices(defaultSide: .local)))
+        XCTAssertEqual(try third.title(), "From the studio")
         let tip = try await tips()
         XCTAssertEqual(tip.count, 1)
         XCTAssertEqual(Set(tip[0].parents), Set(two.map(\.commitID)))
@@ -378,6 +371,62 @@ final class SyncEngineTests: EngineTestCase {
         let other = try await second("Laptop " + name, of: one)
         clock.wait(60)
         return (one, other)
+    }
+
+    /// A folder that is gone is no edit of the template; a file of it that is gone is one.
+    func testTheTemplateIsGone() async throws {
+        for theirsToo in [false, true] {
+            store = MemoryStore()
+            let (one, other) = try await pair(named: theirsToo ? "both" : "one"), place = one.folder.appendingPathComponent("template"), aside = work.appendingPathComponent(UUID().uuidString)
+            if theirsToo {
+                try await other.caption("segla", "Theirs")
+                try await inSync(other.engine.sync())
+            }
+            let count = try await commits().count
+            try FileManager.default.moveItem(at: place, to: aside)
+            for isEmpty in [false, true] {
+                if isEmpty { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+                _ = one.store.requests()
+                await assertFails(one) { $0 as? SyncEngineError == .templateMissing }
+                XCTAssertEqual(one.store.requests().filter { $0.hasPrefix("put") || $0.hasPrefix("batch") }, [])
+                let status = await one.engine.status, now = try await commits().count
+                XCTAssertEqual(status.error as? SyncEngineError, .templateMissing)
+                XCTAssertEqual(now, count)
+            }
+            try FileManager.default.removeItem(at: place)
+            try FileManager.default.moveItem(at: aside, to: place)
+            try FileManager.default.removeItem(at: place.appendingPathComponent("Style.css"))
+            try await inSync(one.engine.sync())
+            try await inSync(other.engine.sync())
+            try await assertSame(one, other)
+            XCTAssertEqual(try files(in: other.folder.appendingPathComponent("template")), ["index.tsx"])
+        }
+    }
+
+    /// A book of before books had ids. The file has the id before anything is sent, as the snapshot says what it says.
+    func testABookWithoutAnID() async throws {
+        let one = try await first()
+        let folder = work.appendingPathComponent("Old/Coast.imageflow", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: one.folder, to: folder)
+        let project = NSMutableDictionary(dictionary: try one.json("project.json"))
+        project["bookId"] = nil
+        try JSONSerialization.data(withJSONObject: project).write(to: folder.appendingPathComponent("project.json"))
+        let old = try await mac("Old", folder)
+        let id = try await XCTUnwrapped(old.session.bookID)
+        XCTAssertNil(try old.json("project.json")["bookId"], "opening writes nothing")
+        try await old.session.save()
+        XCTAssertNil(try old.json("project.json")["bookId"], "nor does a save of nothing")
+        try await inSync(old.engine.start())
+        XCTAssertEqual(try old.json("project.json")["bookId"] as? String, id)
+        let tip = try await XCTUnwrapped(tips(id).first), bytes = try await XCTUnwrapped(store.get("books/\(id)/content/" + tip.stateDigest))
+        XCTAssertEqual(try StateBlob.read(Array(bytes), digest: tip.stateDigest).project.string("bookId"), id)
+
+        let other = try await second("Laptop", of: old)
+        try await old.title("Edited")
+        try await inSync(old.engine.sync())
+        try await inSync(other.engine.sync())
+        XCTAssertEqual(try other.title(), "Edited")
     }
 
     // MARK: - What the remote says
@@ -522,15 +571,6 @@ final class SyncEngineTests: EngineTestCase {
     }
 
     // MARK: - Pictures
-
-    private func add(_ id: String, _ text: String, to mac: Mac, preview: Bool = true) async throws -> String {
-        let place = work.appendingPathComponent(mac.name + "/" + UUID().uuidString), bytes = Data(text.utf8), digest = SyncDigest.of(bytes)
-        try bytes.write(to: place)
-        await mac.pictures.set(id, .init(digest: digest, url: place), preview: preview ? Data(("preview of " + text).utf8) : nil)
-        let fact = #"{"width": 10, "height": 8, "digest": "\#(digest)", "verified": "2026-12-01T10:00:00.000Z"}"#
-        await mac.session.record(pictureFacts: [id: Data(fact.utf8)])
-        return digest
-    }
 
     func testPicturesGoWithTheBook() async throws {
         let (one, other) = try await pair()

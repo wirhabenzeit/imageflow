@@ -11,8 +11,8 @@ public struct SyncOutcome: Sendable {
         case diverged(SyncDivergence)
         /// Deleted from sync on another Mac. The book here stays, and is not sent.
         case deleted(at: String)
-        /// The remote does not have the version that this Mac last synced: another Mac's files are still arriving, or it was put back from a backup. Nothing is sent, which
-        /// would begin a second history.
+        /// The remote does not have the version that this Mac last synced, or one that lies between two it has: another Mac's files are still arriving, or it was put back
+        /// from a backup. Nothing is sent, which would begin a second history.
         case remoteBehind
         /// Several Macs have just sent versions. One of the others will most likely join them; if all did, there would be as many versions again. An automatic sync
         /// is to be asked for again at this time.
@@ -44,7 +44,7 @@ public struct SyncDivergence: Sendable, Identifiable {
     public enum Reason: Sendable {
         /// Both changed the same. `winner` of each is the side that `resolve` would take without a choice.
         case conflicts([MergeConflict])
-        /// Nothing tells what each side changed: a pull was given up here, or the versions began apart. Only `keepBoth` goes on.
+        /// Nothing tells what this Mac changed: a pull was given up here, or the book was never synced here. Only `keepBoth` goes on.
         case noCommonVersion
         /// What came of a merge would be no book. Only `keepBoth` goes on.
         case notMergeable(String)
@@ -81,6 +81,8 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
     case refused(SyncRefusal)
     /// `keepBoth` for a book with several versions on the remote needs the one to go on with.
     case versionNeeded
+    /// No file of the template is left, and the version last synced has some. Sent like this, they would go on every Mac.
+    case templateMissing
     /// The conflict copy at the URL does not hold what the book does, though nobody edited it. It is left there.
     case copyDiffers(URL)
 
@@ -90,6 +92,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
         case .refused(.cannotHold(let paths)): return "The synced version has files that this Mac cannot hold (\(paths.joined(separator: ", "))). The book was not changed."
         case .refused: return "The synced version could not be put in place. The book was not changed."
         case .copyDiffers(let copy): return "The copy “\(copy.lastPathComponent)” does not hold the same as the book. The book was not changed."
+        case .templateMissing: return "The book’s template folder is missing or empty. Put it back, and sync again. Nothing was sent."
         case .versionNeeded: return "There are several versions of this book. Choose the one to go on with."
         }
     }

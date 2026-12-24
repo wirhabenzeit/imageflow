@@ -13,8 +13,8 @@ import ImageFlowBookRules
 /// - `Pull.swift`: a version is downloaded, checked and handed to `BookSession.takeIn`.
 /// - `Merge.swift`: versions are joined, or a `SyncDivergence` says what cannot be.
 ///
-/// **Nothing is sent that would leave out what the remote has, and nothing here is written over that is nowhere else.** A commit names as its parents the versions
-/// that the book here really has in it. This Mac's version goes under one of the remote's only when it is on the remote, is in the merge, or lies beside the book as a copy.
+/// **Nothing is sent that would leave out what the remote has, and nothing here is written over that is nowhere else.** A commit names as its parents only versions
+/// that it has in it. This Mac's version goes under one of the remote's only when that has it in it, or it lies beside the book as a copy.
 public actor SyncEngine {
     public struct Options: Sendable {
         /// This Mac, as the user knows it: it is written beside originals that it is the first to send.
@@ -32,8 +32,6 @@ public actor SyncEngine {
 
     /// Snapshots that were read or sent, by digest: the last few.
     private var snapshots: [(digest: String, blob: StateBlob)] = []
-    /// Commits that are in the book here though `lastSynced` names only one of them, the last: several versions were joined. Until one commit follows them all.
-    var joined: (last: String, commits: Set<String>)?
     /// Copies of this Mac's version, checked, by its state revision.
     var copies: [String: URL] = [:]
     /// Originals known to be on the remote, by key.
@@ -68,7 +66,8 @@ public actor SyncEngine {
     public func resolve(_ divergence: SyncDivergence.ID, choices: MergeChoices, keepingCopy: Bool = false) async throws -> SyncOutcome {
         try await run(.resolve(divergence, choices, keepingCopy: keepingCopy))
     }
-    /// Keeps this Mac's version as a book of its own beside this one, and makes this one the version of the remote: `version`, if there are several.
+    /// Keeps this Mac's version as a book of its own beside this one, and makes this one the version of the remote: `version`, if there are several. The others of the remote
+    /// are joined with that then, or the outcome is a divergence about them.
     @discardableResult
     public func keepBoth(_ divergence: SyncDivergence.ID, goingOnWith version: SyncDivergence.Version.ID? = nil) async throws -> SyncOutcome {
         try await run(.keepBoth(divergence, version))
@@ -152,6 +151,8 @@ public actor SyncEngine {
         if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
         if try await settleSent(remoteID, synced, commits, tips, local, &outcome) { return .again }
 
+        if Self.isArriving(tips, commits) { return .done(.remoteBehind) }
+
         if let abandoned = record.abandoned, synced == nil {
             // The book may be half of one version and half of another. It is never sent as the first version of a book the remote does not have (yet).
             guard let tip = tips.last else { return .done(.remoteBehind) }
@@ -168,6 +169,7 @@ public actor SyncEngine {
         case .initialPush: return try await push(local, following: [], remoteID, synced, &outcome)
         case .adopt(let tip), .fastForward(let tip, _): return try await pull(tip, local, synced, &outcome)
         case .push(let tip):
+            try await checkTemplate(local, synced)
             if try await putBackMissing(local, synced, &outcome) { return .again }
             return try await push(local, following: [tip], remoteID, synced, &outcome)
         case .inSync(let tip):
@@ -175,12 +177,25 @@ public actor SyncEngine {
             if await isAhead(local, of: blob) { return try await push(local, following: [tip], remoteID, synced, &outcome) }
             return await finished(local, blob, &outcome)
         case .diverged(let tips):
+            try await checkTemplate(local, synced)
             if try await putBackMissing(local, synced, &outcome) { return .again }
-            let known = joined.flatMap { $0.last == synced?.commitId ? $0.commits : nil } ?? []
-            if tips.allSatisfy({ known.contains($0.commitID) }) { return try await push(local, following: tips, remoteID, synced, &outcome) }
             if request.isAutomatic, tips.count > 1, let until = settlesAt(tips, synced) { return .done(.waiting(until: until)) }
-            return try await join(tips, known, commits, local, synced, &request, &outcome)
+            return try await join(tips, commits, local, remoteID, synced, &request, &outcome)
         }
+    }
+
+    /// Whether a commit is lacking that may lie between these versions: they look like several while one follows the other. What is lacking behind all of them does not matter.
+    static func isArriving(_ tips: [CommitHeader], _ commits: [CommitHeader]) -> Bool {
+        guard tips.count > 1 else { return false }
+        let (listed, history) = (Set(commits.map(\.commitID)), CommitHistory(commits.map(\.commit)))
+        let gaps = commits.filter { !listed.isSuperset(of: $0.parents) }
+        return gaps.contains { gap in !tips.allSatisfy { history.isAncestor(ExactString(gap.commitID), of: ExactString($0.commitID)) } }
+    }
+    /// A template whose folder is gone was moved or not copied, rather than deleted file by file; on every other Mac it would go, too.
+    private func checkTemplate(_ local: LocalBook, _ synced: SyncedRecord?) async throws {
+        func hasTemplate(_ content: JObject) -> Bool { content.keys.contains { $0.hasPrefix("template/") } }
+        guard let synced, !hasTemplate(local.state.content), hasTemplate(try await snapshot(synced.stateDigest, of: local.id).content) else { return }
+        throw SyncEngineError.templateMissing
     }
 
     /// Until when another Mac may be about to join these versions; nil when it is for this one to do.

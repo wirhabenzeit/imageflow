@@ -225,21 +225,13 @@ final class SyncEngineCrashTests: EngineTestCase {
             let third = try await self.second("Living room", of: one)
             try await one.title("From the studio")
             try await other.caption("segla", "From the laptop")
-            let isDone = Locked(false)
-            one.store.step = { moment, request in
-                guard moment == .before, request.hasPrefix("put"), request.contains("/snapshots/"), !isDone.value else { return }
-                isDone.change { $0 = true }
-                _ = try await other.engine.sync()
-            }
-            _ = try? await one.engine.sync()
+            try await self.fork(one, other)
             self.clock.wait(60)
-            let count = try await self.tips().count
-            XCTAssertEqual(count, 2)
-            let isCut = self.cut(third, .before, "/snapshots/")
+            let before = try third.text("project.json"), isCut = self.cut(third, .before, "/snapshots/")
             await self.assertFails(third)
             XCTAssertTrue(isCut.value)
-            XCTAssertEqual(try third.title(), "From the studio")
-            XCTAssertEqual(try third.caption("segla"), "From the laptop")
+            // The merge is written down, and the book is what it was.
+            XCTAssertEqual(try third.text("project.json"), before)
             try await self.goOn(third, after)
             try await self.inSync(third.engine.sync())
             for mac in [one, other] { try await self.inSync(mac.engine.sync()) }

@@ -10,8 +10,8 @@ private struct SentNote: Codable {
     /// What the book had last synced then. When it has synced something else since, the note says nothing any more.
     let previous: String?
     let commit: Data, snapshot: Data
-    /// What to record once the commit is there.
-    let record: SyncedRecord
+    /// What to record once the commit is there. nil for one that joins versions: the book here is not that version yet, and takes it in like any other.
+    let record: SyncedRecord?
 }
 
 extension SyncEngine {
@@ -19,34 +19,41 @@ extension SyncEngine {
     ///
     /// In this order: the files, then the note, then the snapshot and the commit, then the record. Before the commit nothing on the remote refers to what was sent.
     func push(_ local: LocalBook, following tips: [CommitHeader], _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Step {
+        await finished(local, try await send(local, following: tips, remoteID, synced, &outcome).blob, &outcome)
+    }
+    func send(_ local: LocalBook, following tips: [CommitHeader], _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> (header: CommitHeader, record: SyncedRecord, blob: StateBlob) {
         var blobs: [StateBlob] = []
         for tip in tips { blobs.append(try await snapshot(tip).blob) }
         let before = blobs.isEmpty ? nil : PushedFacts.combined(blobs)
         let made = try await makeSnapshot(local, following: blobs, before, synced)
         // Nothing the remote does not have: what seemed to be new cannot be sent, as a copy that is gone.
         if tips.count == 1, made.digest == tips[0].stateDigest {
-            try await session.change(syncRecord: .synced(made.record(tips[0], local, synced)))
-            return await finished(local, made.blob, &outcome)
+            let record = made.record(tips[0], local, synced)
+            try await session.change(syncRecord: .synced(record))
+            return (tips[0], record, made.blob)
         }
         let header = try CommitHeader(commitID: UUID().uuidString.lowercased(), bookID: local.id, parents: tips.prefix(16).map(\.commitID), bookStateRevision: local.revision,
                                       createdAt: SyncTime.text(options.now()), title: local.title, stateDigest: made.digest, coverDigest: tips.compactMap(\.coverDigest).last)
         let record = made.record(header, local, synced)
         try Task.checkCancellation()
-        try await session.write(sentNote: JSONEncoder().encode(SentNote(remoteID: remoteID, previous: synced?.commitId, commit: header.stored(), snapshot: made.bytes, record: record)))
-        try await remote.put(header, state: made.bytes)
+        try await send(header, made.bytes, record, remoteID, synced, &outcome)
         remember(made.blob, made.digest)
+        return (header, record, made.blob)
+    }
+    /// All that the snapshot refers to is on the remote already.
+    func send(_ header: CommitHeader, _ snapshot: Data, _ record: SyncedRecord?, _ remoteID: String, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws {
+        try await session.write(sentNote: JSONEncoder().encode(SentNote(remoteID: remoteID, previous: synced?.commitId, commit: header.stored(), snapshot: snapshot, record: record)))
+        try await remote.put(header, state: snapshot)
         try await conclude(header, record, &outcome)
-        return await finished(local, made.blob, &outcome)
     }
 
-    private func conclude(_ header: CommitHeader, _ record: SyncedRecord, _ outcome: inout SyncOutcome) async throws {
-        try await session.change(syncRecord: .synced(record))
+    private func conclude(_ header: CommitHeader, _ record: SyncedRecord?, _ outcome: inout SyncOutcome) async throws {
+        if let record { try await session.change(syncRecord: .synced(record)) }
         try? await session.write(sentNote: nil)
         outcome.pushed.append(header.commitID)
-        joined = nil
     }
 
-    /// Finds out what became of a commit that this Mac sent, or was about to, and does not know of. True when the record has it now.
+    /// Finds out what became of a commit that this Mac sent, or was about to, and does not know of. True when it is there now.
     func settleSent(_ remoteID: String, _ synced: SyncedRecord?, _ commits: [CommitHeader], _ tips: [CommitHeader], _ local: LocalBook, _ outcome: inout SyncOutcome) async throws -> Bool {
         guard let file = try await session.sentNote() else { return false }
         guard let note = try? JSONDecoder().decode(SentNote.self, from: file), note.version == 1, note.remoteID == remoteID, note.previous == synced?.commitId,
@@ -132,6 +139,25 @@ extension SyncEngine {
             else if isHere { named[id] = NamedOriginal(digest: original.digest, at: SyncTime.text(options.now()), by: options.mac.map { ExactString(String($0.prefix(100))) }) }
         }
         return (originals, named)
+    }
+
+    /// The snapshot of a merge. All of `parents` are on the remote whole, `own` is what this Mac sent of it. `changed`: the photos of which this Mac's facts go first.
+    func makeSnapshot(of version: BookVersion, following parents: [StateBlob], own: StateBlob?, _ local: LocalBook, _ changed: (originals: Set<ExactString>, marks: Set<ExactString>)) throws -> (state: SyncState, blob: StateBlob, bytes: Data, digest: String) {
+        let state = try SyncState(version), all = PushedFacts.combined(parents)
+        let marks = Dictionary(local.pictures.marks.map { (ExactString($0.key), $0.value) }) { one, _ in one }
+        let facts = PushedFacts.merged(photos: state.photos, here: own?.facts ?? JObject(), before: all.facts, changed: changed.originals, marks: marks, changedMarks: own == nil ? [] : changed.marks)
+        var originals = OrderedMap<OriginalBlob>(), named = OrderedMap<NamedOriginal>(), previews = OrderedMap<PreviewBlob>()
+        for id in PushedFacts.ownOriginals(state.photos).keys.map(\.text).sorted() {
+            let digest = facts.object(id)?.string("digest")
+            guard let original = ([own].compactMap { $0 } + parents).lazy.compactMap({ $0.originals[id] }).first(where: { $0.digest == digest }) ?? all.originals[id] else { continue }
+            originals[id] = original
+            named[id] = parents.compactMap { $0.named?[id] }.filter { $0.digest == original.digest }.min { $0.at < $1.at }
+        }
+        for digest in Set(PushedFacts.digests(facts).values).sorted() { previews[digest] = all.previews[digest] }
+        let mirror = MirrorReadings.merged(JObject(), before: all.mirror, keys: MirrorReadings.keys(of: state.project), mine: [])
+        let made = try state.snapshot(following: parents, assetsMeta: JObject([("version", .number(1)), ("assets", .object(facts))]), originals: originals, named: named.isEmpty ? nil : named,
+                                      previews: previews, mirror: mirror)
+        return (state, made.blob, Data(made.bytes), made.digest)
     }
 
     private func sendPreviews(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?) async throws -> OrderedMap<PreviewBlob> {
