@@ -1171,6 +1171,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
 | `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`). The app does not use it yet. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
@@ -1288,6 +1289,8 @@ opens copies of the books with `openBook` of `service/backend.ts`, hands it the 
 for every sheet, then again after layout switches, other edits and changes of the format. A photo's revision and the ID of a drawing are
 different in every run, so names stand for them. The tile key is TypeScript's byte for byte, except for a text whose front matter
 is YAML that Swift does not read (see above): the key then holds the header as it is written.
+What the panels show is compared with what the document service itself answers: `Generator/sheet-list.ts` lets `service/backend.ts` follow each book through
+many states, and tells it what the template declares, so no template runs and no browser starts. `Fixtures/sheet-list/<book>.json` holds the states and the answers.
 
 The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
 `Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
