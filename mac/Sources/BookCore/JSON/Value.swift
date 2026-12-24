@@ -49,6 +49,8 @@ public struct Record: Equatable, Sendable {
 
     public init() {}
     public init(_ object: JObject) { entries = object.entries.map { Entry(key: ExactString($0.key), value: Value($0.value)) } }
+    /// Fields without a value are left out.
+    public init(_ fields: KeyValuePairs<ExactString, Value?>) { for (key, value) in fields { if let value { set(key, value) } } }
     /// Of entries of other records. They have to be in the key order of a JavaScript object, and no key may come twice.
     init(ordered entries: [Entry]) { self.entries = entries }
     /// A new object that can be changed in place.

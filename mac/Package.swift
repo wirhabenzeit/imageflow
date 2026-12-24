@@ -25,7 +25,7 @@ let package = Package(
         .target(name: "ImageFlowSyncCloudKit", dependencies: ["ImageFlowSync"], path: "Sources/Sync/CloudKit"),
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents", resources: [.copy("Resources")]),
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
-        .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing"], path: "Sources/AgentTools"),
+        .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowCanvas", "ImageFlowPictures"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),

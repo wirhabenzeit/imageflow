@@ -1780,8 +1780,8 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `apply_book_changes` and `list_book_checkpoints`
-are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`
+and `list_book_checkpoints` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
@@ -1822,6 +1822,18 @@ and one that takes nothing of what the app writes for 30 s is closed.
   Undo brings the change back, and then the request counts as made again.
 - *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor. It is bounded as a change is:
   the rules wait 20 s for a template that does not answer, and the call tries again until its 30 s are over, so after about 40 s at most it is answered with `EDIT_IN_PROGRESS`.
+
+**What an agent sees** (`inspect_book`, `get_authoring_context`) is one state of the open book, whose revision the answer names:
+
+- `AgentBook.read` takes one snapshot of the session and never the edit queue, so it neither waits for edits nor holds any up. An edit made meanwhile is not in the answer. The template's files are
+  not in the snapshot: if they are others when the answer is ready, it is made again, up to four times, then `SOURCE_CHANGED`. The session looks at the folder first (`checkOutside`), as agents
+  edit the template with tools of their own and ask right after.
+- `BookInspection` in the document core says what is on spreads, cover and sources; `BookInspector` and `AuthoringContext` make the answers of it. The declarations come from `TemplatePages`. With a template that does not load, the book
+  is described without layouts and page numbers, and `diagnostics` say why.
+- *Nothing is rendered.* `checks.layout` is always `not-run`, so findings about the layout are missing, which Electron lists here. `check_book` and the `elements` view need a rendered page and answer `TOOL_NOT_AVAILABLE`.
+  `sync` and `sdk` are left out, as in Electron for a book that does not sync and an app without its type declarations: this app has nothing yet that writes `template/.imageflow-sdk`.
+- `sheet` is drawn by `PhotoSheet` from the photos' files and previews. A photo whose original is away is drawn from its preview.
+- Topics and examples are those of the skill in `Resources/skills`. `Resources/agents/mcp-context.json` has the guide, the capabilities and the list of topics; `scripts/generate-mcp-contract.mjs` writes it from `src/authoring-context.ts`.
 
 **The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.

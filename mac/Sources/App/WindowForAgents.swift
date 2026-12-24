@@ -36,8 +36,23 @@ final class WindowForAgents: AgentWindow {
         return RulesContext(originals: known)
     }
 
-    func templateFault() async -> TemplateFault? {
-        guard let editing = document?.editing else { return nil }
+    func pictures() async -> [String: AgentPicture] {
+        guard let pictures = document?.editing.pictures else { return [:] }
+        await pictures.firstAnswer()
+        let reports = await pictures.reports(), details = await pictures.details()
+        return Dictionary(uniqueKeysWithValues: reports.map { id, report in
+            (id, AgentPicture(fact: report.fact, file: details[id]?.original, thumbnail: details[id]?.thumbnail, problem: report.problem))
+        })
+    }
+
+    func template() async -> AgentTemplate {
+        guard let editing = document?.editing else { return .unavailable("The book is closed.") }
+        do { return .declared(try await editing.declarations.current()) } catch {
+            if let fault = await fault(of: editing) { return .fault(fault) }
+            return .unavailable("ImageFlow could not read the template: " + error.localizedDescription)
+        }
+    }
+    private func fault(of editing: BookEditing) async -> TemplateFault? {
         if case .fault(let error) = await editing.template.current() {
             return TemplateFault(isCompileError: true, error.problems.map { problem in
                 let place = problem.location.map { AgentDiagnostic.Location(path: $0.path, line: Double($0.line), column: Double($0.column)) }

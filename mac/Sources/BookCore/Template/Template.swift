@@ -222,11 +222,14 @@ public struct Template: Sendable {
     public let coverLayouts: OrderedMap<Layout>
     /// The operations that put the template's opening spreads into an empty book, in their order.
     let openingSpreads: [Record]
+    /// All of it as it was reported, in the format it was read for.
+    private let reported: Record
 
     /// Reads declarations that were checked before. What they lack or hold in another form is left out where the rules can
     /// do without it.
     public init(_ json: JSON) throws {
         guard let info = json.object else { throw TemplateError(problem: "they are no object") }
+        reported = Record(info)
         id = info.string("id") ?? ""
         version = info.string("version") ?? ""
         label = info.string("label")
@@ -277,6 +280,16 @@ public struct Template: Sendable {
         return template
     }
     func knows(format id: String) -> Bool { formats.has(id) }
+    /// The declarations as the page would report them for this format: `templateInfo` of `chooseFormat`.
+    var asDeclared: Record {
+        let id = ExactString(formatID)
+        guard reported["formatId"]?.text != id, var chosen = reported["printFormats"]?.record?[id]?.record else { return reported }
+        if let structure = reported["structures"]?.record?[id] { chosen.set("structure", structure) }
+        var declarations = reported
+        declarations.set("formatId", .text(id))
+        declarations.set("format", .record(chosen))
+        return declarations
+    }
 
     /// The layouts of the exterior cover in a format; none when the format has no such cover.
     func coverLayouts(in format: String) -> OrderedMap<Layout> {

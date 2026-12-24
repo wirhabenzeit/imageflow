@@ -1,6 +1,6 @@
 // Agent access of the app with `--swift-document`: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
 // `tools/list` while the app is closed, `list_books`, changes of the book by an agent (in the window, beside the user's typing, taken back, sent twice) and its history of saves,
-// a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
+// what it sees of the book and its template, before and after an edit, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
 // that were connected to the Electron app.
 // Everything is in a temporary folder; no configuration of an agent is read or written.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/agents.mjs
@@ -93,7 +93,12 @@ class App {
     await until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.some(asks), 90);
     await this.request({ cmd: 'press', title: 'Not Now' });
   }
-  async quit() { await this.request({ cmd: 'quit' }); await this.ended; }
+  async quit() {
+    // Nothing quits while a sheet is up: the app asks about a template that has changed since, too.
+    if (await this.request({ cmd: 'press', title: 'Not Now' }).then(() => true, () => false)) await sleep(1000);
+    await this.request({ cmd: 'quit' });
+    await Promise.race([this.ended, sleep(30_000).then(() => { throw new Error('The app did not quit'); })]);
+  }
 }
 
 async function agent(name, command, args, env = {}) {
@@ -359,7 +364,64 @@ try {
     assert.deepEqual(records.map(record => record.checkpoint).reverse(), all.checkpoints.map(one => one.checkpointId));
   });
 
-  await check('other tools say that they are not there yet, and wrong arguments what is wrong', async () => {
+  await check('an agent sees the book as it is: its revision, spreads, sources, declarations, and what ImageFlow ships', async () => {
+    const { project, revision } = await now(), ask = async (tool, args) => {
+      const result = await call(claude, tool, { project, ...args });
+      assert.notEqual(result.isError, true, JSON.stringify(result.content).slice(0, 600));
+      return result;
+    };
+    const inspect = async (view, more = {}) => (await ask('inspect_book', { view, ...more })).structuredContent;
+    const file = await saved('project'), ids = file.spreads.map(({ id }) => id), photos = Object.keys(await saved('photos'));
+    const summary = await inspect('summary');
+    assert.deepEqual([summary.revision, summary.title, summary.total, summary.diagnostics], [revision, file.title, ids.length, []], JSON.stringify(summary).slice(0, 600));
+    assert.deepEqual([summary.checks.bundle, summary.checks.declarations, summary.checks.layout], ['passed', 'passed', 'not-run']);
+    assert.ok(summary.pages > ids.length && summary.cover.layout);
+    assert.match(summary.templateIdentity.current.hash, /^[0-9a-f]{64}$/);
+    const spreads = await inspect('spreads', { limit: 100 });
+    assert.deepEqual(spreads.items.map(({ id }) => id), ids);
+    assert.equal(spreads.items.find(({ id }) => id === 'coast').params.heading, spread(file, 'coast').params.heading);
+    assert.ok((await inspect('cover')).cover.artwork);
+    // The declarations are of this book's template, which the starter's is not.
+    assert.ok((await inspect('parameters', { spread: 'dial' })).items[0].declarations.elements.dial.parameters.turns);
+    const sources = await inspect('sources', { limit: 100 });
+    assert.equal(sources.counts.photo, photos.length);
+    assert.ok(sources.items.filter(({ kind }) => kind === 'photo').every(({ width, height }) => width > 0 && height > 0), JSON.stringify(sources.items[0]));
+
+    const sheet = await ask('inspect_book', { view: 'sources', photos, sheet: { columns: 4, maxEdge: 900 } }), { image } = sheet.structuredContent;
+    assert.deepEqual(image.cells.map(({ photo, missing }) => [photo, missing]), photos.map(id => [id, undefined]));
+    const drawn = sheet.content.find(({ type }) => type === 'image');
+    assert.equal(drawn.mimeType, 'image/jpeg');
+    assert.equal(Buffer.from(drawn.data, 'base64').readUInt16BE(0), 0xffd8);
+
+    const context = (await ask('get_authoring_context')).structuredContent;
+    assert.equal(context.revision, revision);
+    assert.equal(context.root, book);
+    assert.ok(context.template.spreads.dial && context.templateFiles.includes('template/index.tsx') && context.capabilities.templateApi && context.topics.length > 20);
+    const { sources: files } = (await ask('get_authoring_context', { includeSource: ['template/index.tsx'] })).structuredContent;
+    assert.equal(files['template/index.tsx'].text, code1.slice(0, 32_000));
+    const { docs, examples } = (await ask('get_authoring_context', { docs: ['geometry'], includeExamples: ['minimal'] })).structuredContent;
+    assert.equal(docs.geometry, await readFile('docs/template-api/geometry.md', 'utf8'));
+    assert.equal(examples[0].source, await readFile('docs/examples/minimal.tsx', 'utf8'));
+
+    // After an edit, at once, and after a change of the template, which nobody has told the app of.
+    const { result: edit } = await apply([heading('coast', 'Seen by an agent')]), after = await inspect('spreads', { spread: 'coast' });
+    assert.deepEqual([after.revision, after.items[0].params.heading], [edit.structuredContent.revision, 'Seen by an agent']);
+    try {
+      await writeFile(template, code1.replace("label: 'Dial',", "label: 'Another dial',"));
+      const changed = (await ask('get_authoring_context')).structuredContent;
+      assert.equal(changed.template.spreads.dial.label, 'Another dial');
+      assert.notEqual(changed.revision, after.revision);
+      await writeFile(template, code1 + '\n}');
+      const broken = await inspect('summary');
+      assert.deepEqual([broken.checks.bundle, broken.diagnostics[0]?.code, broken.diagnostics[0]?.location.path], ['failed', 'template-compile-error', 'template/index.tsx'], JSON.stringify(broken.diagnostics));
+      assert.equal(broken.total, ids.length);
+    } finally { await writeFile(template, code1); }
+    const mended = await inspect('summary');
+    assert.deepEqual([mended.checks.declarations, mended.diagnostics], ['passed', []]);
+    assert.equal(mended.templateIdentity.current.hash, summary.templateIdentity.current.hash);
+  });
+  await check('what needs a rendered page says that it is not there yet, and wrong arguments what is wrong', async () => {
+    assert.equal(code(await call(claude, 'inspect_book', { project: first.project, view: 'elements', spread: 'coast' })), 'TOOL_NOT_AVAILABLE');
     const result = await call(claude, 'check_book', { project: first.project });
     assert.equal(code(result), 'TOOL_NOT_AVAILABLE');
     assert.match(result.structuredContent.error.message, /^check_book is not available/);

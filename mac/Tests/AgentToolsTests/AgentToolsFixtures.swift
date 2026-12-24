@@ -50,7 +50,13 @@ final class TestWindow: AgentWindow, @unchecked Sendable {
         return lock.withLock { answers.isEmpty ? .free : answers[min(number, answers.count) - 1] }
     }
     func originals(of book: BookSnapshot) async -> RulesContext { RulesContext() }
-    func templateFault() async -> TemplateFault? { lock.withLock { fault } }
+    /// Without an answer of its own it is the fault, or what `Open` says that the template declares.
+    var declared: AgentTemplate = .unavailable("No template"), photos: [String: AgentPicture] = [:], whileReading: (@Sendable () async -> Void)?
+    func template() async -> AgentTemplate {
+        await lock.withLock { whileReading }?()
+        return lock.withLock { fault.map(AgentTemplate.fault) ?? declared }
+    }
+    func pictures() async -> [String: AgentPicture] { lock.withLock { photos } }
 }
 
 /// Declarations that cannot be had.
@@ -93,6 +99,9 @@ class AgentToolsTestCase: XCTestCase {
         }
         func file(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
     }
+    static let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
+    /// The reference as `build.sh` puts it into the app.
+    static let reference = AgentReference(skills: sources.appendingPathComponent("skills"), agents: sources.appendingPathComponent("mac/Sources/Agents/Resources"))
     static let caller = AgentCaller(name: "Fixture", session: "fixture-session")
 
     func makeBook(_ calls: AgentCalls) throws -> URL {
@@ -121,7 +130,8 @@ class AgentToolsTestCase: XCTestCase {
         let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)
         sessions.append(session)
         let queue = EditQueue(session, rules: rules), window = TestWindow(), handle = UUID().uuidString.lowercased()
-        return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, patience: patience), handle: handle)
+        if let template = template as? Declared { window.declared = .declared(template.declarations) }
+        return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, Self.reference, patience: patience), handle: handle)
     }
     func open(patience: Duration = .seconds(30)) async throws -> Open {
         let calls = try AgentCalls()

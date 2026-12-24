@@ -23,7 +23,7 @@ enum StateLocation: Hashable {
 }
 
 /// What a box can hold.
-enum Content {
+enum Content: Hashable {
     case photo, text
     /// `kindOf`: nil for an empty box.
     init?(of box: JObject?) {

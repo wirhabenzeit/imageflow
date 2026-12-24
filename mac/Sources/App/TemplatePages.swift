@@ -103,6 +103,13 @@ final class TemplatePages: TemplateDeclarationsSource {
         return declarations
     }
 
+    /// The declarations of the template as it is now, which the rules have then too. Throws why there are none.
+    func current() async throws -> DefaultFormatDeclarations {
+        let (bundle, declarations) = try await read()
+        await give(declarations, of: bundle)
+        return declarations
+    }
+
     // MARK: Reading
 
     /// The declarations of the template as it is now, or what is wrong with it. Whoever asks for a state that was read before, or is being read, gets the result of that.

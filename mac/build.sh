@@ -46,7 +46,7 @@ module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore Imag
 module ImageFlowBookTemplate mac/Sources/BookTemplate ImageFlowBook ImageFlowBookCore ImageFlowTemplateCompiler & template=$!
 module ImageFlowAgentLink mac/Sources/AgentLink ImageFlowAgents ImageFlowBookCore & link=$!
 wait $editing; wait $template; wait $link
-module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing & tools=$!
+module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowTemplateCompiler & tools=$!
 wait $tools
 imports=()
 for name in ImageFlowAgentLink ImageFlowAgentTools ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
