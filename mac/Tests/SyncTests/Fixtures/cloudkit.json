@@ -1,0 +1,401 @@
+{
+ "puts": [
+  {
+   "key": "remote.json",
+   "size": 40,
+   "from": "bytes"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/snapshots/6a1f2b3c-4d5e-4f60-8a71-9b2c3d4e5f60.json",
+   "size": 300,
+   "from": "bytes"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/empty",
+   "size": 0,
+   "from": "bytes"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/at-the-limit",
+   "size": 921600,
+   "from": "bytes"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/over-the-limit",
+   "size": 921601,
+   "from": "bytes"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/originals/at-the-limit.jpg",
+   "size": 921600,
+   "from": "file"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/originals/over-the-limit.jpg",
+   "size": 921601,
+   "from": "file"
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/deleted/nested.json",
+   "size": 2,
+   "from": "bytes"
+  },
+  {
+   "key": "books/7c9e6679-7425-40de-944b-e07fc1f90ae7/content/one",
+   "size": 5,
+   "from": "bytes"
+  },
+  {
+   "key": "books/7c9e6679-7425-40de-944b-e07fc1f90ae7/deleted.json",
+   "size": 90,
+   "from": "bytes"
+  },
+  {
+   "key": "deleted/7c9e6679-7425-40de-944b-e07fc1f90ae7.json",
+   "size": 90,
+   "from": "bytes"
+  },
+  {
+   "key": "books/index/content/one",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "books/a b/content/one",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "books/-dash/content/one",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "books/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/content/one",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "books/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/content/one",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "books/loose",
+   "size": 1,
+   "from": "bytes"
+  },
+  {
+   "key": "templates/operations/travel/1-3d4f201c-b1e9-4bd1-97c1-e849811a39bc.json",
+   "size": 12,
+   "from": "bytes"
+  }
+ ],
+ "batch": [
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/batch-one",
+   "size": 10
+  },
+  {
+   "key": "books/0f8fad5b-d9cb-469f-a165-70867728950e/snapshots/batch-two.json",
+   "size": 20
+  }
+ ],
+ "deletes": [
+  "books/7c9e6679-7425-40de-944b-e07fc1f90ae7/content/one"
+ ],
+ "cases": [
+  {
+   "namespace": "",
+   "zones": [
+    "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "index",
+    "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+   ],
+   "records": [
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/at-the-limit",
+     "size": 921600,
+     "sha256": "c1fdc43ff3eb1e2de2f6012cab7c10fec30dea51062bd758ed831b779e907985",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/batch-one",
+     "size": 10,
+     "sha256": "fc11d6f28e59d3cc33c0b14ceb644bf0902ebd63d61218dffe9e7dac7c254542",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/empty",
+     "size": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/over-the-limit",
+     "size": 921601,
+     "sha256": "de53e0cc84c23a24084efbb46a080972775d390c209bf113a6a72f838afce094",
+     "field": "asset"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "deleted/nested.json",
+     "size": 2,
+     "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "originals/at-the-limit.jpg",
+     "size": 921600,
+     "sha256": "c1fdc43ff3eb1e2de2f6012cab7c10fec30dea51062bd758ed831b779e907985",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "originals/over-the-limit.jpg",
+     "size": 921601,
+     "sha256": "de53e0cc84c23a24084efbb46a080972775d390c209bf113a6a72f838afce094",
+     "field": "asset"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "snapshots/6a1f2b3c-4d5e-4f60-8a71-9b2c3d4e5f60.json",
+     "size": 300,
+     "sha256": "0d4e2ca9e9cbced7a7a5380eb29e1a3783b9b6d0db72de36a1051038e1c1fbc7",
+     "field": "data"
+    },
+    {
+     "zone": "0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "snapshots/batch-two.json",
+     "size": 20,
+     "sha256": "d4fc1db665446507dc51b0c9392dd9649291581bfe1b48e241b2b08032b3b647",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/-dash/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/7c9e6679-7425-40de-944b-e07fc1f90ae7/deleted.json",
+     "size": 90,
+     "sha256": "efdfd9ee977cb6d9f6ca31e1aa4e871df8ef7dad95eb483e9de3a311bacba40f",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/a b/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/index/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/loose",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "books/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "deleted/7c9e6679-7425-40de-944b-e07fc1f90ae7.json",
+     "size": 90,
+     "sha256": "efdfd9ee977cb6d9f6ca31e1aa4e871df8ef7dad95eb483e9de3a311bacba40f",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "remote.json",
+     "size": 40,
+     "sha256": "bd913ff68243d41b9611b2690dfbf2b0f6e42ea14536a98232af60e9f64ffdaa",
+     "field": "data"
+    },
+    {
+     "zone": "index",
+     "name": "templates/operations/travel/1-3d4f201c-b1e9-4bd1-97c1-e849811a39bc.json",
+     "size": 12,
+     "sha256": "59ffe12a70df15109e0345955e3230a978f31ebc28d8fe3e42d306afb28b8e81",
+     "field": "data"
+    },
+    {
+     "zone": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "name": "content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    }
+   ]
+  },
+  {
+   "namespace": "check-1-",
+   "zones": [
+    "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+    "check-1-index",
+    "check-1-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+   ],
+   "records": [
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/at-the-limit",
+     "size": 921600,
+     "sha256": "c1fdc43ff3eb1e2de2f6012cab7c10fec30dea51062bd758ed831b779e907985",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/batch-one",
+     "size": 10,
+     "sha256": "fc11d6f28e59d3cc33c0b14ceb644bf0902ebd63d61218dffe9e7dac7c254542",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/empty",
+     "size": 0,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "content/over-the-limit",
+     "size": 921601,
+     "sha256": "de53e0cc84c23a24084efbb46a080972775d390c209bf113a6a72f838afce094",
+     "field": "asset"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "deleted/nested.json",
+     "size": 2,
+     "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "originals/at-the-limit.jpg",
+     "size": 921600,
+     "sha256": "c1fdc43ff3eb1e2de2f6012cab7c10fec30dea51062bd758ed831b779e907985",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "originals/over-the-limit.jpg",
+     "size": 921601,
+     "sha256": "de53e0cc84c23a24084efbb46a080972775d390c209bf113a6a72f838afce094",
+     "field": "asset"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "snapshots/6a1f2b3c-4d5e-4f60-8a71-9b2c3d4e5f60.json",
+     "size": 300,
+     "sha256": "0d4e2ca9e9cbced7a7a5380eb29e1a3783b9b6d0db72de36a1051038e1c1fbc7",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-0f8fad5b-d9cb-469f-a165-70867728950e",
+     "name": "snapshots/batch-two.json",
+     "size": 20,
+     "sha256": "d4fc1db665446507dc51b0c9392dd9649291581bfe1b48e241b2b08032b3b647",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/-dash/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/7c9e6679-7425-40de-944b-e07fc1f90ae7/deleted.json",
+     "size": 90,
+     "sha256": "efdfd9ee977cb6d9f6ca31e1aa4e871df8ef7dad95eb483e9de3a311bacba40f",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/a b/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/index/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/loose",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "books/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "deleted/7c9e6679-7425-40de-944b-e07fc1f90ae7.json",
+     "size": 90,
+     "sha256": "efdfd9ee977cb6d9f6ca31e1aa4e871df8ef7dad95eb483e9de3a311bacba40f",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "remote.json",
+     "size": 40,
+     "sha256": "bd913ff68243d41b9611b2690dfbf2b0f6e42ea14536a98232af60e9f64ffdaa",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-index",
+     "name": "templates/operations/travel/1-3d4f201c-b1e9-4bd1-97c1-e849811a39bc.json",
+     "size": 12,
+     "sha256": "59ffe12a70df15109e0345955e3230a978f31ebc28d8fe3e42d306afb28b8e81",
+     "field": "data"
+    },
+    {
+     "zone": "check-1-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "name": "content/one",
+     "size": 1,
+     "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "field": "data"
+    }
+   ]
+  }
+ ],
+ "refused": [
+  "books/0f8fad5b-d9cb-469f-a165-70867728950e/_hidden",
+  "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/café",
+  "books/0f8fad5b-d9cb-469f-a165-70867728950e/content/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+  "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+ ]
+}
