@@ -3,8 +3,10 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowBookRules
+import ImageFlowBookTemplate
 import ImageFlowEditing
 import ImageFlowPictures
+import ImageFlowTemplateCompiler
 
 /// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
 /// the page and the window. What the panels show of it is `panels`' affair.
@@ -17,6 +19,8 @@ final class BookEditing: DocumentHistory {
     let follower: ServiceFollower
     /// Those of Apple Photos and Lightroom Classic; nil where the app could not set up its libraries.
     let pictures: DocumentPictures?
+    /// The template, compiled.
+    let template: BookTemplate
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
@@ -41,7 +45,11 @@ final class BookEditing: DocumentHistory {
         self.session = session
         queue = EditQueue(session, rules: parts.rules)
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
-        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, pictures: pictures)
+        let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
+        self.template = template
+        // Before there is a service to show the book.
+        Task { await template.follow() }
+        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template, pictures: pictures)
         panels = follower
         self.isCopy = isCopy
         close = parts.declarations.close
@@ -58,6 +66,7 @@ final class BookEditing: DocumentHistory {
         following?.cancel()
         follower.stop()
         pictures?.close()
+        Task { [template] in await template.end() }
         close()
         settle(all: true)
     }
@@ -74,6 +83,11 @@ final class BookEditing: DocumentHistory {
         }
         return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
     }
+    /// New contents for a text in the book's folder, chosen against the book with `basedOn`. A newer one refuses it: it would lose what the text became there.
+    @discardableResult
+    func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
+        heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)))))
+    }
     /// Whatever came last is meant, also what the page enters just before.
     private func step(_ edit: EditRequest.Edit) {
         let seen = latest?.revision
@@ -84,13 +98,13 @@ final class BookEditing: DocumentHistory {
     }
     /// An edit that adds or takes away sheets. The window then goes to the one it is about.
     @discardableResult
-    func editSheets(_ operation: EditOperation, label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+    func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false
         }
         return await selecting(SheetSelection.afterEdit) {
-            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations([operation]), label: label, ifStale: ifStale))
+            await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale))
         }
     }
 

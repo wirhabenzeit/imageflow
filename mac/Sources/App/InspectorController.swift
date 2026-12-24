@@ -395,6 +395,18 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         photoSelection.flatMap { $0.spread == sheet ? PhotoPlace(page: $0.page, box: $0.box, attached: $0.attached) : nil }
     }
 
+    /// The book has no sheet left: nothing of the last one stays to be changed.
+    func showNoSheet() {
+        (stateSheet, inspectorSheet, inspectorState, layoutsRevision) = (nil, nil, nil, nil)
+        photoSelection = nil
+        selectedPhotoState = nil
+        layoutPicker.apply(.empty, images: nil)
+        parameterInspector.apply(.empty)
+        contentsView.apply(.empty, inlineTexts: [])
+        selectedPhotoView.apply(nil)
+        updateSectionVisibility()
+    }
+
     /// Shows what the book has, after a choice that it did not take.
     func showBook() {
         parameterInspector.apply(parameterInspector.state, revision: parameterInspector.basis?.revision)

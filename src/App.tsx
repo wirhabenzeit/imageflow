@@ -1683,11 +1683,11 @@ export function App() {
       // Both choose a file from disk for the box; the book's own photos and texts are chosen in the box's bar.
       case 'box-replace-photo': case 'box-replace-text': importFiles({ kind: photo ? 'photo' : 'markdown', target: { spread: sheet, box: top.id, page: top.page } }); break;
       case 'box-adjust-crop': startCrop(sheet, top.id, top.page); break;
-      case 'box-reset-crop': changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) setPlacement(box, spread.definition, centered); }, 'Crop reset', top.page); break;
+      case 'box-reset-crop': changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) setPlacement(box, spread.definition, centered); }, 'Crop reset', top.page, cropOperations(sheet, top.id, top.page)); break;
       case 'box-edit-caption': openCaption(sheet, top.id, top.page); break;
       case 'box-rotate-left': case 'box-rotate-right': case 'box-flip-horizontal': case 'box-flip-vertical': {
         const by = ({ 'box-rotate-left': 'left', 'box-rotate-right': 'right', 'box-flip-horizontal': 'flip-horizontal', 'box-flip-vertical': 'flip-vertical' } as const)[result.command];
-        changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) turn(box, by); }, turnNotice[by], top.page);
+        changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) turn(box, by); }, turnNotice[by], top.page, cropOperations(sheet, top.id, top.page));
         break;
       }
       // The text's own editor, as Edit Text… does in the box's bar and in Assets.
@@ -1702,7 +1702,7 @@ export function App() {
         const update = (spread: SpreadState) => { if (photo) takePhotoOut(spread, top.id); else spread.boxes[top.id] = boxBase(spread.boxes[top.id]); };
         const notice = (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page });
         if (photo) removePhotoAt(sheet, top.id, top.page, update, notice);
-        else changeSpreadAt(sheet, update, notice, top.page);
+        else changeSpreadAt(sheet, update, notice, top.page, [{ op: 'clear_box', ...addressOf(sheet, top.page), box: top.id }]);
         setCropping(undefined);
         break;
       }
@@ -1770,8 +1770,10 @@ export function App() {
       consequence = describeLayoutChange(switchLayout(sheet, target, layouts));
     }, () => (definition ? layouts[definition].label : 'Blank page') + (consequence ? ' · ' + consequence : ''), undefined, undefined,
     // The place in the book decides which page a layout is for.
-    ({ project }) => definition ? [{ op: 'switch_layout', ...addressOf(id, editorLayoutTarget(layouts, definition, template.format,
-      { index: project.spreads.findIndex((item) => item.id === id), count: project.spreads.length }, side).page), definition }] : undefined);
+    ({ project }) => {
+      const { page } = editorLayoutTarget(layouts, definition, template.format, { index: project.spreads.findIndex((item) => item.id === id), count: project.spreads.length }, side);
+      return definition ? [{ op: 'switch_layout', ...addressOf(id, page), definition }] : page && [{ op: 'clear_page', spread: id, page }];
+    });
     clearCanvasEditors();
     setEditing(undefined);
     setElementEditor(undefined);
@@ -1997,13 +1999,15 @@ export function App() {
   const cropSize = cropPhoto && summary?.photoSizes[cropPhoto] ? orientedSize(summary.photoSizes[cropPhoto], cropState) : undefined;
   function turnCropped(by: Turn) {
     if (!cropping) return;
-    const { spread, box, page, layout } = cropping;
-    changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page,
-      // The crop turns with the photo: both as they are now, not as they were when the last frame was drawn.
-      ({ project }) => {
-        const state = scopeSpread(sheetIn(project, spread), page), turned = state?.boxes[box];
-        return turned && [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementIn(turned, state.definition ?? layout), ...orientationOf(turned) }];
-      });
+    const { spread, box, page } = cropping;
+    changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page, cropOperations(spread, box, page));
+  }
+  /** The crop and the turn a change gave the photo of a box: both as they are now, not as they were when the last frame was drawn. */
+  function cropOperations(spread: string, box: string, page?: PageSide): EditOperations {
+    return ({ project }) => {
+      const state = scopeSpread(sheetIn(project, spread), page), changed = state?.boxes[box];
+      return changed?.photo ? [{ op: 'set_crop', ...addressOf(spread, page), box, ...placementIn(changed, state!.definition), ...orientationOf(changed) }] : undefined;
+    };
   }
   // The sheet as printed, which says how sharp the cropped photo prints: the cover has its own size and output.
   const cropPrint = !cropping ? undefined : cropping.spread === coverInstance ? coverGeometry && { width: coverGeometry.geometry.sheet.width, resolution: coverGeometry.geometry.output.resolution }
@@ -2604,6 +2608,10 @@ export function App() {
     const base = source === 'menu' ? menuState : spreadBarState;
     const state = target && anchor ? targetSpreadState(base, anchor, ids) : base;
     if (!commandState(command, state).enabled) return false;
+    if (api?.spreadCommand && anchor) {
+      void api.spreadCommand(command, anchor.id);
+      return true;
+    }
     switch (command) {
       case 'add-spread': add(false, anchor); break;
       case 'duplicate-spread':
@@ -3265,7 +3273,8 @@ export function App() {
               const { box, setTarget } = locate(event, event.dataTransfer.types);
               setDropTarget(setTarget ? setTargetKey(setTarget) : box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
             }} onDragLeave={() => setDropTarget(undefined)} onDrop={drop}>
-            {summary && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
+            {/* An app that makes the edits itself shows its own. */}
+            {summary && !spreads.length && !api?.hostEdits && <EmptyBook template={template} writable={writable && !busy} start={start} />}
             {summary && <div ref={stage} className={'stage canvas-grid-stage' + (columns ? ' canvas-multi-col' : '')}
               data-revision={summary.id} data-rendered-revision={renderedRevision} data-ready={canvasReady ? '' : undefined} data-columns={columns || undefined}
               style={{ '--canvas-fit-width': columns ? 'round(down, 100cqw, 1px)' : undefined,

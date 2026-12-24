@@ -9,7 +9,7 @@ else echo "mac/build.sh: not checked whether the generated Swift is up to date (
 # The document service's bundles, which it would otherwise make itself as the first window opens.
 if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
-# The book store, the document rules, the picture libraries and the template compiler (linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
+# The book store, the document rules, the picture libraries and the template compiler are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
 modules=.build/mac-modules
 module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
@@ -41,9 +41,11 @@ wait $book; wait $core
 module ImageFlowBookRules mac/Sources/BookRules ImageFlowBook ImageFlowBookCore & rules=$!
 module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook & document=$!
 wait $rules; wait $document; wait $pictures; wait $compiling
-module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules
+module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules & editing=$!
+module ImageFlowBookTemplate mac/Sources/BookTemplate ImageFlowBook ImageFlowTemplateCompiler & template=$!
+wait $editing; wait $template
 imports=()
-for name in ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures ImageFlowTemplateCompiler; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowBookTemplate ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures ImageFlowTemplateCompiler; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 # Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.

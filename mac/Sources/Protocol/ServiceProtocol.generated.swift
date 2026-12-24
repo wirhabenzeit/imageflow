@@ -626,6 +626,7 @@ struct OpenBookRequest: ServiceRequest {
         let folder: String
         var approvals: String? = nil
         var pictures: Pictures? = nil
+        var templateBundle: String? = nil
     }
     var follow: Follow? = nil
 }
@@ -640,6 +641,7 @@ struct FollowBookRequest: ServiceRequest {
     let photos: String
     var approvals: String? = nil
     var reload: Bool? = nil
+    var templateBundle: String? = nil
 }
 
 struct ShowPicturesRequest: ServiceRequest {

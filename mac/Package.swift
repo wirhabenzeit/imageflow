@@ -17,6 +17,7 @@ let package = Package(
         .target(name: "ImageFlowBookDocument", dependencies: ["ImageFlowBook"], path: "Sources/BookDocument"),
         .target(name: "ImageFlowEditing", dependencies: ["ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules"], path: "Sources/Editing"),
         .target(name: "ImageFlowTemplateCompiler", path: "Sources/TemplateCompiler"),
+        .target(name: "ImageFlowBookTemplate", dependencies: ["ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Sources/BookTemplate"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
@@ -27,6 +28,7 @@ let package = Package(
         .testTarget(name: "BookRulesTests", dependencies: ["ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/BookRulesTests"),
         .testTarget(name: "BookDocumentTests", dependencies: ["ImageFlowBookDocument", "ImageFlowBook"], path: "Tests/BookDocumentTests"),
         .testTarget(name: "EditingTests", dependencies: ["ImageFlowEditing", "ImageFlowBookRules", "ImageFlowBook", "ImageFlowBookCore"], path: "Tests/EditingTests"),
+        .testTarget(name: "BookTemplateTests", dependencies: ["ImageFlowBookTemplate", "ImageFlowBook", "ImageFlowTemplateCompiler"], path: "Tests/BookTemplateTests"),
         .testTarget(name: "TemplateCompilerTests", dependencies: ["ImageFlowTemplateCompiler"], path: "Tests/TemplateCompilerTests", exclude: ["service-bundles.mjs"]),
     ]
 )

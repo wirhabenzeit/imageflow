@@ -208,6 +208,30 @@ test('capture respects cancellation', async (t) => {
   await assert.rejects(captureProjectRevision(folder, { signal: AbortSignal.abort() }), { name: 'AbortError' });
 });
 
+test('a capture cancelled as it opens a file only rejects', async (t) => {
+  const folder = await makeProject(t), cancel = new AbortController(), unhandled: unknown[] = [];
+  const open = fs.open;
+  const patchedOpen = mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (args[0] === join(folder, 'template/styles.css')) cancel.abort();
+    return handle;
+  });
+  // In place of the test runner's own listener, which would name the file instead of what went wrong.
+  const others = process.listeners('uncaughtException');
+  process.removeAllListeners('uncaughtException').on('uncaughtException', (error) => { unhandled.push(error); });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(captureProjectRevision(folder, { signal: cancel.signal }), { name: 'AbortError' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    patchedOpen.mock.restore();
+    syncBuiltinESMExports();
+    process.removeAllListeners('uncaughtException');
+    for (const other of others) process.on('uncaughtException', other);
+  }
+  assert.deepEqual(unhandled, [], 'an error outside the capture ends the document service');
+});
+
 test('an in-place photo edit with restored mtime uses a fresh thumbnail', async (t) => {
   const folder = await makeProject(t);
   const original = join(folder, 'photos/image.png');

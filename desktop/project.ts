@@ -243,6 +243,8 @@ export async function bundleTemplate(folder: string) {
 }
 
 type TemplateAssets = Awaited<ReturnType<typeof bundleTemplate>>;
+/** A compiled template, and the hash of the files it was made from (none for a template with links). */
+export type CompiledTemplate = Pick<OpenProject, 'assets' | 'templateHash'>;
 export type OpenProject = ProjectFiles & {
   folder: string; viewKey?: string; cache: string; assets: TemplateAssets; photos: Map<string, ProjectPhoto>;
   texts: Record<string, string>; files: Record<string, ProjectFile>; readOnly: boolean;
@@ -255,6 +257,8 @@ export type OpenProject = ProjectFiles & {
   fixture?: FixtureMarking;
   // The hash of the template files as loaded (see templateHash); network approvals hold for this hash only (ADR 0006).
   templateHash?: string;
+  // The template was compiled by the process that writes the book (`LoadOptions.template`), not from the files here.
+  templateGiven?: true;
   // Set only by an export load: the photos without a file it prints from their full-resolution originals, with the
   // provider revision each original was made from, so the export can tell them from what the open book has seen.
   materialized?: Record<string, string>;
@@ -274,8 +278,9 @@ const fileName = (path: string) => basename(path).replace(/^fl-[0-9a-f-]{12}-/, 
  * `manifests` is the load of a book whose writer is another process (mac/service/follower.ts): project.json and
  * photos.json are the bytes that process handed over, or `'as-stored'` for the ones in the folder. A save or a sync pull
  * found cut off there is that process's to finish, so it is neither finished nor a reason to refuse the book.
+ * `template` is the template as that process compiled it, or an open book that has one: `template/` is then not read.
  */
-export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover'; manifests?: Record<ManifestName, Buffer> | 'as-stored' };
+export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover'; manifests?: Record<ManifestName, Buffer> | 'as-stored'; template?: CompiledTemplate | null };
 
 /**
  * An open book with some of its photos read again, as a load would show them now. Nothing else is read: not the template, nor any other source. For a
@@ -315,10 +320,11 @@ export async function loadProject(path: string, fallback: string, readOnly = fal
     { document: parseProjectDocument('photos.json', handed['photos.json']), source: handed['photos.json'] },
   ] : await Promise.all([readProjectDocument(folder, 'project.json'), readProjectDocument(folder, 'photos.json')]);
   // Hashed before bundling: if the template changes in between, the watcher loads the book again.
-  const hash = await templateHash(join(folder, 'template')).catch(() => undefined);
-  const assets = await bundleTemplate(folder);
+  const { template } = options;
+  const hash = template ? template.templateHash : await templateHash(join(folder, 'template')).catch(() => undefined);
+  const assets = template?.assets ?? await bundleTemplate(folder);
   const cache = fallback;
-  return readContent({ folder, viewKey: createHash('sha256').update(await sourceBookKey(folder)).digest('hex'), assets, cache, readOnly, project: withBookFormat(project, photoIndex), photoIndex, ...(hash ? { templateHash: hash } : {}), manifests: { 'project.json': projectFile, 'photos.json': photoFile } }, pinSources, options);
+  return readContent({ folder, viewKey: createHash('sha256').update(await sourceBookKey(folder)).digest('hex'), assets, cache, readOnly, project: withBookFormat(project, photoIndex), photoIndex, ...(hash ? { templateHash: hash } : {}), ...(template ? { templateGiven: true as const } : {}), manifests: { 'project.json': projectFile, 'photos.json': photoFile } }, pinSources, options);
 }
 
 async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>, pinSources = false, options: LoadOptions = {}, only?: ReadonlySet<string>): Promise<OpenProject> {

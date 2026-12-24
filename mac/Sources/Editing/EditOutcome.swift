@@ -49,6 +49,8 @@ public struct FollowerBook: Equatable, Sendable {
 
 /// An expectation of a request is not met.
 struct PlaceChanged: Error {}
+/// The book was to be started, and has spreads.
+struct NotEmpty: Error {}
 
 /// Why an edit was not carried out.
 public struct EditRefusal: Equatable, Sendable {
@@ -84,6 +86,7 @@ public struct EditRefusal: Equatable, Sendable {
         let general = Self.general
         switch error {
         case is PlaceChanged: self.init(Self.changed, "What you changed holds another photo or has another layout now. The change was not made.")
+        case is NotEmpty: self.init(Self.changed, "This book has spreads by now. The change was not made.")
         // The words for a malformed operation are for whoever wrote it.
         case let error as CommandError where error.code == "INVALID_OPERATION": self.init(error.code, general, detail: error.message)
         case let error as CommandError: self.init(error.code, error.message)

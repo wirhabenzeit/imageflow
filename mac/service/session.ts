@@ -292,7 +292,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');
     sheets = current.sheets ?? [...(current.project.cover ? ['.cover'] : []), ...current.project.spreads.map((spread) => spread.id)];
-    if (!sheets.length) throw new Error('The starter book has no sheets.');
+    if (!sheets.length && !follow) throw new Error('The starter book has no sheets.');
     editor = await host.startEditor(backend);
     // stderr for diagnostics (stdout is the protocol); tests read the book's path here.
     console.error('ImageFlow document service book: ' + backend.bookFolder);
@@ -449,7 +449,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       const { sidebar, revision: stateRevision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: following ? 0 : finished, saved: true });
       if (following) {
         const at = spread === undefined ? -1 : sidebar.ids.indexOf(spread);
-        finished = at < 0 ? Math.min(finished, sidebar.ids.length - 1) : at;
+        finished = at < 0 ? Math.max(0, Math.min(finished, sidebar.ids.length - 1)) : at;
       }
       const revision = stateRevision ?? saved?.summary?.id;
       const affectedSpreadIDs = revision && lastRevision && revision !== lastRevision ? sidebar.ids.slice() : [];
@@ -458,7 +458,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         if (revision) lastRevision = revision;
       }
       return {
-        sheet: finished, preview: (await previewURLs(revision, sidebar.ids))[finished], sidebar, revision, affectedSpreadIDs, history,
+        sheet: finished, preview: (await previewURLs(revision, sidebar.ids))[finished] ?? '', sidebar, revision, affectedSpreadIDs, history,
         assets: await assetsForReply(revision),
       };
     }, { now: true }),
@@ -487,7 +487,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       };
     }),
     getSidebar: onBook(async ({ sheet, assets }: { sheet: number; assets?: boolean }) => {
-      requireSheet(sheet);
+      // A followed book can have no sheets, and still a state.
+      if (!following || sheet || sheets.length) requireSheet(sheet);
       return await committed(await ask<BookMutation>('sidebar', { op: 'state', sheet }), { assets });
     }),
     moveSpread: sidebarEdit('move'),

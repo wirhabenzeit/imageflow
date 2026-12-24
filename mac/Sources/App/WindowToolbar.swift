@@ -466,6 +466,7 @@ extension BookWindowController {
         windowToolbar.refreshState()
         statusBar.refreshState(from: self)
         jobs.checkIfQuiet()
+        emptyBook.isEnabled = acceptsEdits
     }
 
     /// Something the bars show was set. They are read again once, after everything that changes with it.

@@ -416,6 +416,19 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [.openSheet(1)])
     }
 
+    func testABookWithoutSheetsFinishesItsEditorAndOpensNothingUntilItHasOne() throws {
+        var coordinator = try openedCoordinator(0)
+        coordinator.hasSheets = false
+        coordinator.sheetsChanged(selected: 0, place: { _ in nil })
+        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.finishSheet(0)])
+        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [])
+        XCTAssertEqual(coordinator.select(0, sidebarBusy: false), [])
+        coordinator.hasSheets = true
+        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.openSheet(0)])
+    }
+
     func testAnOpenInFlightWhenSheetsMoveOpensAgain() throws {
         var coordinator = readyCoordinator()
         let first = try open(1, in: &coordinator)

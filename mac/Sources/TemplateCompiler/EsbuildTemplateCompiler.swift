@@ -7,6 +7,10 @@ public struct EsbuildTemplateCompiler: TemplateCompiler {
     /// The version package.json pins. What the child and this process say to each other belongs to one version.
     public static let version = "0.28.2"
 
+    /// To be counted up when `TemplateResolver` or `BundleAssembly` make another bundle of the same template.
+    private static let generation = 1
+    public let fingerprint = (["esbuild " + version, "generation \(generation)"] + EsbuildBuild.flags + HostModules.all).joined(separator: "\n")
+
     private let executable: URL
     private let timeLimit: Double
     /// For tests: the child's process ID, once it runs.

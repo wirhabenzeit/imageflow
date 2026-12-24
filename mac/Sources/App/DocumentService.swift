@@ -170,6 +170,9 @@ final class DocumentService {
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 
+    /// Has the service end by itself, which the window hears as `onStop`.
+    func finish() { try? input.fileHandleForWriting.close() }
+
     /// Closing stdin ends the service, which releases a book it edits in place or deletes its disposable copy. A worker that ignores that is
     /// terminated after a grace period, so a hung one cannot outlive the window.
     func stop() {

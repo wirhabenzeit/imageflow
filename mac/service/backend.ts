@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData, withPhotosReadAgain, withProjectFiles } from '../../desktop/project';
-import type { OpenProject } from '../../desktop/project';
+import type { CompiledTemplate, OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
 import { watchLinkedFiles } from '../../desktop/providers/files';
@@ -63,7 +63,7 @@ import { pageOrigin } from './app-frames';
 import { readyToPrint } from './pages';
 import type { PageHost, RenderJob, Serve } from './pages';
 import { DrawnSources } from './drawn-sources';
-import { followerRefusal, missingFileCame, namesUnreadSource, readFollow } from './follower';
+import { followerRefusal, missingFileCame, namesUnreadSource, readFollow, readTemplateBundle } from './follower';
 import type { Follow, FollowRequest, Manifests } from './follower';
 import { showsOtherwise } from './handed-pictures';
 import type { PictureReport } from './handed-pictures';
@@ -325,7 +325,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
     const stopCollecting = backgroundPreviews(await realpath(bookFolder), { wanted: (previews) => openWanted.push(...previews), problem: () => undefined });
-    loaded = await loadProject(bookFolder, cache, !!follow, false, follow ? { previews: 'background', manifests: 'as-stored' } : {}).finally(stopCollecting);
+    loaded = await loadProject(bookFolder, cache, !!follow, false, follow ? {
+      previews: 'background', manifests: 'as-stored', ...(follow.templateBundle ? { template: await readTemplateBundle(follow.templateBundle) } : {}),
+    } : {}).finally(stopCollecting);
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateFrames?.close().catch(() => {});
@@ -394,18 +396,22 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (revision !== undefined && !sinceOutsideChange.has(revision as string)) throw new Error(bookChanged);
   }
 
+  /** The template on show, if the app compiled it: every load takes that one until the app hands over another. */
+  const givenTemplate = () => session.book.templateGiven ? session.book : null;
+
   // Loads under way. Each holds the mutation queue until its template is read, which can take that read's whole limit.
   let loads = 0;
   // The load of a book to show: whatever must be ready before it can be shown belongs here. Safe for a load that
   // is then thrown away.
   // A followed book is loaded with project.json and photos.json as they were last followed, never as the folder has them:
   // the app writes them some time after it handed them over, so a load for a changed picture would show an older book.
-  async function loadBook(folder: string, manifests: Manifests = session.book.manifests) {
+  // So is its template as the app compiled it, where it did.
+  async function loadBook(folder: string, manifests: Manifests = session.book.manifests, template: CompiledTemplate | null = givenTemplate()) {
     loads++;
     try {
       // The same load options as the initial load: no read-only pinning, no source pinning. The previews it lacks are
       // fetched in the background (`previewSource`).
-      const book = await loadProject(folder, cache, !!follow, false, follow ? { previews: 'background', manifests } : {});
+      const book = await loadProject(folder, cache, !!follow, false, follow ? { previews: 'background', manifests, template } : {});
       await prepareNetwork(book);
       return book;
     } finally {
@@ -442,12 +448,27 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     jobListener?.({ kind: 'bookChanged', change, ...(redraw ? { redraw } : {}), ...(fromDisk ? { fromDisk: true } : {}) });
   }
 
+  // The page of a followed book has a change from the app before this service does (BookEditing.swift), and may open a
+  // frame of a sheet that came with it at once. Its document waits for that book, which is on its way, instead of being
+  // not there: a frame that did not load is not asked for again.
+  const awaited = new Set<() => void>();
+  async function handedOver(id: string) {
+    if (!follow || renders.has(id)) return;
+    await new Promise<void>((resolve) => {
+      const end = () => { awaited.delete(look); clearTimeout(timer); resolve(); };
+      const look = () => { if (renders.has(id)) end(); };
+      const timer = setTimeout(end, 10_000);
+      awaited.add(look);
+    });
+  }
+
   /** Shows `book` under a revision of its own, or under the one the app gave it (`follow`). */
   function activate(book: OpenProject, id: string = randomUUID()) {
     session.book = book;
     activeId = id;
     sinceOutsideChange.add(id);
     renders.set(id, { id, book, mode: 'edit', pictureSession: makePictureSession(book) });
+    for (const look of awaited) look();
     // Keep the active revision and a handful of recent ones (warm frames may still ask for an older id).
     while (renders.size > 24) {
       const oldest = renders.keys().next().value;
@@ -656,6 +677,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let followed: string | undefined;
   const followedBefore = new Set<string>();
   let approvals = follow?.approvals;
+  // The file the template on show was read from.
+  let templateBundle = follow?.templateBundle;
   // The `order` of the last follow that gave one.
   let followedOrder: number | undefined;
 
@@ -703,13 +726,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (request.reload) retryPreviews();
     let next: OpenProject;
     try {
-      next = reloaded ? await loadBook(bookFolder, manifests) : { ...withProjectFiles(before, files), manifests };
+      // A load the app did not ask for keeps the template. One it asks for without a bundle reads the folder's.
+      const template = !request.reload || request.templateBundle === templateBundle ? givenTemplate()
+        : request.templateBundle === undefined ? null : await readTemplateBundle(request.templateBundle);
+      next = reloaded ? await loadBook(bookFolder, manifests, template) : { ...withProjectFiles(before, files), manifests };
     } catch (error) {
       // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
       if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
       throw error;
     }
     if (allowed) approvals = request.approvals;
+    if (request.reload) templateBundle = request.templateBundle;
     followedOrder = order ?? followedOrder;
     session.adoptExternal(next);
     // What is drawn differs from the last load of this revision, so it needs an ID of its own.
@@ -1044,7 +1071,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     // A state need not hold the queue (`saved`), so another book may be on show before it is made: it is of this one.
     const asked = session.book, askedOf = activeId;
     const idsBefore = await sheetIds(asked);
-    if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
+    // A followed book can have no sheets; its state is asked for all the same.
+    if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= (op === 'state' ? Math.max(1, idsBefore.length) : idsBefore.length)) throw new Error('Invalid spread.');
     const sheetIndex = sheet as number;
     if (op === 'state') {
       return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved, asked), false, [], askedOf);
@@ -2315,7 +2343,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const book = await loadProject(bookFolder, privateCache, true, true, {
           ...(surface ? { surface } : {}),
           // A followed book is printed as it was last followed, saved or not.
-          ...(follow ? { manifests: session.book.manifests } : {}),
+          ...(follow ? { manifests: session.book.manifests, template: givenTemplate() } : {}),
           progress: ({ done, total }) => {
             if (total) {
               if (done < total) exportReport('Preparing originals', { done, total });
@@ -2492,9 +2520,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return path ? { ...answered, path } : answered;
   }
 
-  function frameHtmlResponse(pathname: string, editorOriginValue: string) {
+  async function frameHtmlResponse(pathname: string, editorOriginValue: string) {
     const match = /^\/render\/([a-f0-9-]{36})\/?$/.exec(pathname);
     if (!match) return undefined;
+    await handedOver(match[1]);
     const snapshot = renders.get(match[1]);
     if (!snapshot) return notFound();
     ensurePreviewPictureScope(snapshot.pictureSession);
@@ -2820,7 +2849,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     },
 
     async frameHtml(url: URL, origins: { editorOrigin: string }) {
-      const found = frameHtmlResponse(url.pathname, origins.editorOrigin);
+      const found = await frameHtmlResponse(url.pathname, origins.editorOrigin);
       if (!found) return undefined;
       if (!('policy' in found)) return found;
       const html = await readFile(join(dist, 'index.html'), 'utf8');
@@ -2863,7 +2892,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         return await webResponse(await respondPreviewPicture(snapshot.pictureSession, request, kind as 'picture' | 'place', hash));
       }
 
-      const html = frameHtmlResponse(pathname, editorOrigin);
+      const html = await frameHtmlResponse(pathname, editorOrigin);
       if (html && !('policy' in html)) return html;
       if (html && 'policy' in html) {
         const index = await readFile(join(dist, 'index.html'), 'utf8');
