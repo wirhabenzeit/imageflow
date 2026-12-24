@@ -22,7 +22,15 @@ public struct FolderStore: SyncStore {
     var io = IO()
     public var features: SyncStoreFeatures { [.copies] }
 
-    public init(root: URL) { (self.root, rootPath) = (root, root.standardizedFileURL.path) }
+    private let isExpected: Bool
+
+    /// `isExpected`: the folder is there, or its disk is not connected. It is never made then, and everything fails while it is away: an empty folder in its place would be another remote.
+    public init(root: URL, isExpected: Bool = false) { (self.root, rootPath, self.isExpected) = (root, root.standardizedFileURL.path, isExpected) }
+
+    private func checkRoot() throws {
+        guard isExpected, !Self.isFolder(rootPath) else { return }
+        throw SyncStoreError(.unavailable, "The sync folder “\(root.lastPathComponent)” is not available. Connect its drive, or choose it again in Settings → Sync.")
+    }
 
     public func putIfAbsent(_ key: String, _ source: StoreSource, sha256: String?, progress: StoreProgress?) async throws -> StorePut {
         let destination = try path(key)
@@ -159,7 +167,10 @@ public struct FolderStore: SyncStore {
 
     // MARK: Files
 
-    private func path(_ key: String) throws -> String { rootPath + "/" + (try StoreKey.require(key)) }
+    private func path(_ key: String) throws -> String {
+        try checkRoot()
+        return rootPath + "/" + (try StoreKey.require(key))
+    }
     private static func parent(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
     private static func temporary(beside path: String) -> String { parent(path) + "/.sync-" + UUID().uuidString.lowercased() + ".tmp" }
     private static func isMissing(_ code: Int32) -> Bool { [ENOENT, ENOTDIR, EISDIR].contains(code) }
@@ -177,6 +188,7 @@ public struct FolderStore: SyncStore {
     /// What is in a folder (a prefix that ends in `/`, or empty); nothing if it is not there. A folder that cannot be read is an error, since a
     /// listing without it would say that its objects are gone.
     private func names(in folder: String) throws -> [String] {
+        try checkRoot()
         let path = rootPath + "/" + folder
         guard let stream = opendir(path) else {
             if Self.isMissing(errno) { return [] }

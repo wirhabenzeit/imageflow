@@ -1,0 +1,44 @@
+import Foundation
+import ImageFlowSync
+import ImageFlowSyncCloudKit
+import ImageFlowSyncSchedule
+
+/// The storage that the setting names, as it is now: what `SyncScheduler.use` gets.
+///
+/// A folder is there from the start: while its disk is away every sync fails, says so, and is tried again. iCloud has to be asked first whose it is, which can fail for as long as the Mac
+/// is offline or nobody is signed in: `isToRetry` then says that asking again may help.
+public struct SyncConnection: Sendable {
+    public let storage: SyncStorage
+    /// Of iCloud, once an account is there: for `subscribe` and `accountChanges`.
+    public let cloud: CloudKitSyncStore?
+    public let isToRetry: Bool
+
+    private init(_ storage: SyncStorage, _ cloud: CloudKitSyncStore? = nil, isToRetry: Bool = false) { (self.storage, self.cloud, self.isToRetry) = (storage, cloud, isToRetry) }
+
+    public static let notSetUp = "Sync is not set up."
+    public static let noICloud = "iCloud sync is not available in this build of ImageFlow, so sync is off on this Mac."
+
+    /// Whether this build may use iCloud at all.
+    public static var hasICloud: Bool { CloudKitEntitlements.ofThisProcess() != nil }
+
+    /// `before`: the connection there was to the same setting. What it knew of the storage is kept if that is still the same. `open` makes the store of iCloud, and throws without entitlements.
+    public static func to(_ setting: SyncSetting?, before: SyncConnection? = nil, open: () throws -> CloudKitSyncStore = { try .iCloud() }) async -> SyncConnection {
+        switch setting {
+        case nil: return SyncConnection(.none(reason: notSetUp))
+        case .folder(let folder): return before ?? SyncConnection(.ready(SyncRemote(FolderStore(root: folder, isExpected: true)), account: nil))
+        case .iCloud:
+            let store: CloudKitSyncStore
+            do { store = try before?.cloud ?? open() } catch { return SyncConnection(.none(reason: noICloud)) }
+            do {
+                try await store.checkAccount()
+                let user = try await store.userRecordID()
+                if let before, case .ready(_, user) = before.storage { return before }
+                return SyncConnection(.ready(SyncRemote(store, beforeCommit: store.accountCheck(for: user)), account: user), store)
+            } catch {
+                // One that was connected and cannot be asked just now is no other: its syncs say what is wrong.
+                if let before, case .ready = before.storage, (error as? SyncStoreError)?.kind == .offline { return before }
+                return SyncConnection(.none(reason: error.localizedDescription), store, isToRetry: true)
+            }
+        }
+    }
+}

@@ -304,8 +304,9 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
-| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift. The app does not use it yet (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
-| `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI. The app does not use it yet (see [When books sync](#when-books-sync)). |
+| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
+| `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI (see [When books sync](#when-books-sync)). |
+| `Sources/SyncSetup` | `ImageFlowSyncSetup`: what sync is set to and through what it goes, and how a status is said, in the status bar and the menu (see [Sync in the app](#sync-in-the-app)). |
 | `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](#the-agent-contract)). |
 | `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](#agent-access)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
@@ -1583,8 +1584,8 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 ## The sync storage
 
 `Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: sync without Node
-([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
-does not use or link it yet**, and [the scheduler](#when-books-sync), which decides when a book syncs, is not wired to it either. The storage imports Foundation, CryptoKit and `ImageFlowBookCore`; only [the engine](#the-sync-engine) in `Engine/` knows an open book. The iCloud store is a library of its own
+([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. [The scheduler](#when-books-sync)
+decides when a book syncs, and [the app](#sync-in-the-app) says through what. The storage imports Foundation, CryptoKit and `ImageFlowBookCore`; only [the engine](#the-sync-engine) in `Engine/` knows an open book. The iCloud store is a library of its own
 beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one builds without CloudKit; a build that takes all of `Sources/Sync` as one module has to leave that folder out.
 
 | | |
@@ -1628,7 +1629,7 @@ the repository's `node_modules` and is skipped without them.
 ## The sync engine
 
 `SyncEngine` (`Sources/Sync/Engine`) syncs one open book with one remote, whenever it is asked to. It is `desktop/sync-engine.ts` in Swift. It sees a `BookSession`, a `SyncRemote` over any `SyncStore`,
-and the app's pictures through `SyncPictures`; it knows neither AppKit nor CloudKit nor a schedule. **The app does not use it yet.**
+and the app's pictures through `SyncPictures`; it knows neither AppKit nor CloudKit nor a schedule. [The scheduler](#when-books-sync) runs it.
 
 | Call | |
 | --- | --- |
@@ -1803,7 +1804,7 @@ returns it without reading or merging anything again; the ID names all it was ma
 ## When books sync
 
 `Sources/SyncSchedule` (`ImageFlowSyncSchedule`) is `desktop/sync-auto.ts` and the parts of `sync-service.ts` and `sync-closed.ts` around it. The app has one `SyncScheduler`, an actor, for as long as it runs. It decides when a book syncs, carries out what the user asks for, and says how everything stands, as values. It draws nothing and decides nothing in the user's place,
-and imports neither AppKit nor CloudKit nor Network. **The app does not create it yet.**
+and imports neither AppKit nor CloudKit nor Network. [The app](#sync-in-the-app) creates it with `--swift-document`.
 
 | | |
 | --- | --- |
@@ -1855,22 +1856,42 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 
 ### Another account
 
-`sync.json` keeps the identity of the remote, not the account. That protects the book: each account's storage has an identity of its own, so with another one the book is `off(.otherRemote)` and nothing of it goes there. While the app runs, the scheduler also remembers the account each book synced with, says `otherAccount` and asks nothing. After a new launch it cannot tell another account from other storage. For that `SyncRecord` would need an `account` beside `remoteID`, written by `.start`.
+`sync.json` keeps the identity of the remote and, for iCloud, the account (`SyncRecord.account`, written by `.start` and by a download). Another account's storage has an identity of its own, so nothing of the book goes there; with the account the app can also say so, after a launch too: `off(.otherAccount)`, and nothing is asked. A record without an account, such as Electron's, is as before.
 
-### What the app has to wire
+### Sync in the app
 
-1. **One scheduler**, with `SyncStorage`: `.ready(SyncRemote(store, beforeCommit: store.accountCheck(for: user)), account: user)` when the build has the entitlement and an account is there, else `.none(reason:)`. Call `use` again after each `accountChanges()`.
-2. **`SyncSignals`:** the window in front (`becameActive`, `resignedActive`), wake and unlock (`woke`), `NWPathMonitor` (`networkChanged`; also once at launch if there is no network), `CloudKitSyncStore.isNotification` (`remoteChanged`, after `subscribe()`), and the end of an agent's edits (`agentFinished`). Saves need no signal.
-3. **Opening:** `willOpen` before `BookSession.open`, and then `opened`, or `failedToOpen`, which gives the repairs to offer. `fetchLostFiles` is called between the two. The session needs rules with `stagedStates`.
-4. **Closing:** `willClose`, close the session, `closed`; or `closeWasCancelled`. All are awaited, in this order.
-5. **`open` for books without a window:** the session with the same rules, facts and pictures. What else was opened for it ends with the session (`waitBeforeClosing`).
-6. **Launch and quit:** `syncClosed` with the books that sync, which the app has to remember (nothing lists them; any other is opened once for nothing). `shutDown` after the windows have closed.
-7. **Editing:** `beginEdit` or `holdBackSync(while:)` around whatever a pull must not interrupt: text editors, drags, exports, agents.
-8. **Pictures:** `AppPictures(pictures, cover:)`. The cover has to be drawn and kept with the revision it is of. **After a pull the open pictures have to learn the facts that came with it** (`assets-meta.json`): `OpenBookPictures` reads them only when it is opened, and has nothing for that yet.
-9. **Questions:** for `.unseen`, `isKnown(bookID)`: if the storage does not have the book, the app answers `.same` itself, else the user is asked. Then `questionAnswered`.
-10. **Before deleting:** `deletionWarning` lists originals that this Mac lacks, with `fetchOriginals` to get them, and versions that are only on the remote.
-11. **While `SyncOverview.isWorking`** the app keeps App Nap away (`ProcessInfo.beginActivity`).
-12. **`build.sh`** has to build `ImageFlowSync` (without `CloudKit/`), `ImageFlowSyncCloudKit` and `ImageFlowSyncSchedule` as modules; it has none of them now.
+With `--swift-document`. `AppSync` is there once and owns the scheduler; each window has a `DocumentSync`. What needs no AppKit is in `Sources/SyncSetup`:
+
+| | |
+| --- | --- |
+| `NativeSettings` | `native-settings.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"iCloud"}`; absent is off) and `syncedBooks`, the books that sync, at most 100. Other keys are kept. |
+| `SyncConnection` | The storage of a setting, or why there is none. |
+| `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
+| `CoverPicture` | The cover of a version: the first sheet's preview, 320 px wide, its right half if that sheet is a spread. |
+
+- **Settings → Sync** has Off, iCloud and Folder. iCloud can be chosen only in a build with the entitlement. A folder inside a book is refused. A folder that is away is never made anew (`FolderStore(isExpected:)`): books say “Sync unavailable” until it is back.
+- **A book syncs once File → Sync → Start Syncing is chosen for it.** Before that the user is asked to trust it, as its template runs on the other Macs.
+- **The status** is at the end of the status bar; a click syncs, opens Settings or asks the open question. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
+- **The signals:** the window in front, wake, unlock, screens on, the network (only for iCloud), change notifications of iCloud, and the end of an agent's edits.
+- **Opening** goes through `AppSync.opening`: `willOpen`, the session, `opened` or `failedToOpen`, with `fetchLostFiles` in between when files of a pull are missing. **Closing:** `willClose`, the session, `closed`, or `closeWasCancelled`. Quitting sends all books at once, then `shutDown`.
+- **Books without a window** (`ClosedBook`) are opened with the same rules, facts and pictures. A launch syncs those in `syncedBooks`.
+- **What the user is doing** holds back synced versions (`BookWindowController.isUserAtWork`): typing in the page or in a field, an open editor, a drag in a list, an export. Agents and queued edits do so through `EditQueue`. The automatic check of the book some seconds after a change enters what a field has, which ends that.
+- **Picture facts:** the session says `.pictureFacts` after a pull that brought some, and `OpenBookPictures.take(facts:)` learns them. The user's own are kept.
+- **Which book is this?** For a copy the app answers itself if the storage does not know the book; otherwise it asks: Same Book, Separate Copy or Not Now.
+- **App Nap** is kept away while `SyncOverview.isWorking`.
+
+**Not there yet.** These states are said in the status, and the book is left alone:
+
+- the window for conflicts (`resolve`, `keepBoth`);
+- the plan for cleaning up the storage, and deleting a book from it with `deletionWarning`;
+- Keep Here Only and Sync Again for a book that was deleted elsewhere;
+- a new start for a book of other storage or another account;
+- the repairs of a book that does not open (`finishHere`, `copyUnfinished`, `tryAgain`);
+- the message for `templateMissing`, and sync of the template library;
+- a list of the books in the storage, to download them;
+- `sync` in `list_books` and `resolve_sync_conflicts` for agents.
+
+`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). `SyncSetupTests` has the logic without the app. iCloud itself was only constructed, never called.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
@@ -2032,6 +2053,7 @@ exactly that the helper beside the running executable. It uses no other path of 
 swift test --package-path mac --filter AgentLinkTests
 swift test --package-path mac/AgentHelper    # fetches the SDK; CI does not run it
 node mac/checks/agents.mjs                   # the built app, its helper and a real MCP client
+node mac/checks/sync.mjs                     # two processes of the built app that sync through a folder
 ```
 
 ## How the pieces work together

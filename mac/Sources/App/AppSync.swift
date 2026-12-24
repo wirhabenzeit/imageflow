@@ -1,0 +1,210 @@
+import AppKit
+import ImageFlowBook
+import ImageFlowBookDocument
+import ImageFlowPictures
+import ImageFlowSync
+import ImageFlowSyncCloudKit
+import ImageFlowSyncSchedule
+import ImageFlowSyncSetup
+import Network
+
+/// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (mac/README.md, "What the app wires"). What syncs a book, and when, is the
+/// scheduler's; how it looks in a window is `DocumentSync`'s.
+@MainActor
+final class AppSync {
+    let settings: NativeSettings, scheduler: SyncScheduler
+    private let locations: (URL) -> BookLocations
+    private let signals: Signals
+    /// What the user chose, and what came of it; nil while the storage is being asked.
+    private(set) var setting: SyncSetting?, connection: SyncConnection?
+    private(set) var overview = SyncOverview()
+    /// The setting, its storage or the state of any book is another one.
+    var onChange: () -> Void = {}
+
+    private var connecting: Task<Void, Never>?, listening: [Task<Void, Never>] = [], account: Task<Void, Never>?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let network = NWPathMonitor()
+    private var isOnline = true
+    /// Keeps the system from slowing the app down while something is sent or fetched.
+    private var activity: NSObjectProtocol?
+    private var front: OpenBookID?
+
+    private final class Signals: SyncSignals {
+        private let (stream, sender) = AsyncStream<SyncSignal>.makeStream()
+        func signals() -> AsyncStream<SyncSignal> { stream }
+        func send(_ signal: SyncSignal) { sender.yield(signal) }
+    }
+
+    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?) {
+        (settings, self.locations, signals) = (NativeSettings(userData: userData), locations, Signals())
+        setting = settings.sync
+        var timing = SyncTiming()
+        // Checks need not wait a minute each time.
+        if BookJobs.automated, let poll = ProcessInfo.processInfo.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        // Told of the storage by `connect`.
+        scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in
+            try await ClosedBook.open(folder, engine, locations, pictures)
+        }
+    }
+
+    /// Before the first book is opened.
+    func start() {
+        listening = [Task { [weak self, scheduler] in
+            for await overview in await scheduler.overviews() { self?.show(overview) }
+        }]
+        func observe(_ center: NotificationCenter, _ names: [Notification.Name], _ heard: @escaping @MainActor (AppSync) -> Void) {
+            for name in names {
+                observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { if let self { heard(self) } }
+                }))
+            }
+        }
+        observe(.default, [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]) { $0.lookAtFront() }
+        observe(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification]) { $0.woke() }
+        observe(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { $0.woke() }
+        network.pathUpdateHandler = { [weak self] path in
+            let isOnline = path.status == .satisfied
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.networkIs(isOnline) } }
+        }
+        network.start(queue: DispatchQueue(label: "ImageFlow network"))
+        connect()
+        // What was saved and not sent when the app last ran. Books that are launched with are open by their turn, or are taken from it.
+        let books = settings.syncedBooks.filter { FileManager.default.fileExists(atPath: $0.path) }
+        Task { [scheduler] in await scheduler.syncClosed(books) }
+    }
+
+    /// After the windows have closed, before the app ends.
+    func stop() async {
+        connecting?.cancel()
+        await scheduler.shutDown()
+        network.cancel()
+        account?.cancel()
+        for task in listening { task.cancel() }
+        for (center, observer) in observers { center.removeObserver(observer) }
+        observers = []
+        end(activity)
+    }
+
+    // MARK: The storage
+
+    /// What the user calls the storage; nil while there is none.
+    var place: String? { connection == nil ? nil : setting?.name }
+    /// Why nothing syncs though the user chose a storage.
+    var problem: String? {
+        guard setting != nil, case .none(let reason)? = connection?.storage else { return nil }
+        return reason
+    }
+
+    /// Throws when the choice cannot be kept: then all stays as it was.
+    func choose(_ next: SyncSetting?) throws {
+        guard next != setting else { return }
+        try settings.set(sync: next)
+        (setting, connection) = (next, nil)
+        connect()
+        onChange()
+    }
+
+    /// One after the other. The books go on with what there is by then.
+    private func connect() {
+        let before = connecting, setting = setting
+        connecting = Task { [weak self] in
+            await before?.value
+            guard let self, self.setting == setting, !Task.isCancelled else { return }
+            let next = await SyncConnection.to(setting, before: connection)
+            guard self.setting == setting, !Task.isCancelled else { return }
+            let isNew = next.cloud != nil && next.cloud !== connection?.cloud
+            connection = next
+            if isNew, let cloud = next.cloud { listen(to: cloud) } else if next.cloud == nil { account?.cancel() }
+            tellNetwork()
+            await scheduler.use(next.storage)
+            if case .ready = next.storage, let cloud = next.cloud { await subscribe(cloud) }
+            onChange()
+        }
+    }
+    private func listen(to cloud: CloudKitSyncStore) {
+        account?.cancel()
+        account = Task { [weak self] in for await _ in cloud.accountChanges() { self?.connect() } }
+    }
+    private func subscribe(_ cloud: CloudKitSyncStore) async {
+        // Without it the books are looked at now and then all the same.
+        do {
+            try await cloud.subscribe()
+            NSApp.registerForRemoteNotifications()
+        } catch { fputs("ImageFlow does not hear of changes in iCloud: \(error.localizedDescription)\n", stderr) }
+    }
+    private func connectAgain() { if connection?.isToRetry == true { connect() } }
+
+    // MARK: Signals
+
+    func remoteNotification(_ userInfo: [AnyHashable: Any]) { if CloudKitSyncStore.isNotification(userInfo) { signals.send(.remoteChanged) } }
+    func agentFinished(_ id: OpenBookID) { signals.send(.agentFinished(id)) }
+    private func woke() {
+        signals.send(.woke)
+        connectAgain()
+    }
+    private func networkIs(_ online: Bool) {
+        guard online != isOnline else { return }
+        isOnline = online
+        tellNetwork()
+        if online { connectAgain() }
+    }
+    /// A folder needs no network.
+    private func tellNetwork() { signals.send(.networkChanged(isOnline: setting == .iCloud ? isOnline : true)) }
+    private func lookAtFront() {
+        let id = NSApp.isActive ? (NSApp.mainWindow?.windowController?.document as? BookDocument)?.sync?.id : nil
+        guard id != front else { return }
+        front = id
+        signals.send(id.map(SyncSignal.becameActive) ?? .resignedActive)
+    }
+
+    private func show(_ next: SyncOverview) {
+        overview = next
+        if next.isWorking, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing books")
+        } else if !next.isWorking { end(activity) }
+        onChange()
+    }
+    private func end(_ old: NSObjectProtocol?) {
+        if let old { ProcessInfo.processInfo.endActivity(old) }
+        activity = nil
+    }
+    var keepsAwake: Bool { activity != nil }
+
+    // MARK: Opening
+
+    /// Opens a book for its window, with `open`: nothing here has it open meanwhile. A pull that was cut off and lost its files gets them again first.
+    func opening<Opened>(_ folder: URL, _ open: () async throws -> Opened) async throws -> (Opened, SyncScheduler.Opening) {
+        let opening = await scheduler.willOpen(folder)
+        do { return (try await open(), opening) } catch {
+            if SyncRepair.after(error).contains(.fetchLostFiles), (try? await scheduler.fetchLostFiles(of: folder, locations: locations(folder))) == true, let opened = try? await open() {
+                return (opened, opening)
+            }
+            await scheduler.failedToOpen(opening, error)
+            throw error
+        }
+    }
+}
+
+/// A book that syncs without a window, as `BookDocumentController` opens one with it: the same rules and pictures, and nothing that shows it. All of it ends with the session.
+@MainActor
+private enum ClosedBook {
+    static func open(_ folder: URL, _ engine: any HiddenPageProviding, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?) async throws -> SyncableBook {
+        // What the template declares is only asked for by edits, of which there are none here.
+        let parts = BookParts(engine), place = BookPlace.canonical(folder)
+        let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules)
+        guard let libraries else { return SyncableBook(session: session, pictures: nil) }
+        let pictures = libraries.open(facts: await DocumentPictures.facts(in: place), mirror: { [weak session] readings, linked in
+            await session?.record(mirror: readings.map { MirrorReading(key: $0.key, path: $0.path, contents: $0.contents) }, linked: linked)
+        }) { [weak session] in await session?.record(pictureFacts: $0) }
+        session.waitBeforeClosing {
+            await pictures.close()
+            await parts.declarations.end()
+        }
+        func follow(_ book: BookSnapshot) async { await pictures.follow(photos: book.photos, project: book.project, at: DocumentPictures.place(of: session)) }
+        await follow(session.current.snapshot)
+        // Both end with the session.
+        Task { for await update in session.updates { await follow(update.snapshot) } }
+        Task { for await event in session.events where event == .pictureFacts { await pictures.take(facts: await DocumentPictures.facts(in: place)) } }
+        return SyncableBook(session: session, pictures: AppPictures(pictures))
+    }
+}

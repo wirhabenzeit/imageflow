@@ -153,10 +153,15 @@ extension SyncScheduler {
     /// Makes a book of one that is only on the remote, at `folder`, and the app opens it like any other. `staging` is a folder of the app's own that outlives a failure, after which the
     /// same call goes on. The errors are those of `BookDownload`.
     public func download(_ bookID: String, to folder: URL, staging: URL, previews: (any SyncPictures)? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws {
-        try await BookDownload(from: remote(), locations: locations, staging: staging).download(bookID, to: folder, previews: previews, progress: progress)
+        var account: String?
+        if case .ready(_, let own) = storage { account = own }
+        try await BookDownload(from: remote(), account: account, locations: locations, staging: staging).download(bookID, to: folder, previews: previews, progress: progress)
     }
     /// `SyncRepair.fetchLostFiles`, for a book that did not open. True when it opens now. Called before `failedToOpen`, or between a `willOpen` and its end.
-    public func fetchLostFiles(of folder: URL) async throws -> Bool { try await SyncEngine.fetchLostFiles(of: folder, locations: locations, from: remote()) }
+    /// `locations`: where the state of this book is, if not where that of the others is.
+    public func fetchLostFiles(of folder: URL, locations own: BookLocations? = nil) async throws -> Bool {
+        try await SyncEngine.fetchLostFiles(of: folder, locations: own ?? locations, from: remote())
+    }
 
     /// Deletes nothing.
     public func planCleanUp() async throws -> CleanUpPlan { try await remote().planCleanUp() }

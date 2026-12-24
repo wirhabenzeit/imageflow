@@ -352,7 +352,29 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let title = try await tips().last?.title.text
         XCTAssertEqual(title, "Not theirs")
     }
-    /// After a new launch only the identity of the remote tells, and nothing of the book goes there.
+    /// The record of a book says whose remote it began to sync with, also after a new launch. Nothing is asked of the other.
+    func testAnotherAccountIsKnownAfterALaunch() async throws {
+        let one = try await first(), before = app(one)
+        try await before.open()
+        try await inSync(before.scheduler.turnOn(before.id))
+        await before.close()
+        let theirs = WatchedStore(MemoryStore()), app = app(one, .ready(SyncRemote(theirs), account: "two"))
+        try await app.open()
+        await eventually("it stops") { if case .off(.otherAccount) = await app.state { return true }; return false }
+        XCTAssertEqual(theirs.requests(), [])
+        var record = try await one.record
+        XCTAssertEqual(record.account, "one")
+        await app.scheduler.use(.ready(SyncRemote(one.store), account: "one"))
+        await eventually("it goes on") { await app.isInSync }
+        // It is of the remote it stands beside. One without accounts has none.
+        try await one.session.change(syncRecord: .stop)
+        record = try await one.record
+        XCTAssertEqual([record.account, record.isEnabled.map { "\($0)" }], ["one", "false"])
+        try await one.session.change(syncRecord: .start(remoteID: "another"))
+        record = try await one.record
+        XCTAssertEqual([record.remoteID, record.account], ["another", nil])
+    }
+    /// Of a book whose record does not name an account, as Electron's do, only the identity of the remote tells, and nothing of the book goes there.
     func testAnotherAccountAfterALaunch() async throws {
         let (one, _) = try await pair(), theirs = WatchedStore(MemoryStore()), app = app(one, .ready(SyncRemote(theirs), account: "two"))
         try await app.open()

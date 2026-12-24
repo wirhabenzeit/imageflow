@@ -5,12 +5,13 @@ import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowSyncSetup
 
 /// Whether agents may use the open books, and what they get. While it is on, the app listens for its helper (Contents/Helpers/imageflow-mcp), which agents start.
 @MainActor
 final class AgentAccess {
     /// Of this app only: the Electron app has a switch of its own in settings.json, and both may be in use for now.
-    private let settings: URL
+    private let settings: NativeSettings
     private let connectionFile: String
     private let controller: BookDocumentController
     private var listener: AgentListener?
@@ -22,7 +23,7 @@ final class AgentAccess {
     var onChange: () -> Void = {}
 
     init(_ userData: URL, _ controller: BookDocumentController) {
-        settings = userData.appendingPathComponent("native-settings.json")
+        settings = NativeSettings(userData: userData)
         // Where agents that were connected to the Electron app look, too.
         connectionFile = userData.appendingPathComponent("mcp-connection.json").path
         self.controller = controller
@@ -30,14 +31,14 @@ final class AgentAccess {
 
     /// As the user left it. Off until turned on.
     func start() {
-        isOn = read()["agentAccess"] as? Bool == true
+        isOn = settings.agentAccess
         if isOn { listen() }
         onChange()
     }
     /// Turning it on while it cannot listen tries again. Throws when the choice cannot be kept: then it is not turned on, but off it is, whatever happens.
     func set(_ on: Bool) throws {
         guard !on else {
-            try keep(true)
+            try settings.set(agentAccess: true)
             isOn = true
             listen()
             return onChange()
@@ -45,24 +46,14 @@ final class AgentAccess {
         stop()
         isOn = false
         onChange()
-        do { try keep(false) } catch {
+        do { try settings.set(agentAccess: false) } catch {
             throw EditorError("Agent access is off, but ImageFlow could not save that. It may be on again the next time ImageFlow opens. " + error.localizedDescription)
         }
-    }
-    private func keep(_ on: Bool) throws {
-        var values = read()
-        values["agentAccess"] = on
-        try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]).write(to: settings, options: .atomic)
     }
     /// Closes the connections and removes the connection file.
     func stop() {
         listener?.stop()
         (listener, clients, problem) = (nil, [], nil)
-    }
-    private func read() -> [String: Any] {
-        guard let data = try? Data(contentsOf: settings) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
     private func listen() {
@@ -93,21 +84,28 @@ final class AgentAccess {
         do {
             switch call {
             case .listBooks: return try await AgentValue(encoding: listBooks())
-            case .applyBookChanges(let request): return try await AgentValue(encoding: book(request.project).apply(request, by: caller))
+            case .applyBookChanges(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.apply(request, by: caller) })
             case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
             case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
             case .inspectBook(let request): return try await AgentValue(encoding: book(request.project).inspect(request, by: caller))
-            case .importSources(let request): return try await AgentValue(encoding: book(request.project).importSources(request, by: caller))
-            case .renameSource(let request): return try await AgentValue(encoding: book(request.project).renameSource(request, by: caller))
+            case .importSources(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.importSources(request, by: caller) })
+            case .renameSource(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.renameSource(request, by: caller) })
             default:
                 let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes, import_sources, rename_source and list_book_checkpoints"
                 throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
             }
         } catch let failure as AgentFailure { return failure.result }
     }
-    private func book(_ handle: String) throws -> AgentBook {
+    private func document(_ handle: String) throws -> BookDocument {
         guard let document = controller.books.first(where: { $0.agentHandle == handle && $0.closing == nil }) else { throw AgentFailure.closed }
-        return document.agent
+        return document
+    }
+    private func book(_ handle: String) throws -> AgentBook { try document(handle).agent }
+    /// Changes of an agent are sent soon after it has made them, not once the user has been idle.
+    private func editing<Answer>(_ handle: String, _ edit: (AgentBook) async throws -> Answer) async throws -> Answer {
+        let document = try document(handle), answer = try await edit(document.agent)
+        document.sync?.agentFinished()
+        return answer
     }
 
     private func listBooks() async -> ListBooksResult {
@@ -119,7 +117,7 @@ final class AgentAccess {
             let title = await Task.detached { (try? JSONParser.parse(snapshot.project))?.object?.string("title") ?? snapshot.folder.deletingPathExtension().lastPathComponent }.value
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
-            // `sync` is missing, as for every book that does not sync: this app cannot yet.
+            // `sync` is missing, as for every book that does not sync: what agents are told of sync comes with the tool that decides conflicts.
             projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history))
         }
         return ListBooksResult(projects: projects, scope: "The books that are open in ImageFlow. Handles expire when a book is closed or reopened.")

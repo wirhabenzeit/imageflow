@@ -66,10 +66,13 @@ final class BookDocumentController: NSDocumentController {
     }
 
     private func open(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
-        let (session, parts) = try await session(folder, setup)
+        let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup) }
         // The same folder by another way (a second mount of its disk, say).
-        if let open = books.first(where: { $0.session === session }) { return open }
-        let document = await BookDocument.make(session, parts, setup)
+        if let open = books.first(where: { $0.session === session }) {
+            await setup.sync.scheduler.failedToOpen(opening, CancellationError())
+            return open
+        }
+        let document = await BookDocument.make(session, parts, setup, opening)
         addDocument(document)
         return document
     }
@@ -153,6 +156,9 @@ final class BookDocumentController: NSDocumentController {
                 return false
             }
         }
+        // All at once, within the time that sync may take.
+        let syncs = books.filter { $0.closing == nil }.compactMap(\.sync)
+        await withTaskGroup(of: Void.self) { group in for sync in syncs { group.addTask { await sync.willClose() } } }
         let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
         var folders: [ObjectIdentifier: URL] = [:]
         let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
@@ -163,6 +169,7 @@ final class BookDocumentController: NSDocumentController {
             self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
         })
         if !quits {
+            for sync in syncs { await sync.closeWasCancelled() }
             isQuitting = false
             openWaiting()
         }

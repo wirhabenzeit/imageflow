@@ -59,7 +59,7 @@ public actor SyncScheduler {
     var books: [OpenBookID: Book] = [:]
     var overview = SyncOverview()
     var isOnline = true, isQuitting = false
-    /// Whose remote each book synced with, by its ID. For as long as the app runs: `sync.json` does not say.
+    /// Whose remote each book synced with, by its ID, for as long as the app runs. `sync.json` says it of books that began to sync with an account (`SyncRecord.account`).
     var accounts: [String: String] = [:]
     private var overviewListeners: [UUID: AsyncStream<SyncOverview>.Continuation] = [:]
     private var listening: [Task<Void, Never>] = []
@@ -101,9 +101,10 @@ public actor SyncScheduler {
 
     /// Makes what syncs a book with the storage there is now.
     private var engineMaker: Result<@Sendable (SyncableBook, _ movesOriginals: Bool) -> SyncEngine, any Error> {
-        guard case .ready(let remote, _) = storage else { return .failure(SyncScheduleError.unavailable(reason: overview.unavailable ?? "")) }
+        guard case .ready(let remote, let account) = storage else { return .failure(SyncScheduleError.unavailable(reason: overview.unavailable ?? "")) }
         var options = SyncEngine.Options(mac: mac)
         options.now = clock.date
+        options.account = account
         return .success { [options] book, movesOriginals in
             var options = options
             options.movesOriginals = movesOriginals
@@ -272,7 +273,7 @@ public actor SyncScheduler {
         case (.success(let make), .ready(_, let account)):
             book.engine = make(book.book, false)
             follow(book)
-            if let account, let known = bookID.flatMap({ accounts[$0] }), known != account {
+            if let account, let known = bookID.flatMap({ accounts[$0] }) ?? record?.account, known != account {
                 book.status.state = .off(.otherAccount)
                 book.plan.stop()
             } else if let question {

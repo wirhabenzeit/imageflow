@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowSyncSetup
 
 /// The window's bottom bar, the Electron app's status bar (`<footer className="status-bar">`, src/App.tsx) as a
 /// native window-bottom bar: the status line with a spinner while work runs — or, while the print export
@@ -27,6 +28,9 @@ final class StatusBarView: NSView {
     private let taskCount = NSTextField(labelWithString: "")
     private let cancelButton = NSButton()
     private let badge = NSButton()
+    /// How the book syncs; hidden for one that does not. With the progress of its originals beside it.
+    private let syncButton = NSButton(), syncSpinner = NSProgressIndicator()
+    private let transferField = NSTextField(labelWithString: "")
     private var popover: NSPopover?
     /// The book the poll re-reads; set when the bar is pinned into its window.
     private weak var book: BookWindowController?
@@ -108,7 +112,22 @@ final class StatusBarView: NSView {
         badge.isHidden = true
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let trailing = NSStackView(views: [badge, positionField, noticeField])
+        syncButton.isBordered = false
+        syncButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        syncButton.target = self
+        syncButton.action = #selector(clickSync)
+        syncButton.menu = syncMenu()
+        syncButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        syncSpinner.style = .spinning
+        syncSpinner.controlSize = .small
+        small(transferField, secondary: true)
+        transferField.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        let sync = NSStackView(views: [transferField, syncSpinner, syncButton])
+        (sync.orientation, sync.spacing) = (.horizontal, 6)
+        for view in sync.views { view.isHidden = true }
+
+        // Last, as in the Electron app.
+        let trailing = NSStackView(views: [badge, positionField, noticeField, sync])
         trailing.orientation = .horizontal
         trailing.spacing = 14
         trailing.translatesAutoresizingMaskIntoConstraints = false
@@ -228,8 +247,37 @@ final class StatusBarView: NSView {
         noticeField.stringValue = book.editing?.isCopy == true ? "Temporary copy of the book" : book.editing != nil ? "Editing the book in place"
             : jobs.info?.editsInPlace == true ? "Editing the book in place" : "Temporary copy of the starter book"
         updateBadge(jobs)
+        update(sync: book.sync?.words)
         let sheets = book.canvas.document.sheets.count
         positionField.stringValue = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+    }
+
+    /// The status is told whole by the button: its label, and in the tooltip what that means and what a click does.
+    private func update(sync words: SyncWords?) {
+        guard words != shownSync else { return }
+        shownSync = words
+        syncButton.isHidden = words == nil
+        syncSpinner.isHidden = words?.isBusy != true
+        if syncSpinner.isHidden { syncSpinner.stopAnimation(nil) } else { syncSpinner.startAnimation(nil) }
+        transferField.isHidden = words?.transfer == nil
+        transferField.stringValue = words?.transfer.map { "\($0.text) \($0.done)/\($0.total)" } ?? ""
+        guard let words else { return }
+        syncButton.attributedTitle = NSAttributedString(string: words.label, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: words.tone == .attention ? NSColor.systemOrange : NSColor.secondaryLabelColor])
+        syncButton.toolTip = words.detail
+        syncButton.setAccessibilityLabel(words.label + ". " + words.detail)
+    }
+    private(set) var shownSync: SyncWords?
+    /// For checks, a picture of it among them.
+    var syncTitle: String { syncButton.isHidden ? "" : syncButton.title }
+    @objc func clickSync() { book?.sync?.click() }
+    /// The right-click menu: the items ask the document, as those of File → Sync.
+    private func syncMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Sync Settings…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")
+        return menu
     }
 
     private func updateBadge(_ jobs: BookJobs) {

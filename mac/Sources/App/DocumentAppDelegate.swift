@@ -14,7 +14,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private var testControl: DocumentTestControl?
     private var pictures: PictureLibraries?
     private(set) var agents: AgentAccess!
-    private(set) lazy var settings = SettingsWindow(agents)
+    private(set) var sync: AppSync!
+    private(set) lazy var settings = SettingsWindow(agents, sync)
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -33,7 +34,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 do { try await pictures.start() } catch { fputs("ImageFlow cannot listen for Lightroom Classic: \(error.localizedDescription)\n", stderr) }
             }
         }
-        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures))
+        sync = AppSync(launch.userData, engine: engine, locations: launch.locations, pictures: pictures)
+        sync.start()
+        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync))
         for url in launch.books {
             controller.openDocument(withContentsOf: url, display: true) { [controller] _, _, error in
                 guard let error else { return }
@@ -49,6 +52,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         settings.showWindow(sender)
         settings.window?.makeKeyAndOrderFront(sender)
     }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
 
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -73,9 +78,11 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// queue, and this would wait for ever: code quits by `requestQuit`. While a sheet is up AppKit refuses to quit without asking here, as in every app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if controller.isQuitting { return .terminateCancel }
-        if controller.documents.isEmpty, BookSession.live.isEmpty { return .terminateNow }
+        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.overview.isWorking { return .terminateNow }
         Task {
             let quits = await controller.quit()
+            // What is left goes on with the next launch.
+            if quits { await sync.stop() }
             sender.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater

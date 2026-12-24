@@ -141,6 +141,8 @@ public struct SyncOverview: Sendable {
         /// Also when no book syncs.
         case idle
     }
+    /// Before the scheduler has said anything.
+    public init() {}
     public internal(set) var unavailable: String?
     public internal(set) var open: [OpenBookID: BookSyncStatus] = [:]
     /// Books that synced, sync or wait to without being open, by the folder they were given with.

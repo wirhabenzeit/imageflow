@@ -74,6 +74,38 @@ final class AppPicturesTests: EngineTestCase {
         await open.close()
     }
 
+    /// The pictures of an open book are read once, when it is opened. What a synced version brings of them is told, and taken.
+    func testThePicturesLearnWhatAPullBrought() async throws {
+        let (one, other) = try await pair(), original = try picture(300, 200), digest = SyncDigest.of(original), mine = try libraries(one), theirs = try libraries(other)
+        let session = other.session!, open = theirs.open(facts: nil) { await session.record(pictureFacts: $0) }
+        let photos = try Data(contentsOf: other.folder.appendingPathComponent("photos.json")), state = await session.stateFolder
+        await open.follow(photos: photos, at: PicturesPlace(folder: other.folder, approvals: nil, state: state))
+        var report = await open.reports(["segla"])["segla"]
+        XCTAssertNil(report?.fact)
+
+        _ = try await one.session.replaceResources { folder in
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("photos"), withIntermediateDirectories: true)
+            try original.write(to: folder.appendingPathComponent("photos/segla.jpg"))
+        }
+        let own = one.session!, sender = mine.open(facts: nil) { await own.record(pictureFacts: $0) }, place = await own.stateFolder
+        await sender.follow(photos: photos, at: PicturesPlace(folder: one.folder, approvals: nil, state: place))
+        await eventually("it is read") { await sender.reports(["segla"])["segla"]?.state == .available }
+        try await one.title("With a picture")
+        try await inSync(SyncEngine(own, one.remote, pictures: AppPictures(sender)).sync())
+
+        let told = Task { for await event in session.events where event == .pictureFacts { return true }; return false }
+        try await inSync(SyncEngine(session, other.remote, pictures: AppPictures(open)).sync())
+        let isTold = await told.value
+        XCTAssertTrue(isTold)
+        let file = try Data(contentsOf: other.folder.appendingPathComponent("assets-meta.json")), changed = await open.take(facts: file), again = await open.take(facts: file)
+        XCTAssertEqual([changed, again], [["segla"], []])
+        report = await open.reports(["segla"])["segla"]
+        let fact = try XCTUnwrap(JSONParser.parse(XCTUnwrap(report?.fact)).object)
+        XCTAssertEqual(fact.string("digest"), digest)
+        await sender.close()
+        await open.close()
+    }
+
     func testTheSchedulerIsFreeOfTheMac() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SyncSchedule").standardizedFileURL
         let allowed = ["Foundation", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowSync"].map { "import " + $0 }

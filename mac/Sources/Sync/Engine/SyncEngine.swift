@@ -19,6 +19,8 @@ public actor SyncEngine {
     public struct Options: Sendable {
         /// This Mac, as the user knows it: it is written beside originals that it is the first to send.
         public var mac: String?
+        /// Whose remote it is, for the record of a book that begins to sync (`SyncRecord.account`).
+        public var account: String?
         public var now: @Sendable () -> Date = { Date() }
         /// Whether `sync` and the others move the originals, too, before they return. Else they return once the book has synced, and `moveOriginals` does the rest, which can take
         /// hours: whoever schedules syncs can have the next edit synced meanwhile.
@@ -72,7 +74,7 @@ public actor SyncEngine {
     public func start() async throws -> SyncOutcome {
         let record = try await session.syncRecord(), identity = try await remote.identity()
         guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
-        try await session.change(syncRecord: .start(remoteID: identity))
+        try await session.change(syncRecord: .start(remoteID: identity, account: options.account))
         return try await run(.sync)
     }
     /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
@@ -88,7 +90,7 @@ public actor SyncEngine {
         // First, so that no sync after a crash takes what is left on the remote for a version to go on with.
         try await session.change(syncRecord: .stop)
         do { return try await remote.deleteBook(bookID, now: options.now()) } catch SyncRemoteError.deletionFailed(started: false, let reason) {
-            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID)) }
+            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID, account: record.account)) }
             throw SyncRemoteError.deletionFailed(started: false, reason: reason)
         }
     }

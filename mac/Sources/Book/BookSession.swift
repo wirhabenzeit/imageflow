@@ -18,6 +18,8 @@ public enum BookEvent: Equatable, Sendable {
     case reloaded(BookRevision, paths: [String])
     /// The session keeps its own version until `resolve`; what is on disk stays there.
     case conflict(OutsideChange)
+    /// A synced version has put other facts of its pictures into `assets-meta.json`.
+    case pictureFacts
     /// A reported conflict is gone: the files came back as they were, or can be read again.
     case conflictEnded
     /// The book folder was renamed or moved, and the session with it.
@@ -1883,6 +1885,7 @@ public actor BookSession {
             return .answer(.unfinished(BookError.saving(error, folder.lastPathComponent)))
         case .finished(let resources, let modified):
             let paths = tookIn(ready.documents, resources, modified)
+            if !ready.plan.facts.isEmpty { say(.pictureFacts) }
             await noteHome()
             return .answer(.applied(snapshot, paths: paths))
         }
@@ -1937,6 +1940,7 @@ public actor BookSession {
             }
             (pull, pullFailures) = (nil, 0)
             _ = tookIn(documents, resources, modified)
+            if !plan.facts.isEmpty { say(.pictureFacts) }
             // Last, as in `take`: what is begun from here on is of the new book.
             openEdits.letGo()
         } catch {
