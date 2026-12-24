@@ -76,11 +76,11 @@ public final class EditQueue: @unchecked Sendable {
         do {
             guard let commit = try await commit(request) else {
                 let now = await session.current
-                return .unchanged(now.snapshot.revision, now.history)
+                return .unchanged(now.snapshot.revision, now.history, messages: [])
             }
-            if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history) }
+            if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history, messages: AppliedEdit.messages(commit.reply, "unchanged")) }
             let needsReload = await FollowerBook.needsReload(commit.paths, from: commit.before, to: commit.snapshot, rules)
-            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload)))
+            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload), reply: commit.reply))
         } catch { return .refused(EditRefusal(error)) }
     }
 

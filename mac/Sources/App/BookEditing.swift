@@ -89,6 +89,21 @@ final class BookEditing: DocumentHistory {
         }
         return heard(await queue.request(EditRequest(basedOn: basedOn ?? BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: ifStale)))
     }
+    /// Puts photos of a library on the book's list, whatever the book is by then. What came of it, in words; nil if it was refused, which the user has been told.
+    func add(_ photos: [LibraryPhoto]) async -> String? {
+        if let problem = await settlePage?() {
+            refusals = (refusals.count + 1, problem)
+            return nil
+        }
+        let outcome = await queue.request(EditRequest(basedOn: latest?.revision ?? BookRevision(id: ""), edit: .operations([.addPhotos(photos)]), label: "Import assets", ifStale: .apply))
+        switch outcome {
+        case .applied(let applied): return applied.messages.joined(separator: " ")
+        case .unchanged(_, _, let messages): return messages.joined(separator: " ")
+        case .refused:
+            heard(outcome)
+            return nil
+        }
+    }
     /// New contents for a text in the book's folder, chosen against the book with `basedOn`. A newer one refuses it: it would lose what the text became there.
     @discardableResult
     func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
@@ -234,7 +249,7 @@ final class BookEditing: DocumentHistory {
         guard let before else { return }
         let isSame = before.revision == book.revision
         let difference = isSame ? BookDifference(change: "{}", sheets: [], concernsSources: false) : await queue.difference(from: before, to: book)
-        onChange?(book.number, book.needsReload ? nil : difference?.sheets, book.needsReload || difference?.concernsSources != false)
+        onChange?(book.number, difference?.sheets, book.needsReload || difference?.concernsSources != false)
         // A new picture, text or template comes with the whole book, from whoever reads those (src/host-edits.ts).
         guard !book.needsReload, let difference, let page, page.isConnected else { return }
         let change = PageAsksApplyChange(from: before.revision.id, to: book.revision.id, order: book.number, change: difference.change, undo: book.history.undo, redo: book.history.redo)

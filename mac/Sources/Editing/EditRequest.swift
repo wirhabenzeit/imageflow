@@ -111,6 +111,10 @@ public struct EditOperation: Equatable, Sendable {
     /// Adds a copy of a spread behind it.
     public static func duplicateSpread(_ spread: ExactString) -> EditOperation { EditOperation("duplicate_spread", [("spread", .text(spread))]) }
     public static func removeSpread(_ spread: ExactString) -> EditOperation { EditOperation("remove_spread", [("spread", .text(spread))]) }
+    /// Puts photos of a library on the book's list; one it has already stays as it is.
+    public static func addPhotos(_ photos: [LibraryPhoto]) -> EditOperation {
+        EditOperation("add_sources", [("kind", .text("photo")), ("sources", .list(photos.map(\.entry)))])
+    }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Leaves one page of a spread blank. What it held stays in the spread.
@@ -162,6 +166,25 @@ public struct EditOperation: Equatable, Sendable {
         guard let sheet else { return [] }
         if sheet == coverID { return [("cover", .bool(true))] }
         return [("spread", .text(sheet))] + (page.map { [("page", .text(ExactString($0.rawValue)))] } ?? [])
+    }
+}
+
+/// A photo that is no file, by what names it in its library.
+public enum LibraryPhoto: Equatable, Sendable {
+    /// `cloud` names it on every Mac of the library, `local` on this one.
+    case photos(cloud: String, local: String?, name: String?)
+    case lightroom(catalog: String, uuid: String, name: String?)
+
+    fileprivate var entry: Value {
+        let library: ExactString, fields: [(ExactString, String?)]
+        switch self {
+        case .photos(let cloud, let local, let name): (library, fields) = ("photos", [("cloud", cloud), ("local", local), ("name", name)])
+        case .lightroom(let catalog, let uuid, let name): (library, fields) = ("lightroom", [("catalog", catalog), ("uuid", uuid), ("name", name)])
+        }
+        var place = Record(), entry = Record()
+        for (key, value) in fields { if let value { place.set(key, .text(ExactString(value))) } }
+        entry.set(library, .record(place))
+        return .record(entry)
     }
 }
 

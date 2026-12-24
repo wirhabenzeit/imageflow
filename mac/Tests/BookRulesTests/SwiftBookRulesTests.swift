@@ -156,11 +156,30 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(try listed(last?.snapshot), (photos + ["since"]).sorted())
         await session.close()
     }
+    /// Photos of a library have no copy in the folder, so Undo of their import takes them off the list, and a book as it was opened has none of them.
+    func testAnImportFromALibraryIsTakenBack() async throws {
+        let session = try await open(Listing(rules: try makeBook())), start = await session.current.snapshot
+        func listed(_ snapshot: BookSnapshot?) throws -> Set<String> { Set(try XCTUnwrap(JSONParser.parse(XCTUnwrap(snapshot).photos).object).keys) }
+        let photos = try listed(start)
+        let add = #"{"op":"add_sources","kind":"photo","sources":[{"photos":{"cloud":"CLOUD-0001:001:x"}},{"lightroom":{"catalog":"C0FFEE00-0000-4000-8000-000000000001","uuid":"6A0D2D52-0D4E-4B1E-9B9B-000000000001"}}]}"#
+        let imported = try await apply(session, add, label: "Import assets"), now = try listed(imported.snapshot)
+        XCTAssertEqual(now.count, photos.count + 2)
+        let back = try await session.undo(), again = try await session.redo()
+        XCTAssertEqual(back?.snapshot.photos, start.photos)
+        XCTAssertEqual(again?.snapshot.photos, imported.snapshot.photos)
+        // A file that came since, which is no step, stays.
+        _ = try await session.apply(Data("add added".utf8), basedOn: await session.current.snapshot.revision)
+        let later = try await session.undo(), last = try await session.redo()
+        XCTAssertEqual(try listed(later?.snapshot), photos.union(["added"]))
+        XCTAssertEqual(try listed(last?.snapshot), now.union(["added"]))
+        await session.close()
+    }
     /// The core's rules with what changes the list of photos: `remove <id>`, and `add <id>`, which is no step.
     private struct Listing: BookRules {
         let rules: SwiftBookRules
         func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
         func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            if commands.first == UInt8(ascii: "{") { return try await rules.apply(commands, to: book, context: context) }
             let words = String(decoding: commands, as: UTF8.self).split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
             photos[words[1]] = words[0] == "add" ? .record([("path", .string("photos/" + words[1] + ".jpg"))]) : nil
             return BookChange(edits: ["photos.json": .write(Data(JSONText.file(photos)))], label: "Photos", undoable: words[0] == "remove")

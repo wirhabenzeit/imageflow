@@ -22,8 +22,8 @@ public protocol BookRules: Sendable {
     /// Takes back (`.undo`) or repeats (`.redo`) a step on a book that has moved on since. The store does both itself, byte
     /// for byte, except in two cases, in which `ProjectSession.undo` in desktop/ says what must survive:
     /// - a change that is not undoable touched the step's files since (a linked photo located again, say);
-    /// - Undo would take a photo or file out of the book's list, as after an import. It stays listed: its copy stays in
-    ///   the book folder, and nothing else would ever show or remove it.
+    /// - Undo would take a photo or file out of the book's list, as after an import of files. It stays listed: its copy stays in
+    ///   the book folder, and nothing else would ever show or remove it. Not so after a step with `takesSourcesBack`.
     ///
     /// Revert to Last Opened asks for it too, with a step that leads from the book as it was opened to the present one.
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange
@@ -49,6 +49,8 @@ public struct BookChange: Sendable {
     public var label: String
     /// False for a change of where a source is, which Undo never takes back.
     public var undoable: Bool
+    /// Undo takes the photos and files that this adds off the book's lists again. For those that have no copy in the book's folder.
+    public var takesSourcesBack = false
     /// What the rules answer the caller besides the book, passed through.
     public var reply: Data?
     /// The book after the change as the rules hold it, so that they need not read the bytes again. The session looks not into

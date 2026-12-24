@@ -5,8 +5,8 @@ import ImageFlowBookRules
 
 public enum EditOutcome: Sendable {
     case applied(AppliedEdit)
-    /// The book was that way already, or there was nothing to undo. The revision is the one before.
-    case unchanged(BookRevision, BookHistoryState)
+    /// The book was that way already, which `messages` may say, or there was nothing to undo. The revision is the one before.
+    case unchanged(BookRevision, BookHistoryState, messages: [String])
     /// Nothing was changed.
     case refused(EditRefusal)
 }
@@ -17,6 +17,10 @@ public struct AppliedEdit: Sendable {
     /// What Undo and Redo offered right after it.
     public var history: BookHistoryState { follower.history }
     public var revision: BookRevision { follower.revision }
+    let reply: Data?
+    /// What each command says that it did; none for Undo and Redo.
+    public var messages: [String] { Self.messages(reply, "messages") }
+    static func messages(_ reply: Data?, _ key: String) -> [String] { reply.flatMap { try? JSONParser.parse($0) }?.object?.array(key)?.items.compactMap(\.string) ?? [] }
 }
 
 /// The book as the document service has to show it: what the session will save, before it does.

@@ -8,6 +8,7 @@ final class PhotosLibrarySource: PhotosSource {
 
     var status: String { library.status }
     func requestAccess() async -> String { await library.requestAccess() }
+    func cloudIdentifiers(_ locals: [String]) async throws -> [String?] { try await told { try await library.cloudIdentifiers(locals) } }
     func localIdentifiers(_ clouds: [String]) async throws -> [String?] { try await told { try await library.localIdentifiers(clouds) } }
     func rows(_ locals: [String]) async throws -> [PhotosRow?] {
         try await told { try await library.facts(locals) }.map { $0.map { fact in

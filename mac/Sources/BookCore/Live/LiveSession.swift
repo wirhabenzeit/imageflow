@@ -25,7 +25,7 @@ public struct LiveSession: Sendable {
     public mutating func apply(_ operations: JSON, label: String = "Book edit", limit: Int? = LiveBook.agentBatchLimit, random: RandomBytes = .system,
                                originals: [ExactString: PhotoOriginal] = [:], makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
         let edit = try book.applying(operations, limit: limit, random: random, originals: originals, makeID: makeID)
-        if !edit.change.isEmpty { push(edit.book, label: label, written: edit.written, changesSources: edit.removesSources) }
+        if !edit.change.isEmpty { push(edit.book, label: label, written: edit.written, changesSources: edit.changesSources) }
         return edit
     }
 

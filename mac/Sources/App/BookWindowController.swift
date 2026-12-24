@@ -859,6 +859,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let sheet = picker.view.window { window.endSheet(sheet) }
         let locals = results.compactMap(\.assetIdentifier)
         guard !locals.isEmpty else { return }
+        if editing != nil { return importPicked(locals) }
         guard #available(macOS 15.2, *) else { return }
         report("Importing \(locals.count) photo\(locals.count == 1 ? "" : "s")…")
         let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
@@ -898,13 +899,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// match the Electron app's (desktop/main.ts importFromLightroom), minus its Settings window.
     @objc func importSelectedFromLightroom() {
         guard acceptsEdits else { return }
+        if editing != nil { return importFromLightroom() }
         callService(GetLightroomConnectionRequest()) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let failure): self.alertSheet(failure.message, detail: nil)
             case .success(let status):
                 guard status.lightroom != nil else {
-                    if self.editing != nil { return self.offerLightroom() }
                     self.alertSheet("Lightroom Classic is not connected",
                         detail: "Open Lightroom Classic with the ImageFlow plugin installed (Settings → Sources), select the photos to add, and choose Import Selected from Lightroom Classic… again.",
                         buttons: [("Open Lightroom Classic", { self.launchLightroomClassic() })])
@@ -922,23 +923,27 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             case .failure(let failure): self.alertSheet(failure.message, detail: nil)
             case .success(let reply):
                 let selection = reply.selection
-                guard !selection.photos.isEmpty else {
-                    self.alertSheet("No photos are selected in Lightroom Classic",
-                        detail: "Select the photos to add in Lightroom Classic, then choose Import Selected from Lightroom Classic… again. Videos are left out.")
-                    return
+                self.askToImport(selected: selection.photos.count) {
+                    let locators = selection.photos.map {
+                        PhotoLocatorEntry(provider: "lightroom", catalog: selection.catalog, uuid: $0.uuid, name: $0.name)
+                    }
+                    self.runBookChange(.importCommand) { ImportPhotosRequest(sheet: $0, locators: locators) }
                 }
-                let total = selection.photos.count
-                self.alertSheet("Import \(total == 1 ? "the photo" : "\(total) photos") selected in Lightroom Classic?",
-                    detail: "Their previews come from Lightroom. Photos the book holds already are not added again.",
-                    buttons: [("Import", {
-                        let locators = selection.photos.map {
-                            PhotoLocatorEntry(provider: "lightroom", catalog: selection.catalog, uuid: $0.uuid, name: $0.name)
-                        }
-                        self.report("Importing \(total) photo\(total == 1 ? "" : "s")…")
-                        self.runBookChange(.importCommand) { ImportPhotosRequest(sheet: $0, locators: locators) }
-                    })])
             }
         }
+    }
+    /// Asks before `add` puts what is selected in Lightroom into the book.
+    func askToImport(selected total: Int, _ add: @escaping () -> Void) {
+        guard total > 0 else {
+            return alertSheet("No photos are selected in Lightroom Classic",
+                detail: "Select the photos to add in Lightroom Classic, then choose Import Selected from Lightroom Classic… again. Videos are left out.")
+        }
+        alertSheet("Import \(total == 1 ? "the photo" : "\(total) photos") selected in Lightroom Classic?",
+            detail: "Their previews come from Lightroom. Photos the book holds already are not added again.",
+            buttons: [("Import", { [weak self] in
+                self?.report("Importing \(total) photo\(total == 1 ? "" : "s")…")
+                add()
+            })])
     }
 
     /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
@@ -1016,7 +1021,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private static let lightroom = BookJobs.automated ? nil : Bundle.main.resourceURL.map(LightroomApp.init(resources:))
 
     /// The plugin is not connected: opens Lightroom Classic, or first installs the plugin where that helps.
-    private func offerLightroom() {
+    func offerLightroom() {
         let open = ("Open Lightroom Classic", { self.launchLightroomClassic() })
         guard let lightroom = Self.lightroom, case let status = lightroom.pluginStatus(), status.canInstall else {
             return alertSheet("Lightroom Classic is not connected",

@@ -495,6 +495,14 @@ Nothing waits for ever: a picture from Photos is given up after 60 s without pro
 place's time zone has 15 s, in the background, and arrives as a change; a connection without a request is closed after
 10 s; and a listener that fails starts again with a new port and token.
 
+### Import from Lightroom and Photos
+
+With `--swift-document` *Import Selected from Lightroom Classic…* and *Import from Photos…* are the app's own (`BookWindowController+LibraryImport.swift`). `PictureLibraries` says which photos are meant
+(`selectedInLightroom()` asks the plugin, `named(picked:)` gives the picker's choice its cloud identifiers), and `BookEditing.add` puts them on the list with the command `add_sources`, one step of Undo called "Import assets".
+A photo that the book has is not added again. Everything else follows from the changed book: `DocumentPictures` fetches the previews and facts, and the strip shows them. The service is told of the book as after any edit; it reads the
+folder again for a new photo, but no sheet is drawn again, since none shows it. `checks/import-library.mjs` drives it with the stand-ins. It cannot open the system's picker, and hands over what that would.
+**Not there:** what the plugin's own *Send to ImageFlow* sends (`LightroomEvent.sent`) reaches the app, but nothing takes it yet.
+
 ### Pictures that are files
 
 `BookFileSources` follows the photos in the book's `photos/` and the linked photos, texts and parameter files outside it, one actor for each open book.
@@ -580,7 +588,7 @@ enough.
 
 ### What is left
 
-With `--swift-document` the service still does: imports and repairs (refused so far), serving pictures to the page and scaling them for it, and reading and scaling the originals
+With `--swift-document` the service still does: imports of files and repairs (refused so far), serving pictures to the page and scaling them for it, and reading and scaling the originals
 for an export (`desktop/materialized-photos.ts`). It also says what the template declares, which the strip needs for the pages and for what is set aside. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
@@ -781,7 +789,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
-- **Not there yet:** imports and source repairs (below), a choice between the two versions of a conflict (closing the book offers what there is),
+- **Not there yet:** imports of files and source repairs (below), a choice between the two versions of a conflict (closing the book offers what there is),
   Open Recent, and Ctrl-C as a quit.
 
 `build.sh` compiles the book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
@@ -806,7 +814,7 @@ not after a parameter that names no source, nor after a crop.
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
 - **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
-- **Every edit of the book goes this way**, except what waits for the native pictures library: imports and source repairs are refused with a message and change nothing. Which text a box holds is an edit like any other.
+- **Every edit of the book goes this way**, except imports of files (photos dragged out of Photos are files too) and source repairs, which are refused with a message and change nothing. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
   rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
@@ -1085,8 +1093,9 @@ read or that the rules refuse are reported and the last good book stays. A renam
 
 Undo steps hold only the files they changed. A change from outside removes the steps that touched the same files and those
 before them, instead of all. Undo restores bytes. The rules replay the step instead where a change that is not undoable came
-in between, and where Undo would take a photo or file out of the book's list: as in 1.0 an imported photo stays listed, since its
-copy stays in the folder.
+in between, and where Undo would take a photo or file out of the book's list: an imported file stays listed, since its
+copy stays in the folder. A photo of Lightroom or Apple Photos has no copy there, so Undo of its import takes it off the list again, as in 1.0
+(`BookChange.takesSourcesBack`). Revert to Last Opened keeps it listed.
 
 ### What is known of the pictures
 
@@ -1282,14 +1291,14 @@ other families.
   `SwiftBookRules`: whoever passes on an agent's batch holds it to `LiveBook.agentBatchLimit`.
 - *Sources that come and go.* A step knows by itself which photos, texts and files its batch took out
   (`SourceMembership`), and Undo and Redo change exactly those: what was added later stays listed. A photo that Undo
-  brings back is listed after all others; a text or file returns to its old place. The app's imports go
-  through `LiveSession.record`. The `sources` fixtures replay both.
+  brings back is listed after all others; a text or file returns to its old place. Photos of a library come in by `add_sources`;
+  imports of files go through `LiveSession.record`. The `sources` fixtures replay both.
 - *Originals of photos.* `run.originals` has the size and own caption of those the caller knows (`applying(_:originals:)`,
   `LiveSession.apply`). In the generator they are `originals` of an `apply` step or of `History.apply`.
 
-**One difference to settle before imports move over.** Undo of an import takes the photos off the list again in
-`ProjectSession` and in `LiveSession`. The book store asks for the opposite ("what an import put into the book stays listed"), so
-`SwiftBookRules` keeps them.
+**One difference to settle before imports of files move over.** Undo of an import takes the photos off the list again in
+`ProjectSession` and in `LiveSession`. The book store asks for the opposite for files ("what an import put into the book stays listed"), so
+`SwiftBookRules` keeps them. Photos of a library go, as there (`add_sources`).
 
 ### Measuring
 

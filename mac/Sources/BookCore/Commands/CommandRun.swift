@@ -249,11 +249,11 @@ struct CommandRun {
         try settle()
         if book.id == nil && !book.hasSameProject(as: start) { book.id = ExactString(makeID()) }
         let change = LiveChange(from: start, to: book, written: written)
-        let spreads = Set(affected), removesSources = SourceMembership(removedBetween: start, and: book) != SourceMembership()
+        let spreads = Set(affected), changesSources = SourceMembership(between: start, and: book) != SourceMembership()
         return LiveEdit(book: change.isEmpty ? start : book, change: change, messages: messages, unchanged: unchanged,
                         affectedSpreads: inBookOrder(unique(affected.filter { $0 != coverID })),
                         affectsCover: spreads.contains(coverID), reflow: reflow, renumbered: renumbered(except: spreads),
-                        created: created.filter { book.position(of: $0) != nil }, references: references, removesSources: removesSources, written: written)
+                        created: created.filter { book.position(of: $0) != nil }, references: references, changesSources: changesSources, written: written)
     }
 
     /// `inBookOrder`: a spread that was removed follows the nearest one before it that is still in the book, and removed

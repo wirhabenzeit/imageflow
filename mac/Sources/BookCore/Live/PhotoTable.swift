@@ -43,6 +43,11 @@ public final class PhotoTable: Sendable {
         entries[at] = entries[at].with(.record(Record(photo)))
         return PhotoTable(Record(ordered: entries), index: index, isInAppForm: isInAppForm && Self.isInAppForm(photo))
     }
+    /// With more photos behind those there are. Only the new entries are checked.
+    func adding(_ photos: [(id: ExactString, photo: JObject)]) throws -> PhotoTable {
+        let new = Record(JObject(try photos.map { ($0.id.text, .object(try Self.parsed($0.photo, $0.id))) }))
+        return PhotoTable(Record(ordered: record.entries + new.entries), index: nil, isInAppForm: isInAppForm && photos.allSatisfy { Self.isInAppForm($0.photo) })
+    }
     func removing(_ ids: Set<ExactString>) -> PhotoTable {
         PhotoTable(Record(ordered: record.entries.filter { !ids.contains($0.key) }), index: nil, isInAppForm: isInAppForm)
     }

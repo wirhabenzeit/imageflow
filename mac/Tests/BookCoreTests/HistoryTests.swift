@@ -247,13 +247,13 @@ final class HistoryTests: XCTestCase {
         let book = try open().book
         let photo = try XCTUnwrap(book.photos.record.entries.first?.key), text = try XCTUnwrap(book.texts.value.record?.entries.first?.key), file = try XCTUnwrap(book.files.value.record?.entries.first?.key)
         let edit = try book.applying([RemoveSources(photo: photo.text, text: text.text, file: file.text)], random: .system, makeID: { "id" })
-        XCTAssertTrue(edit.removesSources)
+        XCTAssertTrue(edit.changesSources)
         XCTAssertEqual(edit.unchanged, ["As it was"])
         XCTAssertEqual(edit.change.sources.map(\.id), [photo, text, file])
         XCTAssertTrue(edit.change.sources.allSatisfy { $0.entry == nil })
         // A photo comes back after those there are, a text and a file where they were (as in `ProjectSession.undo`).
         var direct = LiveSession(book: book)
-        direct.record(edit.book, changesSources: edit.removesSources)
+        direct.record(edit.book, changesSources: edit.changesSources)
         try direct.undo()
         let photoIDs = book.photos.record.entries.map(\.key)
         XCTAssertEqual(direct.book.photos.record.entries.map(\.key), Array(photoIDs.dropFirst()) + [photo])
@@ -261,7 +261,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(direct.book.files.value.record?.entries.map(\.key), book.files.value.record?.entries.map(\.key))
         // Going back brings them, going forth again takes them out, and only them: another photo came between.
         var session = LiveSession(book: book)
-        session.record(edit.book, changesSources: edit.removesSources)
+        session.record(edit.book, changesSources: edit.changesSources)
         XCTAssertNotNil(try session.undo())
         XCTAssertNotNil(session.book.photos[photo])
         let photos = session.book.photos.record.object

@@ -366,8 +366,8 @@ public actor BookSession {
                 guard case .write(let bytes) = edit else { return snapshot.documents[path] == nil }
                 return snapshot.documents[path] == bytes || path == BookPath.project && snapshot.documents[path] == keepingID(bytes)
             }
-            // What an import put into the book stays listed, as its file stays in the folder.
-            let unlists = direction == .undo && !step.undo.keys.filter(BookPath.manifests.contains).isEmpty
+            // What an import copied into the book stays listed, as its file stays in the folder.
+            let unlists = direction == .undo && !step.takesSourcesBack && !step.undo.keys.filter(BookPath.manifests.contains).isEmpty
                 && !BookFormat.sources(snapshot.documents).isSubset(of: BookFormat.sources(Self.applying(step.undo, to: snapshot.documents)))
             let change = untouched && !unlists ? BookChange(edits: step.edits(direction), label: step.label)
                 : try await replay(step, direction, context)
@@ -443,6 +443,7 @@ public actor BookSession {
         if taking || !redo.isEmpty {
             var step = BookStep(label: String(change.label.prefix(160)), undo: undo, redo: redo)
             (step.before, step.after) = (RulesState(before), RulesState(snapshot))
+            step.takesSourcesBack = change.takesSourcesBack
             remember(&history, step)
         }
         // The edit may have ended a conflict.

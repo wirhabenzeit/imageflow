@@ -36,6 +36,7 @@ import { remove_set_item } from './remove_set_item';
 import { set_crop } from './set_crop';
 import { swap_content } from './swap_content';
 // Sources
+import { add_sources } from './add_sources';
 import { remove_sources } from './remove_sources';
 import { replace_source } from './replace_source';
 import { set_photo_metadata } from './set_photo_metadata';
@@ -73,6 +74,7 @@ export const editFiles: Record<string, MakeCases> = {
   set_crop,
   swap_content,
 
+  add_sources,
   remove_sources,
   replace_source,
   set_photo_metadata,

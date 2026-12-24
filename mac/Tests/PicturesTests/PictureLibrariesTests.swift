@@ -73,6 +73,24 @@ final class PictureLibrariesTests: PicturesTestCase {
         libraries.stop()
     }
 
+    /// What an import puts into the book.
+    func testTheChosenPhotosAreNamed() async throws {
+        var one = FakePhotosLibrary.Asset(local: "L1", cloud: "C1")
+        one.filename = "one.HEIC"
+        let libraries = try libraries(FakePhotosLibrary(status: "authorized", assets: [one, .init(local: "L2", cloud: "C2")])), plugin = await plugin()
+        let picked = try await libraries.named(picked: ["L2", "a video", "L1"])
+        XCTAssertEqual(picked, [PickedPhoto(cloud: "C2", local: "L2", name: nil), PickedPhoto(cloud: "C1", local: "L1", name: "one.HEIC")])
+        do { _ = try await self.libraries(FakePhotosLibrary(status: "denied", assets: [one])).named(picked: ["L1"]); XCTFail("without access") } catch { XCTAssertTrue(error is PhotosSourceFailure) }
+        do { _ = try await libraries.selectedInLightroom(); XCTFail("without Lightroom") } catch { XCTAssertTrue(error is LightroomError) }
+        try await libraries.start()
+        try await plugin.connect()
+        await plugin.update { $0.selection = [FakeLightroomPlugin.uuid(2)] }
+        let selected = try await libraries.selectedInLightroom()
+        XCTAssertEqual(selected, LightroomSent(catalog: FakeLightroomPlugin.catalog, photos: [.init(uuid: FakeLightroomPlugin.uuid(2), name: "a.ARW")]))
+        await plugin.quit()
+        libraries.stop()
+    }
+
     /// Until its library has answered, a picture is what the book knows of it.
     func testWhatIsKnownBeforeALibraryAnswers() async throws {
         let libraries = try libraries(), digest = String(repeating: "a", count: 64)

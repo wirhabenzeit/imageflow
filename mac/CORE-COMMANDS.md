@@ -57,6 +57,7 @@ group needs beyond them goes into a file of its own.
 
 | Command | Ported | Changes | Editor | Still needed |
 | --- | --- | --- | --- | --- |
+| `add_sources` (new) | yes | photos; puts sources in | own, `addProvided` of `desktop/project.ts` | Photos of Lightroom and Apple Photos only. No operation of the TypeScript rules, so agents cannot send it there |
 | `set_photo_metadata` | yes | photos | own | |
 | `replace_source` | yes | spreads, cover, photos | – | The app has to pass `originals` (`RulesContext`); `SwiftBookRules` refuses it without them |
 | `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |
