@@ -303,6 +303,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
+| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through, in Swift. Nothing uses it yet (see [The sync storage](#the-sync-storage)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -1379,6 +1380,30 @@ times opening, the commands, Undo and a merge on a generated book of 400 spreads
 On the development Mac (medians, December 2026) opening took 35 ms and a merge 73 ms. Most commands took 0.6 ms and their Undo
 under 0.05 ms. Those that change the list of photos took longer: `replace_source` 1.5 ms, `set_photo_metadata` 2.2 ms (Undo
 1.6 ms) and `remove_sources` for one photo 3.6 ms (Undo 2.4 ms).
+
+## The sync storage
+
+`Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: the first part of sync without Node
+([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
+does not use or link it yet**, and there is no CloudKit store, no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`.
+
+| | |
+| --- | --- |
+| `SyncStore` | What a transport has to do: put if absent, get, download, head, list, delete, and what only some can (`features`): batches, copies, a change feed, notifications. An object that is missing, or there already, is an answer; the rest is a `SyncStoreError`. Cancelling the task stops a call. |
+| `MemoryStore`, `FolderStore` | For tests and development. `MemoryStore(.likeCloudKit)` has a change feed and batches and no copies, as iCloud. A folder is the same for `FolderStore` and the Electron app's. |
+| `SyncRemote` | The layout over a store: commits, blobs, the identity, tombstones, the key index. It checks the digest of every blob it reads or stores. |
+| `RemoteRecords.swift` | The only file that reads the JSON of a record. A snapshot is bytes with a digest here. |
+| `RemoteCache` | What is kept of a remote between launches. So far only in memory. |
+
+Differences from TypeScript:
+
+- A blob with other bytes than its key names is an error (`damaged`) and never reaches the caller. In TypeScript the engine checks. A preview is named by its original, so its own digest has to be given.
+- A sync over a store without a change feed (a folder) lists what it needs each time; there is no one listing kept for the whole sync (`prepareSync`).
+- Half an emoji at the end of a title that TypeScript cut is read as U+FFFD.
+
+**Tests:** `swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
+Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
+the repository's `node_modules` and is skipped without them.
 
 ## The edit queue
 
