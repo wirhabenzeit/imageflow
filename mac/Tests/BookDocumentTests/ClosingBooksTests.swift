@@ -53,6 +53,26 @@ final class ClosingBooksTests: XCTestCase {
     }
 
     private func close(_ book: Book, _ user: User) async -> Bool { await ClosingBooks.close(book, within: 1, asking: user) }
+    /// What is typed while the last edit is sent is entered as well.
+    func testWhatIsTypedWhileItIsSentIsEntered() async {
+        var typed = ["before"], entered: [String] = []
+        func settle() -> Bool {
+            entered += typed
+            typed = []
+            return entered.last != "refused"
+        }
+        var isReady = await ClosingBooks.prepare(settle: { settle() }) {
+            XCTAssertEqual(entered, ["before"])
+            typed = ["meanwhile"]
+        }
+        XCTAssertTrue(isReady)
+        XCTAssertEqual(entered, ["before", "meanwhile"])
+        isReady = await ClosingBooks.prepare(settle: { settle() }) { typed = ["refused"] }
+        XCTAssertFalse(isReady, "the book stays open")
+        isReady = await ClosingBooks.prepare(settle: { settle() }) { XCTFail("nothing is sent of a book that stays open") }
+        XCTAssertFalse(isReady)
+    }
+
     private func assertLog(_ book: Book, _ expected: [String], line: UInt = #line) async {
         let log = await book.log
         XCTAssertEqual(log, expected, line: line)

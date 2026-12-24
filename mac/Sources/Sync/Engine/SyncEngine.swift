@@ -25,6 +25,8 @@ public actor SyncEngine {
         /// Whether `sync` and the others move the originals, too, before they return. Else they return once the book has synced, and `moveOriginals` does the rest, which can take
         /// hours: whoever schedules syncs can have the next edit synced meanwhile.
         public var movesOriginals = true
+        /// How long a version waits for what the user has open, before `SyncEngineError.heldBack`; nil for as long as it takes.
+        public var patience: Duration?
         public init(mac: String? = nil) { self.mac = mac }
     }
     let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
@@ -224,7 +226,10 @@ public actor SyncEngine {
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
-        guard try await remote.identity() == remoteID else { return .done(.off(.otherRemote)) }
+        guard try await remote.identity() == remoteID else {
+            // Of a start elsewhere that never came to a version, nothing is there.
+            return .done(.off(record.hasHistory ? .otherRemote : .neverStarted))
+        }
         if let question = await session.question { return .done(.question(question)) }
 
         let local = try await localBook()

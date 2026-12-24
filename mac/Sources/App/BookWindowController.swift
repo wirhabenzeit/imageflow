@@ -675,6 +675,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if editing != nil {
             Task {
+                await sync?.holdBack()
                 if let problem = await bringServiceUpToDate() { return completion(.failure(ServiceFailure(message: problem))) }
                 sent(ask(ExportBookRequest(surface: surface), then: completion))
             }

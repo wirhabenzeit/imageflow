@@ -20,6 +20,7 @@ final class DocumentSync {
     private var hasToldOfDivergence = false, isAsking = false
     /// While there is one, no synced version is put in place.
     private var work: OpenEdit?
+    private var field = FieldHold(), fieldTimer: Task<Void, Never>?, typing: NSObjectProtocol?
 
     /// `opening`: what `AppSync.opening` gave.
     static func begin(_ app: AppSync, _ document: BookDocument, _ opening: SyncScheduler.Opening) async -> DocumentSync {
@@ -33,6 +34,9 @@ final class DocumentSync {
         (self.app, session, self.document, self.id) = (app, document.session, document, id)
         syncs = app.settings.syncedBooks.contains { $0.path == folder.path }
         if syncs { noted = (folder, true) }
+        typing = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { if let editor = note.object as? NSTextView { self?.typed(in: editor) } }
+        }
         following = Task { [weak self] in
             for await status in await app.scheduler.statuses(of: id) { await self?.show(status) }
         }
@@ -99,6 +103,8 @@ final class DocumentSync {
                     + "its template may then load maps or data from the sites it declares without asking."
                 guard await ask("Trust this book and sync it?", detail, ["Trust and Sync", "Cancel"]) == 0 else { return }
             }
+            // Should it not be sent before the app ends, the next launch goes on.
+            await note(true)
             if case .off(.otherRemote) = try await app.scheduler.turnOn(id).result {
                 _ = await ask("This book last synced somewhere else.", "It cannot start syncing with “\(place)” yet. What it synced before stays where it is.", ["OK"])
             }
@@ -121,7 +127,10 @@ final class DocumentSync {
     }
     private func attempt(_ body: @escaping () async throws -> Void) {
         Task {
-            do { try await body() } catch is CancellationError {} catch { document?.present(error) }
+            do { try await body() } catch is CancellationError {} catch {
+                // Nobody waits for the answer of a book whose window is gone.
+                if document?.book != nil { document?.present(error) }
+            }
         }
     }
     private var name: String { document?.displayName ?? "" }
@@ -182,15 +191,47 @@ final class DocumentSync {
 
     /// Holds back synced versions while something is open in the window that is not in the book yet. Called whenever that may have changed.
     func lookAtWork() {
-        guard document?.book?.isUserAtWork == true else {
+        guard document?.book?.isUserAtWork == true || field.holds(at: Self.now) else {
+            guard work != nil else { return }
             work?.end()
             work = nil
-            return
+            return app.userFinished(id)
         }
         // It throws while a version is just being put in place. What was begun then meets the new book, by its own stale rule, and the next look holds back the next one.
         if work == nil { work = try? session.beginEdit() }
     }
     var isHoldingBack: Bool { work != nil }
+    /// The same, and returns when it does: a version that is just being put in place is waited for, though not for ever.
+    func holdBack() async {
+        let end = Self.now + 10
+        lookAtWork()
+        while work == nil, document?.book?.isUserAtWork == true, Self.now < end {
+            try? await Task.sleep(for: .milliseconds(50))
+            lookAtWork()
+        }
+    }
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    /// Another view of the window has the focus, or none.
+    func focusChanged() {
+        if let editor = document?.book?.window.firstResponder as? NSTextView, editor.isEditable { field.began(with: editor.string, at: Self.now) } else { field.ended() }
+        lookAtField()
+    }
+    private func typed(in editor: NSTextView) {
+        guard let window = document?.book?.window, editor.window === window, window.firstResponder === editor else { return }
+        field.typed(editor.string, at: Self.now)
+        lookAtField()
+    }
+    private func lookAtField() {
+        fieldTimer?.cancel()
+        fieldTimer = field.end.map { end in
+            Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(max(0, end - Self.now) + 0.05)) } catch { return }
+                self?.lookAtWork()
+            }
+        }
+        lookAtWork()
+    }
 
     func agentFinished() { app.agentFinished(id) }
 
@@ -201,6 +242,8 @@ final class DocumentSync {
     /// The session is closed.
     func closed() async {
         following?.cancel()
+        fieldTimer?.cancel()
+        if let typing { NotificationCenter.default.removeObserver(typing) }
         work?.end()
         work = nil
         await app.scheduler.closed(id)
@@ -208,10 +251,10 @@ final class DocumentSync {
 }
 
 extension BookWindowController {
-    /// The user has begun something that is not in the book yet: a text that is open, an editor or a drag in the page, a field of a panel, a drag in a list, or an export, which reads the
+    /// The user has begun something that is not in the book yet: a text that is open, an editor or a drag in the page, a drag in a list, or an export, which reads the
     /// folder as it goes.
     var isUserAtWork: Bool {
-        pageTyping || pageEditing != nil || pageHasEdits || isDraggingInList || jobs.exporting || (window.firstResponder as? NSTextView)?.isEditable == true
+        pageTyping || pageEditing != nil || pageHasEdits || isDraggingInList || jobs.exporting
     }
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.

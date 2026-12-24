@@ -213,4 +213,23 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertLessThan(pixel[0], 60)
         XCTAssertNil(CoverPicture.jpeg(of: sheet.appendingPathExtension("none"), rightHalf: false))
     }
+
+    /// A field that only has the focus stops holding versions back; one with something typed in it does not until it is left.
+    func testAFieldHoldsBackVersions() {
+        var field = FieldHold()
+        XCTAssertFalse(field.holds(at: 0))
+        XCTAssertNil(field.end)
+        field.began(with: "Coast", at: 100)
+        XCTAssertEqual(field.end, 110)
+        XCTAssertEqual([100, 109, 110].map { field.holds(at: $0) }, [true, true, false])
+        field.typed("Coasts", at: 200)
+        XCTAssertNil(field.end)
+        XCTAssertTrue(field.holds(at: 100_000))
+        // Taken back by hand.
+        field.typed("Coast", at: 300)
+        XCTAssertEqual([309, 310].map { field.holds(at: $0) }, [true, false])
+        field.typed("", at: 400)
+        field.ended()
+        XCTAssertFalse(field.holds(at: 400))
+    }
 }

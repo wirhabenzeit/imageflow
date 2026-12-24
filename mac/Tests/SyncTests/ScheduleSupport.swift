@@ -64,9 +64,9 @@ final class App: @unchecked Sendable {
     let mac: Mac, time: ManualTime, signals = FakeSignals(), scheduler: SyncScheduler
     private(set) var id: OpenBookID!
 
-    init(_ mac: Mac, _ time: ManualTime, _ storage: SyncStorage? = nil) {
+    init(_ mac: Mac, _ time: ManualTime, _ storage: SyncStorage? = nil, _ timing: SyncTiming = SyncTiming()) {
         (self.mac, self.time) = (mac, time)
-        scheduler = SyncScheduler(storage ?? .ready(SyncRemote(mac.store), account: "one"), locations: mac.locations, mac: mac.name, signals: signals, clock: time.clock) { _ in
+        scheduler = SyncScheduler(storage ?? .ready(SyncRemote(mac.store), account: "one"), locations: mac.locations, mac: mac.name, signals: signals, timing: timing, clock: time.clock) { _ in
             SyncableBook(session: try await mac.opened().0, pictures: mac.pictures)
         }
     }
@@ -132,8 +132,8 @@ class ScheduleTestCase: EngineTestCase {
         apps = []
         try await super.tearDown()
     }
-    func app(_ mac: Mac, _ storage: SyncStorage? = nil) -> App {
-        let app = App(mac, time, storage)
+    func app(_ mac: Mac, _ storage: SyncStorage? = nil, _ timing: SyncTiming = SyncTiming()) -> App {
+        let app = App(mac, time, storage, timing)
         apps.append(app)
         return app
     }

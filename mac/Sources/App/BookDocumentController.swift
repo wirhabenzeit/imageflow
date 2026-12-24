@@ -149,16 +149,24 @@ final class BookDocumentController: NSDocumentController {
         isQuitting = true
         let limit = setup?.patience ?? 10
         // Before a session refuses edits: a page may have one to make.
-        for document in books where document.closing == nil {
-            guard await document.settle() else {
-                isQuitting = false
-                openWaiting()
-                return false
-            }
+        let open = books.filter { $0.closing == nil }
+        func goOn() async {
+            for document in open { await document.closeWasCancelled() }
+            isQuitting = false
+            openWaiting()
         }
-        // All at once, within the time that sync may take.
-        let syncs = books.filter { $0.closing == nil }.compactMap(\.sync)
-        await withTaskGroup(of: Void.self) { group in for sync in syncs { group.addTask { await sync.willClose() } } }
+        let isReady = await ClosingBooks.prepare(settle: {
+            for document in open { guard await document.settle() else { return false } }
+            return true
+        }) {
+            // All at once, within the time that sync may take.
+            await withTaskGroup(of: Void.self) { group in for sync in open.compactMap(\.sync) { group.addTask { await sync.willClose() } } }
+            for document in open { document.takesInput = false }
+        }
+        guard isReady else {
+            await goOn()
+            return false
+        }
         let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
         var folders: [ObjectIdentifier: URL] = [:]
         let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
@@ -168,11 +176,7 @@ final class BookDocumentController: NSDocumentController {
         }, asking: { session in
             self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
         })
-        if !quits {
-            for sync in syncs { await sync.closeWasCancelled() }
-            isQuitting = false
-            openWaiting()
-        }
+        if !quits { await goOn() }
         return quits
     }
 }

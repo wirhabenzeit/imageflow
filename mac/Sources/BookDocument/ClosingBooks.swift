@@ -44,6 +44,14 @@ extension BookSession: ClosableBook {
 public enum ClosingBooks {
     enum Decision { case again, drop, cancel }
 
+    /// Before books are closed. `settle` enters what is being typed in their windows, and is false when that did not go, as the user has been told. `send` hands what was edited last to the
+    /// sync, which may take some seconds. The windows are still there meanwhile, so what the user does in that time is entered, too, right before the sessions close.
+    public static func prepare(settle: () async -> Bool, send: () async -> Void) async -> Bool {
+        guard await settle() else { return false }
+        await send()
+        return await settle()
+    }
+
     /// Closes one book, and asks for as long as it cannot be saved. False when the user cancels: the book is then open as before.
     public static func close(_ book: some ClosableBook, within limit: TimeInterval, asking questions: UnsavedQuestions) async -> Bool {
         while case .notSaved(let reason) = await book.close(within: limit) {

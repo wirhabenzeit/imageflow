@@ -67,6 +67,8 @@ public struct SyncWords: Equatable, Sendable {
         case .diverged:
             return ("Changed on two Macs", "The book has conflicting edits on two Macs, so it does not sync by itself. Your edits are saved on this Mac.", .attention, .sync)
         case .deleted: return ("Removed from sync", "This book was deleted from sync on another Mac. The book on this Mac stays as it is.", .attention, .sync)
+        case .waitingForUser:
+            return ("Changes waiting", "Changes from another Mac wait until you have finished what is open in this window. What you edit here is saved on this Mac, and sent after that.", .quiet, .sync)
         case .remoteBehind: return ("Remote catching up", "The remote does not have everything another Mac synced yet. ImageFlow syncs again once it has caught up.", .quiet, .sync)
         case .stuck(let cause, _): return ("Sync stopped", "The last sync could not be finished, so the book may be partly updated. " + cause.localizedDescription, .attention, .sync)
         case .templateMissing: return ("Sync stopped", SyncEngineError.templateMissing.localizedDescription, .attention, .sync)
@@ -79,7 +81,7 @@ public struct SyncWords: Equatable, Sendable {
         switch state {
         case .off, .deleted: return false
         case .unavailable, .notYetKnown, .question, .waitingForNetwork, .signInNeeded, .failed: return nil
-        case .inSync, .storageFull, .needsUpdate, .diverged, .remoteBehind, .stuck, .templateMissing: return true
+        case .inSync, .waitingForUser, .storageFull, .needsUpdate, .diverged, .remoteBehind, .stuck, .templateMissing: return true
         }
     }
 }

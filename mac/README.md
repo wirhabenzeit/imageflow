@@ -1831,9 +1831,11 @@ What comes together is one sync, and there are never two of a book. What comes w
 **After an error** the next try is 30 s later, then 60 s, doubling up to 15 min, or when the store says (`retryAfter`). Only the network, waking and the user end that. A **full** remote is left alone for 15 min, or until the book is saved or comes to the front. **Originals** that were left have the same waits on a count of their own, which edits do not wait for; without room for them they wait for Sync Now or the next opening.
 A book that was deleted from sync, needs an update, does not sync here or belongs to another remote rests until the user asks. Without a network nothing is tried but Sync Now. While `BookSession.question` is open, only the session is looked at.
 
-A pull waits in `BookSession.takeIn` while the user is in the middle of an edit. The sync goes on for as long (`isSyncing`), and nothing is sent meanwhile.
+A pull waits in `BookSession.takeIn` while the user is in the middle of an edit, for at most 10 s (`SyncTiming.heldBack`). Then the sync ends without it, as `waitingForUser`: nothing was changed, Sync Now tries again, and so does the scheduler when the user has finished (`userFinished`) and now and then. The user's own edits are not sent before that version is in the book, as a commit has to contain what the remote has.
 
-**Closing:** `willClose` sends what is not sent yet and takes at most 5 s. If that was not enough, or originals are left, the book goes on as a closed one. **Quitting:** `shutDown` takes at most 5 s; a commit that is on its way then may arrive or not, and the next sync sees which.
+**Closing:** `willClose` sends what is not sent yet, or waits for a start or a decision of the user's that is under way, and takes at most 5 s. It notes the revision that the remote had whole. If the book is another one when it has closed, or that was not enough, or originals are left, it goes on as a closed one.
+
+**Another storage, or none,** ends what runs, also a start. A start that never came to a version binds the book to nothing: it is `off(.neverStarted)` with other storage and can begin there, and goes on with the first one if that comes back. **Quitting:** `shutDown` takes at most 5 s; a commit that is on its way then may arrive or not, and the next sync sees which.
 
 Differences from Electron: a save does not wait longer than 60 s and puts off the poll, which there could send a version every 15 s while the user types; the poll counts from the end of the last sync; nothing is pushed while a pull waits for the user; closed books that failed are tried again when the network is back or the Mac wakes; a full remote is tried again after 15 min.
 
@@ -1847,6 +1849,7 @@ Differences from Electron: a save does not wait longer than 60 s and puts off th
 | `off` | `neverStarted`, `stopped`, `otherRemote`, `otherAccount`. |
 | `notYetKnown`, `inSync` | With `lastSynced`, and `hasEdits` when something was saved since. |
 | `waitingForNetwork`, `failed(text)` | Tried again at `retriesAt`. |
+| `waitingForUser` | A version of another Mac waits for what the user has open. |
 | `signInNeeded`, `storageFull`, `needsUpdate`, `templateMissing` | The user has to do something elsewhere. |
 | `question` | Which book this is. Then `questionAnswered`. |
 | `diverged` | The `SyncDivergence`: conflicts with both values, versions with title, date and, where known, Mac. `resolve` or `keepBoth`. |
@@ -1873,9 +1876,9 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 - **A book syncs once File → Sync → Start Syncing is chosen for it.** Before that the user is asked to trust it, as its template runs on the other Macs.
 - **The status** is at the end of the status bar; a click syncs, opens Settings or asks the open question. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
 - **The signals:** the window in front, wake, unlock, screens on, the network (only for iCloud), change notifications of iCloud, and the end of an agent's edits.
-- **Opening** goes through `AppSync.opening`: `willOpen`, the session, `opened` or `failedToOpen`, with `fetchLostFiles` in between when files of a pull are missing. **Closing:** `willClose`, the session, `closed`, or `closeWasCancelled`. Quitting sends all books at once, then `shutDown`.
+- **Opening** goes through `AppSync.opening`: `willOpen`, the session, `opened` or `failedToOpen`, with `fetchLostFiles` in between when files of a pull are missing. **Closing** (`ClosingBooks.prepare`): what is being typed is entered, `willClose` sends, and what was typed meanwhile is entered, too, right before the session closes. From the end of `willClose` on the window takes no keys and no clicks. Then `closed`, or `closeWasCancelled`. Quitting does so with all books at once, then `shutDown`.
 - **Books without a window** (`ClosedBook`) are opened with the same rules, facts and pictures. A launch syncs those in `syncedBooks`.
-- **What the user is doing** holds back synced versions (`BookWindowController.isUserAtWork`): typing in the page or in a field, an open editor, a drag in a list, an export. Agents and queued edits do so through `EditQueue`. The automatic check of the book some seconds after a change enters what a field has, which ends that.
+- **What the user is doing** holds back synced versions (`BookWindowController.isUserAtWork`): typing in the page or in a field, an open editor, a drag in a list, an export. A field in which nothing was typed stops doing so after 10 s (`FieldHold`). A text or an editor that is open in the page holds them back until it is closed, as the page does not say whether something in it is not entered yet. Agents and queued edits do so through `EditQueue`. The automatic check of the book some seconds after a change enters what a field has, which ends that.
 - **Picture facts:** the session says `.pictureFacts` after a pull that brought some, and `OpenBookPictures.take(facts:)` learns them. The user's own are kept.
 - **Which book is this?** For a copy the app answers itself if the storage does not know the book; otherwise it asks: Same Book, Separate Copy or Not Now.
 - **App Nap** is kept away while `SyncOverview.isWorking`.
@@ -1885,7 +1888,7 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 - the window for conflicts (`resolve`, `keepBoth`);
 - the plan for cleaning up the storage, and deleting a book from it with `deletionWarning`;
 - Keep Here Only and Sync Again for a book that was deleted elsewhere;
-- a new start for a book of other storage or another account;
+- a new start for a book of other storage or another account (“Synced elsewhere”, “Another account”), once a version of it has been there;
 - the repairs of a book that does not open (`finishHere`, `copyUnfinished`, `tryAgain`);
 - the message for `templateMissing`, and sync of the template library;
 - a list of the books in the storage, to download them;

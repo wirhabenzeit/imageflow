@@ -138,6 +138,7 @@ final class AppSync {
 
     func remoteNotification(_ userInfo: [AnyHashable: Any]) { if CloudKitSyncStore.isNotification(userInfo) { signals.send(.remoteChanged) } }
     func agentFinished(_ id: OpenBookID) { signals.send(.agentFinished(id)) }
+    func userFinished(_ id: OpenBookID) { signals.send(.userFinished(id)) }
     private func woke() {
         signals.send(.woke)
         connectAgain()
@@ -192,19 +193,13 @@ private enum ClosedBook {
         // What the template declares is only asked for by edits, of which there are none here.
         let parts = BookParts(engine), place = BookPlace.canonical(folder)
         let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules)
-        guard let libraries else { return SyncableBook(session: session, pictures: nil) }
-        let pictures = libraries.open(facts: await DocumentPictures.facts(in: place), mirror: { [weak session] readings, linked in
-            await session?.record(mirror: readings.map { MirrorReading(key: $0.key, path: $0.path, contents: $0.contents) }, linked: linked)
-        }) { [weak session] in await session?.record(pictureFacts: $0) }
-        session.waitBeforeClosing {
-            await pictures.close()
+        // The template's pages go when the session has ended, not before: a version that is taken in is checked with them.
+        Task {
+            for await _ in session.events {}
             await parts.declarations.end()
         }
-        func follow(_ book: BookSnapshot) async { await pictures.follow(photos: book.photos, project: book.project, at: DocumentPictures.place(of: session)) }
-        await follow(session.current.snapshot)
-        // Both end with the session.
-        Task { for await update in session.updates { await follow(update.snapshot) } }
-        Task { for await event in session.events where event == .pictureFacts { await pictures.take(facts: await DocumentPictures.facts(in: place)) } }
-        return SyncableBook(session: session, pictures: AppPictures(pictures))
+        guard let libraries else { return SyncableBook(session: session, pictures: nil) }
+        let pictures = await AppPictures.following(session, in: libraries, facts: { await DocumentPictures.facts(in: place) }) { await DocumentPictures.place(of: $0) }
+        return SyncableBook(session: session, pictures: pictures)
     }
 }

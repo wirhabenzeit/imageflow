@@ -20,8 +20,15 @@ final class BookDocumentWindow: NSWindow {
 
     /// A field is being typed in from here on, or not any more.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        defer { document?.sync?.lookAtWork() }
+        defer { document?.sync?.focusChanged() }
         return super.makeFirstResponder(responder)
+    }
+
+    /// Keys and clicks that come while the book closes would be lost with the window.
+    override func sendEvent(_ event: NSEvent) {
+        let isInput = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+        if isInput, document?.takesInput == false { return }
+        super.sendEvent(event)
     }
 
     /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.

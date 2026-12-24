@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowPictures
 import ImageFlowSync
@@ -11,6 +12,26 @@ import ImageFlowSync
 public struct AppPictures: SyncPictures {
     private let pictures: OpenBookPictures, cover: @Sendable () async -> Data?
     public init(_ pictures: OpenBookPictures, cover: @escaping @Sendable () async -> Data? = { nil }) { (self.pictures, self.cover) = (pictures, cover) }
+
+    /// The pictures of a book that is open without a window, with the facts it has now. They go on for as long as the session is open, through any number of versions that it takes in,
+    /// and end with it. `facts` reads the book's `assets-meta.json`, `place` is where its files are.
+    public static func following(_ session: BookSession, in libraries: PictureLibraries, facts: @escaping @Sendable () async -> Data?,
+                                 place: @escaping @Sendable (BookSession) async -> PicturesPlace) async -> AppPictures {
+        let pictures = libraries.open(facts: await facts(), mirror: { [weak session] readings, linked in
+            await session?.record(mirror: readings.map { MirrorReading(key: $0.key, path: $0.path, contents: $0.contents) }, linked: linked)
+        }) { [weak session] in await session?.record(pictureFacts: $0) }
+        // Asked before every version that is taken in, too, so nothing ends here.
+        session.waitBeforeClosing { [weak pictures] in await pictures?.flush() }
+        // Listened to before the book is looked at: what comes in between is not missed.
+        let (updates, events) = (session.updates, session.events), now = await session.current.snapshot
+        await pictures.follow(photos: now.photos, project: now.project, at: place(session))
+        Task {
+            for await update in updates { await pictures.follow(photos: update.snapshot.photos, project: update.snapshot.project, at: place(session)) }
+            await pictures.close()
+        }
+        Task { for await event in events where event == .pictureFacts { await pictures.take(facts: await facts()) } }
+        return AppPictures(pictures)
+    }
 
     public func here() async -> SyncPicturesHere {
         let known = await pictures.forSync()

@@ -32,6 +32,8 @@ public struct SyncTiming: Sendable {
     public var full: TimeInterval = 15 * 60
     /// What the last push of a book that closes, and the end of the app, may take.
     public var closing: TimeInterval = 5, quitting: TimeInterval = 5
+    /// How long a version of another Mac waits for what the user has open, before the sync ends without it.
+    public var heldBack: TimeInterval = 10
     /// How long to wait after so many failures in a row.
     public var backOff: @Sendable (_ failures: Int) -> TimeInterval = { min(15 * 60, 30 * pow(2, Double(max(0, $0 - 1)))) }
     public init() {}

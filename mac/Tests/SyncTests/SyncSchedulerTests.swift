@@ -201,6 +201,44 @@ final class SyncSchedulerTests: ScheduleTestCase {
         XCTAssertEqual(try one.title(), "Theirs")
     }
 
+    /// A version of another Mac waits for the user only so long. Then the sync ends, and says that something waits; when the user has finished, it goes on, with what was edited here.
+    func testAVersionThatWaitsForTheUser() async throws {
+        let (one, other) = try await pair()
+        var timing = SyncTiming()
+        timing.heldBack = 0
+        let app = app(one, nil, timing)
+        try await app.open()
+        await app.rest()
+        let typing = try one.session.beginEdit()
+        try await other.caption("segla", "Theirs")
+        try await inSync(other.engine.sync())
+        clock.wait(1)
+        try await app.title("Mine")
+        await pass(8, app)
+        guard case .waitingForUser = await app.state else { return await XCTFail("\(app.state)") }
+        var status = await app.status, runs = await app.runs()
+        XCTAssertFalse(status.isSyncing)
+        XCTAssertNil(status.retriesAt, "it is no failure")
+        XCTAssertNotEqual(try one.caption("segla"), "Theirs")
+        XCTAssertEqual(try one.title(), "Mine")
+        // The user may ask, which changes nothing about it.
+        await app.scheduler.syncNow(app.id)
+        await eventually("asked again") { await app.runs() == runs + 1 }
+        await app.rest()
+        runs = await app.runs()
+        typing.end()
+        app.signals.send(.userFinished(app.id))
+        await eventually("it goes on") { await app.isInSync }
+        await app.rest()
+        status = await app.status
+        XCTAssertEqual(try one.caption("segla"), "Theirs")
+        XCTAssertEqual(try one.title(), "Mine")
+        try await inSync(other.engine.sync())
+        XCTAssertEqual(try other.title(), "Mine")
+        let now = await app.runs()
+        XCTAssertEqual(now, runs + 1)
+    }
+
     func testTurningSyncOnAndOff() async throws {
         let one = try await first(), app = app(one)
         try await app.open()

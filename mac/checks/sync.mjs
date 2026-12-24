@@ -198,8 +198,9 @@ try {
     }, 40);
     await laptop.request({ cmd: 'type', book: 'Coast', text: 'a word' });
     await studio.heading('coast', 'Changed in the studio');
-    // By itself, it looks at the folder, gets the version, and waits with it.
-    await laptop.shows('Syncing…');
+    // By itself, it looks at the folder, gets the version, and waits with it. That is said after some seconds, and the user can ask again.
+    await laptop.shows('Changes waiting');
+    assert.deepEqual(await laptop.offers('syncNow:'), [true]);
     for (const end = Date.now() + 3000; Date.now() < end; await sleep(200)) assert.equal((await laptop.headings()).coast, 'From the studio');
     assert.equal((await laptop.sync()).holds, true);
     // Then the version has to be joined once more, with this.
@@ -211,6 +212,15 @@ try {
     assert.equal((await laptop.headings()).title, 'Changed on the laptop');
     await Promise.all([laptop.shows('In sync'), studio.shows('In sync')]);
     assert.deepEqual((await studio.project()).spreads, (await laptop.project()).spreads);
+  });
+  await check('a field that only has the focus does not hold it back for long', async () => {
+    await laptop.request({ cmd: 'type', book: 'Coast', text: '' });
+    await studio.heading('coast', 'Past an idle field');
+    await laptop.has('coast', 'Past an idle field');
+    await laptop.shows('In sync');
+    await studio.heading('coast', 'Changed in the studio');
+    await laptop.has('coast', 'Changed in the studio');
+    await laptop.shows('In sync');
   });
 
   await check('closing sends the last edit; the next opening has what came meanwhile', async () => {
@@ -279,7 +289,7 @@ try {
   });
   await check('the status passed through its states, and the version has a cover', async () => {
     const seen = new Set([...studio.labels, ...laptop.labels]);
-    for (const label of ['Syncing…', 'In sync', 'Changes to sync', 'Sync unavailable']) assert.ok(seen.has(label), label + ' was not seen: ' + [...seen]);
+    for (const label of ['Syncing…', 'In sync', 'Changes waiting', 'Changes to sync', 'Sync unavailable']) assert.ok(seen.has(label), label + ' was not seen: ' + [...seen]);
     assert.ok((await until('the cover is drawn', async () => { const now = await studio.sync(); return now.cover && now; }, 60)).cover > 1000);
     const covers = (await readdir(remote, { recursive: true })).filter(name => /\/covers\/[^/]+\.jpg$/.test(name));
     assert.ok(covers.length > 0, 'a cover was sent');

@@ -66,7 +66,7 @@ extension SyncEngine {
 
     /// Hands a staged version to the session. False when the book is another one by now, and the step has to be made again.
     func take(_ version: StagedVersion, _ outcome: inout SyncOutcome) async throws -> Bool {
-        switch try await session.takeIn(version) {
+        switch try await session.takeIn(version, patience: options.patience) {
         case .applied(_, let paths):
             outcome.changed.formUnion(paths)
             return true
@@ -77,6 +77,7 @@ extension SyncEngine {
             stagesAll = true
             return false
         case .refused(.book(let error)): throw error
+        case .refused(.heldBack): throw SyncEngineError.heldBack
         case .refused(let refusal): throw SyncEngineError.refused(refusal)
         case .unfinished(let error): throw BookError.syncStuck(error)
         }

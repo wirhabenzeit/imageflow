@@ -106,6 +106,22 @@ final class AppPicturesTests: EngineTestCase {
         await open.close()
     }
 
+    /// A book without a window takes versions in, and goes on with its pictures in the same sync. They end with the session.
+    func testThePicturesOfAClosedBookOutliveAPull() async throws {
+        let (one, other) = try await pair(), session = other.session!, folder = other.folder
+        let pictures = await AppPictures.following(session, in: try libraries(other), facts: { try? Data(contentsOf: folder.appendingPathComponent("assets-meta.json")) }) { session in
+            await PicturesPlace(folder: folder, approvals: nil, state: session.stateFolder)
+        }
+        try await one.title("Theirs")
+        try await inSync(one.engine.sync())
+        try await inSync(SyncEngine(session, other.remote, pictures: pictures).sync())
+        XCTAssertEqual(try other.title(), "Theirs")
+        try await other.edit(#"{"photos": {"shore": {"photos": {"cloud": "CLOUD-0001:001:x", "local": "LOCAL-1/L0/001"}}}}"#)
+        await eventually("a picture that came after it is read", within: 20) { await pictures.here().keys["shore"] != nil }
+        let result = await session.close()
+        XCTAssertEqual(result, .closed)
+    }
+
     func testTheSchedulerIsFreeOfTheMac() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SyncSchedule").standardizedFileURL
         let allowed = ["Foundation", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowSync"].map { "import " + $0 }
