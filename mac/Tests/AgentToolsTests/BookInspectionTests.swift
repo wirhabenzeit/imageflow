@@ -20,6 +20,12 @@ final class BookInspectionTests: AgentToolsTestCase {
     private func open(_ all: JObject, sample: String) async throws -> Open {
         let folder = work.appendingPathComponent("Book.imageflow", isDirectory: true), files = FileManager.default
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/\(sample)"), to: folder)
+        // What ImageFlow writes into a template when it opens the book; a checkout that never opened the sample lacks it.
+        let sdk = folder.appendingPathComponent("template/.imageflow-sdk", isDirectory: true)
+        if !files.fileExists(atPath: sdk.path) {
+            try files.createDirectory(at: sdk, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: sdk.appendingPathComponent("api.json"))
+        }
         try? files.removeItem(at: folder.appendingPathComponent("photos"))
         try files.copyItem(at: Self.sources.appendingPathComponent("sample/shared/photos"), to: folder.appendingPathComponent("photos"))
         for (name, key) in [("project.json", "project"), ("photos.json", "photos")] {
