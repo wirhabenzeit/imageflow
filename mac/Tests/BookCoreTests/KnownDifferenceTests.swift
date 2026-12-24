@@ -119,6 +119,17 @@ final class KnownDifferenceTests: XCTestCase {
         assertNotRead(#"{"version":1,"project":{"title":"\ud83d"}}"#, .unreadable)
         assertNotRead(#"{"version":1,"#, .incomplete)
     }
+    /// The Electron app cuts the name of a Mac at 100 UTF-16 units and reads back what it wrote. Here the commit cannot be read,
+    /// nor any later one that still carries the entry.
+    func testANameOfAMacCutThroughACharacterIsNotRead() throws {
+        func text(_ end: String) -> String {
+            let name = String(repeating: "x", count: 99) + end
+            return #"{"assetsMeta":{"assets":{},"version":1},"content":{},"named":{"p":{"at":"2026-12-01T10:20:30.123Z","by":""# + name + #"","digest":""# + digest + #""}},"originals":{},"photos":{},"project":{},"proxies":{},"version":1}"#
+        }
+        assertNotRead(text(#"\ud83d"#), .unreadable)
+        let whole = Array(text("y").utf8)
+        XCTAssertEqual(try StateBlob.read(whole, digest: ContentDigest.of(whole)).named?.entries.first?.value.by?.text.count, 100)
+    }
     /// The parser stops at 256 levels. Only what a newer version adds could be nested so deeply in a commit.
     func testValuesNestedVeryDeeplyAreNotRead() {
         let deep = String(repeating: "[", count: 300) + String(repeating: "]", count: 300)

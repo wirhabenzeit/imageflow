@@ -1257,6 +1257,11 @@ the caller says what reading each file gave.
 
 - `SyncState` is the book as it is on this Mac. A file that could not be read, or that nobody read, throws: without it the book would
   look as if the user had removed it. `snapshot(following:)` also refuses a file that is missing here while a snapshot before has it, and reads its own bytes back.
+  What the caller reports of each file (`FileReading`) decides whether something can get lost:
+  - `.unreadable` is for everything TypeScript throws for: a text over 5 MB or a file over 20 MB, no permission to read, a link in a circle, a path or link out of its folder. **Never report one of these
+    as `.missing`:** a missing text or file that no snapshot before has is accepted, and left out.
+  - `.danglingLink` is a link without a target. In `template/` it is skipped, as in TypeScript, and the revision is the same without it: Emacs keeps `.#index.tsx` there while a file has unsaved changes.
+    A text or file that is such a link is missing.
 - `StateBlob` is a snapshot, `CommitHeader` a commit, `RemoteRecords.swift` the other records and the keys. `StateBlob.book` and `SyncState.portable` are the `BookVersion` that `mergeBooks` takes.
 - `StateRevision` and `ContentDigest` name them. A snapshot is stored under the digest of its bytes (`CanonicalJSON`), so **the same book has to give the same bytes** as in
   every other version of the app that writes the format.
@@ -1264,14 +1269,15 @@ the caller says what reading each file gave.
 - `SyncDecision` says what a sync has to do, `ObservedPhotos` and `CaptureTime` what changed about the photos.
 
 `SnapshotTests` compares it with `Fixtures/sync/` (`Generator/sync/`): bytes, digests and revisions of 1,298 states of the sample books and of merges of them, each also taken by
-another Mac and sent again; and changed or damaged records.
+another Mac and sent again; changed or damaged records; and folders on a disk with links that lead nowhere, in a circle or out of the book.
 
 It differs from TypeScript where a Swift string or the parser holds less, or a refusal is safer (`KnownDifferenceTests`):
 
 - Half a character: a snapshot with one is refused. In the title of a commit, which the Electron app may cut through an emoji, it is read as U+FFFD, and a new title loses the whole emoji.
+  The Electron app also cuts the name of the Mac in `named` (`by`), at 100 units. An emoji across that place makes this commit unreadable to the native app, and every later one that still carries the entry.
 - Values nested beyond 256 levels are refused, in a commit as those of a newer version.
 - A date of a photo in another spelling than the app writes counts as unknown.
-- A template file that disappears while the book is read stops the snapshot; TypeScript leaves it out.
+- A template file that was listed and is gone when it is read (`.missing`) stops the snapshot; TypeScript leaves it out. A link without a target is not such a file.
 
 ### The rules are written twice
 

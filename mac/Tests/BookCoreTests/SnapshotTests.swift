@@ -28,6 +28,23 @@ final class SnapshotTests: XCTestCase {
             XCTAssertNotNil(try states.problem(.object(wrong)), key)
         }
     }
+    /// Folders on a disk, with links that lead nowhere, in a circle or out of the book.
+    func testFoldersWithLinksAsTypeScript() throws {
+        let golden = try sync("folders"), manifests = try BookSchema.load(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8))
+        func readings(_ item: JObject, _ key: String) throws -> [ExactString: FileReading] {
+            try Dictionary(uniqueKeysWithValues: XCTUnwrap(item.object(key)).entries.map { path, reading in
+                let text = reading.string ?? "", named: [String: FileReading] = ["missing": .missing, "danglingLink": .danglingLink, "unreadable": .unreadable]
+                return (ExactString(path), named[text] ?? .digest(text))
+            })
+        }
+        golden.replay("folders", golden.items("cases")) { item in
+            let item = try XCTUnwrap(item.object), name = item.string("name") ?? "", state: SyncState
+            do { state = try SyncState(manifests, files: readings(item, "files"), template: readings(item, "template")) } catch is SnapshotRefused { return item.has("revision") ? "\(name): refused" : nil }
+            let isRight = try state.revision == item.string("revision") && same(.object(state.content), item["content"]) && state.snapshot(following: []).digest == item.string("digest")
+            return isRight ? nil : "\(name): \(state.revision)"
+        }
+        XCTAssertEqual(golden.cases.filter { shown(.object($0)).contains("danglingLink") }.count, 3)
+    }
 
     // MARK: Bytes
 

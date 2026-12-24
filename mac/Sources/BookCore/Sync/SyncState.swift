@@ -2,7 +2,13 @@
 public enum FileReading: Equatable, Sendable {
     /// The SHA-256 of its bytes.
     case digest(String)
+    /// There is nothing at the path.
     case missing
+    /// There is a symbolic link at the path, and nothing where it leads. Emacs keeps one, `.#index.tsx`, beside a file with
+    /// unsaved changes.
+    case danglingLink
+    /// Anything else that gave no bytes: no permission, a link in a circle or out of the book, a text or file over the size
+    /// the app reads.
     case unreadable
 }
 
@@ -29,6 +35,11 @@ public struct SyncState {
 
     /// `files`: what reading each of `ownedFiles` gave, `template`: every file of the template. Throws when one could not be
     /// read, or was left out: without it the book would look as if it had been removed.
+    ///
+    /// The caller has to tell a link without a target (`.danglingLink`) from a file that is not there (`.missing`). Such a
+    /// link in the template is no part of the book, and the revision is the same without it. A file of the template that is
+    /// missing was listed a moment ago, so the template is just being changed: that throws. Of a text or file both mean that
+    /// it is missing here.
     public init(_ manifests: BookManifests, files: [ExactString: FileReading], template: [ExactString: FileReading]) throws {
         project = manifests.project
         photos = manifests.photos
@@ -37,13 +48,16 @@ public struct SyncState {
         for path in Self.ownedFiles(of: manifests.project) {
             switch files[ExactString(path)] {
             case .digest(let digest)?: content[path] = .string(digest)
-            case .missing?: missing.append(path)
+            case .missing?, .danglingLink?: missing.append(path)
             case .unreadable?, nil: unreadable.append(path)
             }
         }
         for (path, reading) in template {
-            // The template was just listed, so a file that is not there was taken away meanwhile.
-            if case .digest(let digest) = reading { content[path.text] = .string(digest) } else { unreadable.append(path.text) }
+            switch reading {
+            case .digest(let digest): content[path.text] = .string(digest)
+            case .danglingLink: break
+            case .missing, .unreadable: unreadable.append(path.text)
+            }
         }
         if !unreadable.isEmpty { throw SnapshotRefused.unreadable(unreadable.sorted(by: precedes)) }
         self.content = content
