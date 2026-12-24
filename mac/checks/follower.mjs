@@ -280,7 +280,6 @@ try {
   const event = changed();
   assert.equal(event.error, undefined);
   assert.equal(event.followed, sent());
-  assert.equal(event.templateHash, (await follower.ask('getDefaultDeclarations', {})).templateHash);
   assert.notEqual(event.revision, sent(), 'another drawing has an ID of its own');
   assert.equal(event.info.title, 'The second');
   const { project: shown, texts } = await follower.rendered(event.previews[0]);
@@ -294,14 +293,12 @@ try {
   assert.equal(report.issues.some(({ code }) => code === 'authoring-check-failed'), false);
 
   // A template change is one the manifests do not show.
-  const { templateHash: templateBefore } = await follower.ask('getDefaultDeclarations', {});
   const styles = join(book, 'template/styles.css');
   await writeFile(styles, await readFile(styles, 'utf8') + '\n/* changed */\n');
   const again = await follower.ask('followBook', { revision: sent(), project: text(project), photos: text(photos), reload: true });
   assert.equal(again.reloaded, true);
   assert.notEqual(again.revision, sent());
-  assert.notEqual(again.templateHash, templateBefore);
-  assert.equal((await follower.ask('getDefaultDeclarations', {})).templateHash, again.templateHash);
+  assert.notEqual(again.templateHash, event.templateHash);
 
   // The PDF is of the book as it was last followed, saved or not.
   project.spreads.splice(project.spreads.indexOf(sheet('headlands')), 1);
@@ -324,10 +321,6 @@ try {
     assert.equal((await months.hand()).reloaded, false, what + ' reads nothing again');
     await months.sameAsLoaded('the calendar, ' + what);
   }
-  // Its declarations are also to be had in the format it did not choose.
-  const { declarations, ...defaults } = await months.follower.ask('getDefaultDeclarations', {});
-  assert.deepEqual({ ...defaults, templateHash: '' }, { readFor: 'defaultFormat', defaultFormatId: 'a3', templateHash: '' });
-  assert.deepEqual([JSON.parse(declarations).formatId, Object.keys(JSON.parse(declarations).spreads)], ['a3', ['cover', 'month']]);
   await months.follower.stop();
 
   await follower.stop();

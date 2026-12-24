@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 11
+    static let version = 12
 }
 
 struct BookHistory: Codable, Equatable {
@@ -461,13 +461,6 @@ struct DiscardedExport: Codable, Equatable {
     let discarded: Bool
 }
 
-struct DefaultDeclarations: Codable, Equatable {
-    let readFor: String
-    let defaultFormatId: String
-    let declarations: String
-    var templateHash: String? = nil
-}
-
 struct BookInfoResult: Codable, Equatable {
     var info: BookInfo? = nil
 }
@@ -847,12 +840,6 @@ struct ReplacePhotoRequest: ServiceRequest {
 struct GetAssetsRequest: ServiceRequest {
     typealias Reply = BookAssets
     static let operation = "getAssets"
-    static let concernsBook = true
-}
-
-struct GetDefaultDeclarationsRequest: ServiceRequest {
-    typealias Reply = DefaultDeclarations
-    static let operation = "getDefaultDeclarations"
     static let concernsBook = true
 }
 

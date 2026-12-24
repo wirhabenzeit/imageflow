@@ -36,7 +36,8 @@ A book's `template.js` is code from whoever made the book. The document service,
 network, never evaluates it. `service/template-reader.ts` has it loaded in a hidden page, in the render app the
 editor's frames use (`view=declarations`), and takes the declarations and sheet names back as data, which it checks.
 The page has no server, session cookie or network: the service answers each of its requests from the built app and the
-one book, and refuses the rest.
+one book, and refuses the rest. With `--swift-document` the app opens such a page itself for the rules of the book
+(see [The template of an open book](#the-template-of-an-open-book)); the service reads the template only for its panels.
 
 The service's own jobs that run the template (its declarations and sheet names, the Book check and PDF export) have one
 of two hosts for their pages (`service/pages.ts`), chosen when the app says `hello`:
@@ -360,11 +361,9 @@ answer from it; the Book check is of the last save.
   the sheets while the request waits. The answer says where the spread is in the `revision` that the page drew. A spread
   that is gone by then is refused. The other queries still take an index, which counts the sheets of the revision they
   answer for; `getLayouts` and `getInspector` name the spread they describe (`spreadId`), to be compared.
-- **`getDefaultDeclarations {}`** answers `{readFor: "defaultFormat", defaultFormatId, declarations, templateHash}`: what the
-  template declares in its default format, whatever format the book chose, as JSON text, and which format that is by the
-  template itself. The panels' answers are in the book's format. `followBook` and `bookChanged` carry the `templateHash`
-  too: when it is another one, ask again. A template that does not compile refuses the follow, and the one before stays;
-  one that does not load fails the request with what is wrong. It takes at most 30 s (`declarationsLoadMs`).
+- **What the template declares** is said for the panels only, in the format that the book chose. What the rules of a book need, its
+  declarations in the default format, the app [reads itself](#the-template-of-an-open-book). `followBook` and `bookChanged` carry the
+  `templateHash` of what the service draws. A template that does not compile refuses the follow, and the one before stays.
 - **Save before a Book check.** It reads the folder, so it is of the last save, and where a save was cut off and is not
   finished (`BookSession` does that as it opens the book) it reports so instead. A PDF export prints the manifests last
   followed, with the other files as they are on the disk. `commitExport` writes the PDF to whatever path the app names.
@@ -607,7 +606,7 @@ enough.
 ### What is left
 
 With `--swift-document` the service still does: serving pictures to the page and scaling them for it, and reading and scaling the originals
-for an export (`desktop/materialized-photos.ts`). It also says what the template declares, which the strip needs for the pages and for what is set aside. Take `sameContent` into sync first.
+for an export (`desktop/materialized-photos.ts`). It also reads the template for the panels, in a page of its own. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
 
@@ -714,6 +713,18 @@ written, the service bundles the template as in a window without the flag, and t
 `swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles. `node mac/checks/swift-document.mjs --only template` (`checks/swift-template.mjs`) has the app
 open, edit, check and export a book while the service's own esbuild is out of order.
 
+**What it declares.** `TemplatePages` (`Sources/App/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle, and needs no
+document service. `DeclarationsPage` (`Sources/BookTemplate/`) answers each request of that page and refuses all others: the page has no network.
+
+- It gets the scripts and assets of the template and the ID of the template that the book names, which the page compares. The photos, texts and files of the book are empty: declarations are made when the
+  template is loaded, before there is a book. A template that calls `file()` while it is loaded gets no file. The styles are left out too.
+- It is read in the default format, once for each compiled bundle. An edit of the book opens no page. Until new declarations are there, or if they are not valid, edits are judged by those before.
+- The page is of the template's author, so its answer is not trusted: at most 8 MB, within 30 s, and checked as `readDeclarations` does (`Template(reported:)`).
+- The editor app comes from `Contents/Resources/editor`, where `build.sh` copies `dist/index.html` and `dist/assets`: run `npm run build` first. It is the same in development and in a packaged app.
+- What is wrong is said in the status bar. In the Book check it is `template-declaration-invalid` or `template-id-mismatch` for each problem of the declarations, `template-load-failed` for a template that throws or does not
+  finish, and `template-page-failed` when the page itself failed, which is tried again at the next question.
+- Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: such a book is shown, but edits are refused with the reason.
+
 ## When the document service stops
 
 A document service that ends by itself (a crash, a memory kill, a signal) no longer ends the window. The window starts a
@@ -782,9 +793,11 @@ app with text typed and holds that the next run's editor offers it. It is not in
 (see [Editing in the window](#editing-in-the-window)); the document service still draws it and answers for the panels, but writes nothing.
 
 ```sh
-node mac/run.mjs --swift-document [--webkit] [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
-node mac/run.mjs --swift-document --edit PATH [--state DIR]             # PATH itself
+node mac/run.mjs --swift-document [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
+node mac/run.mjs --swift-document --edit PATH [--state DIR]  # PATH itself
 ```
+
+It needs the CEF build: the WebKit editor has no hidden pages to read a template in. The WebKit build refuses to start with `--swift-document`, and says so.
 
 The app opens each `--book PATH` where it is; copying is the caller's matter. What it keeps outside a book (approvals, the history of saves, the record of a save that is
 under way; not unsaved edits, which are only in memory until they are saved) is in one folder per book:
@@ -819,7 +832,8 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
 | `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
-| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, reads the template's declarations for the rules, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
@@ -900,7 +914,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
 that came first would load the page again, and close what is open there. A frame that the page opens in between, for a sheet that is new, waits until the service has that book (`handedOver` in `backend.ts`). `order` counts the books in both, and what is not newer is left out.
 
-`checks/swift-document.mjs [--webkit] [--book PATH] [--only edits|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`checks/swift-document.mjs [--book PATH] [--only edits|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
@@ -1201,11 +1215,11 @@ in JavaScript to learn what it declares.
 
 - **The template's declarations in its default format**, whatever format the book chose (`DefaultFormatDeclarations`), at the start or from a
   `TemplateDeclarationsSource`, which is asked when the book opens. The panels' `templates.info(book)` is in the book's format, and does not
-  say which one is the default. So the service has to answer with three fields:
-  - `readFor`: `"defaultFormat"`;
+  say which one is the default. So `DefaultFormatDeclarations(reported:)` takes what the page of `TemplatePages` answers:
+  - `info`: `templateInfo(chooseFormat(template))`, read from the JSON text. As a decoded dictionary it would lose the order of the layouts;
   - `defaultFormatId`: `!template.formats ? "default" : template.defaultFormat ?? Object.keys(template.formats)[0]`. Declarations with another `formatId` are refused. It has to come from the
     template and not from the declarations, or it checks nothing;
-  - `declarations`: the JSON **text** of `templateInfo(chooseFormat(template))`. As a decoded dictionary it would lose the order of the layouts.
+  - or, for a template that does not load, `error` and `issues`, which become a `TemplateDeclarationFault`.
 - **What is known of photos' originals**, with each `replace_source` (`RulesContext(originals:)`): size and own caption. Without them the command
   is refused as `ORIGINALS_UNKNOWN`, since it would reset the crops. A photo whose original cannot be read is passed as nil, and then
   its crop is reset, as in TypeScript. A photo replaced with itself needs neither.
@@ -1216,7 +1230,7 @@ was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book
 
 | | |
 | --- | --- |
-| `declarationsLoadMs` of `mac/service/pages.ts`, 30 s | how long the service lets a template load. **What the app waits for the service has to be longer**, or the user gets the app's words for a service that does not answer instead of the template's error |
+| `limitSeconds` of `TemplatePages`, 30 s | how long a template may take to load. Then its page is closed, and that is said as an error of the template. `declarationsLoadMs` of `mac/service/pages.ts` is the same limit for the page of the panels |
 | `patience` of `SwiftBookRules(template:patience:)`, 20 s | how long an edit waits for a source that is being asked. Then it is refused with "ImageFlow is still reading the template of this book"; the source goes on, and a later edit has its answer |
 | `rulesPatience` of `BookSession.open`, 30 s | how long the rules may take for an edit, that wait included. It has to be longer than `patience` |
 

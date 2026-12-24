@@ -158,7 +158,7 @@ final class DocumentTestControl {
         case "editing":
             guard let book = try document(command).book, let editing = book.editing else { throw EditorError("No window") }
             let current = await editing.session.current
-            return ["compiled": await editing.template.compiled, "reused": await editing.template.reused, "types": [await editing.template.typesChecked, await editing.template.typesReused], "loads": editing.follower.loads, "number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
+            return ["compiled": await editing.template.compiled, "reused": await editing.template.reused, "types": [await editing.template.typesChecked, await editing.template.typesReused], "declared": editing.declarations.opened, "loads": editing.follower.loads, "number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
                     "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]

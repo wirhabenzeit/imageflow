@@ -29,7 +29,7 @@ const info = {
   format: printFormat({ label: 'Square', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), pageCount: { min: 2, max: 100, step: 2 } }),
   coverFormats: { square: wrap }, formatId: 'square', formats: { square: 'Square' },
 } as unknown as TemplateInfo;
-const templates: TemplateReader = { info: async () => info, defaults: () => Promise.reject(new Error('Nothing here asks for them.')), titles: async () => ({}), close: async () => {} };
+const templates: TemplateReader = { info: async () => info, titles: async () => ({}), close: async () => {} };
 
 const tick = () => new Promise<void>((done) => setImmediate(done));
 // Long enough for a question that was going to be asked to have been: it needs a few file reads and a template read.

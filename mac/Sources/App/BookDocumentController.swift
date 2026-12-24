@@ -78,7 +78,7 @@ final class BookDocumentController: NSDocumentController {
         opened.removeAll { $0.session == nil }
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
-        let parts = BookParts(), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules)
+        let parts = BookParts(setup.engine), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules)
         opened.append(Opened(session: session, parts: parts))
         return (session, parts)
     }

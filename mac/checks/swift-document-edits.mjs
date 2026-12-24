@@ -1,7 +1,6 @@
 // The part of swift-document.mjs that edits a book as a user does: the controls of the window and its page, each edit compared with what is on disk.
 // It picks sheets, parameters and photos by itself, so that it runs with any book.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -55,8 +54,6 @@ const requests = how => `(() => {
   };
   return 'true';
 })()`;
-/** Behind a locked screen WebKit draws a page for a while only, and then opens no photo and no text on it. What was asked meanwhile stays in the way of the next steps. */
-const isUnseen = () => process.argv.includes('--webkit') && /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('ioreg', ['-n', 'Root', '-d1'], { encoding: 'utf8' }));
 /** The popover of a story, which edits a number. */
 const popover = {
   open: `JSON.stringify(document.querySelector('.edit-popover input[type=number]')?.value ?? null)`,
@@ -537,7 +534,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.equal((await agreed('popover again')).saved.params.textSize, second);
   });
   await check('edits: Save does not say that the book is saved while the page keeps what was typed', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const { ids } = await window.settled(), sheet = ids.indexOf('notebook');
     if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
     await window.select(sheet);
@@ -557,7 +553,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await agreed('saved after all');
   });
   await check('edits: a caption is saved with its photo, the first one switches the box on, and Undo takes both back', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const photos = async () => JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
     // Of the starter, a sheet whose photos have the switch turned off.
     const { ids } = await window.settled();
@@ -593,7 +588,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await agreed('caption by Save');
   });
   await check('edits: another text is chosen for a story, and taken out', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const { ids } = await window.settled(), sheet = ids.indexOf('notebook'), start = await project();
     if (sheet < 0) return console.log('     (only the starter has such a story at a known place)');
     await window.select(sheet);
@@ -680,7 +674,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.deepEqual(await project(), start);
   });
   await check('edits: a setting of a photo in its box is for that photo alone', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const strip = await tell({ cmd: 'assets', op: 'state' }), photos = Object.keys(strip.photoPlaces);
     const selected = async () => (await window.inspector('state')).selectedPhoto;
     // By its row in the Inspector: no point of the page has to be found and clicked.
@@ -715,7 +708,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     if ((await selected()).active) await window.act('done');
   });
   await check('edits: a photo is replaced in the Inspector, turned, removed, and swapped with another on the page, and Undo takes each back', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const selected = async () => (await window.inspector('state')).selectedPhoto;
     const open = async row => {
       await window.inspector('selectContent', { id: row });
@@ -778,7 +770,6 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await agreed('typed');
   });
   await check('edits: a setting of a photo in a photo set, and one of the book that the template marked on a photo', async () => {
-    if (isUnseen()) return console.log('     (WebKit opens nothing on the page behind a locked screen)');
     const path = join(folder, 'template/index.tsx'), template = await readFile(path, 'utf8');
     // No template of the repository has either.
     const marked = template.replace("box.photoSet('Photos', { max })", "box.photoSet('Photos', { max, parameters: { framed: p.boolean({ label: 'Framed', default: false }) } })")
