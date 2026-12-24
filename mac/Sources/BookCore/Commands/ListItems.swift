@@ -58,7 +58,7 @@ extension ParameterTarget {
         if let problem = saved.flatMap({ parameter.listProblems(in: $0.json).first }) {
             throw CommandError("INVALID_PARAMETER_VALUE", "The saved " + path + " is not a valid list (" + problem + "). Replace it with set_parameter or reset_parameter first.")
         }
-        var items = ListItems(saved.map { ($0.list ?? []).compactMap { $0.record?.object } } ?? parameter.defaultItems, path: path)
+        var items = ListItems(saved.map { ($0.list ?? []).compactMap { $0.record?.object } } ?? parameter.defaultItems.map(\.object), path: path)
         let message = try edit(&items)
 
         let value = JSON.list(items.items.map { .object($0) })
@@ -67,23 +67,6 @@ extension ParameterTarget {
         if saved == new { return }
         run.setParameter(address(in: located), in: located, to: new)
         report(message, in: &run, located)
-    }
-}
-
-extension Parameter {
-    /// The default of a list as `resolveValue` gives it: each item with all its fields, in the order the list declares them.
-    fileprivate var defaultItems: [JObject] {
-        guard case .list(let fields, _, _) = kind else { return [] }
-        var seen = Set<ExactString>()
-        return (defaultValue.list ?? []).compactMap { value in
-            guard let item = value.record, let id = item["id"]?.text, BookSchema.isIdentifier(id.text), seen.insert(id).inserted else { return nil }
-            let resolved = JObject([("id", .string(id.text))])
-            for (key, field) in fields.entries {
-                let given = item[ExactString(key)]?.json
-                resolved[key] = given.flatMap { field.accepts($0) ? $0 : nil } ?? field.defaultValue.json
-            }
-            return resolved
-        }
     }
 }
 
