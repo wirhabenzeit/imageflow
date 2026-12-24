@@ -118,7 +118,7 @@ private func mergeHeaders(_ b: Markdown, _ l: Markdown, _ r: Markdown, prefer: M
 }
 
 /// A Markdown file in its two parts (`parseMarkdownForMerge`).
-private struct Markdown {
+struct Markdown {
     enum Meta {
         /// It is meant as YAML and is none, or no mapping.
         case invalid

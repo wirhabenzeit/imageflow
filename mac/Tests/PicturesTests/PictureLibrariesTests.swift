@@ -128,6 +128,45 @@ final class PictureLibrariesTests: PicturesTestCase {
         XCTAssertEqual(names(libraries.store.folder), [])
     }
 
+    /// What the strip shows: a picture and its small one, also of a file that is gone.
+    func testDetailsOfFiles() async throws {
+        let folder = folder.appendingPathComponent("Book.imageflow"), file = folder.appendingPathComponent("photos/a.jpg"), book = Book()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try testPicture(900, 600).write(to: file)
+        let photos = Data(#"{"a":{"path":"photos/a.jpg"},"b":{"path":"photos/b.jpg"}}"#.utf8), place = PicturesPlace(folder: folder, approvals: nil, state: nil)
+        let libraries = try libraries(), pictures = libraries.open(facts: nil, record: book.record)
+        await pictures.follow(photos: photos, project: Data("{}".utf8), at: place)
+        await eventually("the thumbnail is made") { await pictures.details()["a"]?.thumbnail != nil }
+        let ready = await pictures.details()
+        XCTAssertEqual(ready["a"]?.state, .available)
+        XCTAssertEqual([ready["a"]?.width, ready["a"]?.height], [900, 600])
+        XCTAssertEqual(ready["a"]?.original?.lastPathComponent, "a.jpg")
+        // A file without the camera's time is dated by when it was changed.
+        XCTAssertEqual(ready["a"]?.isEstimated, true)
+        XCTAssertNotNil(ready["a"]?.captured)
+        XCTAssertEqual([ready["b"]?.state, ready["b"]?.isDrawn == true ? .available : nil], [.missing, nil])
+        XCTAssertNotNil(ready["b"]?.problem)
+
+        let away = folder.appendingPathComponent("away.jpg")
+        try FileManager.default.moveItem(at: file, to: away)
+        await eventually("it is missing") { await pictures.details()["a"]?.state == .missing }
+        let missing = await pictures.details()["a"]
+        XCTAssertEqual(missing?.isDrawn, true)
+        XCTAssertEqual(missing?.thumbnail, ready["a"]?.thumbnail)
+        XCTAssertNotEqual(missing?.original, ready["a"]?.original)
+        try FileManager.default.moveItem(at: away, to: file)
+        await eventually("it is back") { await pictures.details()["a"]?.state == .available }
+        await pictures.close()
+
+        // At the next opening it is there at once.
+        let made = FileStamp(ready["a"]!.thumbnail!)?.inode, second = libraries.open(facts: book.file, record: book.record)
+        await second.follow(photos: photos, project: Data("{}".utf8), at: place)
+        let again = await second.details()["a"]
+        XCTAssertEqual(again?.thumbnail, ready["a"]?.thumbnail)
+        XCTAssertEqual(FileStamp(ready["a"]!.thumbnail!)?.inode, made)
+        await second.close()
+    }
+
     func testFactsAreHandedOnTogether() async throws {
         let book = Book(), journal = PictureFactJournal([:], pause: .seconds(60), record: book.record)
         for n in 0..<50 { journal.record(PictureFact(digest: String(repeating: "b", count: 64), facts: PictureFacts(width: 3, height: 2), revisions: nil, verified: "\(n)"), for: "l\(n % 10)") }

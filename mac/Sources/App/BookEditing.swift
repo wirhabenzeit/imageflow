@@ -17,7 +17,9 @@ final class BookEditing: DocumentHistory {
     let panels: BookPanels
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
-    /// Those of Apple Photos and Lightroom Classic; nil where the app could not set up its libraries.
+    /// What the asset strip shows.
+    let assets: StripAssets
+    /// Those of Apple Photos and Lightroom Classic, and those that are files; nil where the app could not set up its libraries.
     let pictures: DocumentPictures?
     /// The template, compiled.
     let template: BookTemplate
@@ -52,6 +54,8 @@ final class BookEditing: DocumentHistory {
         Task { await template.follow() }
         follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, template: template, pictures: pictures)
         panels = follower
+        assets = StripAssets(queue, pictures)
+        follower.onTemplate = { [assets] in assets.templateChanged() }
         self.isCopy = isCopy
         close = parts.declarations.close
         follower.pageHas = { [weak self] in await self?.pageHas($0) }

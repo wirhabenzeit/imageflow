@@ -65,6 +65,8 @@ final class AssetTileView: NSView {
 @MainActor
 final class AssetPhotoChip: NSView {
     private let label = NSTextField(labelWithString: "")
+    /// What the chip is about, for checks.
+    var name = "time"
     /// The text the chip shows, empty while hidden (checks read it).
     var shownText: String { isHidden ? "" : label.stringValue }
 
@@ -419,6 +421,8 @@ struct AssetTileDetail: Equatable {
     var showCaptureTime = false
     /// The time alone, the day's heading already naming the date (C-11).
     var timeOnly = false
+    /// Whether a photo that is not as it should be says so (`assetStateLabel`).
+    var showState = false
 }
 
 /// The photo's own picture, filling its tile edge to edge with rounded corners (C-1): nothing but the
@@ -503,6 +507,9 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     private let sourceBadge = AssetSourceBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
     private let timeChip = AssetPhotoChip(frame: .zero)
     private let markChip = AssetMarkChip(frame: .zero)
+    /// What is wrong with the photo, above its time.
+    private let stateChip = AssetPhotoChip(frame: .zero)
+    private var stateBottom: NSLayoutConstraint!
     private var tileView: AssetTileView!
     private(set) var assetID: String?
     private(set) var configuredPath: String?
@@ -512,10 +519,12 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
         tileView = tile
         view = tile
 
-        for subview in [thumbnailView, countBadge, sourceBadge, timeChip, markChip] as [NSView] {
+        for subview in [thumbnailView, countBadge, sourceBadge, timeChip, markChip, stateChip] as [NSView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             tile.addSubview(subview)
         }
+        stateChip.name = "state"
+        stateBottom = stateChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor)
         NSLayoutConstraint.activate([
             // The picture fills the tile; the ring and the rounded corners belong to the tile itself.
             thumbnailView.topAnchor.constraint(equalTo: tile.topAnchor),
@@ -532,6 +541,8 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
 
             timeChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
             timeChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4),
+            stateChip.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
+            stateBottom,
             markChip.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -4),
             markChip.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -4)
         ])
@@ -552,12 +563,15 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             : nil
         timeChip.configure(text: capture.map { photo.capturedEstimated == true ? "~" + $0 : $0 }, maxWidth: 96)
         configureMarks(for: photo)
+        let state = detail.showState ? assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem) : nil
+        stateChip.configure(text: state, maxWidth: 96)
+        stateBottom.constant = capture == nil ? -4 : -21
 
         let (usageText, placed) = assetUsageText(usage: photo.usage, unused: photo.unused)
-        let label = placed ? "\(photo.title), \(usageText)" : "\(photo.title), not placed"
+        let label = (placed ? "\(photo.title), \(usageText)" : "\(photo.title), not placed") + (state.map { ", " + $0 } ?? "")
         view.setAccessibilityLabel(capture.map { label + ", " + $0 } ?? label)
         view.setAccessibilityIdentifier("assets.photo.\(index)")
-        view.toolTip = [photo.title, usageText, capture, photo.originalPath ?? photo.fileName]
+        view.toolTip = [photo.title, usageText, capture, state.map { photo.sourceProblem ?? $0 }, photo.originalPath ?? photo.fileName]
             .compactMap { $0 }.joined(separator: "\n")
 
         configureThumbnail(photo: photo, previousID: previousID)
@@ -705,7 +719,7 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
         if excerptLabel.maximumNumberOfLines != lines { excerptLabel.maximumNumberOfLines = lines }
     }
 
-    func configure(text: TextAsset, at index: Int, selected: Bool, onEdit: (() -> Void)?) {
+    func configure(text: TextAsset, at index: Int, selected: Bool, showState: Bool = false, onEdit: (() -> Void)?) {
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: text.id)
 
@@ -737,14 +751,15 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
         // One plain line, the word count first so truncation only ever cuts the pages (C-7).
         let (usageText, placed) = assetUsageText(usage: text.usage, unused: text.unused)
         let words = text.words == 1 ? "1 word" : "\(text.words) words"
-        footerLabel.attributedStringValue = NSAttributedString(string: "\(words) · \(usageText)", attributes: [
+        let state = showState ? assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem) : nil
+        footerLabel.attributedStringValue = NSAttributedString(string: (state.map { $0 + " · " } ?? "") + "\(words) · \(usageText)", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
             .foregroundColor: NSColor.tertiaryLabelColor
         ])
 
         view.setAccessibilityLabel(placed ? "\(text.title), \(usageText)" : "\(text.title), not placed")
         view.setAccessibilityIdentifier("assets.text.\(index)")
-        view.toolTip = "\(text.title)\n\(usageText)\n\(text.originalPath ?? text.fileName)"
+        view.toolTip = [text.title, usageText, state.map { text.sourceProblem ?? $0 }, text.originalPath ?? text.fileName].compactMap { $0 }.joined(separator: "\n")
     }
 
     func setCardSelected(_ selected: Bool) {
@@ -802,7 +817,7 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         ])
     }
 
-    func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool) {
+    func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool, showState: Bool = false) {
         assetID = file.id
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: file.id)
@@ -815,9 +830,11 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         sourceBadge.configure(provider: file.provider)
         sourceBadge.isHidden = !showSourceBadge
 
-        view.setAccessibilityLabel("\(file.fileName), \(file.usage)")
+        // As a file without a document's icon looks anyway; the words are the pointer's and VoiceOver's.
+        let state = showState ? assetStateLabel(file.sourceState, isPending: false, problem: file.sourceProblem) : nil
+        view.setAccessibilityLabel("\(file.fileName), \(file.usage)" + (state.map { ", " + $0 } ?? ""))
         view.setAccessibilityIdentifier("assets.file.\(index)")
-        view.toolTip = [file.fileName, file.usage, file.originalPath ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        view.toolTip = [file.fileName, file.usage, state.map { file.sourceProblem ?? $0 } ?? "", file.originalPath ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     func setCardSelected(_ selected: Bool) {

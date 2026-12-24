@@ -62,7 +62,7 @@ extension CommandRun {
         return files.flatMap { file in found.filter { $0.files.contains(file) }.map { FileUse(file: file, sheet: $0.sheet) } }
     }
     /// `parameterValues`: the saved values of a sheet, in all its states, their elements and boxes, and set aside.
-    private static func parameters(of sheet: JObject) -> [JObject] {
+    static func parameters(of sheet: JObject) -> [JObject] {
         let locations: [StateLocation] = [.spread, .page(.left), .page(.right)]
         let states = locations.compactMap { $0.state(in: sheet) }
         let elements = states.flatMap { $0.object("elements")?.allValues ?? [] }.compactMap(\.object)

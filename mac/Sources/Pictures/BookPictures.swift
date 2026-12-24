@@ -8,6 +8,8 @@ enum PictureEvent: Equatable, Sendable {
     case progress(PictureProgress?)
     /// Linked texts and parameter files that hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
     case linked(Set<String>)
+    /// Small pictures that were not there before (`BookThumbnails`).
+    case thumbnails
 }
 public struct PictureProgress: Equatable, Sendable { public var done: Int; public var total: Int }
 
@@ -45,6 +47,7 @@ final class PictureMailbox: @unchecked Sendable {
     private var statuses: [(PictureProviderKind, PictureProviderStatus)] = []
     private var changes = PictureChanges()
     private var linked: Set<String> = []
+    private var hasThumbnails = false
     private var progress: PictureProgress??
     /// Of the libraries and of the files.
     private var parts: [Source: PictureProgress] = [:]
@@ -59,6 +62,7 @@ final class PictureMailbox: @unchecked Sendable {
             case .status(let kind, let status): statuses.removeAll { $0.0 == kind }; statuses.append((kind, status))
             case .changed(let more): changes.add(more)
             case .linked(let more): linked.formUnion(more)
+            case .thumbnails: hasThumbnails = true
             case .progress(let now):
                 parts[source] = now
                 progress = .some(parts.isEmpty ? nil : parts.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) })
@@ -92,6 +96,7 @@ final class PictureMailbox: @unchecked Sendable {
         if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
         else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
         else if !linked.isEmpty { event = .linked(linked); linked = [] }
+        else if hasThumbnails { event = .thumbnails; hasThumbnails = false }
         else if let now = progress { event = .progress(now); progress = nil }
         else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }
         else { return nil }

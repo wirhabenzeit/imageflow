@@ -194,6 +194,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         setViewOptions(options)
     }
 
+    /// Whether the tiles say what is wrong with their source. A window of the document service leaves that to the menus.
+    var showsStates = false
     /// A single row of small thumbnails filling the height, without the tab, filter and toolbar bar. Drag,
     /// selection and Quick Look keep working; the active tab, search and filters still apply.
     var compact = false {
@@ -801,7 +803,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private static func badgeTexts(in view: NSView) -> [String] {
         var found: [String] = []
         if let badge = view as? AssetCountBadge, !badge.isHidden { found.append("count:" + badge.shownText) }
-        if let chip = view as? AssetPhotoChip, !chip.isHidden { found.append("time:" + chip.shownText) }
+        if let chip = view as? AssetPhotoChip, !chip.isHidden { found.append(chip.name + ":" + chip.shownText) }
         if let source = view as? AssetSourceBadge, !source.isHidden { found.append("source") }
         for subview in view.subviews { found += badgeTexts(in: subview) }
         return found
@@ -1125,7 +1127,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var tileDetail: AssetTileDetail {
         AssetTileDetail(showSourceBadge: viewOptions.showSourceIndicators && multipleSources,
                         showCaptureTime: viewOptions.showCaptureTime,
-                        timeOnly: viewOptions.grouping == .day)
+                        timeOnly: viewOptions.grouping == .day, showState: showsStates)
     }
 
     // MARK: - Reload and reconfigure
@@ -1170,9 +1172,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         case (.photo(let photo), let photoItem as AssetPhotoItem):
             photoItem.configure(photo: photo, at: index, selected: selected, detail: detail)
         case (.text(let text), let textItem as AssetTextItem):
-            textItem.configure(text: text, at: index, selected: selected, onEdit: editHandler(for: text))
+            textItem.configure(text: text, at: index, selected: selected, showState: showsStates, onEdit: editHandler(for: text))
         case (.file(let file), let fileItem as AssetFileItem):
-            fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge)
+            fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, showState: showsStates)
         default:
             break
         }

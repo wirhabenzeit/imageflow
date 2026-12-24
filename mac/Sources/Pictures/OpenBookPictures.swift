@@ -41,6 +41,8 @@ public enum OpenBookEvent: Equatable, Sendable {
     case progress(PictureProgress?)
     /// Linked texts and parameter files that are others now, or cannot be read any more, or can again (`OpenBookPictures.linked`).
     case linked(Set<String>)
+    /// `details` has thumbnails now that it had not before.
+    case thumbnails
 }
 
 /// The pictures of one open book, with the facts of the book, for the app: those in a library (`BookPictures`) and those that are files (`BookFileSources`), with
@@ -50,10 +52,12 @@ public final class OpenBookPictures: Sendable {
     private let files: BookFileSources
     private let facts: PictureFactJournal
     private let store: PicturePreviewStore
+    private let thumbnails: BookThumbnails
     private let references = References()
 
-    init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore) {
+    init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore, _ renditions: PictureRenditions) {
         (self.pictures, self.files, self.facts, self.store) = (pictures, files, facts, store)
+        thumbnails = BookThumbnails(renditions) { [mailbox = pictures.mailbox] in mailbox.put(.thumbnails) }
     }
 
     private final class References: @unchecked Sendable {
@@ -122,6 +126,26 @@ public final class OpenBookPictures: Sendable {
         }
     }
 
+    /// Every picture as a list shows it. The thumbnails that are not on disk yet are made, and told of (`OpenBookEvent.thumbnails`).
+    public func details() async -> [String: PictureDetails] {
+        let reports = await reports(), originals = await files.originals
+        var details: [String: PictureDetails] = [:], sources: [(id: String, source: PictureRenditions.Source)] = []
+        for (id, report) in reports {
+            let fact = report.fact.flatMap { try? PictureJSON(parsing: $0) }.flatMap(PictureFact.init(json:))
+            var own = PictureDetails(report, fact)
+            // Of a picture that is pending the fact is no more than its size.
+            if report.state != .pending, let fact, let source = PictureRenditions.Source(preview: fact.digest, in: store) {
+                own.isDrawn = true
+                own.original = source.file
+                sources.append((id, source))
+            }
+            if report.state == .available, let file = originals[id] { own.original = file }
+            details[id] = own
+        }
+        for (id, file) in await thumbnails.files(sources) { details[id]?.thumbnail = file }
+        return details
+    }
+
     /// For one consumer. Ends with `close`.
     public var events: AsyncStream<OpenBookEvent> {
         let events = pictures.events
@@ -131,6 +155,7 @@ public final class OpenBookPictures: Sendable {
                 case .changed(let changes): return .changed(changes.pictures)
                 case .progress(let progress): return .progress(progress)
                 case .linked(let keys): return .linked(keys)
+                case .thumbnails: return .thumbnails
                 case .status: continue
                 }
             }
@@ -141,7 +166,8 @@ public final class OpenBookPictures: Sendable {
     public func retry() async {
         async let libraries: Void = pictures.retry()
         async let own: Void = files.retry()
-        _ = await (libraries, own)
+        async let small: Void = thumbnails.retry()
+        _ = await (libraries, own, small)
     }
     /// While the user drags or types, the pages stay as they are.
     public func setEditing(_ editing: Bool) async {
@@ -156,6 +182,7 @@ public final class OpenBookPictures: Sendable {
     public func close() async {
         await pictures.close()
         await files.close()
+        await thumbnails.close()
         await facts.flush()
     }
 

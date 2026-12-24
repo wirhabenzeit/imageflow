@@ -77,6 +77,14 @@ public actor SwiftBookRules: BookRules {
         try await prepare(for: snapshot)
         return try book(snapshot)
     }
+    /// The photos, texts and files of a state and where they are used. Waits for the declarations, as an edit does. With a template that cannot be read it
+    /// tells of the sources all the same, without layouts and page numbers.
+    public func sources(_ snapshot: BookSnapshot) async throws -> BookSources {
+        do { try await prepare(for: snapshot) } catch is TemplateDeclarationsError {
+            return try LiveBook.withoutTemplate(project: Array(snapshot.project), photos: Array(snapshot.photos)).sources(knowsLayouts: false)
+        }
+        return try book(snapshot).sources()
+    }
     private func book(_ snapshot: BookSnapshot) throws -> LiveBook {
         if let state = snapshot.rulesState as? State, state.reading == declared?.reading { return state.book }
         return try book(project: snapshot.project, photos: snapshot.photos)

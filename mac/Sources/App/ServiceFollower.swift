@@ -16,6 +16,8 @@ final class ServiceFollower: BookPanels {
     var onProblem: ((String) -> Void)?
     /// The book is shown again after `onProblem` had this to say of it: a broken template that is mended.
     var onMended: ((String) -> Void)?
+    /// The rules have the declarations of another template.
+    var onTemplate: (() -> Void)?
     private var refused: String?
     /// The folder of the book is at another place, which a service that is running cannot be told: it needs a new one.
     var onMoved: (() -> Void)?
@@ -98,7 +100,7 @@ final class ServiceFollower: BookPanels {
         Task { await sendWhatIsDue() }
         Task { await tellPictures() }
         return OpenedBook(book: opened.book, url: opened.url, cookieName: opened.cookieName, previews: shown.previews, sidebar: shown.sheets,
-                          revision: shown.drawing, history: opened.history, assets: opened.assets, info: opened.info)
+                          revision: shown.drawing, history: opened.history, info: opened.info)
     }
 
     /// The service has ended, or the window is closed.
@@ -377,7 +379,10 @@ final class ServiceFollower: BookPanels {
         templateHash = hash
         // An edit that comes before the answer is judged by the template before, as one a moment earlier was.
         Task {
-            do { await rules.use(template: try await declarations.read()) } catch { onProblem?(Self.words(error)) }
+            do {
+                await rules.use(template: try await declarations.read())
+                onTemplate?()
+            } catch { onProblem?(Self.words(error)) }
         }
     }
 
@@ -408,11 +413,6 @@ final class ServiceFollower: BookPanels {
         }
         guard let reply, isCurrent(reply.revision), reply.inspector.spreadId == sheet, let book = reply.followed else { return nil }
         return PanelAnswer(state: reply.inspector, revision: BookRevision(id: book))
-    }
-    func assets() async throws -> AssetState? {
-        guard let service else { return nil }
-        let reply = try await service.ask(GetAssetsRequest())
-        return isCurrent(reply.revision) ? reply.assets : nil
     }
 }
 

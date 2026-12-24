@@ -370,7 +370,7 @@ answer from it; the Book check is of the last save.
 
 **Pictures.** With `pictures` in `follow` the app owns the photo libraries and follows the files, and says there how each picture of the book is,
 those that are files included: its state, its entry of `assets-meta.json`, whose digest names its preview in the shared store, and what is wrong with it. The service then has no
-bridge to Lightroom, tracks nothing in Photos, fetches, makes and evicts no preview, opens no picture that is a file, and watches no linked file. `showPictures` hands over the pictures that are others now:
+bridge to Lightroom, tracks nothing in Photos, fetches, makes and evicts no preview, opens no picture that is a file, also not for a Book check (which compares what the app told of each), watches no linked file, and leaves `assets` out of its answers, as the app makes the [strip](#the-asset-strip). `showPictures` hands over the pictures that are others now:
 the service reads those alone again (`withPhotosReadAgain`), not the book or its template, and its `bookChanged` names the sheets that show them.
 `mac/service/handed-pictures.ts` answers the desktop modules in the place of the providers. For the originals of an export it asks the
 app (`photosImage`, and `lightroomJob` for a job of the plugin), and reads those that are files itself. Linked texts and parameter files are still read by the service when it loads
@@ -451,7 +451,7 @@ With `--swift-document` the app reads the libraries itself, one set for all its 
 
 ## Pictures in Swift
 
-`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for the pictures of a book, and makes the editor's renditions, which the app does not use yet. It knows neither AppKit nor the canvas,
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for the pictures of a book, and makes the editor's renditions, of which the app uses the thumbnails. It knows neither AppKit nor the canvas,
 so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
 
@@ -474,7 +474,8 @@ Electron, evict previews at their start without knowing which books are open her
 | `PictureFetch`, `BookPictures` | `desktop/provided-photos.ts`, `desktop/preview-requests.ts`, the reloads of `mac/service/backend.ts` |
 | `BookFileSources`, `FileSource`, `PhotoFile` | `desktop/providers/files.ts`, the digests and previews of `desktop/project.ts` |
 | `BookMirror` (`Sources/Book`) | `desktop/mirror.ts` |
-| `PictureRenditions` | `desktop/photos.ts` (thumbnails and screen previews), `desktop/rendition-cache.ts` |
+| `PictureRenditions`, `BookThumbnails` | `desktop/photos.ts` (thumbnails and screen previews), `desktop/rendition-cache.ts` |
+| `PictureDetails` | the photos of `assetsState` in `mac/service/backend.ts` |
 
 **What stays as it is**, because users' books and Lightroom's plugin have it: the locators in `photos.json`; the entries of
 `assets-meta.json`, fields of a newer version included; the revisions, letter for letter (one that came out differently
@@ -506,6 +507,20 @@ place's time zone has 15 s, in the background, and arrives as a change; a connec
 - **Watching** is by folder, with FSEvents. A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
 - **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts.
 - A linked text or parameter file that changed is an event of its own (`linked`): the service loads the book again. A photo is not: its new report goes over in `showPictures`, and only its sheets are drawn again.
+
+### The asset strip
+
+With `--swift-document` the strip is made in the app, and the service is asked nothing for it: `StripAssets` (`Sources/App/`) puts together
+
+- what the book says (`BookSources`, `Sources/BookCore/Live/`): its photos, texts and parameter files, where each is used or set aside, and the types of file its template takes;
+- how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
+- what the texts hold (`TextExcerpt`): from the book as it is edited, and of a linked one from its file, or from `mirror/` while that is away.
+
+`AssetState+Book` makes the strip's state of it. A photo that is not as it should be says so on its tile (`assetStateLabel`): Loading, Missing, Offline, No access, On another Mac, Not approved, Unavailable; the tooltip has the
+whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
+Lightroom Classic. **Locate and Locate Folder are not offered**: they come with the repairs.
+
+The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
 ### What a digest means (#587)
 
@@ -565,9 +580,8 @@ enough.
 
 ### What is left
 
-With `--swift-document` the service still does: the asset strip with its thumbnails and states, imports and repairs (refused so
-far), serving pictures to the page, and copies of originals for an export (`desktop/materialized-photos.ts`). For the strip, hand it
-`PictureRenditions.thumbnails` and prune that cache too. Take `sameContent` into sync first.
+With `--swift-document` the service still does: imports and repairs (refused so far), serving pictures to the page and scaling them for it, and reading and scaling the originals
+for an export (`desktop/materialized-photos.ts`). It also says what the template declares, which the strip needs for the pages and for what is set aside. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
 
@@ -758,12 +772,13 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | | |
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
-| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, assets, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
+| `BookPanels` | What the window asks for the panels, by spread: layouts, Inspector, and with `onBook` the sidebar and the previews. A panel that Swift can answer for gets another implementation here. |
+| `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
 | `ServiceFollower` | Implements `BookPanels` with the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, reads the template's declarations for the rules, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 panels follow when the service has the book, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
-The asset strip is asked for again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
+The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
 
 - **Before ⌘S, closing, quitting, an export and a check** the window takes what is being typed (`settle()`): it ends the typing in a native field, enters at once what a control

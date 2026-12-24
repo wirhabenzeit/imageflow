@@ -68,7 +68,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   let lastRevision: string | undefined;
   // The app edits this book itself. Its follows are not taken in turn, so an answer may be of an older book than the one
   // on show by the time it is sent; it then says so by its revision, and changes nothing here.
-  let following = false;
+  let following = false, makesAssets = false;
   const outdated = (revision: string | undefined) => following && revision !== undefined && backend?.activeId !== undefined && revision !== backend.activeId;
   // The follows received so far, done or refused: what is asked after them is about the book as they leave it.
   let follows: Promise<unknown> = Promise.resolve();
@@ -114,7 +114,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   // A reply that changed the book never fails for what only describes it: the app keeps what it had.
   // Those of the book under `revision`, which the rest of the reply is of: another may be on show by now.
+  // An app that hands over the pictures makes the list of assets itself.
   async function assetsForReply(revision: string | undefined) {
+    if (makesAssets) return undefined;
     try {
       return await ask<NonNullable<ServiceResult<'getAssets'>['assets']>>('assets', { revision });
     } catch (error) {
@@ -288,6 +290,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     backend = await host.openBackend(hostsPages ? appFrames : undefined,
       async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted, photos, follow);
     following = !!follow;
+    makesAssets = !!follow?.pictures;
     forwardBackendEvents(backend);
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');

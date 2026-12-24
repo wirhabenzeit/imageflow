@@ -50,6 +50,8 @@ actor BookFileSources {
     private(set) var states: [String: PictureState] = [:]
     private(set) var documents: [String: LinkedDocument] = [:]
     private var modified: [String: Date] = [:]
+    /// Where the photos are that were found, by ID.
+    private(set) var originals: [String: URL] = [:]
     private var memory = FileMemory(nil)
     /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
     private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
@@ -98,6 +100,7 @@ actor BookFileSources {
         let photos = Set(sources.values.filter { $0.kind == .photo }.map(\.id))
         states = states.filter { photos.contains($0.key) }
         modified = modified.filter { photos.contains($0.key) }
+        originals = originals.filter { photos.contains($0.key) }
         documents = documents.filter { sources[$0.key] != nil }
         failed = failed.filter { sources[$0.key] != nil }
         queued = queued.filter { sources[$0.key] != nil }
@@ -207,6 +210,7 @@ actor BookFileSources {
 
     private func take(_ own: Seen, tell: Bool) {
         let key = own.source.key, id = own.source.id, fact = facts.fact(id)
+        originals[id] = try? own.found.get().file
         switch own.found {
         case .failure(let problem):
             queued[key] = nil

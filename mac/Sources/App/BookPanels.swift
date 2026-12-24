@@ -24,7 +24,7 @@ struct PanelAnswer<State> {
     let revision: BookRevision
 }
 
-/// What the panels of a window show of a book that the app edits itself. Today the document service answers (`ServiceFollower`); each of these can move to
+/// What the panels of a window show of a book that the app edits itself, but for the asset strip, which is Swift's (`StripAssets`). Today the document service answers (`ServiceFollower`); each of these can move to
 /// Swift by itself, and nothing else knows who answers.
 ///
 /// An answer is nil when it is of an older book than the window shows. A newer book is told by `onBook`, after which the window asks again.
@@ -35,5 +35,4 @@ protocol BookPanels: AnyObject {
     var shown: BookRevision? { get }
     func layouts(of sheet: String) async throws -> PanelAnswer<LayoutsState>?
     func inspector(of sheet: String, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorState>?
-    func assets() async throws -> AssetState?
 }

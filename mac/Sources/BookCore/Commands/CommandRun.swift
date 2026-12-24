@@ -293,7 +293,7 @@ struct CommandRun {
 
 extension PrintFormat {
     /// `pageSequence`: the page numbers of each spread.
-    fileprivate func pageNumbers(_ sheets: [Sheet]) -> [[Int]] {
+    func pageNumbers(_ sheets: [Sheet]) -> [[Int]] {
         var count = 0
         return sheets.enumerated().map { index, sheet in
             let side = sheet.footprint.span == .page ? position(index, of: sheets.count).side : nil

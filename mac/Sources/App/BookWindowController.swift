@@ -30,6 +30,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var changesToShow: [(number: Int, sheets: Set<String>?, concernsSources: Bool)] = []
     /// The strip's assets are of a book whose photos, texts and files were others or elsewhere.
     var assetsOutdated = false
+    /// `StripAssets` is being asked.
+    var isReadingAssets = false
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
     var previewsDue: DispatchWorkItem?
@@ -74,7 +76,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The mode the toolbar toggle and ⌃⌘A bring a hidden strip back to.
     private var assetsLastVisibleMode: PanelMode = .expanded
     var assetsVisible: Bool { assetsMode != .hidden }
-    /// The latest asset state the document service reported, as the strip shows it.
+    /// The latest asset state, as the strip shows it.
     private(set) var assets: AssetState?
     /// Drags from the strip, bridged into the editor's own drop targets (`dragMove`, `dragDrop`).
     private lazy var dragBridge = AssetDragBridge(self)
@@ -941,12 +943,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
     @objc func retrySources() {
         if let pictures = editing?.pictures {
-            pictures.retry()
-            // Files and texts are the service's, which does not repair a book that the app edits yet.
-            let isFile = { (photo: String?) in photo == nil || photo == "file" }
-            guard let assets, assets.photos.contains(where: { isFile($0.provider) && $0.sourceState != nil && $0.sourceState != "available" })
-                || assets.texts.contains(where: { $0.sourceState != nil && $0.sourceState != "available" }) else { return }
+            report("Looking for the missing sources again…")
+            return pictures.retry()
         }
+        if editing != nil { return refuseUnsupported() }
         report("Reading the sources again…")
         runBookChange(.source) { RetrySourcesRequest(sheet: $0) }
     }
@@ -1534,7 +1534,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func apply(_ news: BookNews) {
         jobs.note(revision: news.revision ?? news.previews?.lazy.compactMap(ServiceURL.revision).first, info: news.info)
         if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
-        if let next = news.assets { apply(assets: next) }
+        // The strip of a book that the app edits is the app's own.
+        if let next = news.assets, editing == nil { apply(assets: next) }
         // Only the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
         guard let sheet = news.sheet, sheet == requested else { return }
         if let layouts = news.layouts { inspector.applyLayouts(layouts, for: sheet) }
@@ -1627,6 +1628,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                         let book = try await editing.follower.open(service)
                         guard let self, generation == self.serviceGeneration else { return }
                         self.apply(book.news)
+                        self.showAssets()
                         answered(.success(book))
                     } catch is CancellationError {
                     } catch { answered(.failure(error as? ServiceFailure ?? ServiceFailure(message: error.localizedDescription))) }
@@ -1939,6 +1941,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func readAwaitedPlacement() {
+        // There a drop is an edit like any other, after which the strip is made anew.
+        if editing != nil { return awaitedPlacement = nil }
         callService(GetAssetsRequest()) { [weak self] _ in
             guard let self, let now = self.awaitedPlacement else { return }
             if Self.placement(kind: now.kind, id: now.id, in: self.assets) != now.before { self.awaitedPlacement = nil }

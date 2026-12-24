@@ -18,6 +18,7 @@ public final class PictureLibraries: @unchecked Sendable {
     }
 
     let store: PicturePreviewStore
+    let renditions: PictureRenditions
     let providers: [any PictureProvider]
     private let photos: PhotosProvider
     private let lightroom: LightroomProvider
@@ -35,6 +36,7 @@ public final class PictureLibraries: @unchecked Sendable {
     }
     init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
+        renditions = try PictureRenditions(folder: PictureRenditions.folder(userData: options.userData))
         listener = LightroomListener(listening)
         photos = PhotosProvider(library: source)
         lightroom = LightroomProvider(listener: listener, places: options.looksUpPlaces ? PlaceZones(lookup: PlaceZones.geocoder) : nil)
@@ -74,7 +76,7 @@ public final class PictureLibraries: @unchecked Sendable {
     public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data]) async -> Void) -> OpenBookPictures {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
         let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
-        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store)
+        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions)
         lock.withLock {
             books = books.filter { $0.value.book != nil }
             books[ObjectIdentifier(book)] = WeakBook(book: book)
@@ -82,12 +84,14 @@ public final class PictureLibraries: @unchecked Sendable {
         return book
     }
 
-    /// Evicts the previews used longest ago, down to the store's limit. Those of the open books stay, and do not count.
+    /// Evicts the previews used longest ago, down to the store's limit. Those of the open books stay, and do not count. The thumbnails, which are made
+    /// again in a moment, go by their last use alone.
     public func prune(maximumBytes: Int? = nil) {
         store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
             let open = lock.withLock { books.values.compactMap(\.book) }
             return open.contains { $0.shows(digest) }
         }
+        renditions.prune()
     }
 }
 

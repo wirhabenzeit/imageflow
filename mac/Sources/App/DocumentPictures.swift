@@ -29,6 +29,8 @@ final class DocumentPictures {
     var onChange: ((Set<String>) -> Void)?
     /// These linked texts and parameter files hold something else now, or cannot be read any more, or can again: by key, as `markdown:<id>`.
     var onLinkedChange: ((Set<String>) -> Void)?
+    /// Something that a list of them shows is another one, a thumbnail included.
+    var onStripChange: (() -> Void)?
     /// How many of the previews on their way are here; nil once there are none.
     var onProgress: ((PictureProgress?) -> Void)? { didSet { onProgress?(progress) } }
     private(set) var progress: PictureProgress?
@@ -64,8 +66,11 @@ final class DocumentPictures {
                 for await event in events {
                     guard let self, !Task.isCancelled else { return }
                     switch event {
-                    case .changed(let changed): onChange?(changed)
-                    case .linked(let keys): onLinkedChange?(keys)
+                    case .changed(let changed): told(changed)
+                    case .linked(let keys):
+                        onLinkedChange?(keys)
+                        onStripChange?()
+                    case .thumbnails: onStripChange?()
                     case .progress(let next):
                         progress = next
                         onProgress?(next)
@@ -100,10 +105,17 @@ final class DocumentPictures {
             guard let self, let latest, !following.isEmpty else { return }
             self.place = place
             let changed = await own.follow(photos: latest.photos, project: latest.project, at: place)
-            if !changed.isEmpty { onChange?(changed) }
+            told(changed)
+            // Linked texts and files that were looked for the first time are told of by nobody else.
+            if changed.isEmpty { onStripChange?() }
         }
         turn = task
         await task.value
+    }
+    private func told(_ changed: Set<String>) {
+        guard !changed.isEmpty else { return }
+        onChange?(changed)
+        onStripChange?()
     }
     private var turn: Task<Void, Never>?
     private let session: BookSession
@@ -121,6 +133,8 @@ final class DocumentPictures {
         while !haveAnswered, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
     }
     func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] { await own.reports(ids) }
+    /// Every picture as a list shows it.
+    func details() async -> [String: PictureDetails] { await own.details() }
     /// The linked texts and parameter files, by key.
     func linked() async -> [String: LinkedDocument] { await own.linked() }
     /// Looks again, and asks again for what could not be had.
@@ -140,7 +154,7 @@ final class DocumentPictures {
     /// The book is closed.
     func close() {
         for task in following { task.cancel() }
-        (following, onChange, onLinkedChange, onProgress) = ([], nil, nil, nil)
+        (following, onChange, onLinkedChange, onStripChange, onProgress) = ([], nil, nil, nil, nil)
         Task { [own] in await own.close() }
     }
 }
