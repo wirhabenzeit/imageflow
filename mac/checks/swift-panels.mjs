@@ -154,11 +154,10 @@ export async function checkPanels({ app, copyOf, check, until }) {
       assert.deepEqual(listed(after), listed(before), 'the service says nothing else');
     };
     const { ids, movable, swappable, layouts, labels } = await drawn(), sheet = ids.indexOf('coast');
-    // What the template itself calls a sheet that is new comes with the frame that draws it, which the service serves (swift-names.mjs).
-    const layoutName = ({ layouts }, index) => layouts[index].choices.find(one => one.id === layouts[index].current).label;
+    // The page names a copy as well, without the service. Before that it has the label of its layout, for a moment that this may miss (swift-names.mjs).
     const count = delta => (now, before) => now.ids.length === before.ids.length + delta && now.book.spreads === before.book.spreads + delta && now.book.pages === before.book.pages + 2 * delta;
     await step('add', sheet, () => window.sidebar('add', { sheet }), (now, before) => count(1)(now, before) && now.selection === sheet + 1);
-    await step('duplicate', sheet, () => window.sidebar('duplicate', { sheet }), (now, before) => count(1)(now, before) && now.labels[sheet + 1].name === layoutName(now, sheet + 1));
+    await step('duplicate', sheet, () => window.sidebar('duplicate', { sheet }), (now, before) => count(1)(now, before) && now.labels[sheet + 1].name === labels[sheet].name);
     await step('delete', sheet, () => window.sidebar('delete', { sheet }), (now, before) => count(-1)(now, before) && !now.ids.includes('coast'));
     const from = movable.findIndex((can, index) => can && movable[index + 1]);
     await step('move', from, () => window.sidebar('move', { sheet: from, target: from + 1 }),

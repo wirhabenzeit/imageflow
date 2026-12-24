@@ -877,7 +877,9 @@ With `--swift-document` the rows, their labels, what may be done to each, the ch
   (tested without the app) takes only those of the very book that is listed. It keeps the last name of a sheet as long as its layout is the same, also when its text changes, and otherwise shows the label of the layout until the page has named it.
   - It costs no page and no evaluation of its own, and nothing while a text is typed: that is no edit until it is entered. Of edits in quick succession the frame leaves out those that a newer one has overtaken.
   - A sheet whose `title` throws keeps the name it had; the others get theirs. The page itself then shows the error of the template, as in Electron. One that never returns holds up the frame, and with it all names.
-  - A sheet that has just been added is opened in a frame of its own, which the document service still serves: its name, and any other that changed with it, comes when the service has the book.
+  - A copy or a new sheet is named like the others, by what it holds itself and where it is, without the document service: until that has the book, the sheet that was open before stays in the page, and its frame names the whole book, also after Undo.
+    Only when the page has to load another frame do the names wait for the service, which still serves it: when the open sheet itself is deleted (also by Undo, once a copy is open), or when the book comes whole, as with a new picture
+    or template. Until then the sheets keep the names they had.
 - **The service answers `getSidebar` of a followed book out of turn**, like `followBook`: the sheet that is opening holds the turn until its page has drawn it, and that page may wait for the very next book, which the app sends after this answer.
 
 `node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo with the document service stopped, and compares the list with the one after the service has followed.

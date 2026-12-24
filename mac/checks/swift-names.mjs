@@ -6,13 +6,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { windowOf } from './swift-document-edits.mjs';
 
-/** Notes when the page tells names, and of which book. */
+/** Notes when the page tells names, which, and of which book. */
 const listen = `(() => {
   if (!window.__named) {
     window.__named = [];
     const channel = window.__imageflowChannel, event = channel.event;
     channel.event = (kind, state) => {
-      if (kind === 'names') window.__named.push({ revision: state.revision, at: Date.now() });
+      if (kind === 'names') window.__named.push({ ...state, at: Date.now() });
       return event.call(channel, kind, state);
     };
   }
@@ -97,14 +97,59 @@ export async function checkNames({ app, launch, copyOf, check, until }) {
     await followed(book);
   });
 
-  await check('panels: names: a copy gets the name of its sheet', async () => {
+  /** The names after an edit, once the page has named the sheets of the book it made: what it shows then is what the page told of that very book, not a name left over from another sheet. */
+  const told = async (book, what, act) => {
+    const { revision: before } = await app.request({ cmd: 'editing', book });
+    await act();
+    let last;
+    return until(what, async () => {
+      const { revision } = await app.request({ cmd: 'editing', book }), page = (await windows[book].evaluate(listen)).findLast(one => one.revision === revision), shown = await names(book);
+      last = { before, revision, page: page?.names, shown };
+      return revision !== before && page && Object.entries(shown).every(([id, name]) => id === '.cover' || page.names[id] === name) && Object.keys(page.names).every(id => id in shown) && shown;
+    }).catch(error => { throw new Error(error.message + ' ' + JSON.stringify(last)); });
+  };
+  const added = (now, before) => { const [id, ...more] = Object.keys(now).filter(id => !(id in before)); assert.ok(id && !more.length, 'one sheet more'); return id; };
+  const same = (book, before) => named(book, 'Undo', now => JSON.stringify(now) === JSON.stringify(before));
+
+  await check('panels: names: a copy and a new sheet are named without the document service, each by what it holds itself, and Undo', async () => {
     const book = books.starter, window = windows[book], { ids } = await window.settled(), sheet = ids.indexOf('coast');
-    await window.sidebar('duplicate', { sheet });
-    await until('the copy is called the same', async () => { const { ids: now, labels } = await window.sidebar('state'); return now.length === ids.length + 1 && labels[sheet + 1].name === 'The coast'; }, 40);
-    await window.settled();
-    await undo(book);
-    await until('undone', async () => (await window.settled()).ids.length === ids.length, 40);
+    await window.select(sheet);
     await followed(book);
+    const before = await names(book);
+    await alone(book, async () => {
+      const copied = await told(book, 'the names with the copy', () => window.sidebar('duplicate', { sheet })), copy = added(copied, before);
+      assert.deepEqual(copied, { ...before, [copy]: before.coast });
+      await until('the settings of the copy', async () => (await window.inspector('state')).spreadId === copy);
+      assert.deepEqual(await told(book, 'the names with the heading of the copy', () => window.inspector('set', { key: 'heading', value: 'The copy' })), { ...before, [copy]: 'The copy' });
+      await undo(book);
+      await named(book, 'Undo of the heading', now => now[copy] === before.coast);
+      await undo(book);
+      await same(book, before);
+      const more = await told(book, 'the names with the new sheet', () => window.sidebar('add', { sheet })), fresh = added(more, before);
+      // The heading a new chapter opener of this template starts with.
+      assert.deepEqual(more, { ...before, [fresh]: 'Field notes' });
+      await undo(book);
+      await same(book, before);
+    });
+    await followed(book);
+    assert.deepEqual(await names(book), before, 'the service says nothing else');
+  });
+
+  await check('panels: names: a copied and a new month are called by their place, and those behind them move on, without the document service', async () => {
+    const book = books.calendar, window = windows[book], { ids } = await window.settled(), sheet = ids.indexOf('mar');
+    await window.select(sheet);
+    await followed(book);
+    const before = await names(book);
+    await alone(book, async () => {
+      for (const act of ['duplicate', 'add']) {
+        const now = await told(book, 'the names after ' + act, () => window.sidebar(act, { sheet }));
+        assert.deepEqual([now.mar, now[added(now, before)], now.apr, now.dec], ['March 2027', 'April 2027', 'May 2027', 'January 2028'], act);
+        await undo(book);
+        await same(book, before);
+      }
+    });
+    await followed(book);
+    assert.deepEqual(await names(book), before, 'the service says nothing else');
   });
 
   await check('panels: names: sheets that are not on show are named too: another language, and a month that moves', async () => {
