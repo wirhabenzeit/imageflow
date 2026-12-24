@@ -320,6 +320,27 @@ enum BookFiles {
         }
     }
 
+    /// Throws `notWritable`, with the path in the book, when the file at `path` could not be replaced, removed or, where there is none, made: it or the folder it is in is
+    /// locked in Finder, or has no permission for it. Changes nothing.
+    static func checkReplaceable(_ path: String, in folder: String) throws {
+        func isLocked(_ info: stat) -> Bool { info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND) != 0 }
+        if let info = try infoIfPresent(folder + "/" + path) {
+            // Of a link it would tell of the file it leads to.
+            let isLink = info.st_mode & S_IFMT == S_IFLNK
+            if try isLocked(info) || !isLink && !allows(folder + "/" + path, _DELETE_OK) { throw BookError.notWritable(path) }
+        }
+        for parent in BookPath.folders(of: path).reversed() {
+            guard let info = try infoIfPresent(folder + "/" + parent) else { continue }
+            if try isLocked(info) || isDirectory(info) && !allows(folder + "/" + parent, W_OK | X_OK) { throw BookError.notWritable(parent) }
+            return
+        }
+    }
+    /// The system refused, and will again until somebody changes a permission or unlocks something.
+    static func isForbidden(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSPOSIXErrorDomain && [EPERM, EACCES, EROFS].contains(Int32(truncatingIfNeeded: error.code))
+    }
+
     static func digest(_ bytes: Data) -> String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }

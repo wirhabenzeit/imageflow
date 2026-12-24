@@ -10,9 +10,15 @@ public enum BookError: Error, Equatable {
     case unreadable(file: String, reason: String)
     /// A save was left unfinished that cannot be finished safely, or the book is opened read-only.
     case interruptedSave(String)
-    /// A sync was left half done: some files are of one version and some of another. It was begun by Electron, on another Mac or in another folder, or cannot
-    /// be finished now. The book is not shown.
+    /// A sync was left half done: some files are of one version and some of another. It was begun on another Mac or in another folder, or cannot
+    /// be finished now, or the book is opened read-only. The book is not shown.
     case unfinishedSync
+    /// Such a book, of which this Mac has all it takes to finish it, but for one thing: it was begun in the folder at the URL, and it cannot be told whether that
+    /// is gone, as its disk is not connected or cannot say (exFAT, FAT). The app asks the user whether they moved the book here, and then opens it with
+    /// `finishingSyncHere`.
+    case unfinishedSyncElsewhere(URL)
+    /// A synced version is only partly in place, and this is why it could not be finished yet. The open session tries again by itself, a closed book with the next opening.
+    indirect case syncStuck(BookError)
     /// A synced version is being put in place, which takes a moment. Nothing can be begun in the book until then.
     case syncing
     /// Another session on this Mac edits the book.
@@ -68,6 +74,14 @@ extension BookError: LocalizedError {
         case .interruptedSave(let reason): return reason
         case .unfinishedSync:
             return "A sync of this book was interrupted: some of its files are of the new version and some of the old one. It has to be finished before the book can be used."
+        case .unfinishedSyncElsewhere(let url):
+            return "A sync of this book was interrupted while the book was at \(url.path). This Mac can finish it, but cannot tell whether the book was moved here or this is a copy."
+        case .syncStuck(let cause):
+            var reason = cause.errorDescription ?? ""
+            // Their own words are about edits that are not saved.
+            if case .saveFailed(let why) = cause { reason = why }
+            if case .diskFull = cause { reason = "There is not enough space on the disk." }
+            return "A synced version of this book is only partly in place. " + reason
         case .syncing: return "ImageFlow is putting a synced version of the book in place."
         case .alreadyOpen: return "This book is already open for editing in another ImageFlow session."
         case .readOnly: return "This book is open for reading only."
@@ -102,7 +116,17 @@ extension BookError {
         case .newerFormat: return "Choose ImageFlow > Check for Updates."
         case .unreadable: return "Bring the file back from a backup or an older version, or repair it, then try again."
         case .interruptedSave: return "Open the book for editing on the Mac that saved it last. If that does not help, keep the files it names and contact support."
-        case .unfinishedSync: return "Open the book on the Mac and in the version of ImageFlow that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."
+        case .unfinishedSync: return "Open the book for editing on the Mac that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."
+        case .unfinishedSyncElsewhere: return "If you moved the book here, finish the sync here. If the book is still on the other disk, connect that and open the book there."
+        case .syncStuck(let cause):
+            let hint: String?
+            switch cause {
+            case .notWritable: hint = "Check Sharing & Permissions and Locked in the Finder’s Get Info window."
+            case .diskFull: hint = "Make room on the disk."
+            case .saveFailed, .saveInterrupted: hint = nil
+            default: hint = cause.recoverySuggestion
+            }
+            return (hint.map { $0 + " " } ?? "") + "ImageFlow finishes the sync by itself as soon as it can, at the latest when the book is opened again."
         case .syncing: return "Try again in a moment."
         case .alreadyOpen: return "Go to the window that shows it, or quit the other ImageFlow and try again."
         case .readOnly: return "To change it, make a copy, or allow writing to the folder in the Finder and open it again."
@@ -131,6 +155,16 @@ extension BookError {
         case (NSCocoaErrorDomain, Int32(NSFileWriteOutOfSpaceError)): return .diskFull
         case (NSCocoaErrorDomain, Int32(NSFileWriteNoPermissionError)), (NSCocoaErrorDomain, Int32(NSFileWriteVolumeReadOnlyError)): return .notWritable(name)
         default: return .saveFailed(error.localizedDescription)
+        }
+    }
+
+    /// Why a pull could not end, for a book that is between two versions.
+    static func stuck(_ error: Error, _ name: String) -> BookError {
+        switch saving(error, name) {
+        // They say all there is.
+        case let error where [.unfinishedSync, .missing, .closed, .alreadyOpen].contains(error): return error
+        case .syncStuck(let cause): return .syncStuck(cause)
+        case let cause: return .syncStuck(cause)
         }
     }
 

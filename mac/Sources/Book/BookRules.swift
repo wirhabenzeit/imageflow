@@ -27,6 +27,13 @@ public protocol BookRules: Sendable {
     ///
     /// Revert to Last Opened asks for it too, with a step that leads from the book as it was opened to the present one.
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange
+
+    /// How to read the version that ImageFlow 1.0 has staged for a pull it did not finish. nil: such a book is refused (`BookError.unfinishedSync`).
+    nonisolated var stagedStates: (any StagedStateReader)? { get }
+}
+
+extension BookRules {
+    public nonisolated var stagedStates: (any StagedStateReader)? { nil }
 }
 
 /// What the rules need besides the book's files, passed on as given: the template's declarations and the photos' sizes,

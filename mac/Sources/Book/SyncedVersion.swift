@@ -114,14 +114,16 @@ final class OpenEdits: @unchecked Sendable {
     private let lock = NSLock()
     private var open: Set<UUID> = []
     private var waiting: [RulesCall<Void>] = []
-    /// Whether a synced version is being put in place: then none can be begun.
-    private var isHeld = false
+    /// While a synced version is being put in place none can be begun, and this is what is said: `syncing`, or why it cannot be finished yet.
+    private var held: BookError?
+    /// Tests look here at what there is when the first can be begun again.
+    var whenLetGo: (@Sendable () -> Void)?
     var isEmpty: Bool { lock.withLock { open.isEmpty } }
 
     fileprivate func begin() throws -> UUID {
         let id = UUID()
         try lock.withLock {
-            guard !isHeld else { throw BookError.syncing }
+            if let held { throw held }
             open.insert(id)
         }
         return id
@@ -130,11 +132,16 @@ final class OpenEdits: @unchecked Sendable {
     func hold() -> Bool {
         lock.withLock {
             guard open.isEmpty else { return false }
-            isHeld = true
+            held = .syncing
             return true
         }
     }
-    func letGo() { lock.withLock { isHeld = false } }
+    /// It takes longer: whoever wants to begin is told why.
+    func stillHeld(_ reason: BookError) { lock.withLock { if held != nil { held = reason } } }
+    func letGo() {
+        lock.withLock { held = nil }
+        whenLetGo?()
+    }
     fileprivate func end(_ id: UUID) {
         let ready = lock.withLock { () -> [RulesCall<Void>] in
             guard open.remove(id) != nil, open.isEmpty else { return [] }

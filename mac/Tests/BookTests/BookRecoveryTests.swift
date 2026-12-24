@@ -614,7 +614,7 @@ final class BookRecoveryTests: BookTestCase {
 
     func testAnErrorSaysWhatToDo() {
         let url = URL(fileURLWithPath: "/x")
-        let helpful: [BookError] = [.notABook(""), .newerFormat(9), .unreadable(file: "a", reason: ""), .interruptedSave(""), .unfinishedSync, .alreadyOpen, .readOnly,
+        let helpful: [BookError] = [.notABook(""), .newerFormat(9), .unreadable(file: "a", reason: ""), .interruptedSave(""), .unfinishedSync, .unfinishedSyncElsewhere(work), .syncStuck(.saveFailed("")), .syncStuck(.notWritable("a")), .alreadyOpen, .readOnly,
                                     .notWritable("a"), .changedOutside([]), .unresolvedConflict([]), .missing, .stillThere(url), .mayReturn(url), .rulesSilent,
                                     .saveInterrupted(""), .diskFull, .saveFailed(""), .stillSaving, .busy]
         for error in helpful {

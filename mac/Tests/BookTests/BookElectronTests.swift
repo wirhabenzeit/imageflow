@@ -226,6 +226,25 @@ final class BookElectronTests: BookTestCase {
         }
     }
 
+    /// And 1.0 was cut off in a pull of it. Its state is half one version's, and only its own folder can be finished.
+    func testACopyOfAnOfflineBookWithAnUnfinishedSync() async throws {
+        let folder = try makeBook()
+        let state = try leaveState(folder, sync: Self.remote, Self.synced(Self.id), "\"pull\":{}")
+        let duplicate = try copy(folder, "Copy.imageflow")
+        try FileManager.default.removeItem(at: folder)
+        let place = state.deletingLastPathComponent().appendingPathComponent("volume-00000000-1111-2222-3333-444444444444-1234-6")
+        try FileManager.default.moveItem(at: state, to: place)
+        let before = try contents(place), session = try await open(duplicate)
+        let question = await session.question
+        XCTAssertEqual(question?.kind, .moved(lastSeen: nil, diskConnected: false))
+        await assertThrows(.unfinishedSync) { try await session.answer(.same) }
+        await session.close()
+        XCTAssertEqual(try contents(place), before)
+        let id = try await visit(duplicate, answer: .separate).id
+        XCTAssertNotEqual(id, Self.id)
+        XCTAssertNil(text(try stateFolder(id), "sync/sync.json"))
+    }
+
     /// The choices of a copy that gets an id of its own: how it starts to sync, and where its originals already are.
     func testWhatACopyKeepsOfItsSyncRecord() async throws {
         let folder = try makeBook()

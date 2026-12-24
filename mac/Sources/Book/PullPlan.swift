@@ -30,6 +30,7 @@ struct PullPlan: Codable, Sendable {
     let facts: [String: Data?]
     let synced: SyncedRecord
 
+    static let endedName = "sync/pull-ended.json"
     static let name = "sync/pull-plan.json", recordName = "sync/sync.json", marksName = "sync/sync-marks.json", stagedName = "sync/staged"
 
     static func isDigest(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) } }
@@ -48,9 +49,9 @@ struct PullPlan: Codable, Sendable {
 
     // MARK: - On disk
 
-    /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours.
-    static func marked(in state: StateFolder) throws -> PullPlan? {
-        guard let marker = try marker(in: state), let plan = try kept(in: state), plan.marker == marker else { return nil }
+    /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours. `record`: where `sync.json` is, if that is Electron's.
+    static func marked(in state: StateFolder, record: StateFolder? = nil) throws -> PullPlan? {
+        guard let marker = try marker(in: record ?? state), let plan = try kept(in: state), plan.marker == marker else { return nil }
         // It says which files are replaced, so nothing in it is taken on trust.
         let isSound = plan.resources.allSatisfy { (isContent($0.path) && !BookPath.isDocument($0.path)) || (isOriginal($0.path) && $0.after == nil) }
             && plan.documents.allSatisfy { BookPath.isDocument($0.path) && ($0.after != nil || !BookPath.manifests.contains($0.path)) }
@@ -65,6 +66,18 @@ struct PullPlan: Codable, Sendable {
     /// SHA-256 of the marker in `sync.json`.
     static func marker(in state: StateFolder) throws -> String? {
         try state.bytes(recordName).flatMap(JSONObject.init)?.values["pull"].map(BookFiles.digest)
+    }
+
+    /// The markers of the last pulls that have ended here, the latest last. A sign in the book folder that names one was left over, or came back.
+    /// One that was given up has `givenUp` before it: the book is then what the pull had made of it.
+    static func ended(in state: StateFolder) throws -> [String] {
+        try state.bytes(endedName).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+    }
+    static let givenUp = "given up: "
+    static func noteEnded(_ marker: String, in state: StateFolder) throws {
+        let known = try ended(in: state)
+        guard known.last != marker else { return }
+        try replaceDurably(state, endedName, with: try JSONEncoder().encode(Array((known.filter { $0 != marker } + [marker]).suffix(32))))
     }
 
     /// Everything the disk must have before the marker may say that the pull goes on.
@@ -104,6 +117,13 @@ struct PullPlan: Codable, Sendable {
         }
         try Self.replaceDurably(state, Self.recordName, with: record)
         if marks.isEmpty { BookFiles.remove(state.path + "/" + Self.marksName) }
+    }
+
+    /// Gives the pull up, in one step: the record has no `pull` and no `lastSynced` any more, and `trace` says why. The rest stays.
+    static func abandon(_ trace: Data, in state: StateFolder) throws {
+        try replaceDurably(state, recordName, with: try changing(state.bytes(recordName), setting: ("abandoned", trace), removing: ["pull", "lastSynced"]))
+        // It names the record before, so it counts for nothing.
+        BookFiles.remove(state.path + "/" + marksName)
     }
 
     private static let encoder: JSONEncoder = {
