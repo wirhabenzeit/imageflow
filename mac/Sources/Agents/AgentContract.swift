@@ -8,6 +8,8 @@ public struct AgentContract {
     public let instructions: String
     /// The `tools` of `tools/list`, whole, as the Electron app lists them.
     public let tools: AgentValue
+    /// Names tools had in a beta, which are still taken, and the ones they have now.
+    public var formerNames: [String: String] { rules.formerNames.mapValues(\.rawValue) }
     private let rules: ArgumentRules
 
     /// `folder` has the two files of Resources/.

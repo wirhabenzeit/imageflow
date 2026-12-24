@@ -13,6 +13,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private var controller: BookDocumentController!
     private var testControl: DocumentTestControl?
     private var pictures: PictureLibraries?
+    private(set) var agents: AgentAccess!
+    private(set) lazy var settings = SettingsWindow(agents)
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -38,7 +40,14 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 controller!.presentError(error)
             }
         }
+        agents = AgentAccess(launch.userData, controller)
+        agents.start()
         testControl = DocumentTestControl(controller)
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        settings.showWindow(sender)
+        settings.window?.makeKeyAndOrderFront(sender)
     }
 
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
@@ -75,6 +84,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     static func requestQuit() { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        agents?.stop()
         for document in controller.books { document.book?.close() }
         pictures?.stop()
         engine.stop()

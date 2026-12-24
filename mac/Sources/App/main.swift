@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowAgentLink
 import ImageFlowBookDocument
 
 /// What the app needs to start. `mac/run.mjs` passes them; a packaged app will find them in its bundle.
@@ -92,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // Writing to a dead document service must fail the pending command, not kill the app: a broken pipe raises
 // SIGPIPE by default, so ignore it and let the write throw instead.
 signal(SIGPIPE, SIG_IGN)
+
+// Before anything of AppKit or CEF: agents that were connected to the Electron app start this executable as its bridge.
+HelperLaunch.becomeHelperIfAsked()
 
 let documentLaunch: DocumentLaunch?
 do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {

@@ -51,6 +51,8 @@ final class BookDocument: NSDocument {
     /// Set before the document is given to AppKit, and never changed.
     nonisolated(unsafe) private(set) var session: BookSession!
     private var setup: DocumentSetup!
+    /// What agents call the book by. A book that is opened again gets another one.
+    let agentHandle = UUID().uuidString.lowercased()
     private(set) var editing: BookEditing!
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false
