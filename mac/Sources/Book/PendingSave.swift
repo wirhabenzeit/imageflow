@@ -151,7 +151,7 @@ struct PendingSave: Sendable {
             }
             try saver.flush(pending.files.map(\.path))
             if let checkpoint = pending.checkpoint, let state {
-                try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(checkpoint, transaction: pending.transaction)
+                try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append([checkpoint])
             }
             try pending.forget()
         }
@@ -183,52 +183,5 @@ struct PendingSave: Sendable {
         guard let text, let data = Data(base64Encoded: text), data.count <= BookPath.maximumSize(BookPath.project),
               JSONObject(data) != nil else { return nil }
         return data
-    }
-}
-
-/// Electron's history of a book's saves (`history/ledger.jsonl` in the state folder), one JSON line each. This store
-/// writes none of its own, and only adds the line of an Electron save it finishes: an agent that asks again for a change
-/// it got no answer to is told from there that the change was made.
-struct SaveLedger {
-    let state: StateFolder
-    let legacyFolder: String
-
-    static func checkpoint(of line: Data) -> String? {
-        JSONObject(line)?.string("checkpoint")
-    }
-
-    func append(_ line: String, transaction: String) throws {
-        let folder = state.path + "/history"
-        try BookFiles.makeFolder(folder, mode: 0o700)
-        guard BookFiles.isDirectory(try BookFiles.info(folder)) else { throw BookFiles.failure("Opening", folder, ENOTDIR) }
-        let path = folder + "/ledger.jsonl"
-        let file = try BookFiles.opened(path, O_RDWR | O_CREAT | O_NOFOLLOW, mode: 0o600)
-        defer { Darwin.close(file) }
-        let info = try BookFiles.info(of: file, path)
-        guard BookFiles.isRegular(info) else { throw BookFiles.failure("Reading", path, EFTYPE) }
-
-        let record = Data((line + "\n").utf8)
-        var addition = record
-        var end = info.st_size
-        if end == 0 {
-            // The first line here would hide the history an older release kept inside the book.
-            if let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: 4 << 20) }), legacy.last == 0x0a { addition = legacy + record }
-        } else {
-            var tail = Data(count: Int(min(end, 256 << 10)))
-            let start = end - off_t(tail.count)
-            guard try BookFiles.fill(&tail, from: file, at: start, path) == tail.count else { throw BookFiles.failure("Reading", path, EAGAIN) }
-            if tail.last == 0x0a {
-                let last = tail.dropLast().split(separator: 0x0a).last.map { Data($0) }
-                if let last, Self.checkpoint(of: last) == transaction { return }
-            } else {
-                // The save died while adding this very line, or some other line was cut, which is closed as unreadable.
-                let fragment = Data(tail[(tail.lastIndex(of: 0x0a).map { $0 + 1 } ?? 0)...])
-                if record.starts(with: fragment) { end -= off_t(fragment.count) } else { addition = Data("\n".utf8) + record }
-            }
-        }
-        guard BookFiles.call(.write, path, { ftruncate(file, end) == 0 && lseek(file, end, SEEK_SET) == end }) else { throw BookFiles.failure("Writing", path) }
-        try BookFiles.write(addition, to: file, path)
-        try BookFiles.sync(file, path)
-        try BookFiles.syncDirectory(folder)
     }
 }

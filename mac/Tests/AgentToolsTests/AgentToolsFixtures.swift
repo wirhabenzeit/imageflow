@@ -1,0 +1,134 @@
+import XCTest
+import Foundation
+@testable import ImageFlowAgentTools
+import ImageFlowAgents
+@testable import ImageFlowBook
+import ImageFlowBookCore
+@testable import ImageFlowBookRules
+import ImageFlowEditing
+
+/// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
+func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable () async -> Value) async throws -> Value {
+    do { return try await RulesCall<Value>.answer(within: 30) { await work() } } catch {
+        XCTFail("\(what) did not end", file: file, line: line)
+        throw error
+    }
+}
+
+/// Fixtures/calls.json, which Generator/main.ts writes.
+struct AgentCalls {
+    let project: Data, photos: Data, declarations: DefaultFormatDeclarations
+    let steps: [JObject], fingerprints: [JObject]
+
+    init() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/calls.json")
+        let all = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
+        project = Data(try XCTUnwrap(all.string("project")).utf8)
+        photos = Data(try XCTUnwrap(all.string("photos")).utf8)
+        let template = try XCTUnwrap(all.object("template"))
+        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
+        steps = all.array("steps")?.items.compactMap(\.object) ?? []
+        fingerprints = all.array("fingerprints")?.items.compactMap(\.object) ?? []
+    }
+}
+
+/// A window that answers what a test tells it to.
+final class TestWindow: AgentWindow, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [WindowState] = [], asked = 0, meanwhile: (@Sendable (Int) async -> Void)?
+    var fault: TemplateFault?
+    /// One for each question, and the last for all others.
+    func say(_ states: WindowState..., meanwhile: (@Sendable (Int) async -> Void)? = nil) { lock.withLock { (answers, asked, self.meanwhile) = (states, 0, meanwhile) } }
+    var questions: Int { lock.withLock { asked } }
+
+    func state() async -> WindowState {
+        let (number, meanwhile) = lock.withLock { () -> (Int, (@Sendable (Int) async -> Void)?) in
+            asked += 1
+            return (asked, self.meanwhile)
+        }
+        await meanwhile?(number)
+        return lock.withLock { answers.isEmpty ? .free : answers[min(number, answers.count) - 1] }
+    }
+    func originals(of book: BookSnapshot) async -> RulesContext { RulesContext() }
+    func templateFault() async -> TemplateFault? { lock.withLock { fault } }
+}
+
+/// Declarations that cannot be had.
+struct NoTemplate: TemplateDeclarationsSource {
+    func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { throw TemplateDeclarationFault(message: "Unexpected \"}\"") }
+}
+
+class AgentToolsTestCase: XCTestCase {
+    private(set) var work = URL(fileURLWithPath: "/")
+    private var sessions: [BookSession] = []
+
+    override func setUpWithError() throws {
+        work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-agent-tools-" + UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    }
+    override func tearDown() async throws {
+        for session in sessions { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        try FileManager.default.removeItem(at: work)
+    }
+
+    struct Open {
+        let folder: URL, session: BookSession, queue: EditQueue, window: TestWindow, agent: AgentBook, handle: String
+        var book: BookSnapshot { get async { await session.current.snapshot } }
+        var revision: String { get async { await agent.revision(of: book) } }
+
+        /// A request on the book as it is.
+        func request(_ key: String, _ operations: String, dryRun: Bool = false) async throws -> ApplyBookChangesArguments {
+            let list = try XCTUnwrap(JSONParser.parse(Data(operations.utf8)).array).items.map { AgentValue(Value($0)) }
+            return ApplyBookChangesArguments(project: handle, expectedRevision: await revision, idempotencyKey: key, label: "Agent’s " + key, operations: list, dryRun: dryRun)
+        }
+        func apply(_ request: ApplyBookChangesArguments, _ file: StaticString = #filePath, _ line: UInt = #line) async throws -> Result<ApplyBookChangesResult, Error> {
+            try await soon("the call", file, line) { do { return .success(try await agent.apply(request, by: AgentToolsTestCase.caller)) } catch { return .failure(error) } }
+        }
+        func file(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
+    }
+    static let caller = AgentCaller(name: "Fixture", session: "fixture-session")
+
+    func makeBook(_ calls: AgentCalls) throws -> URL {
+        let folder = work.appendingPathComponent("Book.imageflow", isDirectory: true)
+        var files = ["project.json": calls.project, "photos.json": calls.photos, "template/index.tsx": Data("export default {};\n".utf8)]
+        let sources = try JSONParser.parse(calls.project).object
+        for (_, text) in sources?.object("texts")?.entries ?? [] { if let path = text.string ?? text.object?.string("path") { files[path] = Data("A text.\n".utf8) } }
+        for (path, bytes) in files {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: file)
+        }
+        return folder
+    }
+    var locations: BookLocations { BookLocations(books: work.appendingPathComponent("state", isDirectory: true)) }
+    func ledger(_ open: Open) async throws -> URL {
+        let id = await open.book.bookID
+        return BookClaim.url(try XCTUnwrap(id), locations).appendingPathComponent("history/ledger.jsonl")
+    }
+
+    /// Nothing is saved but what is asked for.
+    func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, patience: Duration = .seconds(30)) async throws -> Open {
+        let rules = SwiftBookRules(template: template)
+        var saving = BookSaving.onRequest
+        saving.watches = false
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)
+        sessions.append(session)
+        let queue = EditQueue(session, rules: rules), window = TestWindow(), handle = UUID().uuidString.lowercased()
+        return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, patience: patience), handle: handle)
+    }
+    func open(patience: Duration = .seconds(30)) async throws -> Open {
+        let calls = try AgentCalls()
+        return try await open(try makeBook(calls), Declared(calls.declarations), patience: patience)
+    }
+    struct Declared: TemplateDeclarationsSource {
+        let declarations: DefaultFormatDeclarations
+        init(_ declarations: DefaultFormatDeclarations) { self.declarations = declarations }
+        func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { declarations }
+    }
+}
+
+extension Result where Success == ApplyBookChangesResult, Failure == Error {
+    var answer: ApplyBookChangesResult? { try? get() }
+    var refusal: AgentFailure? { if case .failure(let error) = self { return error as? AgentFailure }; return nil }
+    var isCancelled: Bool { if case .failure(is CancellationError) = self { return true }; return false }
+}

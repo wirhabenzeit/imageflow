@@ -306,6 +306,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through, in Swift. Nothing uses it yet (see [The sync storage](#the-sync-storage)). |
 | `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](#the-agent-contract)). |
+| `Sources/AgentTools` | `ImageFlowAgentTools`: what the tools do with an open book, without its window (see [Agent access](#agent-access)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
 | `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](#agent-access)). |
 | `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store, documents, edit queue and document core (`swift test --package-path mac`). |
@@ -1132,7 +1133,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 |---|---|
 | `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed |
 | `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
-| `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied |
+| `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied, and continued in the same format (see [Agent access](#agent-access)) |
 | `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
@@ -1677,8 +1678,8 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. Only `list_books` is there yet; every other tool answers
-`TOOL_NOT_AVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `apply_book_changes` and `list_book_checkpoints`
+are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
@@ -1704,6 +1705,28 @@ message, 4 calls at a time and 180 s for each. These limits hold before a messag
 and one that takes nothing of what the app writes for 30 s is closed.
 
 **Off** closes the connections and cancels the calls that run, but does not wait for them: a tool that edits a book has to check for cancellation right before it commits.
+
+**A change by an agent** (`Sources/AgentTools`, one `AgentBook` for each open book) is an `EditRequest` like the user's, so it shows in the window and is one step of Undo. Around it:
+
+- *Revisions* are of the book's contents (`BookSnapshot.contents`), not the session's: after Undo the book has its old one again.
+- *The user goes first.* The window is asked before the edit is sent and again when the rules have answered (`EditTerms.origin`), right before the commit. An editor open in the page keeps
+  its spread, or its page of a split one; a crop, and a value typed into a field of the window but not entered, keep the whole book (`EDIT_IN_PROGRESS`). The page says where its editor is with
+  `editing`. A drag, and edits of the user that are under way, are waited for, up to 30 s. That is done outside the queue, where those edits may wait themselves.
+- *Cancelling* counts until `EditTerms.mayCommit`, which nothing separates from the commit. After it the change is saved, recorded and its answer kept, whether or not anybody waits.
+- *The answer comes when the change is on disk.* One that cannot be saved stays in the open book and is answered with `SAVE_RECOVERY_REQUIRED`; the same request again tries to save, and changes nothing.
+- *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor.
+
+**The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
+before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
+Several edits that one save puts on disk have a line each; Electron saves each edit by itself. Lines are written after the save. A crash in between loses the line but not the
+edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save; its lines wait for the next one. Synced versions have no line yet, so they count as changes from outside.
+
+`Tests/AgentToolsTests/Generator` makes the same calls to the Electron app's service and writes down its answers, which the Swift tests expect from `AgentBook`; `tests/mac-agent-contract.test.ts` fails when they are out of date:
+
+```sh
+node mac/Tests/AgentToolsTests/Generator/generate.mjs
+swift test --package-path mac --filter AgentToolsTests
+```
 
 **Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
 exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.

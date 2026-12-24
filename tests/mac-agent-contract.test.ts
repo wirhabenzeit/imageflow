@@ -24,6 +24,10 @@ test('the cases of the Swift tests are what TypeScript answers today', async () 
   }
 });
 
+test('the calls the Swift tests repeat are answered as the service answers them today', async () => {
+  await run(process.execPath, ['mac/Tests/AgentToolsTests/Generator/generate.mjs', '--check']);
+});
+
 test('every message written for agents, and every kind of check, occurs in a case', async () => {
   const errors = fixtureFiles().map(({ text }) => text).join('\n'), occurs = (message: string) => errors.includes(JSON.stringify(message).slice(1, -1).slice(0, 250));
   const { schemas } = JSON.parse(await readFile(resources + 'mcp-rules.json', 'utf8')) as { schemas: { message?: string; checks?: { check: string; message?: string }[] }[] };

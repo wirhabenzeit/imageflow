@@ -177,7 +177,8 @@ final class BookEditing: DocumentHistory {
             for one in ready { one.resume() }
         }
     }
-    private var running = 0
+    /// How many of them the book has not answered.
+    private(set) var running = 0
     private var idle: [CheckedContinuation<Void, Never>] = []
     /// Returns when every edit of the app's own controls has been answered. Not for use in one of them.
     func whenDone() async {

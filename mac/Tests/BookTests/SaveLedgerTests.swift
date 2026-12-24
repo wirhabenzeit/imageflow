@@ -1,0 +1,81 @@
+import XCTest
+@testable import ImageFlowBook
+
+/// The history of saves that the app writes itself, in Electron's format.
+final class SaveLedgerTests: BookTestCase {
+    private struct Line: Decodable {
+        struct Change: Decodable { let before: String, after: String }
+        let checkpoint: String
+        var label: String?, origin: String?, manifests: [String: Change]?
+    }
+    private func lines() throws -> [Line] {
+        let text = text(try stateFolder(), SaveLedger.name) ?? ""
+        return try text.split(separator: "\n").map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+    }
+
+    func testEachEditOfTheBookHasItsLineOnceItIsSaved() async throws {
+        let folder = try makeBook(), session = try await open(folder)
+        let first = try await edit(session, ["project.json": Self.project("One")], label: "First \"edit\"")
+        try await edit(session, ["texts/intro.md": "Only a text\n"], label: "Text")
+        let second = try await edit(session, ["project.json": Self.project("Two")], label: String(repeating: "é", count: 200))
+        XCTAssertEqual(try lines().count, 0)
+        XCTAssertNotNil(first.checkpoint)
+        let isEarly = await session.isRecorded(try XCTUnwrap(second.checkpoint))
+        XCTAssertFalse(isEarly)
+        try await session.save()
+        let saved = try lines()
+        XCTAssertEqual(saved.map { $0.checkpoint }, [first.checkpoint, second.checkpoint].compactMap { $0 })
+        XCTAssertEqual(saved.map { $0.label }, ["First \"edit\"", String(repeating: "é", count: 160)])
+        XCTAssertEqual(saved.map { $0.origin }, ["app", "app"])
+        let project = try Data(contentsOf: folder.appendingPathComponent("project.json"))
+        XCTAssertEqual(saved[0].manifests?["project.json"]?.after, saved[1].manifests?["project.json"]?.before)
+        XCTAssertEqual(saved[1].manifests?["project.json"]?.after, BookFiles.digest(project))
+        // Taken back and repeated without a save between: there is nothing to save, but it was done.
+        _ = try await session.undo()
+        _ = try await session.redo()
+        await session.close()
+        XCTAssertEqual(try lines().suffix(2).map { $0.label?.prefix(6) }, ["Undo é", "Redo é"])
+    }
+
+    func testAHistoryThatCannotBeWrittenKeepsNoBookFromBeingSaved() async throws {
+        let folder = try makeBook(), session = try await open(folder), ledger = try stateFolder().appendingPathComponent(SaveLedger.name)
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: true)
+        let first = try await edit(session, ["project.json": Self.project("One")])
+        try await session.save()
+        let isRecorded = await session.isRecorded(try XCTUnwrap(first.checkpoint))
+        XCTAssertFalse(isRecorded)
+        try FileManager.default.removeItem(at: ledger)
+        let second = try await edit(session, ["project.json": Self.project("Two")])
+        try await session.save()
+        XCTAssertEqual(try lines().map { $0.checkpoint }, [first.checkpoint, second.checkpoint].compactMap { $0 })
+    }
+
+    func testALongHistoryKeepsItsNewestLines() throws {
+        let state = try XCTUnwrap(try { _ = try makeBook(); return try StateFolder(existing: stateFolder()) }())
+        let ledger = SaveLedger(state: state, legacyFolder: work.path + "/none")
+        func line(_ number: Int) -> String { "{\"checkpoint\":\"\(number)\",\"x\":\"" + String(repeating: "x", count: 1000) + "\"}" }
+        let count = SaveLedger.maximumSize / (line(1000).utf8.count + 1)
+        try ledger.append((1...count).map(line))
+        XCTAssertEqual(try lines().count, count)
+        try ledger.append([line(count + 1), line(count + 2)])
+        let left = try lines()
+        XCTAssertEqual(left.last?.checkpoint, String(count + 2))
+        XCTAssertEqual(left.count, SaveLedger.keptSize / (line(1000).utf8.count + 1))
+        XCTAssertEqual(left.first?.checkpoint, String(count + 3 - left.count))
+    }
+
+    func testALineThatWasCutOffIsClosedOrFinished() throws {
+        _ = try makeBook()
+        let state = try XCTUnwrap(try StateFolder(existing: stateFolder())), ledger = SaveLedger(state: state, legacyFolder: work.path + "/none")
+        let one = "{\"checkpoint\":\"one\"}", two = "{\"checkpoint\":\"two\"}"
+        try ledger.append([one])
+        try ledger.append([one])
+        XCTAssertEqual(text(try stateFolder(), SaveLedger.name), one + "\n")
+        try write(one + "\n" + two.prefix(9), try stateFolder(), SaveLedger.name)
+        try ledger.append([two])
+        XCTAssertEqual(text(try stateFolder(), SaveLedger.name), one + "\n" + two + "\n")
+        try write(one + "\nother", try stateFolder(), SaveLedger.name)
+        try ledger.append([two])
+        XCTAssertEqual(text(try stateFolder(), SaveLedger.name), one + "\nother\n" + two + "\n")
+    }
+}
