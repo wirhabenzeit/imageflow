@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowCanvas
 
 /// The same tests with scrollbars that are always shown, as on a Mac with a mouse and on the hosted Macs that run
@@ -866,6 +867,11 @@ final class ParameterInspectorTests: XCTestCase {
                        sections: sections, values: values, documentValues: documentValues)
     }
 
+    private func form(spread: String = "coast", families: [FamilyChoiceGroup] = [], sections: [ParameterSection],
+                      values: [String: ParameterValue], documentValues: [String: ParameterValue]? = nil) -> InspectorForm {
+        InspectorForm(state(spread: spread, families: families, sections: sections, values: values, documentValues: documentValues))
+    }
+
     private func makeInspector(width: CGFloat = 260) -> (NSWindow, ParameterInspectorView) {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 500),
@@ -908,17 +914,21 @@ final class ParameterInspectorTests: XCTestCase {
 
     // MARK: Conditions
 
-    func testMatchesConditionNeedsEveryKeyToListItsValue() {
-        let values: [String: ParameterValue] = ["mode": .string("grid"), "bleed": .bool(true), "count": .number(3)]
-        XCTAssertTrue(matchesCondition(nil, values: values))
-        XCTAssertTrue(matchesCondition([:], values: values))
-        XCTAssertTrue(matchesCondition(["mode": [.string("grid"), .string("strip")]], values: values))
-        XCTAssertFalse(matchesCondition(["mode": [.string("strip")]], values: values))
-        XCTAssertTrue(matchesCondition(["bleed": [.bool(true)], "count": [.number(3)]], values: values))
-        XCTAssertFalse(matchesCondition(["bleed": [.bool(true)], "count": [.number(4)]], values: values),
-                       "one key that does not match hides the field")
-        XCTAssertFalse(matchesCondition(["bleed": [.number(1)]], values: values), "true is not the number 1")
-        XCTAssertFalse(matchesCondition(["missing": [.null]], values: values), "a key the values lack never matches")
+    func testAConditionNeedsEveryKeyToListItsValue() throws {
+        // As the document service sends conditions and values.
+        func shows(_ when: [String: [ParameterValue]]?) throws -> Bool {
+            let form = InspectorForm(state(sections: [ParameterSection(title: nil, description: nil, when: nil, fields: [field("x", when: when)])],
+                                           values: ["mode": .string("grid"), "bleed": .bool(true), "count": .number(3)]))
+            return try InspectorModel.meets(XCTUnwrap(form.sheet.items.first).when, form.sheet.values)
+        }
+        XCTAssertTrue(try shows(nil))
+        XCTAssertTrue(try shows([:]))
+        XCTAssertTrue(try shows(["mode": [.string("grid"), .string("strip")]]))
+        XCTAssertFalse(try shows(["mode": [.string("strip")]]))
+        XCTAssertTrue(try shows(["bleed": [.bool(true)], "count": [.number(3)]]))
+        XCTAssertFalse(try shows(["bleed": [.bool(true)], "count": [.number(4)]]), "one key that does not match hides the field")
+        XCTAssertFalse(try shows(["bleed": [.number(1)]]), "true is not the number 1")
+        XCTAssertFalse(try shows(["missing": [.null]]), "a key the values lack never matches")
     }
 
     // MARK: State
@@ -954,7 +964,10 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertEqual(fields[2].value, .null)
         XCTAssertEqual(decoded.values["bleed"], .bool(false))
         XCTAssertEqual(decoded.documentValues?["bleed"], .bool(true))
-        XCTAssertEqual(fields[1].id, "document:style", "the same key in two scopes stays two fields")
+        let form = InspectorForm(decoded)
+        XCTAssertEqual(form.sheet.items.fields.map(\.target.editPath), ["gap", "cover"])
+        XCTAssertEqual(form.book.items.fields.map(\.target.editPath), ["document.style"], "the same key in two scopes stays two fields")
+        XCTAssertEqual(form.book.values["bleed"], .bool(true))
 
         // A service that predates the book's own values omits them; document conditions then read `values`.
         let sparse = try decode(InspectorState.self, """
@@ -964,9 +977,7 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertNil(sparse.documentValues)
         XCTAssertEqual(sparse.page, "left")
         XCTAssertTrue(sparse.readOnly)
-        XCTAssertEqual(sparse.conditionValues(scope: "document"), ["gap": .number(2)])
-        XCTAssertEqual(InspectorState.empty.sections.count, 0)
-        XCTAssertNil(InspectorState.empty.documentValues)
+        XCTAssertEqual(InspectorForm(sparse).book.values["gap"], .number(2))
     }
 
     func testInspectorStateDecodesInsideAReplyEnvelope() throws {
@@ -993,7 +1004,7 @@ final class ParameterInspectorTests: XCTestCase {
                       options: [ParameterOption(value: "plain", label: "Plain")]),
             ]),
         ]
-        view.apply(state(families: [family()], sections: sections, values: ["heading": .string("Hello")]))
+        view.apply(form(families: [family()], sections: sections, values: ["heading": .string("Hello")]))
         XCTAssertEqual(view.familyChoiceCount, 1)
         XCTAssertEqual(view.visibleFieldKeys, ["heading", "gap"], "only this spread's settings show; the document field stays in the sidebar")
         XCTAssertEqual(view.state.spreadId, "coast")
@@ -1006,16 +1017,16 @@ final class ParameterInspectorTests: XCTestCase {
                   options: [ParameterOption(value: "plain", label: "Plain"), ParameterOption(value: "grid", label: "Grid")]),
             field("columns", kind: "number", value: .number(2), when: ["mode": [.string("grid")]]),
         ])]
-        view.apply(state(sections: sections, values: ["mode": .string("plain")]))
+        view.apply(form(sections: sections, values: ["mode": .string("plain")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode"])
         let stack = controlStackIdentity(of: view)
 
         // Same schema, new value: the field appears, and the very same controls are still on screen.
-        view.apply(state(sections: sections, values: ["mode": .string("grid")]))
+        view.apply(form(sections: sections, values: ["mode": .string("grid")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode", "columns"])
         XCTAssertEqual(controlStackIdentity(of: view), stack, "a value refresh keeps the controls")
 
-        view.apply(state(sections: sections, values: ["mode": .string("plain")]))
+        view.apply(form(sections: sections, values: ["mode": .string("plain")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode"])
     }
 
@@ -1035,13 +1046,13 @@ final class ParameterInspectorTests: XCTestCase {
                 field("never", kind: "number", scope: "document", value: .number(3)),
             ]),
         ]
-        view.apply(state(sections: sections, values: ["bleed": .bool(false)], documentValues: ["bleed": .bool(true)]))
+        view.apply(form(sections: sections, values: ["bleed": .bool(false)], documentValues: ["bleed": .bool(true)]))
         XCTAssertEqual(view.visibleFieldKeys, ["margin"], "document-scope fields are left out of the inspector")
-        XCTAssertEqual(view.state.conditionValues(scope: "document")["bleed"], .bool(true),
+        XCTAssertEqual(view.state.book.values["bleed"], .bool(true),
                        "the state still carries the book's values for the sidebar's Book settings")
 
         // Without document values the book's conditions read the spread's, as a service that predates them sends.
-        view.apply(state(sections: sections, values: ["bleed": .bool(false)]))
+        view.apply(form(sections: sections, values: ["bleed": .bool(false)]))
         XCTAssertEqual(view.visibleFieldKeys, ["margin"])
     }
 
@@ -1049,10 +1060,10 @@ final class ParameterInspectorTests: XCTestCase {
         let (_, view) = makeInspector()
         let first = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("a", value: .string("1"))])]
         let second = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("b", value: .string("2")), field("c")])]
-        view.apply(state(spread: "coast", sections: first, values: [:]))
+        view.apply(form(spread: "coast", sections: first, values: [:]))
         XCTAssertEqual(view.visibleFieldKeys, ["a"])
         let stack = controlStackIdentity(of: view)
-        view.apply(state(spread: "dunes", families: [family()], sections: second, values: [:]))
+        view.apply(form(spread: "dunes", families: [family()], sections: second, values: [:]))
         XCTAssertEqual(view.visibleFieldKeys, ["b", "c"])
         XCTAssertEqual(view.familyChoiceCount, 1)
         XCTAssertNotEqual(controlStackIdentity(of: view), stack, "another schema builds new controls")
@@ -1063,15 +1074,15 @@ final class ParameterInspectorTests: XCTestCase {
 
     func testCommittingAControlReportsKeyValueAndScope() throws {
         let (_, view) = makeInspector()
-        var reported: [(String, ParameterValue, String)] = []
-        view.onChangeParameter = { key, value, scope, _ in reported.append((key, value, scope)) }
+        var reported: [(String, Value, String)] = []
+        view.onChangeParameter = { target, value, _ in reported.append((target.key.text, value, target.scope)) }
         var chosen: [String] = []
         view.onChooseLayout = { chosen.append($0) }
         let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [
             field("heading", value: .string("Hello")),
             field("loud", kind: "boolean", scope: "document", value: .bool(false)),
         ])]
-        view.apply(state(families: [family(current: "2")], sections: sections, values: [:]))
+        view.apply(form(families: [family(current: "2")], sections: sections, values: [:]))
 
         let text = try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         XCTAssertEqual(text.stringValue, "Hello")
@@ -1079,17 +1090,18 @@ final class ParameterInspectorTests: XCTestCase {
         _ = text.target?.perform(text.action, with: text)
         XCTAssertEqual(reported.count, 1)
         XCTAssertEqual(reported.first?.0, "heading")
-        XCTAssertEqual(reported.first?.1, .string("Native"))
+        XCTAssertEqual(reported.first?.1, .text("Native"))
         XCTAssertEqual(reported.first?.2, "spread")
 
         // Document fields are not in the inspector's form; their controls still commit with scope "document" when
-        // the sidebar's Book settings builds them through the shared SectionBox.
+        // the sidebar's Book settings builds them through the shared SettingsBox.
         XCTAssertNil(allSubviews(of: view).compactMap { $0 as? NSSwitch }.first)
         let bookField = field("loud", kind: "boolean", scope: "document", value: .bool(false))
-        let bookBox = SectionBox(section: ParameterSection(title: "Book", description: nil, when: nil, fields: [bookField]))
-        var bookReported: [(ParameterValue, String)] = []
-        bookBox.controls[0].onCommit = { bookReported.append(($0, bookField.scope)) }
-        bookBox.controls[0].update(bookField, enabled: true)
+        let settings = form(sections: [ParameterSection(title: "Book", description: nil, when: nil, fields: [bookField])], values: [:]).book
+        let bookBox = SettingsBox(settings.items)
+        var bookReported: [(Value, String)] = []
+        bookBox.onCommit = { control, value in bookReported.append((value, control.field.target.scope)) }
+        bookBox.show(settings, files: nil, enabled: true, basis: nil)
         let toggle = try XCTUnwrap(allSubviews(of: bookBox.stack).compactMap { $0 as? NSSwitch }.first)
         toggle.state = .on
         _ = toggle.target?.perform(toggle.action, with: toggle)
@@ -1111,12 +1123,12 @@ final class ParameterInspectorTests: XCTestCase {
         let (_, view) = makeInspector()
         let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("heading", value: .string("Hi"))])]
         var next = state(families: [family()], sections: sections, values: [:])
-        view.apply(next)
+        view.apply(InspectorForm(next))
         let text = try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         XCTAssertTrue(text.isEnabled)
         next = InspectorState(spreadId: next.spreadId, page: nil, title: next.title, readOnly: true,
                               familyChoices: next.familyChoices, sections: next.sections, values: next.values)
-        view.apply(next)
+        view.apply(InspectorForm(next))
         XCTAssertFalse(text.isEnabled)
         XCTAssertFalse(try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSSegmentedControl }.first).isEnabled)
     }

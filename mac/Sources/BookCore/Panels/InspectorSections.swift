@@ -62,6 +62,18 @@ extension LiveBook {
     }
 }
 
+extension LiveBook {
+    /// The layout of a sheet or of one of its pages; nil for a blank one, or one the template does not have.
+    public func layout(of sheet: ExactString, page: PageSide?) -> (id: String, layout: Layout)? {
+        let shown = InspectedState(InspectorSelection(sheet: sheet, page: page), in: self)
+        return shown.layout.flatMap { layout in shown.place.layout.map { ($0.text, layout) } }
+    }
+    /// A layout as the template declares it.
+    public func layout(_ id: String) -> Layout? { context.template.layouts[id] }
+    /// The sites that the template's pages may ask for (ADR 0006).
+    public var declaredSites: [String] { context.template.network }
+}
+
 /// The state that is selected: a spread, one of its pages or the cover, with its layout.
 struct InspectedState {
     let place: InspectorModel.Place

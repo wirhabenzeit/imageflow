@@ -81,6 +81,17 @@ const pageMenuItem = named('PageMenuItem', z.object({
   get submenu() { return z.array(pageMenuItem).optional(); },
 }));
 
+/** What is marked on the selected sheet, once the page shows it with the layout it has: by page on a sheet shown as pages. The Inspector leaves out
+ * the settings that are edited on the page, and lists the marked texts. */
+const pageMarks = named('PageMarks', z.object({ spread: string, places: z.array(named('PageMarkedPlace', z.object({
+  page: page.optional(), layout: string,
+  /** `owner`: the box or element the mark is on. Without one it is a text of the layout; `order` is then its place in reading order. */
+  targets: z.array(named('PageMark', z.object({
+    edits: z.array(string), occurrence: int, order: int,
+    owner: named('PageMarkOwner', z.object({ type: string, id: string })).optional(),
+  }))),
+}))) }));
+
 type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
 const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
@@ -148,6 +159,7 @@ export const pageEvents = {
   pending: named('PagePending', z.object({ active: boolean })),
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
+  marks: pageMarks,
   /** The last save of the page's own that the document service took. */
   saved: named('PageSaved', z.object({ revision: string })),
   /** For tests: nothing in the product sends it. */

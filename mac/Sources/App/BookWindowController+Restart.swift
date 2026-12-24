@@ -81,12 +81,12 @@ extension BookWindowController {
             return .other("the layout change")
         case .inspector:
             if let set = request as? SetParameterRequest, let ids = sidebar.state?.ids, ids.indices.contains(set.sheet) {
-                let scope = set.scope ?? "spread"
+                let scope = set.scope ?? "spread", target = InspectorController.address(scope: scope, key: set.key, spread: ids[set.sheet], page: set.page)
                 var text: String?
                 if case .string(let typed) = set.value { text = typed }
                 return .parameter(spread: ids[set.sheet], page: set.page, key: set.key, scope: scope,
-                                  old: inspector.currentValue(scope: scope, key: set.key), new: set.value, text: text,
-                                  sent: true, label: inspector.fieldLabel(scope: scope, key: set.key))
+                                  old: inspector.currentValue(target).flatMap(ParameterValue.init), new: set.value, text: text,
+                                  sent: true, label: inspector.parameterInspector.state.field(target.editPath)?.label ?? set.key)
             }
             return .other("your last change in the Inspector")
         case .importCommand:
@@ -515,7 +515,7 @@ extension BookWindowController {
 
     private func parameterValue(sheet: Int, page: String?, scope: String, key: String) async -> (value: ParameterValue, basis: ControlBasis)? {
         guard let reply = try? await request(GetInspectorRequest(sheet: sheet, page: page)) else { return nil }
-        return reply.inspector.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }.map { ($0.value, reply.inspector.basis(reply.followed)) }
+        return reply.inspector.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }.map { ($0.value, InspectorForm(reply.inspector).basis(reply.followed)) }
     }
 
     private func setParameter(sheet: Int, page: String?, scope: String, key: String, value: ParameterValue,

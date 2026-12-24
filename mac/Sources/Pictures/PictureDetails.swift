@@ -11,6 +11,8 @@ public struct PictureDetails: Equatable, Sendable {
     /// The file, or the preview that stands in for it.
     public var original: URL?
     public var width: Int?, height: Int?
+    /// Changes with the picture.
+    public var revision: String?
     /// As its library has them.
     public var title: String?, caption: String?, keywords: [String] = []
     public var rating: Int?, flag: String?, color: String?, isFavorite = false
@@ -26,6 +28,7 @@ public struct PictureDetails: Equatable, Sendable {
             return
         }
         (width, height) = (fact.facts.width, fact.facts.height)
+        revision = fact.digest + (fact.revisions.map { " " + $0.revision } ?? "") + (report.isOutOfDate ? " outdated" : "")
         (title, caption) = (fact.facts.provided["title"], fact.facts.provided["caption"])
         let extra = fact.facts.extra ?? [:]
         // As many as anyone gives a picture; more is no list of keywords.

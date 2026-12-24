@@ -138,6 +138,12 @@ public final class EditQueue: @unchecked Sendable {
         return try await rules.loaded(now).keptContent(of: sheet).map { ($0, now.revision) }
     }
 
+    /// The book as it is now, with what the template declares, for what a panel shows of it.
+    public func book() async throws -> (book: LiveBook, snapshot: BookSnapshot) {
+        let now = await session.current.snapshot
+        return (try await rules.loaded(now), now)
+    }
+
     /// The photos, texts and files of the book as it is now, and where it uses them.
     public func sources() async throws -> (sources: BookSources, book: BookSnapshot) {
         let now = await session.current.snapshot

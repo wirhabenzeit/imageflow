@@ -148,7 +148,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private(set) var inspectorSheet: Int?
     /// The parameter state last applied, kept so the inline text rows the layout preview geometry reports can be
     /// merged into On this spread whenever either reply arrives.
-    private var inspectorState: InspectorState?
+    private var inspectorState: InspectorForm?
+    /// Answers about the panels may overtake each other: an older one never takes the place of a newer one.
+    var layoutsTurn = PanelTurn(), inspectorTurn = PanelTurn()
     /// Standalone marked text targets per layout preview key, reported by the layout preview batch capture.
     private var layoutTargets: [String: [LayoutPreviewTarget]] = [:]
     private var layoutTargetOrder: [String] = []
@@ -160,14 +162,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let attached: [String]
     }
     private var photoSelection: PhotoSelection?
-    private var selectedPhotoState: SelectedPhotoState?
+    private var selectedPhotoState: InspectorForm?
     /// Whether the selected-photo section is active (a crop editor is open on the canvas).
     var selectionActive: Bool { photoSelection != nil }
 
     private enum Change {
         case layout(definition: String)
-        case parameter(key: String, value: ParameterValue, scope: String)
-        case selectedParameter(path: String, value: ParameterValue, selection: PhotoSelection)
+        case parameter(ParameterAddress, value: Value)
+        case selectedParameter(ParameterAddress, value: Value, selection: PhotoSelection)
         case replacePhoto(photo: String, selection: PhotoSelection)
     }
 
@@ -216,9 +218,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         // A family axis switches the layout through the very path a picker tile does.
         parameterInspector.onChooseLayout = { [weak self] definition in self?.performFamilyChoice(definition) }
-        parameterInspector.onChangeParameter = { [weak self] key, value, scope, basis in
-            self?.perform(parameter: key, value: value, scope: scope, basis: basis)
-        }
+        parameterInspector.onChangeParameter = { [weak self] target, value, basis in self?.perform(target, value: value, basis: basis) }
+        parameterInspector.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
+        selectedPhotoView.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
         // The selected-photo section: its photo picker sees the strip's photos; Replace, caption and field commits
         // run through the same edit paths as the rest of the inspector.
         selectedPhotoView.photoChoices = { [weak book] in
@@ -232,7 +234,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         selectedPhotoView.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
         selectedPhotoView.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
-        selectedPhotoView.onChangeParameter = { [weak self] path, value, basis in self?.changeSelectedParameter(path, value, basis) }
+        selectedPhotoView.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
     /// The View menu items the caller hands over: the ⌃⌘I toggle and the Inspector submenu of modes. The
@@ -359,7 +361,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Applies a parameter state reply for `sheet`: values and visibility refresh in place, and the controls
     /// rebuild only when the schema changed. The same reply carries the spread's contents, which fill the
     /// On-this-spread section.
-    func applyInspector(_ state: InspectorState, for sheet: Int, revision: String? = nil) {
+    func applyInspector(_ state: InspectorForm, for sheet: Int, revision: String? = nil) {
         // Controls that go enter what they hold back first, as a change of what they showed.
         if book.editing != nil, !parameterInspector.keepsControls(for: state) { parameterInspector.commitPending() }
         inspectorSheet = sheet
@@ -367,13 +369,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         parameterInspector.apply(state, revision: revision)
         refreshContents()
         if let selected = state.selectedPhoto, let selection = photoSelection,
-           selected.spreadId == selection.spread, selected.box == selection.box,
-           (selected.page ?? nil) == (selection.page ?? nil) {
-            if book.editing != nil, !selectedPhotoView.keepsControls(for: selected) { selectedPhotoView.commitPending() }
-            selectedPhotoState = selected
-            selectedPhotoView.apply(selected, revision: revision)
-            updateSectionVisibility()
+           state.spreadId == selection.spread, selected.box == selection.box, state.page == selection.page {
+            if book.editing != nil, !selectedPhotoView.keepsControls(for: state) { selectedPhotoView.commitPending() }
+            selectedPhotoState = state
+            selectedPhotoView.apply(state, revision: revision)
         }
+        updateSectionVisibility()
     }
 
     /// Tracks the crop editor's published state: an open crop editor names its box (and attached edit paths), which
@@ -436,7 +437,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         layoutPicker.isHidden = showing
         contentsView.suppressed = showing
         kept.suppressed = mode == .compact || showing
-        parameterInspector.isHidden = mode == .compact || showing
+        parameterInspector.isHidden = mode == .compact || showing || parameterInspector.isEmpty
         selectedPhotoView.isHidden = !showing
         pane.needsLayout = true
     }
@@ -453,33 +454,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// boxes and elements the document service lists.
     private func refreshContents() {
         guard let state = inspectorState else { return }
-        contentsView.apply(state, inlineTexts: inlineTextItems(for: state))
+        contentsView.apply(state, inlineTexts: state.listsTexts ? [] : inlineTextItems(for: state))
     }
 
     /// The layout's standalone marked texts, like Electron's `marked` targets: deduplicated by their edit paths,
     /// in reading order, labelled by the parameters they edit, with the first parameter's value or "Empty".
-    private func inlineTextItems(for state: InspectorState) -> [SpreadContentItem] {
+    private func inlineTextItems(for state: InspectorForm) -> [SpreadContentItem] {
         let layout = layoutPicker.state
         guard layout.spreadId == state.spreadId, layout.page == state.page,
               let current = layout.current, let targets = layoutTargets[layout.previewKey] else { return [] }
         touchLayoutTargets(layout.previewKey)
-        let fields = state.sections.flatMap(\.fields)
-        func field(for path: String) -> ParameterField? {
-            if let dot = path.firstIndex(of: ".") {
-                let scope = String(path[..<dot]), key = String(path[path.index(after: dot)...])
-                if scope == "document" { return fields.first { $0.scope == "document" && $0.key == key } }
-                return nil
-            }
-            return fields.first { $0.scope == "spread" && $0.key == path }
-        }
-        func display(_ value: ParameterValue) -> String {
-            switch value {
-            case .string(let text): return text
-            case .number(let number): return number == number.rounded() ? String(Int(number)) : String(number)
-            case .bool(let flag): return flag ? "true" : "false"
-            case .null: return ""
-            }
-        }
+        let fields = (state.sheet.items + state.book.items).fields
         let candidates = targets.enumerated().filter { _, target in
             target.spread == current && !target.edits.isEmpty
         }.sorted { lhs, rhs in
@@ -493,18 +478,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         for (_, target) in candidates {
             let key = target.edits.joined(separator: " ")
             guard seen.insert(key).inserted else { continue }
-            let resolved = target.edits.compactMap { path -> (label: String, value: String)? in
-                guard let field = field(for: path) else { return nil }
-                return (field.label, display(field.value))
-            }
-            guard let first = resolved.first else { continue }
-            let label = resolved.map(\.label).joined(separator: ", ")
             let page = state.page ?? target.page
-            let itemID = "field:" + key + (page.map { "@\($0)" } ?? "")
-            items.append(SpreadContentItem(id: itemID, kind: "text", label: label,
-                                           value: first.value.isEmpty ? "Empty" : first.value,
-                                           page: page, source: nil, items: nil, overLimit: nil,
-                                           edits: target.edits, occurrence: target.occurrence))
+            if let item = SpreadContentItem(PageMark(edits: target.edits, occurrence: target.occurrence, order: 0), fields: fields, page: page) { items.append(item) }
         }
         return items
     }
@@ -566,19 +541,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: parameterInspector.basis)
     }
 
-    /// A parameter committed in the parameter inspector: one setting of the sheet (or, with scope "document",
-    /// of the book) changes as one undoable step, queued like any other edit.
-    func perform(parameter key: String, value: ParameterValue, scope: String, basis: ControlBasis?) {
+    /// A parameter committed in the parameter inspector: one setting of the sheet or of the book changes as one
+    /// undoable step, queued like any other edit.
+    func perform(_ target: ParameterAddress, value: Value, basis: ControlBasis?) {
         let state = parameterInspector.state
-        queue(.parameter(key: key, value: value, scope: scope), sheet: inspectorSheet,
-              spread: state.spreadId, page: state.page, basis: basis)
+        queue(.parameter(target, value: value), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: basis)
     }
 
-    /// A box or attached field committed in the selected-photo section: its shared edit path changes as one
-    /// undoable step through the service, like the page's own field update.
-    private func changeSelectedParameter(_ path: String, _ value: ParameterValue, _ basis: ControlBasis?) {
+    /// A box or attached field committed in the selected-photo section changes as one undoable step, like the page's own field update.
+    private func changeSelectedParameter(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
-        queue(.selectedParameter(path: path, value: value, selection: selection), sheet: book.requested,
+        queue(.selectedParameter(target, value: value, selection: selection), sheet: book.requested,
               spread: selection.spread, page: selection.page, basis: basis)
     }
 
@@ -620,27 +593,24 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             let shown = layoutsRevision.map { PanelAnswer(state: layoutPicker.state, revision: $0) }
             book.switchLayout(of: spread, page: page, to: definition, shown: shown?.state.spreadId == spread ? shown : nil,
                               ifStale: basis.map { Self.rule(for: $0) } ?? .apply, in: editing)
-        case .parameter(let key, let value, let scope):
-            // From where the control was: the form may show another sheet by now.
-            let address = Self.address(scope: scope, key: key, spread: basis?.spread ?? spread, page: basis == nil ? page : basis?.page)
-            let label = fieldLabel(scope: scope, key: key) + " updated", id = scope + ":" + key
+        case .parameter(let target, let value):
+            // The control was of that sheet: the form may show another one by now.
+            let label = (parameterInspector.state.field(target.editPath)?.label ?? target.key.text) + " updated"
             editing.begin { [self] in
-                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: scope)) { return }
-                if scope == "document" { book.sidebar.list.bookSettings.revert(id) } else { parameterInspector.revert(id) }
+                if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: target.scope)) { return }
+                if target.sheet == nil { book.sidebar.list.bookSettings.revert(target.editPath) } else { parameterInspector.revert(target.editPath) }
                 book.refreshInspector()
             }
-        case .selectedParameter(let path, let value, _):
-            guard let address = ParameterAddress(path: path, sheet: ExactString(basis?.spread ?? spread), page: (basis?.page ?? page).flatMap(PageSide.init)) else { return refuseSelected() }
-            let sections = selectedPhotoState.map { $0.boxSections + $0.attachedSections } ?? []
-            let label = (sections.lazy.flatMap(\.fields).first { $0.path == path }?.label ?? address.key.text) + " updated"
+        case .selectedParameter(let target, let value, _):
+            let label = (selectedPhotoState?.field(target.editPath)?.label ?? target.key.text) + " updated"
             editing.begin { [self] in
-                if await editing.edit([.setParameter(address, to: value.value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: address, in: basis)) { return }
-                selectedPhotoView.revert(path)
+                if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: target, in: basis)) { return }
+                selectedPhotoView.revert(target.editPath)
                 book.refreshInspector()
             }
         case .replacePhoto(let photo, let selection):
             let operation = EditOperation.placePhoto(ExactString(photo), in: ExactString(selection.box), of: ExactString(spread), page: page.flatMap(PageSide.init))
-            let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.label ?? selection.box)
+            let label = (book.assets?.photos.first { $0.id == photo }?.title ?? photo) + " placed in " + (selectedPhotoState?.selectedPhoto?.label ?? selection.box)
             editing.begin { [self] in
                 // In the place of the photo the section showed, not of one that has come since.
                 if await editing.edit([operation], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis)) { return }
@@ -648,11 +618,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             }
         }
     }
-    private func refuseSelected() {
-        selectedPhotoView.apply(selectedPhotoState, revision: selectedPhotoView.basis?.revision)
-        book.refuseUnsupported()
-    }
-
     static func address(scope: String, key: String, spread: String, page: String?) -> ParameterAddress {
         scope == "document" ? ParameterAddress(sheet: nil, key: ExactString(key)) : ParameterAddress(sheet: ExactString(spread), page: page.flatMap(PageSide.init), key: ExactString(key))
     }
@@ -696,15 +661,10 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         selectedPhotoView.commitPending()
     }
 
-    /// The parameter the Inspector shows for the key, as the service last reported it.
-    func currentValue(scope: String, key: String) -> ParameterValue? {
+    /// The value the Inspector shows for the parameter, as the book last had it.
+    func currentValue(_ target: ParameterAddress) -> Value? {
         guard let state = inspectorState else { return nil }
-        return scope == "document" ? state.documentValues?[key] : state.values[key]
-    }
-
-    /// The label the form shows for a field, for what a notice says; the key when the form does not show it.
-    func fieldLabel(scope: String, key: String) -> String {
-        parameterInspector.state.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }?.label ?? key
+        return (target.sheet == nil ? state.book : state.sheet).values[target.key]
     }
 
     /// An edit this controller holds and has not sent, as the window tells of it when the service ends. `sending` is the
@@ -713,10 +673,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
         guard let edit, DocumentCoordinator.Operation.heldBack(by: [.inspector, .layouts], whileSending: operation) else { return nil }
         switch edit.change {
-        case .parameter(let key, let value, let scope):
-            return .parameter(spread: edit.spread, page: edit.page, key: key, scope: scope,
-                              old: currentValue(scope: scope, key: key), new: value, text: Self.text(of: value), sent: false,
-                              label: fieldLabel(scope: scope, key: key))
+        case .parameter(let target, let value):
+            let label = parameterInspector.state.field(target.editPath)?.label ?? target.key.text
+            return Self.loss(of: value, for: target, label: label, old: currentValue(target), spread: edit.spread, page: edit.page)
         case .layout: return .notSent("The layout change was not applied")
         case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector was not applied")
         }
@@ -729,21 +688,20 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let state = parameterInspector.state
         if !state.spreadId.isEmpty {
             if let typed = parameterInspector.uncommittedEdit(in: responder) ?? book.sidebar.list.bookSettings.uncommittedEdit(in: responder) {
-                return .parameter(spread: state.spreadId, page: state.page, key: typed.field.key, scope: typed.field.scope,
-                                  old: typed.field.value, new: typed.value, text: Self.text(of: typed.value), sent: false,
-                                  label: typed.field.label)
+                return Self.loss(of: typed.value, for: typed.field.target, label: typed.field.label, old: typed.field.value, spread: state.spreadId, page: state.page)
             }
         }
         // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
-        if let typed = selectedPhotoView.uncommittedEdit(in: responder) {
-            return .notSent("Your change to “\(typed.field.label)”" + (Self.text(of: typed.value).map { " (" + InlineDraft.shown($0) + ")" } ?? "") + " was not applied")
-        }
+        if let typed = selectedPhotoView.uncommittedEdit(in: responder) { return Self.notSent(typed.value, label: typed.field.label) }
         return nil
     }
-
-    private static func text(of value: ParameterValue) -> String? {
-        if case .string(let text) = value { return text }
-        return nil
+    private static func loss(of value: Value, for target: ParameterAddress, label: String, old: Value?, spread: String, page: String?) -> LostRequest<ParameterValue> {
+        // A list is named too: it would be applied as a whole, over what the book has by then.
+        guard let new = ParameterValue(value) else { return notSent(value, label: label) }
+        return .parameter(spread: spread, page: page, key: target.key.text, scope: target.scope, old: old.flatMap(ParameterValue.init), new: new, text: value.text?.text, sent: false, label: label)
+    }
+    private static func notSent(_ value: Value, label: String) -> LostRequest<ParameterValue> {
+        .notSent("Your change to “\(label)”" + (value.text.map { " (" + InlineDraft.shown($0.text) + ")" } ?? "") + " was not applied")
     }
 
     func sendEdit() {
@@ -753,13 +711,15 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         case .layout(let definition):
             book.sendInspectorEdit(.layouts, sheet, SwitchLayoutRequest(sheet: sheet, page: page, revision: revision,
                                                                         definition: definition))
-        case .parameter(let key, let value, let scope):
+        case .parameter(let target, let value):
+            guard let value = ParameterValue(value) else { return fail(BookEditing.unsupported) }
             book.sendInspectorEdit(.inspector, sheet, SetParameterRequest(sheet: sheet, page: page, revision: revision,
-                                                                          key: key, value: value, scope: scope))
-        case .selectedParameter(let path, let value, let selection):
+                                                                          key: target.key.text, value: value, scope: target.scope))
+        case .selectedParameter(let target, let value, let selection):
+            guard let value = ParameterValue(value) else { return fail(BookEditing.unsupported) }
             book.sendInspectorEdit(.inspector, sheet, SetSelectedParameterRequest(
                 sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
-                attached: selection.attached, path: path, value: value))
+                attached: selection.attached, path: target.editPath, value: value))
         case .replacePhoto(let photo, let selection):
             book.sendInspectorEdit(.inspector, sheet, ReplacePhotoRequest(
                 sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
@@ -816,6 +776,18 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             if let index = next.ids.firstIndex(of: id) { dirty.insert(index) }
         }
         if !dirty.isEmpty { book.beginPreviewPass(urls, first: selected, refreshing: dirty) }
+    }
+}
+
+/// Which answer about a panel is the newest.
+struct PanelTurn {
+    private var asked = 0, taken = 0
+    mutating func ask() -> Int { asked += 1; return asked }
+    /// False for an answer to a question before one that is answered already.
+    mutating func takes(_ turn: Int) -> Bool {
+        guard turn > taken else { return false }
+        taken = turn
+        return true
     }
 }
 

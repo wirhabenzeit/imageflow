@@ -76,9 +76,10 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         }
         // The Book settings section commits through the inspector's own edit path: one undoable step, queued
         // exactly like any other edit (the live editor finishes first).
-        list.bookSettings.onChangeParameter = { [weak self] key, value, basis in
-            self?.commitBookSetting(key, value, basis)
+        list.bookSettings.onChangeParameter = { [weak self] target, value, basis in
+            self?.commitBookSetting(target, value, basis)
         }
+        list.bookSettings.onChooseFile = { [weak self] types in await self?.book.chooseFile(of: types) }
         // A document editor's row opens that editor in the live editor, whatever the sheet draws.
         list.bookSettings.onOpenEditor = { [weak self] editor in
             self?.book.inspector.openDocumentEditor(editor)
@@ -116,19 +117,21 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
 
     /// A book setting from the sidebar's Book settings section: the inspector's own parameter edit, whose scope
     /// is the document, so it saves as one undoable step exactly as the inspector's does.
-    private func commitBookSetting(_ key: String, _ value: ParameterValue, _ basis: ControlBasis?) {
+    private func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
         guard book.acceptsEdits, !busy, !book.inspector.busy, book.inspector.inspectorSheet != nil else {
             // A commit that could not run must not keep showing the value nothing took.
             list.bookSettings.revert()
             if let editing = book.editing { editing.refuse(InspectorController.notTaken) } else { NSSound.beep() }
             return
         }
-        book.inspector.perform(parameter: key, value: value, scope: "document", basis: basis)
+        book.inspector.perform(target, value: value, basis: basis)
     }
 
     /// The document sections of an inspector state the window received: the Book settings section shows the
     /// same document parameters the inspector does, whichever sheet the state describes.
-    func applyBookSettings(_ state: InspectorState, revision: String? = nil) {
+    func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
+        // As in the Inspector: controls that go enter what they hold back first.
+        if book.editing != nil, !list.bookSettings.keepsControls(for: state) { list.bookSettings.commitPending() }
         list.bookSettings.apply(state, revision: revision)
     }
 
