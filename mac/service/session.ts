@@ -20,6 +20,7 @@ import type { RequestContext, ServiceHandlers } from './channel';
 import { createNodeBackend } from './backend';
 import type { BookMutation, JobEvent } from './backend';
 import type { Follow } from './follower';
+import { appLightroom, HandedPictures } from './handed-pictures';
 import { declarationsLoadMs, declarationsTimeout, within } from './pages';
 
 export { createNodeBackend };
@@ -78,6 +79,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   const appFrames = createAppFrames((operation, params) => channel.request(operation, params));
   // The Photos library the app reads for the service, from the first `hello` that names its access on (photos-remote.ts).
   let photos: AppPhotosLibrary | undefined;
+  // The photos of the libraries, where the app hands them over (`openBook`).
+  let pictures: HandedPictures | undefined;
   let appGone = false;
   // A command that waits for the editor's page to show a sheet gives up once the app is gone: the page went with it,
   // and showing a sheet holds nothing to save. Otherwise the book stays locked until the worker stops waiting.
@@ -373,9 +376,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       // Where the app prints to, and the only place it does (app-frames.ts).
       return { protocolVersion, ...(hostsPages ? { printFolder: await appFrames.folder() } : {}) };
     },
-    async openBook({ follow }) {
+    async openBook({ follow: asked }) {
       if (opening) throw new Error('The book is already open.');
       if (cleaning) throw new Error('The document service is closing.');
+      if (asked?.pictures) {
+        const { reports, lightroom } = asked.pictures;
+        pictures = new HandedPictures(reports, appLightroom((operation, params, options) => channel.request(operation, params, options), lightroom));
+      }
+      const follow = asked && { folder: asked.folder, ...(asked.approvals !== undefined ? { approvals: asked.approvals } : {}), ...(pictures ? { pictures } : {}) };
       const opened = inTurn(() => start(follow));
       // A change of the book seen while it opened is told after this reply, which gives the app the book's handle.
       turn = turn.then(() => new Promise<void>((resolve) => setImmediate(resolve)));
@@ -402,6 +410,16 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       follows = handed.catch(() => {});
       const { revision, reloaded, templateHash, sheets: ids } = await handed;
       return { revision, reloaded, ...(templateHash ? { templateHash } : {}), previews: await previewURLs(revision, ids) };
+    },
+    // Not in turn either: a sheet that is being opened may wait for the very photos.
+    async showPictures({ reports }, context) {
+      requireBook(context);
+      await ask('pictures', { reports });
+      return {};
+    },
+    async lightroomChanged({ lightroom: plugin }) {
+      pictures?.lightroom.connected(plugin);
+      return {};
     },
     openSheet: onBook(async ({ sheet, spread }: { sheet: number; spread?: string }) => {
       if (following) return await openFollowed(spread);

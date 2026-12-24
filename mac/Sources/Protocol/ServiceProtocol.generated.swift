@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 9
+    static let version = 10
 }
 
 struct BookHistory: Codable, Equatable {
@@ -473,6 +473,29 @@ struct PingResult: Codable, Equatable {
     let message: String
 }
 
+struct LibraryPicture: Codable, Equatable {
+    let state: String
+    var fact: String? = nil
+    var problem: String? = nil
+    var outOfDate: Bool? = nil
+}
+
+struct LightroomPluginState: Codable, Equatable {
+    struct Catalog: Codable, Equatable {
+        let id: String
+        var name: String? = nil
+    }
+    var catalog: Catalog? = nil
+    var version: String? = nil
+}
+
+struct PicturesTaken: Codable, Equatable {
+}
+
+struct LightroomAnswer: Codable, Equatable {
+    let result: String
+}
+
 struct PhotosAccessResult: Codable, Equatable {
     let status: String
 }
@@ -596,8 +619,13 @@ struct OpenBookRequest: ServiceRequest {
     static let operation = "openBook"
     static let concernsBook = false
     struct Follow: Codable, Equatable {
+        struct Pictures: Codable, Equatable {
+            let reports: [String: LibraryPicture]
+            let lightroom: LightroomPluginState
+        }
         let folder: String
         var approvals: String? = nil
+        var pictures: Pictures? = nil
     }
     var follow: Follow? = nil
 }
@@ -612,6 +640,13 @@ struct FollowBookRequest: ServiceRequest {
     let photos: String
     var approvals: String? = nil
     var reload: Bool? = nil
+}
+
+struct ShowPicturesRequest: ServiceRequest {
+    typealias Reply = PicturesTaken
+    static let operation = "showPictures"
+    static let concernsBook = true
+    let reports: [String: LibraryPicture]
 }
 
 struct OpenSheetRequest: ServiceRequest {
@@ -974,6 +1009,13 @@ struct EditingRequest: ServiceRequest {
     let active: Bool
 }
 
+struct LightroomChangedRequest: ServiceRequest {
+    typealias Reply = PicturesTaken
+    static let operation = "lightroomChanged"
+    static let concernsBook = false
+    let lightroom: LightroomPluginState
+}
+
 struct PhotosStatusRequest: ServiceRequest {
     typealias Reply = PhotosDone
     static let operation = "photosStatus"
@@ -1053,6 +1095,15 @@ struct ConfirmBookTrustRequest: ServiceRequest {
     static let operation = "confirmBookTrust"
     static let concernsBook = false
     let origins: [String]
+}
+
+struct LightroomJobRequest: ServiceRequest {
+    typealias Reply = LightroomAnswer
+    static let operation = "lightroomJob"
+    static let concernsBook = false
+    let job: String
+    let payload: String
+    let timeoutMs: Int
 }
 
 struct PhotosRequestAccessRequest: ServiceRequest {

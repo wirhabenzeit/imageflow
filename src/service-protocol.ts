@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 9;
+export const protocolVersion = 10;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -410,6 +410,26 @@ const defaultDeclarations = named('DefaultDeclarations', z.object({
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
 
+/** How a photo of a library (Apple Photos, Lightroom Classic) of a followed book is now, as the app has it. */
+const pictureReport = named('LibraryPicture', z.strictObject({
+  /** `pending`: its preview is on its way. The others but `available` say why the photo cannot be read now; its last preview shows it. */
+  state: z.enum(['available', 'pending', 'missing', 'unreadable', 'denied', 'offline']),
+  /** The JSON text of its entry in `assets-meta.json`, whose `digest` names its preview in the shared store; the app stores the preview before
+   * it says so here. Of a `pending` photo it only lays the photo out. */
+  fact: string.optional(),
+  problem: string.optional(),
+  /** The preview is from before the photo's latest edit. */
+  outOfDate: boolean.optional(),
+}));
+/** By photo ID. */
+const pictureReports = z.record(string, pictureReport);
+/** The plugin that is connected to the app; none without `catalog`. */
+const lightroomPlugin = named('LightroomPluginState', z.strictObject({
+  catalog: z.strictObject({ id: string, name: string.optional() }).optional(), version: string.optional(),
+}));
+const picturesTaken = named('PicturesTaken', z.object({}));
+const lightroomAnswer = named('LightroomAnswer', z.object({ result: string }));
+
 // What the app answers of Apple Photos, and the acknowledgement of what it reports.
 const photosAccessResult = named('PhotosAccessResult', z.object({ status: photosAccess }));
 const photosIdentifiers = named('PhotosIdentifiers', z.object({ identifiers: z.array(string.nullable()) }));
@@ -480,8 +500,13 @@ export const serviceOperations = {
    * edits"). It is opened where it is, without the writer lock; every operation that would change it is refused, and
    * `history` in any answer says nothing. `folder` is its absolute path and `approvals` the text of what the user allowed
    * it on this Mac (`approvals.json`); without it no linked original is read. Without `follow` the service opens the book
-   * its environment names, or a copy of the starter. */
-  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional() }).optional() }, openedBook),
+   * its environment names, or a copy of the starter.
+   *
+   * `pictures`: the app owns the photo libraries of this book, and this is how their photos are now, by ID. The service then connects to none, asks
+   * for no preview and evicts none: it shows what it is handed here and by `showPictures`. Only the originals of an export, and what the user does
+   * with Lightroom by a command, it asks of the app (`lightroomJob`, `photosImage`). */
+  openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional(),
+    pictures: z.strictObject({ reports: pictureReports, lightroom: lightroomPlugin }).optional() }).optional() }, openedBook),
   /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
    * written yet. `revision` names this state in every render URL from now on: a lower-case UUID (the routes take 36
    * hexadecimal digits and hyphens), and a new one for every state; any other is refused. A follow that is refused
@@ -498,6 +523,9 @@ export const serviceOperations = {
    * `order` counts the app's states up. A follow whose `order` is not above that of the last one accepted is refused,
    * unless it repeats that revision. */
   followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional() }, followedBook),
+  /** Hands over how photos of the libraries are now, of a book opened with `pictures`: those named, the others stay. The book is not read again: only
+   * the sheets that show these photos are drawn anew (`bookChanged`, which comes before the answer). */
+  showPictures: onBook({ reports: pictureReports }, picturesTaken),
   /** Mounts the sheet in the embedded editor. Of a followed book `spread` names it, and is required: `sheet` is then not
    * looked at, since an edit handed over meanwhile can move the sheets. It opens in the book of the follows sent before
    * this, and is refused if a later one has removed it. */
@@ -568,6 +596,8 @@ export const serviceOperations = {
    * of the page throws that away, so the service holds back the reloads that previews arriving cause, and makes one
    * when the editing ends. The app tells it when this changes, and with `false` when the page goes. */
   editing: withoutBook({ active: z.boolean() }, editingDone),
+  /** Another plugin of Lightroom Classic is connected to the app now, or none, for a book opened with `pictures`. */
+  lightroomChanged: withoutBook({ lightroom: lightroomPlugin }, picturesTaken),
   /** The app's access to the Photos library changed (the user answered the system prompt). */
   photosStatus: withoutBook({ status: photosAccess }, photosDone),
   /** Photos among those the service asked the app to track (`photosTrack`) changed in the library; `*` stands for all. */
@@ -608,6 +638,9 @@ export const appOperations = {
    * these sites and goes on without waiting; it answers for them only once the user has chosen. A service serves one book,
    * so the question names none. */
   confirmBookTrust: withoutBook({ origins: z.array(string) }, bookTrustAnswer),
+  /** Has the plugin in Lightroom Classic do a job (desktop/lightroom/protocol.ts), of a book opened with `pictures`. `payload` and `result` are the
+   * texts of JSON objects. A plugin that is not there, or goes away, fails with code `LIGHTROOM_OFFLINE`. */
+  lightroomJob: withoutBook({ job: string, payload: string, timeoutMs: int }, lightroomAnswer),
   /** Asks the system for access to the Photos library (the prompt, once) and answers the status after it. Failures of
    * these requests carry the NSError's `code` (`<domain>:<code>`) and `underlying`, as the PhotoKit addon's do. */
   photosRequestAccess: withoutBook({}, photosAccessResult),
