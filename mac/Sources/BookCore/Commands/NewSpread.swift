@@ -27,11 +27,10 @@ extension LiveBook {
         let place = context.template.format.position(0, of: 2)
         return context.template.layouts[id].flatMap { Self.fits($0, place) ? Self.empty(id, $0, place) : nil }
     }
-    /// What a new book of this template starts with (`openingSpreadStates`), as one batch. Empty if the template declares none, or one that no command adds.
+    /// What a new book of this template starts with (`openingSpreadStates`), as one batch. Empty if the template declares none.
     public var openingSpreads: [Record] { context.template.openingSpreads }
 
-    /// Nil for a pair of two blank pages, which `insert_page_pair` refuses.
-    static func opening(_ entry: JObject) -> Record? {
+    static func opening(_ entry: JObject) -> Record {
         func content(_ entry: JObject) -> Record {
             var content = Record()
             if let layout = entry.string("layout") { content.set("definition", .text(ExactString(layout))) }
@@ -43,7 +42,6 @@ extension LiveBook {
             operation.set("op", .text("insert_spread"))
             return operation
         }
-        guard PageSide.allCases.contains(where: { pages.object($0.rawValue)?.string("layout") != nil }) else { return nil }
         var record = Record()
         for side in PageSide.allCases { if let page = pages.object(side.rawValue) { record.set(ExactString(side.rawValue), .record(content(page))) } }
         return insertion("insert_page_pair", "pages", .record(record))

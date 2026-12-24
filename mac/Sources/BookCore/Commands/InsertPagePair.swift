@@ -1,12 +1,11 @@
 /// `insert_page_pair`: adds a spread shown as two pages, each with a layout and first contents of its own. A page that is
-/// left out is blank.
+/// left out is blank, and so is one without a layout; both may be.
 struct InsertPagePair: BookCommand {
     static let name = "insert_page_pair"
     static let shape = OperationShape(SpreadInsertion.fields + [OperationShape.required("pages", pagesShape)])
     private static let pageShape = OperationShape([OperationShape.optional("definition", .id)] + InitialContent.fields).check
     private static let pagesShape = OperationShape([OperationShape.optional("left", pageShape), OperationShape.optional("right", pageShape)]) { pages in
-        let hasLayout = PageSide.allCases.contains { pages.object($0.rawValue)?.has("definition") == true }
-        return hasLayout ? nil : "Choose a layout for at least one page."
+        PageSide.allCases.contains { pages.has($0.rawValue) } ? nil : "Declare at least one page; use an empty object for a blank page."
     }.check
 
     private enum Page {
@@ -30,7 +29,7 @@ struct InsertPagePair: BookCommand {
     func run(in run: inout CommandRun) throws {
         if !run.format.hasFacingPages { throw CommandError("INCOMPATIBLE_LAYOUT", "Page pairs need a facing-pages format.") }
         let states = JObject()
-        // The spread itself remembers the first page's layout, which has to be some layout of the template.
+        // The spread itself remembers the first page's layout, or of two blank ones the template's first: a later merge starts from it.
         var definition: String?
         for (side, page) in pages {
             switch page {
@@ -49,7 +48,7 @@ struct InsertPagePair: BookCommand {
         }
         let position = try insertion.position(for: Sheet.Footprint(span: .spread, sides: nil), in: run)
         let spread = InsertPagePair.emptyState()
-        spread["definition"] = definition.map { .string($0) }
+        spread["definition"] = (definition ?? run.template.layouts.keys.first).map { .string($0) }
         spread["pages"] = .object(states)
         spread["split"] = .bool(true)
         let id = try run.insertSpread(spread, at: position, named: insertion.name)

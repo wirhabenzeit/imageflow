@@ -162,6 +162,7 @@ extension BookWindowController {
     /// With the photo that is selected there, if there is one.
     func showInspector(of sheet: String) {
         guard let panels = editing?.panels else { return }
+        inspector.kept.show(sheet)
         let photo = inspector.selectedPlace(on: sheet)
         Task { [weak self] in
             guard let answer = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet) else { return }

@@ -54,19 +54,24 @@ public struct EditRequest: Equatable, Sendable {
         public let sheet: ExactString, page: PageSide?
         /// The layout there: what a box or a parameter is, is a matter of the layout.
         public let layout: ExactString
-        /// One of its boxes with the photo in it, nil for an empty one.
+        /// One of its boxes with the photo or text in it, nil for an empty one.
         public let box: Box?
         public struct Box: Equatable, Sendable {
-            public let id: ExactString, photo: ExactString?
-            public init(_ id: ExactString, photo: ExactString?) { (self.id, self.photo) = (id, photo) }
+            let id: ExactString, kind: ExactString, source: ExactString?
+            public init(_ id: ExactString, photo: ExactString?) { (self.id, kind, source) = (id, "photo", photo) }
+            public init(_ id: ExactString, text: ExactString?) { (self.id, kind, source) = (id, "text", text) }
         }
         public init(sheet: ExactString, page: PageSide? = nil, layout: ExactString, box: Box? = nil) {
             (self.sheet, self.page, self.layout, self.box) = (sheet, page, layout, box)
         }
+        /// That the box is as the list of what is set aside showed it.
+        public init(_ target: KeptContent.Target, of sheet: ExactString) {
+            self.init(sheet: sheet, page: target.page, layout: target.layout, box: target.isPhoto ? Box(target.box, photo: target.holds) : Box(target.box, text: target.holds))
+        }
         func isMet(in book: LiveBook) -> Bool {
             guard let sheet = book.sheet(sheet), sheet.isSplit == (page != nil), let state = sheet.state(page), state["definition"]?.text == layout else { return false }
             guard let box else { return true }
-            return state["boxes"]?.record?[box.id]?.record?["photo"]?.text == box.photo
+            return state["boxes"]?.record?[box.id]?.record?[box.kind]?.text == box.source
         }
     }
 
@@ -134,6 +139,24 @@ public struct EditOperation: Equatable, Sendable {
     /// Gives a spread, one of its pages or the cover (`coverID`) another layout.
     public static func switchLayout(_ sheet: ExactString, page: PageSide? = nil, to definition: ExactString) -> EditOperation {
         EditOperation("switch_layout", place(sheet, page) + [("definition", .text(definition))])
+    }
+    /// Puts content that a layout change set aside into a box of its sheet (`coverID` for the cover). `swapping`: what the box holds is set aside instead;
+    /// otherwise the box has to be empty.
+    public static func placeKept(_ item: KeptContent.Item, of sheet: ExactString, in target: KeptContent.Target, swapping: Bool) -> EditOperation {
+        var to = Record()
+        if let page = target.page { to.set("page", .text(ExactString(page.rawValue))) }
+        to.set("box", .text(target.box))
+        return EditOperation("place_kept", place(sheet, nil) + [("item", address(of: item)), ("to", .record(to))] + (swapping ? [("swap", .bool(true))] : []))
+    }
+    /// Takes content that a layout change set aside out of its sheet; the photo or text stays in the book.
+    public static func discardKept(_ item: KeptContent.Item, of sheet: ExactString) -> EditOperation {
+        EditOperation("discard_kept", place(sheet, nil) + [("item", address(of: item))])
+    }
+    private static func address(of item: KeptContent.Item) -> Value {
+        var fields = Record()
+        for (key, value) in [("location", item.location), ("box", item.box), ("source", item.source)] as [(ExactString, ExactString)] { fields.set(key, .text(value)) }
+        if let displaced = item.displaced { fields.set("displaced", .number(Double(displaced))) }
+        return .record(fields)
     }
     private static func place(_ sheet: ExactString?, _ page: PageSide?) -> [(ExactString, Value)] {
         guard let sheet else { return [] }

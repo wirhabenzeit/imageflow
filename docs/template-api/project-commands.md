@@ -56,6 +56,8 @@ See [Parameters](parameters.md) and [List parameters](list-parameters.md) for va
 | --- | --- |
 | Assign a photo or Markdown source | `{"op":"assign_source","spread":"$pair","page":"right","box":"hero","kind":"photo","source":"photo-1"}` |
 | Clear a box | `{"op":"clear_box","spread":"$pair","page":"right","box":"hero"}` |
+| Place content set aside in an empty box | `{"op":"place_kept","spread":"coast","item":{"location":"spread","box":"second","source":"ridge"},"to":{"box":"hero"}}` |
+| Discard content set aside | `{"op":"discard_kept","spread":"coast","item":{"location":"left","box":"hero","source":"ridge","displaced":0}}` |
 | Replace a photo everywhere | `{"op":"replace_source","source":"photo-1","with":"photo-2"}` |
 | Remove sources from the book | `{"op":"remove_sources","kind":"photo","sources":["photo-1","photo-3"]}` |
 | Exchange content between boxes | `{"op":"swap_content","from":{"spread":"arrival","box":"hero"},"to":{"spread":"$pair","page":"right","box":"hero"}}` |
@@ -69,6 +71,8 @@ See [Parameters](parameters.md) and [List parameters](list-parameters.md) for va
 | Move an item of a photo set before another, or to the end with `null` | `{"op":"move_set_item","spread":"arrival","box":"phones","item":"phones-k3f9a2bq","before":null}` |
 
 An item of a photo set is addressed by its key, which `inspect_book` lists under `photoSets`: `assign_source`, `set_crop`, `clear_box` and `swap_content` take it as `box`. `add_set_items` is refused as a whole (`SET_FULL`) when the set would hold more than its `max`.
+
+`place_kept` and `discard_kept` name content that a layout change set aside as `inspect_book` lists it under `kept`: `box` is the `id` listed there, `location` and `source` are as listed, and a record with `replaced: true` also takes `displaced`, its index in the `displaced` list of the spread record. If nothing like it is set aside any more, the command is refused (`ITEM_NOT_FOUND`). `to` is a box of the same spread, with `page` on a split one, or of the cover. A box that holds something is refused (`BOX_NOT_EMPTY`) unless `"swap": true` exchanges the two. A photo set is set aside as a whole: it can be discarded but goes in no box.
 
 `remove_sources` takes sources out of the book as **Remove from Book** does: their boxes are cleared, shown or set aside, and files are cleared from the parameters they are assigned to. The change line of a dry run says how many boxes that is. Files in the package and linked originals are not deleted, and one Undo brings everything back.
 

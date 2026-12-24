@@ -9,7 +9,7 @@ export const insert_page_pair: MakeCases = (cases) => {
   const pair = (left?: Json, right?: Json, more: Op = {}): Op => ({ op, ...more, pages: { ...(left ? { left } : {}), ...(right ? { right } : {}) } }), definition = pages[0].id, page = { definition }, at = { after: ids[0] }, start = toFacingPages(cases);
   if (name === 'everything') {
     const photo = Object.keys(book.photoIndex)[0];
-    for (const operation of [{ op }, { op, pages: null }, { op, pages: [] }, pair(), pair({}), pair({}, {}), pair({ params: { flag: true } }), { op, pages: { left: null } }, { op, pages: { left: page, middle: page } }, { op, pages: { middle: page } }, pair({ definition: 5 }), pair({ definition: null }, page), pair({ definition: '' }),
+    for (const operation of [{ op }, { op, pages: null }, { op, pages: [] }, pair(), pair({ params: { flag: true } }), pair({}, { boxes: { hero: {} } }), { op, pages: { left: null } }, { op, pages: { left: page, middle: page } }, { op, pages: { middle: page } }, pair({ definition: 5 }), pair({ definition: null }, page), pair({ definition: '' }),
       pair(page, { definition: 'a b' }), pair({ ...page, id: 'a' }), pair({ ...page, params: { 'a b': 1 } }), pair({ ...page, boxes: { hero: { photo, text: 'x' } } }), pair({ ...page, elements: { a: { more: 1 } } }), pair(page, page, { ref: null }), pair(page, page, { after: 5 }), pair(page, page, { definition }), pair({ definition: 5 }, page, { ref: 5, after: 5 })]) cases.add('malformed', [operation]);
     // Of several things that are wrong the first counts: the left page, then the right one, then the place, then the name.
     for (const operation of [pair({ definition: 'no_such_layout' }), pair(page, { definition: 'phot' }), pair({ definition: 'toString' }), pair({ definition: spreads[0].id }), pair(page, { definition: spreads[0].id }), pair(undefined, { definition: 'leftOnly' }), pair({ definition: 'leftOnly' }, { definition: 'leftOnly' }),
@@ -27,6 +27,8 @@ export const insert_page_pair: MakeCases = (cases) => {
 
   // A side that is left out has no state; one without a layout has an empty one.
   for (const [left, right] of name === 'everything' ? [[page, undefined], [undefined, page], [page, {}], [{}, page]] : [[undefined, page], [page, {}]]) cases.add('blank side', [...start, pair(left, right, at)], 'undo', 'redo');
+  for (const [left, right] of [[{}, {}], [{}, undefined], [undefined, {}]] as const) cases.add('two blank pages', [...start, pair(left, right, { ...at, ref: 'a' })], [{ op: 'switch_layout', spread: ids[0], page: 'left', definition }], 'undo', 'undo', 'redo');
+  cases.add('two blank pages', [...start, pair({}, {}, { ...at, ref: 'a' }), { op: 'switch_layout', spread: '$a', page: 'right', definition }], 'undo', 'redo');
   for (const after of name === 'everything' ? [null, ids[0], ids[1], ids.at(-2), ids.at(-1)] : [null, ids[1], ids.at(-1)]) addTried(cases, 'place', [...start, pair(page, undefined, { after })], 'undo');
   // Every layout with contents, in the book that has all kinds, on both sides; some elsewhere.
   const filled = (layout: Json, share = 1) => ({ definition: layout.id, ...initialContent(random, layout, book, share) }), chosen = name === 'everything' ? pages : random.some(pages, 2);

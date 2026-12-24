@@ -1,7 +1,7 @@
 import XCTest
 import Foundation
 @testable import ImageFlowBook
-import ImageFlowBookCore
+@testable import ImageFlowBookCore
 import ImageFlowBookRules
 @testable import ImageFlowEditing
 
@@ -645,6 +645,10 @@ final class EditQueueTests: EditingTestCase {
         try check(.moveSpread("a", after: nil), #"{"op":"move_spread","spread":"a","after":null}"#)
         try check(.switchLayout("a", to: "grid"), #"{"op":"switch_layout","spread":"a","definition":"grid"}"#)
         try check(.switchLayout("a", page: .left, to: "grid"), #"{"op":"switch_layout","spread":"a","page":"left","definition":"grid"}"#)
+        let kept = KeptContent.Item(location: "left", box: "b", boxLabel: nil, source: "p", isPhoto: true, displaced: 1, photosInSet: nil)
+        try check(.placeKept(kept, of: "a", in: .init(page: .right, layout: "l", box: "c", label: "C", isPhoto: true, holds: nil), swapping: false),
+                  #"{"op":"place_kept","spread":"a","item":{"location":"left","box":"b","source":"p","displaced":1},"to":{"page":"right","box":"c"}}"#)
+        try check(.discardKept(kept, of: coverID), #"{"op":"discard_kept","cover":true,"item":{"location":"left","box":"b","source":"p","displaced":1}}"#)
         try check(.switchLayout(coverID, to: "jacket"), #"{"op":"switch_layout","cover":true,"definition":"jacket"}"#)
         func set(_ sheet: ExactString?, _ page: PageSide? = nil, _ owner: ParameterAddress.Owner = .layout) -> EditOperation {
             .setParameter(ParameterAddress(sheet: sheet, page: page, owner: owner, key: "k"), to: .number(1))
@@ -654,6 +658,46 @@ final class EditQueueTests: EditingTestCase {
         try check(set(coverID), #"{"op":"set_parameter","scope":"cover","key":"k","value":1}"#)
         try check(set(coverID, nil, .box("b")), #"{"op":"set_parameter","scope":"box","cover":true,"owner":"b","key":"k","value":1}"#)
         try check(set("a", .left, .element("e")), #"{"op":"set_parameter","scope":"element","spread":"a","page":"left","owner":"e","key":"k","value":1}"#)
+    }
+
+    /// What a layout change set aside is placed and discarded from a list that may be of an older book.
+    func testContentSetAside() async throws {
+        let book = try await open(EditGolden("starter"))
+        func list(_ sheet: ExactString = "frames") async throws -> (content: KeptContent, revision: BookRevision) { let list = try await book.queue.keptContent(of: sheet); return try XCTUnwrap(list) }
+        func place(_ item: KeptContent.Item, _ target: KeptContent.Target, seen: BookRevision) async -> EditOutcome {
+            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.placeKept(item, of: "frames", in: target, swapping: target.holds != nil)]), ifStale: .applyIf(.init(target, of: "frames"))))
+        }
+        func discard(_ item: KeptContent.Item, seen: BookRevision) async -> EditOutcome {
+            await book.queue.request(EditRequest(basedOn: seen, edit: .operations([.discardKept(item, of: "frames")]), ifStale: .apply))
+        }
+        let none = try await book.queue.keptContent(of: "gone"), nothing = try await list()
+        XCTAssertNil(none)
+        XCTAssertEqual([nothing.content.items.count, nothing.content.targets.count], [0, 9])
+
+        _ = await book.ask(.switchLayout("frames", page: .left, to: "gridPage"), try operation(#"{"op":"clear_box","spread":"frames","page":"left","box":"hero"}"#))
+        let (content, seen) = try await list(), item = content.items[0], empty = content.targets[0], full = content.targets[1]
+        XCTAssertEqual(content.items.map(\.box.text).sorted(), ["eighth", "fifth", "ninth", "seventh", "sixth"])
+        XCTAssertEqual([content.items[0].location, empty.box, full.box], ["left", "hero", "second"])
+        XCTAssertNotNil(item.boxLabel)
+        XCTAssertNil(empty.holds)
+
+        // Something else has changed: both mean the same as before.
+        _ = await book.ask(title)
+        let placed = await place(item, empty, seen: seen), discarded = await discard(content.items[1], seen: seen)
+        XCTAssertNotNil(placed.edit, "\(placed)")
+        XCTAssertNotNil(discarded.edit, "\(discarded)")
+        // The box is filled by now, and the two are no longer set aside.
+        let filled = await place(content.items[2], empty, seen: seen), again = await discard(content.items[1], seen: seen), gone = await place(item, full, seen: seen)
+        XCTAssertEqual(filled.refusal?.code, EditRefusal.changed)
+        XCTAssertEqual(again.refusal?.code, "ITEM_NOT_FOUND")
+        XCTAssertEqual(again.refusal?.message.contains("inspect_book"), false, "words for the user")
+        XCTAssertEqual(gone.refusal?.code, "ITEM_NOT_FOUND")
+        let swapped = await place(content.items[2], full, seen: seen), now = try await list().content
+        XCTAssertNotNil(swapped.edit, "\(swapped)")
+        XCTAssertEqual(now.items.count, 3)
+        XCTAssertEqual(now.targets.prefix(2).map(\.holds), [item.source, content.items[2].source])
+        XCTAssertEqual(now.items.first { $0.box == content.items[2].box }?.source, full.holds)
+        await book.session.abandon()
     }
 
     /// The queue is part of what an iPad app can use: it needs neither AppKit nor the browser.
