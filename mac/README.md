@@ -725,7 +725,7 @@ not after a parameter that names no source, nor after a crop.
   and is refused once that is gone (`.apply`). Not there: dragging an item of the list onto the page, and the line that names element settings kept for other layouts.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
-  (`DocumentCoordinator.hasSheets`). A template whose opening spreads include a pair of two blank pages offers only the layouts: `insert_page_pair` refuses such a pair. The content export is off meanwhile.
+  (`DocumentCoordinator.hasSheets`). The content export is off meanwhile.
 - **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
 
 ### The automatic Book check

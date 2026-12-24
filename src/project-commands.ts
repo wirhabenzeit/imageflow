@@ -133,7 +133,7 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   }).describe('Add a spread with the given layout.'),
   z.strictObject({ op: z.literal('insert_page_pair'), ref, after,
     pages: z.strictObject({ left: initialPage.optional().describe('Left page; omitted is blank.'), right: initialPage.optional().describe('Right page; omitted is blank.') })
-      .refine(pages => !!(pages.left?.definition || pages.right?.definition), 'Choose a layout for at least one page.').describe('Facing page layouts and initial contents.'),
+      .refine(pages => !!(pages.left || pages.right), 'Declare at least one page; use an empty object for a blank page.').describe('Facing page layouts and initial contents. A page without a layout is blank.'),
   }).describe('Insert a full facing sheet with independent page layouts. An omitted side is blank.'),
   z.strictObject({ op: z.literal('clear_page'), spread: spreadTarget, page: z.enum(['left', 'right']).describe('Page to clear.') })
     .describe('Show a blank page on one side of a full facing sheet, keeping its content for recovery.'),
@@ -592,7 +592,9 @@ export function applyProjectCommands(
       }
       case 'insert_page_pair': {
         if (!hasFacingPages(format)) fail('INCOMPATIBLE_LAYOUT', 'Page pairs need a facing-pages format.');
-        const definition = operation.pages.left?.definition ?? operation.pages.right!.definition!;
+        // The spread itself needs a layout too, which a later merge starts from: the first page's, or for two blank pages the
+        // template's first, as in openingSpreadStates.
+        const definition = operation.pages.left?.definition ?? operation.pages.right?.definition ?? Object.keys(template.spreads)[0];
         const spread: SpreadState = { ...newSpread(definition), split: true, pages: operation.pages };
         for (const side of ['left', 'right'] as const) {
           const state = spread.pages?.[side];

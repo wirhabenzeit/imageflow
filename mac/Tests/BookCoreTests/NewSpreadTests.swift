@@ -77,8 +77,11 @@ final class NewSpreadTests: XCTestCase {
         XCTAssertEqual(book.openingSpreads.map { $0["op"]?.text?.text }, ["insert_spread", "insert_page_pair", "insert_page_pair"])
         XCTAssertEqual(book.openingSpreads[0]["params"]?.record?["heading"]?.text, "Hello")
         XCTAssertNil(book.openingSpreads[1]["pages"]?.record?["left"]?.record?["definition"])
-        // No command adds two blank pages.
-        XCTAssertTrue(try empty("starter", opening: #"[{"layout":"title"},{"pages":{"left":{},"right":{}}}]"#).0.openingSpreads.isEmpty)
+        // Two blank pages: the spread has the template's first layout, as openingSpreadStates of src/editing.ts gives it.
+        let (blank, template) = try empty("starter", opening: #"[{"layout":"title"},{"pages":{"left":{},"right":{}}}]"#)
+        let pair = try XCTUnwrap(add(blank.openingSpreads, to: blank).book.spreads.last?.record)
+        XCTAssertEqual(pair["definition"]?.text?.text, template.layouts.keys.first)
+        XCTAssertEqual(PageSide.allCases.map { pair["pages"]?.record?[ExactString($0.rawValue)]?.record?["definition"] }, [nil, nil])
         XCTAssertTrue(try empty("starter").0.openingSpreads.isEmpty)
     }
 

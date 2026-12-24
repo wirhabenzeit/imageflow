@@ -934,6 +934,12 @@ export async function checkEmptyBook({ app, copyOf, check, until }) {
       // The starter's format has a cover; the calendar's has none.
       const book = cover ? 'Covered' : 'Short', folder = await copyOf(book, ...cover ? [] : [resolve('sample/calendar')]), path = join(folder, 'project.json');
       const start = JSON.parse(await readFile(path, 'utf8'));
+      if (cover) {
+        // Among the opening spreads of this template is a pair of two blank pages.
+        const template = join(folder, 'template/index.tsx'), source = await readFile(template, 'utf8'), changed = source.replace(/openingSpreads: \[\n\s*\{ layout: 'cover' \},/, '$& { pages: { left: {}, right: {} } },');
+        assert.notEqual(changed, source);
+        await writeFile(template, changed);
+      }
       await writeFile(path, JSON.stringify({ ...start, spreads: start.spreads.slice(0, 1) }, null, 2) + '\n');
       await app.open(folder);
       await app.page(book);
@@ -981,6 +987,7 @@ export async function checkEmptyBook({ app, copyOf, check, until }) {
       assert.equal(all.undo, "Added the template's opening spreads");
       const saved = await spreads();
       assert.equal(saved.length, count);
+      if (cover) assert.deepEqual([saved[1].split, Object.values(saved[1].pages).map(page => page.definition ?? 'blank')], [true, ['blank', 'blank']]);
       assert.equal(all.ids[all.requested], saved[0].id);
       await window.settled();
       await app.request({ cmd: 'action', book, action: 'undoBook:' });
