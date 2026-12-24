@@ -55,28 +55,46 @@ public struct TemplateBundleCache: Sendable {
 
     public init(folder: URL, limit: Int = 256 << 20) { (self.folder, self.limit) = (folder, limit) }
 
-    /// `compiler` is `TemplateCompiler.fingerprint`.
-    private func file(_ templateHash: String, _ compiler: String) -> URL {
-        folder.appendingPathComponent(hexadecimal(SHA256.hash(data: Data((templateHash + "\n" + compiler).utf8))) + "." + Self.kind)
+    /// `maker` is `TemplateCompiler.fingerprint`, or `TemplateTypeChecker.fingerprint` for a report.
+    private func file(_ templateHash: String, _ maker: String, _ kind: Kind = .bundle) -> URL {
+        folder.appendingPathComponent(hexadecimal(SHA256.hash(data: Data((templateHash + "\n" + maker).utf8))) + "." + kind.rawValue)
     }
-    private static let kind = "templatebundle"
+    private enum Kind: String, CaseIterable { case bundle = "templatebundle", types = "templatetypes" }
 
     /// The bundle of this template by this compiler. One that is not whole is removed.
     public func bundle(templateHash: String, compiler: String) -> URL? {
         let file = file(templateHash, compiler)
+        return whole(file) == nil ? nil : file
+    }
+
+    private func whole(_ file: URL) -> Data? {
         guard let data = try? Data(contentsOf: file) else { return nil }
         guard TemplateBundle.isWhole(data) else {
             try? FileManager.default.removeItem(at: file)
             return nil
         }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
-        return file
+        return data
+    }
+
+    /// What this checker said of this template. The file is a line with the SHA-256 of the rest, and the report as JSON.
+    public func types(templateHash: String, checker: String) -> TemplateTypeReport? {
+        whole(file(templateHash, checker, .types)).flatMap { try? JSONDecoder().decode(TemplateTypeReport.self, from: $0.dropFirst(digestLength + 1)) }
+    }
+    public func store(_ report: TemplateTypeReport, templateHash: String, checker: String) throws {
+        let body = try JSONEncoder().encode(report)
+        try write(Data((hexadecimal(SHA256.hash(data: body)) + "\n").utf8) + body, to: file(templateHash, checker, .types))
     }
 
     /// Without a hash nothing can find the bundle again; it is only kept for whoever is handed the file.
     public func store(_ bundle: TemplateBundle, templateHash: String?, compiler: String) throws -> URL {
         let data = try bundle.encoded(templateHash: templateHash)
         let file = file(templateHash ?? "without a hash " + String(decoding: data.prefix(digestLength), as: UTF8.self), compiler)
+        try write(data, to: file)
+        return file
+    }
+
+    private func write(_ data: Data, to file: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let staged = folder.appendingPathComponent(UUID().uuidString + ".tmp")
         do {
@@ -87,7 +105,6 @@ public struct TemplateBundleCache: Sendable {
             throw error
         }
         trim(keeping: file)
-        return file
     }
 
     private func trim(keeping newest: URL) {
@@ -100,7 +117,7 @@ public struct TemplateBundleCache: Sendable {
         for one in files where one.url.pathExtension == "tmp" && one.used < Date(timeIntervalSinceNow: -3600) { try? FileManager.default.removeItem(at: one.url) }
         let isNewest = { (file: URL) in file.lastPathComponent == newest.lastPathComponent }
         var room = limit
-        for one in files.filter({ $0.url.pathExtension == Self.kind }).sorted(by: { isNewest($0.url) || !isNewest($1.url) && $0.used > $1.used }) {
+        for one in files.filter({ Kind(rawValue: $0.url.pathExtension) != nil }).sorted(by: { isNewest($0.url) || !isNewest($1.url) && $0.used > $1.used }) {
             room -= one.size
             if room < 0, !isNewest(one.url) { try? FileManager.default.removeItem(at: one.url) }
         }

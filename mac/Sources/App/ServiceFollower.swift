@@ -29,6 +29,8 @@ final class ServiceFollower: BookPanels {
     private let template: BookTemplate
     /// Why the service bundles the template itself, once the log says so.
     private var noBundle: String?
+    /// Why the types of the template are not checked, once the log says so.
+    private var noTypes: String?
     /// The compiler gave no answer when the service was to be sent the template.
     private var compilerFailed = false
 
@@ -206,6 +208,22 @@ final class ServiceFollower: BookPanels {
                 order.tryAgain()
                 await sendWhatIsDue()
             }
+            return nil
+        }
+    }
+
+    /// What the Book check has to say of the template's types, for the service to put into its report. Nil when this app cannot check them, which the log says.
+    func templateTypes() async -> CheckBookRequest.Types? {
+        switch await template.types() {
+        case .report(let report):
+            noTypes = nil
+            return .init(findings: report.problems.map { .init(code: "typescript-error", message: $0.message, typescriptCode: $0.code, path: $0.path, line: $0.line, column: $0.column) },
+                         total: report.total)
+        case .failure(let failure):
+            return .init(findings: [.init(code: failure.code, message: failure.localizedDescription)], total: 1)
+        case .unavailable(let why):
+            if noTypes != why { fputs("The Book check leaves out the template's types: \(why)\n", stderr) }
+            noTypes = why
             return nil
         }
     }

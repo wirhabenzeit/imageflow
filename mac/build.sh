@@ -71,6 +71,24 @@ template_compiler() {
   mkdir -p "$1/Helpers"
   cp "$binary" "$1/Helpers/esbuild"
 }
+# The program that checks the types of templates (NativeTypeChecker.swift), Microsoft's own build from npm, whose checksum package-lock.json has, and the declarations
+# it checks against: TypeScript's libraries, the React the app gives templates and the `imageflow` of this checkout.
+type_checker() {
+  # $1 Contents folder
+  local package=node_modules/@typescript/typescript-darwin-arm64 types="$1/Resources/template-types" wanted found folder
+  rm -rf "$1/Helpers/tsc" "$1/Helpers/lib.d.ts" "$types"
+  if [[ ! -x "$package/lib/tsc" ]]; then echo "mac/build.sh: the app has no template type checker (no $package; run npm ci)" >&2; return; fi
+  wanted="Version $(sed -n 's/.*static let version = "\(.*\)".*/\1/p' mac/Sources/TemplateCompiler/NativeTypeChecker.swift)"
+  found="$("$package/lib/tsc" --version)"
+  if [[ "$found" != "$wanted" ]]; then echo "mac/build.sh: node_modules has TypeScript $found, and mac/Sources/TemplateCompiler is written for $wanted" >&2; exit 1; fi
+  mkdir -p "$1/Helpers" "$types"/{imageflow,react,csstype,lib}
+  cp "$package/lib/tsc" "$1/Helpers/tsc"
+  cp "$package"/{LICENSE,NOTICE.txt} "$package"/lib/*.d.ts "$types/lib"
+  # It does not start without this file beside it, which it does not read. A link, since a file that is no program cannot be signed there.
+  ln -sf ../Resources/template-types/lib/lib.d.ts "$1/Helpers/lib.d.ts"
+  cp authoring/*.d.ts "$types/imageflow"
+  for folder in @types/react csstype; do cp "node_modules/$folder"/{LICENSE,package.json,*.d.ts} "$types/${folder##*/}"; done
+}
 plist() {
   # $1 Contents folder, $2 executable, $3 bundle id suffix, $4 extra keys
   cat > "$1/Info.plist" <<PLIST
@@ -94,6 +112,7 @@ if [[ "${1:-}" == "--webkit" ]]; then
   contents=.build/mac-webkit/ImageFlow.app/Contents
   mkdir -p "$contents/MacOS"
   template_compiler "$contents"
+  type_checker "$contents"
   plist "$contents" ImageFlow '' "$document_types<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
   swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx14.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift "${imports[@]}" \
     -o "$contents/MacOS/ImageFlow"
@@ -140,6 +159,7 @@ if [[ ! -f "$out/.bundled-$version" ]]; then
   touch "$out/.bundled-$version"
 fi
 template_compiler "$contents"
+type_checker "$contents"
 plist "$contents" ImageFlow '' "$document_types"
 flags=(-O2 -mmacosx-version-min=13.0 -std=c++20 -fobjc-arc -I"$sdk")
 clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$name" -framework Foundation -o "$out/helper"

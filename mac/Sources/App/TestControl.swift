@@ -653,7 +653,7 @@ final class TestControl {
         }
         reply(["ready": jobs.report != nil, "checking": jobs.checking, "state": jobs.report?.state ?? "",
                "errors": jobs.errorCount, "warnings": jobs.warningCount, "badge": jobs.badgeText,
-               "findings": jobs.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity, "places": $0.places.map(\.text)] },
+               "findings": jobs.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity, "places": $0.places.map(\.text), "file": $0.fileText ?? ""] },
                "stops": stops,
                "popover": book.statusBar.popoverShown, "position": book.statusBar.findingsPosition,
                "stepCount": book.statusBar.findingsStepCount, "selected": book.requested,

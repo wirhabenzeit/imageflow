@@ -562,6 +562,28 @@ protocol is private to esbuild, so the build stops when its version is not `Esbu
 test also compares the lists of exports in `HostModules.swift`. A signed app needs the helper signed as nested code before the app: hardened runtime, a timestamp and no entitlements (it needs neither JIT nor
 files). In an app with the App Sandbox it would need `com.apple.security.app-sandbox` and `com.apple.security.inherit`, and nothing else. A packaged app also has to carry esbuild's licence.
 
+### Checking types
+
+`TemplateTypeChecker` (`check(template)` answers a `TemplateTypeReport`, or throws a `TemplateTypeCheckFailure`) is as free of processes as `TemplateCompiler`, so an iPad app can fill it with the JavaScript
+TypeScript in a web view. `TypeCheckProgram` holds the rules of `desktop/typecheck-worker.ts`: the compiler options, which files are checked, the limits (512 files, 8 MiB, 32 levels) and which findings count.
+
+`NativeTypeChecker` (macOS) runs TypeScript 7, the native compiler, one process per check: `tsc --api -async`, JSON-RPC over its stdin and stdout. The whole file system it sees goes with the first question
+(`fileSystem` of kind `full`): the template's sources, the declarations in `vendor/types`, the app's `imageflow` and React types, and TypeScript's libraries. It has no other. The callbacks it could ask for the disk with are set to
+`error` as well, its environment is empty and it writes nothing. The names in that file system are made up (`/imageflow-book/template/…`), so a report is the same for every book with the template. It is killed after 15 s, above
+1 GB of memory (looked at every 50 ms) and when the task is cancelled.
+
+**The binary** is `@typescript/typescript-darwin-arm64` (Apache 2.0; 25 MB, arm64 only), an optional dependency whose version and checksum `package-lock.json` has. `mac/build.sh` copies it to `Contents/Helpers/tsc`, and the declarations with
+TypeScript's licence and notices to `Contents/Resources/template-types` (5 MB). It does not start without a `lib.d.ts` beside it, though it reads none of it: `Helpers/lib.d.ts` is a link, as a file there would keep the app from being signed. The API belongs to one version: the build stops when it is not `NativeTypeChecker.version`. For another one, run `TypeCheckTests`, which compares its findings with
+those of the service's TypeScript 5.9. In a signed app it needs what esbuild needs; Microsoft's signature and its entitlements are not needed.
+
+What it finds otherwise than the check of the Electron app (`desktop/typecheck.ts`), all from TypeScript 7 itself, also on its command line:
+
+- `import './nothing'` that is not found is error 2882, not 2307.
+- While a field of `defineTemplate` itself is wrong, the functions inside have no types: that is reported (7006, 7031), and what is wrong inside them only when the field is mended. 5.9 reports both at once.
+- Messages: of several overloads only the last is explained; the members of a union or an `Omit` may be in another order. Paths in a message are the book's (`template/parts/a.ts`), not those of this Mac.
+
+And from the snapshot it is given: dotfiles are not checked, and a link that leads nowhere counts as absent (the service gives up on the whole check).
+
 **Tests:** `swift test --package-path mac --filter TemplateCompilerTests`. `ServiceBundleTests` has the service's own code compile the samples, the compatibility books and small books with planted errors
 (`service-bundles.mjs`) and compares; it needs node and the repository's `node_modules` and is skipped without them. `IMAGEFLOW_TEMPLATE_BOOK=<copy of a book>` adds a book and prints times.
 
@@ -588,8 +610,14 @@ The service reads it in place of bundling, and serves it to the page, to the pre
 - The key is the template hash and the compiler's `fingerprint`: the version of esbuild, its flags, the lists of exports of `imageflow` and React, and `EsbuildTemplateCompiler.generation`,
   **which has to be counted up when a change of the Swift code changes what comes out**. Books with the same template share an entry.
 - A template with symbolic links has no hash. It is compiled each time the book opens, and its file is never looked up.
-- It holds at most 256 MB. What was used longest ago goes first, never the entry just written.
+- It holds at most 256 MB, the type reports included. What was used longest ago goes first, never the entry just written.
 - An entry is written beside its place and moved there. It starts with its own SHA-256, so one that is not whole is removed and compiled again.
+
+**Types.** `types()` checks them when the Book check asks, once for each state of the template, also between launches: the report is in the same cache, under the template hash and the checker's `fingerprint` (version,
+options and a hash of all declarations). `ServiceFollower.templateTypes()` hands the findings to the service with `checkBook`, which puts them first in its report as `checkProject` does with those of
+the Node type check: `typescript-error`, with file, line and column; `typescript-timeout`, `typescript-out-of-memory` and `typescript-unavailable` for a check without a result, which is not kept.
+A window without `--swift-document` has no type check in its Book check (nor has the Electron app's window: only its agent tool asks for one). Without the helper there is none either, and the log says
+`The Book check leaves out the template's types:` and why. A template that cannot be compiled is reported as that alone.
 
 **Errors.** A `TemplateCompileError` is said in the status bar as the service says it, the sheets of before stay, and the Book check lists its problems as `template-compile-error`. It is kept until the template
 changes. A `TemplateCompilerFailure` has words of its own (`template-compiler-failed` in the check), and is tried again at the next question. Without the helper in the app bundle, or when the cache cannot be

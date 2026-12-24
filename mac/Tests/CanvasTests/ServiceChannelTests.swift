@@ -188,6 +188,8 @@ final class ServiceChannelTests: XCTestCase {
         XCTAssertFalse(try isLasting("error", ""))
         XCTAssertFalse(try isLasting("ready", empty + #",{"code":"rendered-image-failed","severity":"error","message":"No map"}"#))
         XCTAssertTrue(try isLasting("ready", #"{"code":"rendered-image-failed","severity":"error","message":"No map","needsPermission":true}"#))
+        XCTAssertTrue(try isLasting("ready", #"{"code":"typescript-error","severity":"error","message":"Wrong"}"#))
+        XCTAssertFalse(try isLasting("ready", #"{"code":"typescript-timeout","severity":"error","message":"Too long"}"#))
     }
 
     func testTheServiceCanAskTheApp() async {

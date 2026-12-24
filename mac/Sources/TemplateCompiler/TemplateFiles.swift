@@ -92,7 +92,7 @@ public struct TemplateSnapshot: TemplateFiles {
         return found
     }
 
-    private static func realPath(_ path: String) -> String? {
+    static func realPath(_ path: String) -> String? {
         guard let real = realpath(path, nil) else { return nil }
         defer { free(real) }
         return String(cString: real)

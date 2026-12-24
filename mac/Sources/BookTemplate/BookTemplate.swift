@@ -18,6 +18,23 @@ public actor BookTemplate {
         case unavailable(String)
     }
 
+    /// What the type check says of the template.
+    public enum Types: Sendable {
+        case report(TemplateTypeReport)
+        /// No report. The check is made again the next time.
+        case failure(TemplateTypeCheckFailure)
+        /// This app cannot check types. The text is for the log.
+        case unavailable(String)
+    }
+
+    private struct TypeRun {
+        let id: Int
+        var number: Int
+        let files: [String: FileStamp]
+        /// Nil when the template changed meanwhile.
+        let task: Task<Types?, Never>
+        var isToRepeat = false
+    }
     private struct Run {
         let id: Int
         var number: Int
@@ -28,15 +45,19 @@ public actor BookTemplate {
     }
     private let session: BookSession
     private let compiler: any TemplateCompiler
+    private let checker: (any TemplateTypeChecker)?
     private let cache: TemplateBundleCache
     private var run: Run?
+    private var typeRun: TypeRun?
     private var following: Task<Void, Never>?
     private var isEnded = false
     /// For checks: how often the compiler was asked, and how often the cache had the bundle.
     public private(set) var compiled = 0, reused = 0
+    /// The same of the type check.
+    public private(set) var typesChecked = 0, typesReused = 0
 
-    public init(_ session: BookSession, compiler: any TemplateCompiler, cache: TemplateBundleCache) {
-        (self.session, self.compiler, self.cache) = (session, compiler, cache)
+    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, cache: TemplateBundleCache) {
+        (self.session, self.compiler, self.checker, self.cache) = (session, compiler, checker, cache)
     }
 
     /// Begins at once, and with every change from then on, so that a bundle is there when somebody asks.
@@ -55,10 +76,12 @@ public actor BookTemplate {
         isEnded = true
         following?.cancel()
         run?.task.cancel()
+        typeRun?.task.cancel()
     }
     deinit {
         following?.cancel()
         run?.task.cancel()
+        typeRun?.task.cancel()
     }
 
     /// What the template is now. Waits for the compile, and if the template changes meanwhile, for the next one.
@@ -83,6 +106,7 @@ public actor BookTemplate {
         // Of two that ask, the one with the older book may come last.
         if let run, run.number > state.number, isGood(run) { return run }
         let files = state.snapshot.resources.filter { Self.isTemplate($0.key) }
+        if let typeRun, typeRun.number < state.number, typeRun.files != files { typeRun.task.cancel() }
         if var run, run.files == files, isGood(run) {
             run.number = max(run.number, state.number)
             self.run = run
@@ -131,6 +155,62 @@ public actor BookTemplate {
             default:
                 let message = "The template could not be read. " + error.localizedDescription
                 return .fault(TemplateCompileError(message: message, problems: [.init(message: message)]))
+            }
+        }
+    }
+
+    // MARK: Types
+
+    /// What is wrong with the types of the template as it is now. Checked only when somebody asks, and once for each state of the template.
+    public func types() async -> Types {
+        guard let checker else { return .unavailable("It has no type checker.") }
+        while !isEnded {
+            let state = await session.current
+            // As in `look`.
+            if typeRun.map({ $0.number <= state.number || $0.isToRepeat || $0.task.isCancelled }) ?? true {
+                let files = state.snapshot.resources.filter { Self.isTemplate($0.key) }
+                if var known = typeRun, known.files == files, !known.isToRepeat, !known.task.isCancelled {
+                    known.number = state.number
+                    typeRun = known
+                } else {
+                    typeRun?.task.cancel()
+                    let folder = state.snapshot.url(of: "template"), cache = cache
+                    typeRun = TypeRun(id: (typeRun?.id ?? 0) + 1, number: state.number, files: files, task: Task.detached(priority: .userInitiated) { [weak self] in
+                        await Self.types(of: folder, checker, cache) { isReused in await self?.countTypes(isReused) }
+                    })
+                }
+            }
+            guard let begun = typeRun else { continue }
+            guard let answer = await begun.task.value else {
+                if typeRun?.id == begun.id { typeRun?.isToRepeat = true }
+                continue
+            }
+            if case .report = answer {} else if typeRun?.id == begun.id { typeRun?.isToRepeat = true }
+            return answer
+        }
+        return .failure(.stopped)
+    }
+    private func countTypes(_ isReused: Bool) { if isReused { typesReused += 1 } else { typesChecked += 1 } }
+
+    private static func types(of folder: URL, _ checker: any TemplateTypeChecker, _ cache: TemplateBundleCache, _ count: (Bool) async -> Void) async -> Types? {
+        do {
+            let template = try await snapshot(folder), hash = template.templateHash, fingerprint = checker.fingerprint
+            if let hash, let report = cache.types(templateHash: hash, checker: fingerprint) {
+                await count(true)
+                return .report(report)
+            }
+            try Task.checkCancellation()
+            await count(false)
+            let report = try await checker.check(template)
+            // One that cannot be kept is made again for the next book.
+            if let hash { try? cache.store(report, templateHash: hash, checker: fingerprint) }
+            return .report(report)
+        } catch {
+            if Task.isCancelled { return nil }
+            switch error {
+            case TemplateTypeCheckFailure.unavailable: return .unavailable(error.localizedDescription)
+            case let error as TemplateTypeCheckFailure: return .failure(error)
+            default: return .failure(.refused("The template could not be read. " + error.localizedDescription))
             }
         }
     }

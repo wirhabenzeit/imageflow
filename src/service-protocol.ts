@@ -273,6 +273,8 @@ const jobIssue = named('JobIssue', z.object({ message: string, code: string.opti
 const findingPlace = named('FindingPlace', z.object({
   spread: string.optional(), cover: boolean.optional(), page: string.optional(), box: string.optional(),
   where: string.optional().meta({ swift: 'place' }),
+  /** A place in a file of the book, such as `template/index.tsx`. */
+  path: string.optional(), line: int.optional(), column: int.optional(),
 }));
 const checkReport = named('CheckReport', z.object({
   state: string.optional(),
@@ -555,8 +557,14 @@ export const serviceOperations = {
   commitExport: onBook({ token: string, path: string }, savedExport),
   discardExport: onBook({ token: string }, discardedExport),
   /** Runs the authoring check of the book as its folder has it and answers with the report. It stays in flight while the
-   * book renders and can be cancelled, which fails it. One at a time: another waits for the one before it to end. */
-  checkBook: onBook({}, checkReport),
+   * book renders and can be cancelled, which fails it. One at a time: another waits for the one before it to end.
+   *
+   * `types`: the app has checked the types of the template, and this is what it found, for the report. `total` counts what
+   * `findings` leaves out too. Without it the report says nothing of types. */
+  checkBook: onBook({ types: z.strictObject({
+    findings: z.array(z.strictObject({ code: string, message: string, typescriptCode: int.optional(), path: string.optional(), line: int.optional(), column: int.optional() })),
+    total: int,
+  }).optional() }, checkReport),
   /** The app is about to load a sheet preview or a batch of layout previews in the hidden page `page` (a name of its
    * own): `url` is a render URL the service handed out. From now on `pageResource` answers that page for that render
    * and no other, until the next one for the page or `releasePreview`. Not in turn: a command that is under way does

@@ -19,6 +19,12 @@ test('the Swift template compiler gives templates the exports the service gives 
     'React\'s exports changed: change HostModules.swift too');
 });
 
+test('the Swift type checker speaks the API of the installed native TypeScript', async () => {
+  const pinned = JSON.parse(await readFile('package.json', 'utf8')).optionalDependencies['@typescript/typescript-darwin-arm64'];
+  const version = /static let version = "([^"]*)"/.exec(await source('NativeTypeChecker'))?.[1];
+  assert.equal(version, pinned, 'the native TypeScript changed: run the tests of mac/Tests/TemplateCompilerTests, which compare its findings, then change the version there');
+});
+
 test('the Swift template compiler speaks the protocol of the installed esbuild', async () => {
   const { devDependencies = {}, dependencies = {} } = JSON.parse(await readFile('package.json', 'utf8'));
   const pinned = { ...dependencies, ...devDependencies }.esbuild;

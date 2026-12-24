@@ -289,7 +289,10 @@ struct FindingPlace: Codable, Equatable {
     var page: String? = nil
     var box: String? = nil
     var place: String? = nil
-    enum CodingKeys: String, CodingKey { case spread, cover, page, box, place = "where" }
+    var path: String? = nil
+    var line: Int? = nil
+    var column: Int? = nil
+    enum CodingKeys: String, CodingKey { case spread, cover, page, box, place = "where", path, line, column }
 }
 
 struct CheckFinding: Codable, Equatable {
@@ -942,6 +945,19 @@ struct CheckBookRequest: ServiceRequest {
     typealias Reply = CheckReport
     static let operation = "checkBook"
     static let concernsBook = true
+    struct Types: Codable, Equatable {
+        struct Finding: Codable, Equatable {
+            let code: String
+            let message: String
+            var typescriptCode: Int? = nil
+            var path: String? = nil
+            var line: Int? = nil
+            var column: Int? = nil
+        }
+        let findings: [Finding]
+        let total: Int
+    }
+    var types: Types? = nil
 }
 
 struct PreparePreviewRequest: ServiceRequest {

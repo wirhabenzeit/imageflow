@@ -43,6 +43,73 @@ final class BookTemplateTests: XCTestCase {
         }
     }
 
+    /// Finds the text of `index.tsx`. One that says `hang` is checked until it is cancelled.
+    private final class Checker: TemplateTypeChecker, @unchecked Sendable {
+        let fingerprint = "types"
+        private let lock = NSLock()
+        private var _asked: [String] = [], _failures: [any Error] = []
+        var asked: [String] { lock.withLock { _asked } }
+        func fail(_ errors: any Error...) { lock.withLock { _failures = errors } }
+        func check(_ template: any TemplateFiles) async throws -> TemplateTypeReport {
+            let text = String(decoding: template.contents("index.tsx") ?? Data(), as: UTF8.self)
+            let failure = lock.withLock { () -> (any Error)? in
+                _asked.append(text)
+                return _failures.isEmpty ? nil : _failures.removeFirst()
+            }
+            if let failure { throw failure }
+            if text.contains("hang") { try await Task.sleep(nanoseconds: 60_000_000_000) }
+            return TemplateTypeReport(problems: [.init(code: 1, message: text)])
+        }
+    }
+    private func expectTypes(_ text: String, _ template: BookTemplate, _ line: UInt = #line) async {
+        guard case .report(let report) = await template.types() else { return XCTFail("no report", line: line) }
+        XCTAssertEqual(report.problems.map(\.message), [text], line: line)
+    }
+
+    func testTypesAreCheckedWhenAskedAndOncePerTemplate() async throws {
+        let checker = Checker(), (session, _, index) = try await open("one"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache)
+        _ = await template.current()
+        XCTAssertEqual(checker.asked, [])
+        await expectTypes("one", template)
+        _ = try await session.apply(Data(project.replacingOccurrences(of: "\"T\"", with: "\"New\"").utf8), basedOn: session.current.snapshot.revision)
+        async let first: Void = expectTypes("one", template), second: Void = expectTypes("one", template)
+        _ = await (first, second)
+        XCTAssertEqual(checker.asked, ["one"])
+        try Data("two".utf8).write(to: index)
+        await session.checkOutside()
+        await expectTypes("two", template)
+        try Data("one".utf8).write(to: index)
+        await session.checkOutside()
+        await expectTypes("one", template)
+        // Another window, or the next launch.
+        await expectTypes("one", BookTemplate(session, compiler: compiler, checker: checker, cache: cache))
+        XCTAssertEqual(checker.asked, ["one", "two"])
+        let counts = await [template.typesChecked, template.typesReused]
+        XCTAssertEqual(counts, [2, 1])
+    }
+
+    func testAChangeEndsTheTypeCheckAndAFailureIsNotKept() async throws {
+        let checker = Checker(), (session, plain, index) = try await open("hang types"), template = BookTemplate(session, compiler: compiler, checker: checker, cache: cache)
+        // As in a window.
+        await template.follow()
+        let waiting = Task { await self.expectTypes("two", template) }
+        try await until("it is being checked") { checker.asked == ["hang types"] }
+        try Data("two".utf8).write(to: index)
+        await session.checkOutside()
+        await waiting.value
+        XCTAssertEqual(checker.asked, ["hang types", "two"])
+
+        checker.fail(TemplateTypeCheckFailure.outOfMemory, TemplateTypeCheckFailure.unavailable("Not there."))
+        try Data("three".utf8).write(to: index)
+        await session.checkOutside()
+        guard case .failure(.outOfMemory) = await template.types() else { return XCTFail("no failure") }
+        guard case .unavailable(let why) = await template.types() else { return XCTFail("available") }
+        XCTAssertTrue(why.contains("Not there."))
+        await expectTypes("three", template)
+        await template.end()
+        guard case .unavailable = await plain.types() else { return XCTFail("a window without a checker") }
+    }
+
     private var work = URL(fileURLWithPath: "/")
     private var sessions: [BookSession] = []
     private let compiler = Compiler()
