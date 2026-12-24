@@ -19,6 +19,10 @@ extension SpreadContentsView: InspectorSectionSizing {
     func inspectorHeight(width: CGFloat) -> CGFloat { contentHeight(width: width) }
 }
 
+extension KeptContentView: InspectorSectionSizing {
+    func inspectorHeight(width: CGFloat) -> CGFloat { contentHeight(width: width) }
+}
+
 extension ParameterInspectorView: InspectorSectionSizing {
     func inspectorHeight(width: CGFloat) -> CGFloat { naturalHeight(width: width) }
 }
@@ -125,6 +129,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     let contentsView = SpreadContentsView(frame: .zero)
     let parameterInspector = ParameterInspectorView(frame: .zero)
     let selectedPhotoView = SelectedPhotoView(frame: .zero)
+    let kept: InspectorKept
     /// The expanded width, kept while the pane is compact or hidden and restored when it expands again.
     private(set) var savedWidth: CGFloat = InspectorController.defaultWidth
     /// How the pane shows: expanded (picker, contents and parameters), the compact rail (the picker's previews
@@ -177,9 +182,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
+        kept = InspectorKept(book)
         super.init()
         pane.addSection(layoutPicker)
         pane.addSection(contentsView)
+        pane.addSection(kept.aside)
+        pane.addSection(kept.replaced)
         pane.addSection(parameterInspector)
         pane.addSection(selectedPhotoView)
         selectedPhotoView.isHidden = true
@@ -404,6 +412,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         parameterInspector.apply(.empty)
         contentsView.apply(.empty, inlineTexts: [])
         selectedPhotoView.apply(nil)
+        kept.clear()
         updateSectionVisibility()
     }
 
@@ -417,6 +426,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Rebuilds the photo picker when the asset strip's photos change.
     func refreshPhotoChoices() {
         selectedPhotoView.reloadPhotoChoices()
+        kept.refresh()
     }
 
     /// Shows the selected-photo section in place of the layout, contents and spread settings while the crop editor
@@ -425,6 +435,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let showing = mode == .expanded && photoSelection != nil
         layoutPicker.isHidden = showing
         contentsView.suppressed = showing
+        kept.suppressed = mode == .compact || showing
         parameterInspector.isHidden = mode == .compact || showing
         selectedPhotoView.isHidden = !showing
         pane.needsLayout = true

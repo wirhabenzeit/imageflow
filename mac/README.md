@@ -720,6 +720,9 @@ not after a parameter that names no source, nor after a crop.
   rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
+- **What a layout set aside** is listed in the Inspector (`InspectorKept`, `KeptContentView`), in the sections "Set aside" and "Replaced" as in Electron. The list comes from the book (`EditQueue.keptContent`), not from the
+  service. *Place in…* sends `place_kept` and is refused if the box no longer holds what the menu said (`.applyIf`), so a box filled meanwhile is not overwritten; *Discard* sends `discard_kept`, which names the photo or text
+  and is refused once that is gone (`.apply`). Not there: dragging an item of the list onto the page, and the line that names element settings kept for other layouts.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
   (`DocumentCoordinator.hasSheets`). A template whose opening spreads include a pair of two blank pages offers only the layouts: `insert_page_pair` refuses such a pair. The content export is off meanwhile.
@@ -770,6 +773,8 @@ The service names the revision (`followed`) and the layout in its answers for th
 | Settings of the whole book, also one that the template marks on a photo, and its format | `.apply`: the setting is the same one in any book. |
 | Settings of a page or spread, also one marked on a photo, the choice within a layout family | `.applyIf` the page still has that layout. |
 | Settings of a photo in its box or in a photo set, Replace Photo | `.applyIf` the page still has that layout and the box that photo. |
+| Placing what a layout set aside | `.applyIf` the page still has that layout and the box what the menu said: nothing, or the photo or text to exchange. |
+| Discarding it | `.apply`: it names the photo or text and where it is stored. |
 | The contents of a text | `.refuse`: the whole text is replaced, and with it what the newer book has there. |
 | Settings of another box, marked on a photo | `.refuse`: the control does not know which photo that box had. |
 

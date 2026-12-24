@@ -2,7 +2,8 @@ import { useCanvasGestures } from './useCanvasGestures';
 import { unlabeledControl } from './editor-label';
 import { useDelayed } from './useDelayed';
 import { pageSelectionSide, pageSideAt, stepPageSelection } from './page-selection';
-import { canSwapPages, editableSpread, keepSets, keptItems, layoutMime, placeKeptContent, shownContentTargets } from './page-editor';
+import { canSwapPages, editableSpread, keepSets, layoutMime, shownContentTargets } from './page-editor';
+import { keptEdit } from './kept-edit';
 import type { ContentTarget, KeptItem } from './page-editor';
 import { boxBase, coverInstance, coverSheet, emptyCoverSheet, scopeSpread, sheetIn } from './project';
 import { boxDeclaration, takePhotoOut } from './photo-sets';
@@ -1734,15 +1735,15 @@ export function App() {
     const sheet = sheetById(id);
     const label = sheet && shownContentTargets(sheet, layouts, from.kind).find(item => item.box === to.box && item.page === to.page)?.label;
     let swapped: string | undefined;
-    const apply = fromCanvas ? editCanvas : edit;
-    apply(({ project }) => {
-      const sheet = sheetIn(project, id);
-      if (!sheet || !keptItems(sheet, layouts).some(item => item.id === from.id && item.kind === from.kind && item.source === from.source &&
-            item.location === from.location && item.displaced === from.displaced) ||
-          !shownContentTargets(sheet, layouts, from.kind).some(item => item.box === to.box && item.page === to.page)) return false;
-      swapped = placeKeptContent(sheet, from, to);
-    }, () => sourceTitle(sourceSummary, from.kind, from.source) + ' placed in ' + (label ?? to.box) +
-      (swapped ? '; ' + sourceTitle(sourceSummary, from.kind, swapped) + ' is set aside' : ''));
+    const { change, operations } = keptEdit(template, id, from, to);
+    const placed = (files: ProjectFiles) => {
+      const before = scopeSpread(sheetIn(files.project, id), to.page)?.boxes[to.box];
+      swapped = before?.photo ?? before?.text;
+      return change(files);
+    };
+    const notice = () => sourceTitle(sourceSummary, from.kind, from.source) + ' placed in ' + (label ?? to.box) +
+      (swapped ? '; ' + sourceTitle(sourceSummary, from.kind, swapped) + ' is set aside' : '');
+    if (fromCanvas) editCanvas(placed, notice, operations); else edit(placed, notice, undefined, undefined, operations);
     select(id, false, to.page);
     setFocusBox({ box: to.box, at: Date.now() });
   }

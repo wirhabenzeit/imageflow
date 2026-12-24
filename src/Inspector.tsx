@@ -10,14 +10,15 @@ import { ModelFields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
-import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, EditOperations, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import { layoutPreviewKey } from './layout-preview';
 import { ArtworkPreview } from './ArtworkPreview';
 import { revealIn } from './reveal';
 import type { PageSide, ProjectFiles, SpreadState } from './project';
 import { coverInstance, scopeSpread, sheetIn } from './project';
 import { hasFacingPages, resolveFormat, spanRequiredAt } from './format';
-import { discardKeptContent, keepSets, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
+import { keepSets, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
+import { keptEdit } from './kept-edit';
 import { boxDeclaration, setItemKeys, takePhotoOut } from './photo-sets';
 import type { ContentTarget, KeptItem } from './page-editor';
 import { boxLabel, describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, keptElements, pickerFamily, planLayoutChange, switchLayout } from './layouts';
@@ -329,7 +330,7 @@ function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
   select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, coverRatio, targetsStale, showSource, editCaption, adopt, compact = false }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
-  edit: (change: Edit, notice?: string | (() => string)) => void;
+  edit: (change: Edit, notice?: string | (() => string), selected?: string, canvasId?: string, operations?: EditOperations) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
   quickLook: () => void; focus?: { box: string; at: number };
   targets?: InspectorTarget[]; currentContent?: string; open: (owner: { type: 'photo' | 'markdown' | 'element'; id: string }) => void;
@@ -382,6 +383,11 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       const selected = allowPages ? current : current.split ? scopeSpread(current, selectedPage) : current;
       if (selected) { update(selected); if (!allowPages) keepSets(current, current.split ? selectedPage : undefined, selected); }
     }, notice);
+  }
+  function discardKept(item: KeptItem, notice: string) {
+    if (!template) return;
+    const { change, operations } = keptEdit(template, sheet.id, item);
+    edit(change, notice, undefined, undefined, operations);
   }
   const allKept = template ? keptItems(sheet, template.spreads) : [];
   const kept = allKept.filter((item) => !item.replaced);
@@ -539,10 +545,10 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </PanelSection>}
       {!compact && template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={keptOpen} setExpanded={setKeptOpen} kept={kept} label={keptLabel} settings={keptSettings} writable={writable} place={place}
-        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), (item.items ? item.label : name) + ' removed from ' + (cover ? 'the cover' : 'this spread'), true)} />}
+        discard={(item, name) => discardKept(item, (item.items ? item.label : name) + ' removed from ' + (cover ? 'the cover' : 'this spread'))} />}
       {!compact && template && replaced.length > 0 && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={replacedOpen} setExpanded={setReplacedOpen} kept={replaced} label={String(replaced.length)} settings={[]} writable={writable} place={place} replaced
-        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' discarded', true)} />}
+        discard={(item, name) => discardKept(item, name + ' discarded')} />}
 
     </fieldset>
   </aside>;

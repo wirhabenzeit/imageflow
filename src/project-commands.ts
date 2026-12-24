@@ -13,7 +13,9 @@ import { appendSetItems, boxDeclaration, itemSet, removeSetItem, setRoom } from 
 import { removeFromBook, storedLayouts } from './source-removal';
 import { assetUsage } from './asset-usage';
 import { closestIds } from './closest-ids';
+import { discardKeptContent, keptItems, placeKeptContent } from './page-editor';
 import { coverLayoutsFor } from './cover';
+import { coverTemplate } from './cover-sheet';
 import { storedCover, withDefaultCover } from './default-cover';
 import type { LayoutState, PageSide, ProjectFiles, SpreadState, Values } from './project';
 import { maxZoom, orientationOf, reorient, setPlacement } from './spread';
@@ -86,6 +88,15 @@ const itemId = id.describe('ID of an existing list item.');
 // Photo sets (issue 423): a set is addressed like a box, by its ID, and each item by its own box key, which the box
 // commands (assign_source, set_crop, clear_box, swap_content) also take.
 const setTarget = { spread: spreadTarget, page, box: boxId };
+// Content set aside is addressed as `inspect_book` lists it under `kept`: where it is stored, by which box, and what it is.
+// The source makes a list that is out of date harmless: whatever is stored there by then is another item.
+const keptAddress = z.strictObject({
+  location: z.enum(['spread', 'left', 'right']).describe('Where it is stored: location of the kept record.'),
+  box: id.describe('Box ID it is stored under: id of the kept record; a photo set kept as a whole has the ID of the set.'),
+  source: id.describe('Its photo or text: source of the kept record.'),
+  displaced: z.number().int().min(0).optional().describe('Only for a kept record with replaced: true: its index in the displaced list of the spread record.'),
+}).describe('The content, from inspect_book kept.');
+const keptTarget = { spread: address.spread, cover: address.cover, item: keptAddress };
 const setItem = id.describe('Item key, from inspect_book photoSets.');
 const initialBoxes = z.record(id, initialBox).default({}).describe('Initial box content by ID.');
 const initialElements = z.record(id, z.strictObject({ params: parameterValues.default({}) })).default({}).describe('Initial element parameters by ID.');
@@ -145,6 +156,13 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('remove_sources'), kind: z.enum(['photo', 'text', 'file']).describe('Kind of all of them.'), sources: z.array(id).min(1).max(1000).describe('Source IDs.') })
     .describe('Remove sources from the book and clear every use. Their files stay; dryRun counts the uses.'),
   z.strictObject({ op: z.literal('clear_box'), ...boxTarget.shape }).refine(validAddress, addressMessage).describe('Remove the content of a box.'),
+  z.strictObject({ op: z.literal('place_kept'), ...keptTarget,
+    to: z.strictObject({ page, box: boxId }).describe('Box of the same spread, or of the cover, that a shown layout declares.'),
+    swap: z.literal(true).optional().describe('Exchange it with what the box holds, which is set aside instead. Without it a box with content is refused.') })
+    .refine(validAddress, addressMessage).refine(({ cover, to }) => !(cover && to.page), 'The cover has no pages.')
+    .describe('Put a photo or text that a layout change set aside into an empty box of its spread.'),
+  z.strictObject({ op: z.literal('discard_kept'), ...keptTarget }).refine(validAddress, addressMessage)
+    .describe('Remove content set aside by a layout change from its spread. The photo or text stays in the book.'),
   z.strictObject({ op: z.literal('swap_content'), from: boxTarget.describe('First box.'), to: boxTarget.describe('Second box.') })
     .describe('Exchange the contents of two boxes, on the same or different spreads.'),
   z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement, ...orientation })
@@ -189,7 +207,7 @@ export type ProjectCommandResult = {
 export type ProjectCommandErrorCode = 'INVALID_OPERATION' | 'SPREAD_SHOWN_AS_PAGES' | 'SPREAD_NOT_FOUND' | 'LAYOUT_NOT_FOUND' | 'BOX_NOT_FOUND' |
   'ELEMENT_NOT_FOUND' | 'PARAMETER_NOT_FOUND' | 'INVALID_PARAMETER_VALUE' | 'SOURCE_NOT_FOUND' | 'BOX_TYPE_MISMATCH' | 'INCOMPATIBLE_LAYOUT' |
   'REFERENCE_NOT_FOUND' | 'DUPLICATE_REFERENCE' | 'INVALID_SPREAD_ID' | 'FORMAT_NOT_FOUND' | 'EMPTY_BOX' | 'INVALID_POSITION' |
-  'NOT_A_LIST' | 'ITEM_NOT_FOUND' | 'COVER_UNAVAILABLE' | 'COVER_LAYOUT_REQUIRED' | 'SET_FULL';
+  'NOT_A_LIST' | 'ITEM_NOT_FOUND' | 'COVER_UNAVAILABLE' | 'COVER_LAYOUT_REQUIRED' | 'SET_FULL' | 'BOX_NOT_EMPTY';
 
 export class ProjectCommandError extends Error {
   constructor(readonly code: ProjectCommandErrorCode, message: string, readonly operationIndex?: number) {
@@ -432,6 +450,14 @@ export function applyProjectCommands(
     const state = scopeState(sheet, page);
     if (!state) fail('INVALID_OPERATION', 'The requested page is blank. Choose its layout first.');
     return { sheet, state };
+  }
+  // Content set aside, among what the editor lists (keptItems): items of a photo set no layout shows are one entry.
+  function findKept({ spread, cover, item }: { spread?: string; cover?: true; item: z.infer<typeof keptAddress> }) {
+    const sheet = cover ? commandState({ cover }).state as SpreadState : findSpread(spread!);
+    const found = keptItems(sheet, (cover ? coverTemplate({ ...template, formatId }) : template).spreads).find((kept) => kept.location === item.location && kept.id === item.box &&
+      kept.source === item.source && kept.displaced === item.displaced);
+    return { id: cover ? coverInstance : sheet.id, sheet, kept: found ?? fail('ITEM_NOT_FOUND', (cover ? 'The cover' : 'Spread ' + sheet.id) + ' has no ' + item.source +
+      ' set aside from box ' + item.box + (item.displaced === undefined ? '' : ' at ' + item.displaced) + ' (' + item.location + '). inspect_book lists what is set aside under kept.') };
   }
   function parameterLocation(operation: ParameterAddress) {
     const scoped = operation.scope === 'document' ? undefined : commandState(operation.scope === 'cover' ? { cover: true } : operation);
@@ -782,6 +808,27 @@ export function applyProjectCommands(
         // No layout can show or edit this box, so its parameters go with its content.
         else delete state.boxes[operation.box];
         changed('Cleared box ' + operation.box, [spread.id], !!before.text);
+        break;
+      }
+      case 'place_kept': {
+        const { id: sheetId, sheet, kept } = findKept(operation);
+        if (kept.items) fail('BOX_TYPE_MISMATCH', 'Photo set ' + kept.id + ' is set aside as a whole and goes in no box. It shows again in a layout with this set.');
+        const { page, box } = operation.to;
+        const { state } = commandState(operation.cover ? { cover: true } : { spread: sheet.id, page });
+        requireBoxKind(state, box, kept.kind);
+        if (!own(layoutOf(state).boxes, box)) fail('BOX_TYPE_MISMATCH', 'Box ' + box + ' is an item of photo set ' + itemSet(state, box) + '. Content set aside goes in a box of its own.');
+        const before = own(state.boxes, box), held = before?.photo ?? before?.text;
+        if (held && !operation.swap) fail('BOX_NOT_EMPTY', 'Box ' + box + ' holds ' + (before?.photo ? 'photo ' : 'text ') + held + '. Choose an empty box, or set swap to exchange the two.');
+        placeKeptContent(sheet, kept, { box, page });
+        changed('Placed ' + kept.kind + ' ' + kept.source + ', which was set aside, in ' + box + (held ? '; ' + (before?.photo ? 'photo ' : 'text ') + held + ' is set aside' : ''),
+          [sheetId], kept.kind === 'text');
+        break;
+      }
+      case 'discard_kept': {
+        const { id: sheetId, sheet, kept } = findKept(operation);
+        const count = kept.items?.length;
+        discardKeptContent(sheet, kept);
+        changed('Discarded ' + (count ? 'photo set ' + kept.id + ' (' + count + (count === 1 ? ' photo)' : ' photos)') : kept.kind + ' ' + kept.source) + ', which was set aside', [sheetId]);
         break;
       }
       case 'swap_content': {
