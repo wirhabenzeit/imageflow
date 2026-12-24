@@ -59,14 +59,17 @@ final class ListenerTests: XCTestCase {
     func testSilentClientsAndTooManyAreSentAway() throws {
         let place = try Place(self)
         var limits = AgentLimits()
-        (limits.handshake, limits.clients) = (0.2, 2)
+        // Long enough that a client that greets is not sent away for being slow when the Mac is busy.
+        (limits.handshake, limits.clients) = (1, 2)
         _ = try place.listener(self, limits: limits)
         let file = try ConnectionFile.read(place.file)
         let silent = try RawClient(file), start = Date()
         XCTAssertNil(silent.next())
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
-        let first = try RawClient(file), second = try RawClient(file)
+        // Each greets right after it connects: the time for the greeting runs from the connection.
+        let first = try RawClient(file)
         XCTAssertEqual(try first.greet(file.token).string("type"), "ready")
+        let second = try RawClient(file)
         XCTAssertEqual(try second.greet(file.token).string("type"), "ready")
         let third = try RawClient(file)
         XCTAssertNil(third.next())
