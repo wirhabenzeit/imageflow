@@ -1188,6 +1188,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
+| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`). The app does not use it yet. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
@@ -1260,7 +1261,7 @@ book folder; `tests/book-core-session.test.ts` fails when the two part:
 
 ```sh
 npm ci
-node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 5 s
+node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 21 s
 IMAGEFLOW_FULL_TESTS=1 swift test --package-path mac --filter 'BookCoreTests|BookRulesTests|EditingTests'
 ```
 
@@ -1302,6 +1303,11 @@ sizes, covers, page sequences, the variant a picker leads to, resolved values. `
 declarations a page reported: it refuses what `infoSchema` of `service/template-reader.ts` refuses. `Template(json:)` checks
 less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model, `TemplateSchema.swift`, `complete` and the test's `Declared`.
 
+The cases of the layout picker, `Fixtures/layout-picker/<book>.json`, are answers of the document service itself: `Generator/layout-picker.ts`
+opens copies of the books with `openBook` of `service/backend.ts`, hands it the template's declarations in place of a browser, and asks
+for every sheet, then again after layout switches, other edits and changes of the format. A photo's revision and the ID of a drawing are
+different in every run, so names stand for them. The tile key is TypeScript's byte for byte, except for a text whose front matter
+is YAML that Swift does not read (see above): the key then holds the header as it is written.
 `Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. Nothing in the app
 uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
 conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
@@ -1408,6 +1414,36 @@ IMAGEFLOW_REAL_BOOK=<book> IMAGEFLOW_EDITING_MEASURE=<cases>/edits/<name> swift 
 ```sh
 IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStress
 ```
+
+## The agent contract
+
+`Sources/Agents` (`ImageFlowAgents`) is the interface agents call over MCP, for the time when this app serves it. **Nothing uses it yet**: there is no
+server, no helper and no tool behind it. It needs Foundation and the document core only.
+
+`src/mcp-contract.ts` and `src/mcp-results.ts` stay the one place the tools are written. `npm run generate:mcp-contract` writes from them:
+
+- `Resources/mcp-catalog.json`: the instructions and the tool list, whole. Written compactly in the order of its keys, `tools` is byte for byte what the
+  Electron app answers to `tools/list`.
+- `Resources/mcp-rules.json`: the schemas of the arguments as the Swift check reads them.
+- `AgentContract.generated.swift`: the types of every tool's arguments and results. A field a result has beyond its schema goes into `more`. The commands
+  of a batch stay JSON, which is what the document core reads.
+
+`npm run build`, `mac/build.sh` and `tests/mac-agent-contract.test.ts` fail while one of them is out of date.
+
+`AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an `ArgumentError` with the message
+`parseMcpArguments` gives. The MCP Swift SDK does not check arguments. The order of the checks and their words are Zod's; an update of `zod`
+that changes them shows in the fixtures. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
+their message and refuses one it does not know; a changed function under the same message shows in the fixtures, if a case reaches the difference.
+
+The Swift tests replay calls TypeScript took or refused (`Tests/AgentsTests/Generator`). After changing the contract:
+
+```sh
+npm run generate:mcp-contract
+node mac/Tests/AgentsTests/Generator/generate.mjs
+swift test --package-path mac --filter AgentsTests
+```
+
+The app that `mac/build.sh` builds has neither the library nor its two files yet.
 
 ## How the pieces work together
 
