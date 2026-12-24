@@ -1293,6 +1293,13 @@ add commands at once. (`Fixtures/edits/<book>/book.json` is the book its cases s
 commands there are, `sources` holds steps no command makes, and these grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
 Fixtures are never merged by hand: after a conflict, regenerate them.
 
+What a template declares has cases of its own, `Fixtures/template/<template>.json` from `Generator/template.ts`: of every template
+in the repository and of `complete`, made up there, which declares everything there is. `TemplateTests` reads each into the model
+(`Sources/BookCore/Template/`) and writes it back, so a declaration the model drops fails, and compares what follows from it:
+sizes, covers, page sequences, the variant a picker leads to, resolved values. `Template(reported:)` is the way in for
+declarations a page reported: it refuses what `infoSchema` of `service/template-reader.ts` refuses. `Template(json:)` checks
+less, for declarations that were checked before. A new field of `TemplateInfo` goes into the model, `TemplateSchema.swift`, `complete` and the test's `Declared`.
+
 The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
 `Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
 other families.

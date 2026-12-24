@@ -290,16 +290,3 @@ struct CommandRun {
         return "\(moved.count)" + (moved.count == 1 ? " spread" : " spreads") + ", now " + (numbers.count == 1 ? "page " : "pages ") + shown.joined(separator: ", ")
     }
 }
-
-extension PrintFormat {
-    /// `pageSequence`: the page numbers of each spread.
-    func pageNumbers(_ sheets: [Sheet]) -> [[Int]] {
-        var count = 0
-        return sheets.enumerated().map { index, sheet in
-            let side = sheet.footprint.span == .page ? position(index, of: sheets.count).side : nil
-            let pages = hasFacingPages && side == nil ? 2 : 1
-            count += pages
-            return Array(count - pages + 1...count)
-        }
-    }
-}

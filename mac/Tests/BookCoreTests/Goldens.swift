@@ -75,10 +75,10 @@ struct Golden {
 /// The cases of a book outside the repository all stay.
 struct CaseSample {
     private var seen: Set<String> = []
-    mutating func of(_ golden: Golden, kinds: (JObject) -> [String]) -> [JSON] {
-        if isFullRun || golden.isPrivate { return golden.items("cases") }
+    mutating func of(_ golden: Golden, _ list: String = "cases", kinds: (JObject) -> [String]) -> [JSON] {
+        if isFullRun || golden.isPrivate { return golden.items(list) }
         func steps(_ item: JSON) -> Int { item.object?.array("steps")?.items.count ?? 0 }
-        let cases = golden.items("cases"), order = cases.indices.sorted { (steps(cases[$0]), $0) < (steps(cases[$1]), $1) }
+        let cases = golden.items(list), order = cases.indices.sorted { (steps(cases[$0]), $0) < (steps(cases[$1]), $1) }
         return order.map { cases[$0] }.filter { item in
             let new = Set(item.object.map(kinds) ?? []).subtracting(seen)
             seen.formUnion(new)

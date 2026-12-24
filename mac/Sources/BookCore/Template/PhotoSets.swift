@@ -19,7 +19,7 @@ struct PhotoSets {
         guard let set = self.set(holding: box), let declared = layout?.boxes[set], declared.kind == .photoSet,
               let index = items(of: set).firstIndex(where: { sameBytes($0, box) }), beyondMax || index < declared.max ?? .max else { return nil }
         // "Phone photos 3": what the editor names an item by.
-        return Box(kind: .photo, label: declared.label + " \(index + 1)", parameters: declared.parameters)
+        return Box(itemOf: declared, label: declared.label + " \(index + 1)")
     }
 }
 
