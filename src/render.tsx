@@ -3247,6 +3247,12 @@ export async function startRender(root: HTMLElement) {
         const { chains, cover: coverTexts, positions } = textAssignments(nextBook, template);
         const lookups = new Map<string, AnchorLookup>();
         const index = { ...bookIndex(nextBook, template, sequence), lookups };
+        // The native app lists all sheets by these names, so they do not wait for this one's fonts and pictures. One that
+        // its layout fails to name is not among them; it still fails this sheet, below.
+        const unnamed = new Map<string, unknown>();
+        const sheetTitles = pageTitles(nextBook, template, sequence, index, positions, (spread, error) => unnamed.set(spread, error));
+        post({ type: 'sheet-names', revision: revisionId, names: Object.fromEntries(spreads.filter(({ id }) => !unnamed.has(id))
+          .map((spread) => [spread.id, sheetTitles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition])) });
         const activeChains = [...chains].filter(([, chain]) => chain.some((target) => target.spread === targetId));
         const needed = new Set<string>(isCover ? [] : [targetId]);
         for (const [, chain] of activeChains) for (const target of chain) needed.add(target.spread);
@@ -3300,7 +3306,7 @@ export async function startRender(root: HTMLElement) {
         layingOut?.style.setProperty('--if-zoom', '1');
         const photos = { pending: (id: string) => !!nextBook.sources?.['photo:' + id]?.pending, resolution: newResolution(template.format.output.resolution?.min) };
         const sheetErrors: Issue[] = [], sheetWarnings: Issue[] = [];
-        const sheetTitles = pageTitles(nextBook, template, sequence, index, positions);
+        for (const error of unnamed.values()) throw error;
         const whereSheet = spreads.map((spread, i) => pagesText(sequence.spreads[i].page) + ' · ' + (sheetTitles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition));
         const locatedSheet = (spread: string, text: string): Issue => spread === coverInstance
           ? { message: text, ...coverLocation }

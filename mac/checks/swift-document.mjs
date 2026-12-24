@@ -1,7 +1,7 @@
 // Runs the app with `--swift-document` on copies of the starter book: edits from the window's
-// controls and the page (swift-document-edits.mjs), the layout picker and the Inspector (swift-panels.mjs), the template (swift-template.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
+// controls and the page (swift-document-edits.mjs), the layout picker and the Inspector (swift-panels.mjs), what the sheets are called (swift-names.mjs), the template (swift-template.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/swift-document.mjs [--book PATH] [--only edits|panels|template|documents] [--step WORDS]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/swift-document.mjs [--book PATH] [--only edits|panels|names|template|documents] [--step WORDS]
 // It opens windows; a locked screen is enough. --book uses copies of that book instead of the starter.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -13,13 +13,14 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect } from './service-client.mjs';
 import { checkEdits, checkEmptyBook } from './swift-document-edits.mjs';
+import { checkNames } from './swift-names.mjs';
 import { checkPanels } from './swift-panels.mjs';
 import { checkTemplate } from './swift-template.mjs';
 
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 /** Only the steps with these words in their names (`a|b` for several), and the first of all, while one is being written. */
 const step = process.argv.includes('--step') ? process.argv[process.argv.indexOf('--step') + 1].split('|') : undefined;
-/** `edits`, `panels`, `template` or `documents`: only that part. */
+/** `edits`, `panels` (with `names`), `names`, `template` or `documents`: only that part. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
@@ -73,8 +74,9 @@ class App {
     createInterface({ input: stream }).on('line', line => {
       this.log += line + '\n';
       if (!line.startsWith('TEST ')) return;
-      const reply = JSON.parse(line.slice(5)), answer = this.pending.get(reply.id);
-      this.pending.delete(reply.id);
+      // The app without the flag answers in turn, and does not say what.
+      const reply = JSON.parse(line.slice(5)), id = reply.id ?? this.pending.keys().next().value, answer = this.pending.get(id);
+      this.pending.delete(id);
       answer?.(reply);
     });
   }
@@ -153,6 +155,12 @@ class App {
 }
 const running = [];
 const launched = app => { running.push(app); return app; };
+/** The app without the flag, which shows a copy of this book. */
+const serviceWindow = book => {
+  const app = launched(new App({ IMAGEFLOW_BOOK: book }));
+  app.arguments = [...app.arguments.slice(0, 6), '--use-mock-keychain', '--disable-background-networking'];
+  return app;
+};
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');
 
 try {
@@ -170,6 +178,14 @@ try {
   if ((!only || only === 'panels') && source === resolve('sample/starter')) {
     const app = launched(new App());
     await checkPanels({ app, copyOf, check, until });
+    await noRefusals(app);
+    await app.request({ cmd: 'quit' });
+    await app.exited();
+  }
+  if (!only || only === 'panels' || only === 'names') {
+    const app = launched(new App());
+    await app.start();
+    await checkNames({ app, copyOf, check, until, launch: serviceWindow });
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();

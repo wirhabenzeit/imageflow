@@ -176,6 +176,11 @@ struct PageTyping: Codable, Equatable {
     let active: Bool
 }
 
+struct PageNames: Codable, Equatable {
+    let revision: String
+    let names: [String: String]
+}
+
 struct PageSaved: Codable, Equatable {
     let revision: String
 }
@@ -327,6 +332,11 @@ enum PageEventTyping: PageEvent {
 enum PageEventMarks: PageEvent {
     typealias State = PageMarks
     static let operation = "marks"
+}
+
+enum PageEventNames: PageEvent {
+    typealias State = PageNames
+    static let operation = "names"
 }
 
 enum PageEventSaved: PageEvent {

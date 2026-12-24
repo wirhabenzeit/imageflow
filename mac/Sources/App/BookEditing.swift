@@ -17,6 +17,8 @@ final class BookEditing: DocumentHistory {
     let panels: BookPanels
     /// Hears what the live page has marked.
     private let marked: (PageMarks) -> Void
+    /// Hears what the live page calls the sheets.
+    private let named: (PageNames) -> Void
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
     /// What the asset strip shows.
@@ -63,6 +65,7 @@ final class BookEditing: DocumentHistory {
         let panels = SwiftPanels(queue, pictures, declarations, follower)
         self.panels = panels
         marked = { [weak panels] in panels?.take($0) }
+        named = { [weak panels] in panels?.take($0) }
         assets = StripAssets(queue, pictures)
         declarations.onTemplate = { [assets, weak panels] in
             assets.templateChanged()
@@ -220,6 +223,7 @@ final class BookEditing: DocumentHistory {
     func connect(_ page: PageChannel) {
         self.page = page
         page.observe(PageEventMarks.self) { [marked] in marked($0) }
+        page.observe(PageEventNames.self) { [named] in named($0) }
         page.answer(AppAsksRequestEdit.self) { [weak self] in await self?.edit(from: $0) ?? PageEditAnswer(outcome: "refused", message: "The book is closed.") }
     }
 

@@ -837,9 +837,9 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
 | `BookPanels` | What the window asks for the panels, by spread: the sheets with the facts of the book (`ShownSheets`), layouts, Inspector. `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
-| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; the previews, and what the template itself calls a sheet, still from `ServiceFollower`. |
+| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews still from `ServiceFollower`. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
-| `ServiceFollower` | Has the previews, the names a template gives its sheets and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `ServiceFollower` | Has the previews and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
@@ -873,11 +873,18 @@ With `--swift-document` the rows, their labels, what may be done to each, the ch
 
 - **Drawings come later, by spread.** A sheet that is new shows a placeholder until the service has drawn it, one that is gone goes at once, one that moved takes its picture along, and one that did not change keeps it.
   A sheet that the service does not know yet can be selected; it opens once the service has the book (`DocumentCoordinator.undrawn`).
-- **Names.** What a template calls a sheet by its `title` function is known only to a page that runs the template, which is the service's until the app reads it in a page of its own. `SheetNames` (tested without the app) keeps the last
-  name of a sheet as long as its layout is the same, also when its text changes, and otherwise shows the label of the layout until the service has named it.
+- **Names.** What a template calls a sheet by its `title` function is known only to a page that runs the template. The editor's page is one: the frame of the live sheet works out the names of all sheets with every book it is given
+  (`applySheet` in `src/render.tsx`, `pageTitles`), whoever made the edit, and sends them on before it draws. The page tells the app (event `names` of `src/page-protocol.ts`) with the revision of the book they are of. `SheetNames`
+  (tested without the app) takes only those of the very book that is listed. It keeps the last name of a sheet as long as its layout is the same, also when its text changes, and otherwise shows the label of the layout until the page has named it.
+  - It costs no page and no evaluation of its own, and nothing while a text is typed: that is no edit until it is entered. Of edits in quick succession the frame leaves out those that a newer one has overtaken.
+  - A sheet whose `title` throws keeps the name it had; the others get theirs. The page itself then shows the error of the template, as in Electron. One that never returns holds up the frame, and with it all names.
+  - A copy or a new sheet is named like the others, by what it holds itself and where it is, without the document service: until that has the book, the sheet that was open before stays in the page, and its frame names the whole book, also after Undo.
+    Only when the page has to load another frame do the names wait for the service, which still serves it: when the open sheet itself is deleted (also by Undo, once a copy is open), or when the book comes whole, as with a new picture
+    or template. Until then the sheets keep the names they had.
 - **The service answers `getSidebar` of a followed book out of turn**, like `followBook`: the sheet that is opening holds the turn until its page has drawn it, and that page may wait for the very next book, which the app sends after this answer.
 
 `node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo with the document service stopped, and compares the list with the one after the service has followed.
+`--only names` (`checks/swift-names.mjs`, also part of `panels`) compares the names in the three samples with those of a window without the flag, renames sheets with the service stopped, and prints how long a name takes.
 
 ### The layout picker and the Inspector
 
@@ -948,7 +955,7 @@ and draws the sheet in a second frame behind the one on show, as after its own e
 `taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
 that came first would load the page again, and close what is open there. A frame that the page opens in between, for a sheet that is new, waits until the service has that book (`handedOver` in `backend.ts`). `order` counts the books in both, and what is not newer is left out.
 
-`checks/swift-document.mjs [--book PATH] [--only edits|panels|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
+`checks/swift-document.mjs [--book PATH] [--only edits|panels|names|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
