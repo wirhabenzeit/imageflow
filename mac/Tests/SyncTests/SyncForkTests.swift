@@ -161,6 +161,23 @@ final class SyncForkTests: EngineTestCase {
         XCTAssertEqual(preview?.bytes, Data("preview of from the laptop".utf8))
     }
 
+    /// The preview that the other version names has other bytes on the remote. The user can keep both all the same.
+    func testACopyWhosePreviewIsNotTheOneNamed() async throws {
+        let (one, other) = try await pair()
+        try await one.edit(#"{"project": {"template.id": "another"}}"#)
+        try await other.title("Theirs")
+        _ = try await add("segla", "from the laptop", to: other)
+        try await fork(one, other)
+        let previews = try await SyncRemote(store).objects(Self.bookID, in: .proxies).map(\.key)
+        XCTAssertEqual(previews.count, 1)
+        try await store.delete(previews)
+        try await store.putIfAbsent(previews[0], .bytes(Data("drawn again".utf8)))
+        clock.wait(60)
+        let divergence = try diverged(await one.engine.sync()), own = try await XCTUnwrapped(one.record.lastSynced).commitId
+        let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: own)), copy = try XCTUnwrap(kept.conflictCopies.first)
+        XCTAssertEqual(try one.title(in: copy), "Theirs")
+    }
+
     /// The chosen version is the one last synced, and just as it goes into the book, a file changes for a moment. What was asked for is still done.
     func testKeepBothIsNotForgotten() async throws {
         let (one, other) = try await pair()

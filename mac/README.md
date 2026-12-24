@@ -1620,7 +1620,7 @@ the repository's `node_modules` and is skipped without them.
 
 ## The sync engine
 
-`SyncEngine` (`Sources/Sync/Engine`) syncs one open book with one remote, whenever it is asked to. It is `desktop/sync-engine.ts` in Swift, without what works on closed books. It sees a `BookSession`, a `SyncRemote` over any `SyncStore`,
+`SyncEngine` (`Sources/Sync/Engine`) syncs one open book with one remote, whenever it is asked to. It is `desktop/sync-engine.ts` in Swift. It sees a `BookSession`, a `SyncRemote` over any `SyncStore`,
 and the app's pictures through `SyncPictures`; it knows neither AppKit nor CloudKit nor a schedule. **The app does not use it yet.**
 
 | Call | |
@@ -1630,7 +1630,12 @@ and the app's pictures through `SyncPictures`; it knows neither AppKit nor Cloud
 | `resolve(id, choices:, keepingCopy:)` | Joins with the choice for each conflict, or one side for all. |
 | `keepBoth(id, goingOnWith:)` | This Mac's version becomes a book of its own beside this one, `<Book> (Conflict <date>).imageflow`, and this book the one of the remote. If the remote has others besides, they are joined with that one, or the outcome is a divergence about them. One that no merge can join with it (another template) becomes a book of its own beside this one, too. |
 | `openNotice()`, `openNoticeWasShown()` | A pull that was given up when the book was opened (`abandoned` with `atOpen`), to tell the user once. |
-| `status`, `statuses()` | Whether it runs, the last outcome, the last error, and `needsUpdate` when a newer ImageFlow writes to this remote. |
+| `fetchOriginals(of:)` | Downloads originals this Mac lacks, of some photos or of the whole book, and says which have not arrived on the remote, and which Mac has them. |
+| `deleteFromRemote()` | Deletes the book from sync for every Mac. The books on the Macs stay. |
+| `BookDownload.download(id, to:)` | Makes a book of one that is only on the remote. `SyncRemote.library()` lists them, `cover(of:)` and `mac(of:)` say more of each. |
+| `ClosedBookSyncs` | Syncs books without a window: one that closed before its last version was sent. |
+| `SyncRemote.planCleanUp()`, `cleanUp(plan)` | What nothing on the remote needs any more, and its deletion. |
+| `status`, `statuses()` | Whether it runs, how far the originals are (`originals`), the last outcome, the last error, and `needsUpdate` when a newer ImageFlow writes to this remote. |
 | `SyncRepair.after(error)`, `fetchLostFiles` | What can be offered for a book that does not open as a sync was cut off, best first. |
 
 A divergence has an ID, made of the versions on the remote, the state of the book here and the version last synced. `resolve` and `keepBoth` act on just that one; if anything changed since, they do nothing and answer with the divergence as it is now.
@@ -1663,10 +1668,11 @@ a sync that was cut off anywhere is gone on with by the next. A book that never 
 | | Written | If it ends here |
 | --- | --- | --- |
 | 1 | The files the remote lacks, and the previews, under their digests | No commit refers to them. The next push finds them, or a clean-up takes them away. |
-| 2 | `sync/push.json` in the book's state: the commit, its snapshot, and the record of 4 | The next sync looks for that commit. It is not there, so the very same one is sent, if the remote is as it was and still has the files. Else an ordinary push or merge follows. |
+| 2 | `sync/push.json` in the book's state: the commit, its snapshot, and the record of 4 | The next sync looks for that commit. It is not there, so the very same one is sent, if the remote is as it was and still has the files, the previews and the cover that it names. Else an ordinary push or merge follows. |
 | 3 | The snapshot and then the commit (one batch where the store has batches) | The next sync finds the commit and only does 4. The same when the reply was lost. No second version comes of it. |
 | 4 | `sync.json`: `lastSynced`, without `abandoned` | The note names an older version than `lastSynced` and is dropped. |
-| 5 | The note goes; then the originals, one by one; then missing previews are fetched | What is left is counted in the outcome, and the next sync goes on with it. |
+| 5 | The note goes; then missing previews are fetched | The next sync fetches them. |
+| 6 | The originals, outside the turn of the sync, so that the next edit does not wait for them | See below. |
 
 If the commit of 3 arrives only after another push or merge, it is one more version, whose edits the book has already, and is joined without a conflict.
 
@@ -1695,6 +1701,71 @@ commit with the chosen version's snapshot follows them all (steps 4 to 6). *A cr
 The template of such a copy is one the user has to allow, as for any book from elsewhere. An original that has not arrived on the remote is not in the copy, which does not sync and so never gets it: the previews are fetched before the commit, and
 the outcome names the photos (`missingInCopies`). The Mac that sent the version still has them.
 
+**Originals.** Nothing about them is written down. What is to be sent or fetched is seen each time from the snapshot last synced, a listing of the remote and the files of the book, so any cut is gone on with by the next sync.
+
+*Sending* (after each sync): the first original alone, then six at a time, each compared with its digest by the store. An error about one goes on with the others; a full store, a lost network or a deleted book ends it, and the outcome counts what is left.
+An older version than the one named is not sent. The listing is made anew each time, so what a clean-up removed goes up again; so do the previews and the cover that the latest version names, if this Mac has the very same. If it has others in their place, as pictures drawn again have other bytes, it notes that in memory, and the next sync sends a version that names its own. While one sync sends, another only counts what is left: whoever sees `originalsLeft` syncs again.
+
+*If that sync is cut off* after it has stored its preview and before its commit, the latest version names other bytes than there are. A Mac that needs this preview goes without, counts it in `previewsLeft` and syncs on; *keep both* makes its copy without it.
+A Mac that has the picture finds it: it reads the previews that were stored after the version it had when it looked last, and its next version names what is there. **What remains:** until such a Mac syncs, the others lack the preview. One that gets the original only later, or that ends in the moment
+between taking in a version and looking, does not look back; if no other does, it stays so. The original is not affected, and `fetchOriginals` gets it.
+
+*Fetching*
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | `sync/originals/<digest>` in the book's state, under another name until the digest was compared | The book is as it was. What is whole is used by the next try, the rest is removed. |
+| 2 | If an older version is at the place: that goes to the remote, unless it is there | It stays in the book, and the history on the remote has it. |
+| 3 | A copy in the book's folder, `.imageflow-write-….tmp`, compared and flushed | The next opening removes it. |
+| 4 | With an older version there: that is renamed to `.imageflow-write-kept-….tmp`, and compared under that name | There is no file at the place, and the next fetch puts the new one there. The old one stays hidden in the folder, and is never removed by itself. |
+| 5 | The copy gets its name, which is never taken from another file; the folder is flushed; the old one goes | The photo has the new version. |
+| 6 | `localDigests` in `sync.json`, unless it was changed for the photo since the fetch began, as by an export that has synced; if it cannot be written, right at the start of the next sync | The file is the one last synced, so it counts as no edit, and the next sync that finds nothing else to do writes it down. **What remains:** if the user puts the older file back before that sync, it counts as the older version and is replaced once more; it is on the remote. |
+
+A file is replaced only if it has exactly the digest this Mac last synced for the photo, a version of the book names that digest, and the snapshot last synced names another. A pull or a merge records the digest of a file only if the facts of the book, the record before, the version last synced or the new one have it, so one that the app has not looked at yet is not taken for a synced one.
+If the record has a digest that no version names, it is wrong: the entry is removed, and the file counts as an edit and goes up. While any version of the book cannot be read, that one may name it; then the file only stays. Any other file is this Mac's own, stays, and goes up with the next sync. If it changes between the look and the rename, step 4 sees it and puts it back.
+If both Macs exported one, the later sync goes on with its own, and the other's stays on the remote as part of the history. Every sync replaces older versions; originals that are not here at all are fetched only when asked for.
+
+**Downloading a book**
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | The files, each under its digest, in the `staging` folder the app names | No book. The next try uses what is whole. |
+| 2 | `.imageflow-create-…`, a hidden folder beside the place, still empty | No book. An empty hidden folder may stay. |
+| 3 | The state of the book: its sync record (`lastSynced` is the version), the trust in its template, and `home.json` with `creating` | No book. The next opening of any book, or the next download, removes the state and the hidden folder. |
+| 4 | The files, the facts and the manifests in the hidden folder, flushed, read again, and compared with the revision that the commit names | The same. |
+| 5 | The hidden folder gets the name of the book, which is never taken from anything | The whole book, which syncs. |
+| 6 | `home.json` without `creating`; the staging goes | The next opening does the first. |
+
+Refused are a name that is taken, a book deleted from sync, and one this Mac has (`BookError.stillThere` says where, also after a move; `mayReturn` when its disk is not connected). State of a book whose folder is gone is set aside, not removed.
+
+**A cover** is stored before the commit that names it. If it cannot be, the version goes without: the one before is named on. A cover that was made after its version was sent follows in a commit of its own, with the same snapshot. Whether one is due is seen from the commits
+alone (the cover named was first named for another state of the book), so after one Mac has sent it no other does, and nothing is written down.
+
+**A closed book** is opened as a `BookSession` like any other and synced by a `SyncEngine`: one writer, the same steps, the same crash points. One at a time, within a limit. A book that is open anywhere is left alone.
+**What the app has to do:** `stop` before it opens a book, which waits until the lock is free and reserves the book: no sync of it begins here until the reservation is given to `release`, after the window has closed or the opening has failed. Then `sync`. The book is known by its folder, not its path, so a rename in between changes nothing. Nothing of this is written down.
+
+**Deleting a book:** `sync.json` says that the book does not sync here; then the marker, the commits, the tombstone and the rest on the remote. *A crash after the first:* the book is off and the remote as it was; `start` goes on. *After the marker:* it still is a book. *After some commits:* deleting again finishes it. If nothing was deleted, sync is turned on again.
+
+### Clean-up
+
+`planCleanUp` deletes nothing and returns what would go. `cleanUp` looks at everything once more and deletes only what is in the plan and still may go. It deletes originals, previews and covers, never a commit, a snapshot, a text or a file. One goes only if
+
+1. **no commit of the book names it**, the oldest included,
+2. no snapshot names it that was stored within the last week, also one without a commit, as of a push under way,
+3. it was stored more than a week ago,
+4. no other book names an original that it lacks and this one has.
+
+A book is left alone (`skipped`) in which anything was stored within the last hour, of which a commit, a parent or a needed snapshot is missing or damaged, or which a newer ImageFlow syncs. *Cut off:* a part is gone, and the next plan has the rest. Of a book deleted from sync everything goes but the tombstone.
+
+*What time it is* the store says, not this Mac: `probes/<uuid>` is written, its time read, and removed. It is all that `planCleanUp` writes. *Cut off there:* a small object stays, and a clean-up more than an hour later removes it. Without an answer nothing is cleaned up. On a full remote only what is left of deleted books goes (`skipped` is `full` for the others).
+In a folder the times are those of the files, which in one that iCloud Drive or the like syncs come from the Mac that wrote them.
+
+*What is not excluded:* a push that names something old that no version named before, and that the clean-up does not see. A push stores nothing for what it finds on the remote. On the Mac that pushes, the gap is open from the first thing it finds there to the commit; that is long when much is sent in between, or when a push is tried again that had stored everything, since then the rule of the hour sees nothing either.
+On the Mac that cleans up, it is open from its last listing of the book to the deletion. The Mac that pushed has the originals, and its next sync sends them again, as it does previews and the cover (see *Sending*). Until then other Macs lack them.
+
+Electron's rules differ, and three are not taken over. It keeps only what the latest versions name, and for a week what was removed from them: then an older version cannot be had back whole, and a Mac that was away for longer loses originals from its next merge.
+It counts that week by `createdAt`, which is the clock of the Mac that sent the commit; here no rule uses it. And it takes no notice of commits that cannot be read. The price is that **the originals of photos that were removed from a book stay on the remote as long as the book does.** What is freed is what pushes left behind that were cut off, and deleted books.
+
 ### Differences from Electron
 
 - A merge with one version of the remote goes into the book before it goes to the remote. Electron always sends it first. With several versions this app does, too, but sends this Mac's edits as a version of their own before.
@@ -1705,13 +1776,18 @@ the outcome names the photos (`missingInCopies`). The Mac that sent the version 
 - Versions whose templates are different are kept as separate books, and the chosen one goes on.
 - With several versions on the remote and a conflict, each conflict is asked per version.
 
-**Not here:** when to sync; downloading a book this Mac does not have, and originals; replacing an original in `photos/` that another Mac exported anew (the old file stays, and still counts as older); a cover for the library (the last one is passed
-on); beginning a new history for a book that was deleted from sync; copying originals inside the store for a duplicated book; originals of closed books and clean-up; the template library. A commit does not say which Mac sent it, and the format stays:
-`SyncDivergence.Version.mac` is known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in. Previews of one picture made by the two apps differ, and are not matched.
+- An older original is replaced only once it is on the remote. Electron removes it without looking. It also compares the file again after moving it aside.
+- The sync record of a downloaded book is there before the book has its name. Electron writes it after; a crash in between leaves a book that does not sync.
+- A cover that is out of date is not sent, also when the remote has none. Electron notes which covers it has offered; here nothing is noted.
+- A closed book also joins versions that have no conflict. Electron only sends or takes in.
+
+**Not here:** when to sync; beginning a new history for a book that was deleted from sync, or with another remote (duplicate the book and start that: the copy has an ID of its own); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
+A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in, also not for a downloaded book. Previews of one picture made by the two apps
+differ, and are not matched.
 
 One engine per book and session: two would send the same edits twice.
 
-`SyncEngineTests` and `SyncEngineCrashTests` have two to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
+`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
 (`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
 
 ## The edit queue

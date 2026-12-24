@@ -106,7 +106,9 @@ final class ElectronFolderTests: XCTestCase {
         }
         try await remote.deleteBook(books[1])
         let written = try await describe(folder, proxies: proxies)
-        XCTAssertEqual(try make("describe", folder), written)
+        // Asked for outside of the comparison: thrown in there, a skip counts as a failure.
+        let describedFirst = try make("describe", folder)
+        XCTAssertEqual(describedFirst, written)
 
         // Electron pushes on top, closing the forks, and deletes a book; Swift reads that, and pushes on top again.
         let continued = try make("continue", folder)
@@ -117,7 +119,8 @@ final class ElectronFolderTests: XCTestCase {
         XCTAssertEqual(tips.first?.parents.count, 3)
         try await remote.put(commit(books[2], tips.map(\.commitID), state: "back", at: "2026-12-03T10:00:00.000Z"), state: Data("back".utf8))
         let last = try await describe(folder, proxies: proxies)
-        XCTAssertEqual(try make("describe", folder), last)
+        let describedLast = try make("describe", folder)
+        XCTAssertEqual(describedLast, last)
     }
 }
 

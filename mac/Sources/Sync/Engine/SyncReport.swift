@@ -35,6 +35,8 @@ public struct SyncOutcome: Sendable {
     public internal(set) var missingInCopies: [URL: [String]] = [:]
     /// Originals of this book that are not on the remote yet though this Mac has them, and previews of the version that this Mac could not get. The next sync tries again.
     public internal(set) var originalsLeft = 0, previewsLeft = 0
+    /// The photos whose original another Mac has replaced, and that have the new one in `photos/` now.
+    public internal(set) var replacedOriginals: [String] = []
     /// Why, for the last of these.
     public internal(set) var leftBecause: String?
 }
@@ -85,6 +87,8 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
     case templateMissing
     /// The conflict copy at the URL does not hold what the book does, though nobody edited it. It is left there.
     case copyDiffers(URL)
+    /// Asked for originals of a book that never synced on this Mac, or syncs with another remote.
+    case notSynced
 
     public var errorDescription: String? {
         switch self {
@@ -93,6 +97,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
         case .refused: return "The synced version could not be put in place. The book was not changed."
         case .copyDiffers(let copy): return "The copy “\(copy.lastPathComponent)” does not hold the same as the book. The book was not changed."
         case .templateMissing: return "The book’s template folder is missing or empty. Put it back, and sync again. Nothing was sent."
+        case .notSynced: return "This book does not sync here."
         case .versionNeeded: return "There are several versions of this book. Choose the one to go on with."
         }
     }
@@ -123,12 +128,17 @@ public struct SyncPicturesHere: Sendable {
     public var keys: [String: String] = [:]
     /// Of photos in a library that has answered.
     public var marks: [String: PhotoMarks] = [:]
+    /// The cover of the book as it is, as a JPEG of at most `SyncRemote.maximumCoverSize`; nil when there is none, or it was edited since. It is never waited for: a sync after it
+    /// was made sends it.
+    public var cover: Data?
     public init() {}
 }
 
 /// How the sync of a book stands, for the app to show.
 public struct SyncStatus: Sendable {
     public internal(set) var isRunning = false
+    /// While originals go up, also after `isRunning`: a sync of the next edit does not wait for them.
+    public internal(set) var originals: SyncProgress?
     /// Of the last sync that ended without an error, also when a later one failed.
     public internal(set) var outcome: SyncOutcome?
     /// Of the last sync, and nil once one ends without.

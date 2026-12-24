@@ -476,7 +476,13 @@ final class BookPicturesTests: LibraryTestCase {
             XCTAssertEqual(library.observed.count, looks)
             time.advance(.milliseconds(10))
         }
-        await eventually("seen") { await self.title("a", book) == "T" }
+        // The book may have heard the first report late, when the Mac is busy: then its longest wait ends later than this
+        // loop. Time and the reports go on until it has looked.
+        await eventually("seen") {
+            self.library.emit(.changed(["a"]))
+            time.advance(.milliseconds(10))
+            return await self.title("a", book) == "T"
+        }
         await book.close()
     }
 

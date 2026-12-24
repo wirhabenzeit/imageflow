@@ -34,6 +34,8 @@ final class WatchedStore: SyncStore, @unchecked Sendable {
     private let noted = Locked<[String]>([])
     /// Called before and after each request, as `get books/…`. What it throws the caller gets, also when the store has done what it was asked.
     var step: @Sendable (Moment, String) async throws -> Void = { _, _ in }
+    /// Added to the times of all objects, as if they were stored then.
+    var clock: TimeInterval = 0
     init(_ store: any SyncStore) { self.store = store }
 
     var features: SyncStoreFeatures { store.features }
@@ -49,10 +51,10 @@ final class WatchedStore: SyncStore, @unchecked Sendable {
     func putIfAbsent(_ key: String, _ source: StoreSource, sha256: String?, progress: StoreProgress?) async throws -> StorePut { try await run("put " + key) { try await store.putIfAbsent(key, source, sha256: sha256, progress: progress) } }
     func get(_ key: String, progress: StoreProgress?) async throws -> Data? { try await run("get " + key) { try await store.get(key, progress: progress) } }
     func download(_ key: String, to file: URL, progress: StoreProgress?) async throws -> Bool { try await run("download " + key) { try await store.download(key, to: file, progress: progress) } }
-    func head(_ key: String) async throws -> StoreObject? { try await run("head " + key) { try await store.head(key) } }
-    func list(_ prefix: String) async throws -> [StoreEntry] { try await run("list " + prefix) { try await store.list(prefix) } }
+    func head(_ key: String) async throws -> StoreObject? { try await run("head " + key) { try await store.head(key).map { StoreObject(size: $0.size, lastModified: $0.lastModified + clock) } } }
+    func list(_ prefix: String) async throws -> [StoreEntry] { try await run("list " + prefix) { try await store.list(prefix).map { StoreEntry(key: $0.key, size: $0.size, lastModified: $0.lastModified + clock) } } }
     func listPrefixes(_ prefix: String) async throws -> [String] { try await run("prefixes " + prefix) { try await store.listPrefixes(prefix) } }
-    func delete(_ keys: [String]) async throws { try await run("delete \(keys.count)") { try await store.delete(keys) } }
+    func delete(_ keys: [String]) async throws { try await run("delete \(keys.count) \(keys.first ?? "")") { try await store.delete(keys) } }
     func putAllIfAbsent(_ objects: [StoreBatchObject]) async throws -> StoreBatchPut { try await run("batch \(objects.count)") { try await store.putAllIfAbsent(objects) } }
     func copy(_ source: String, to target: String) async throws -> Bool { try await run("copy " + source) { try await store.copy(source, to: target) } }
     func changes(book: String, since token: Data?) async throws -> StoreChanges? { try await run(token == nil ? "all" : "changes") { try await store.changes(book: book, since: token) } }
