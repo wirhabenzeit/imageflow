@@ -138,21 +138,154 @@ final class SourceWritesTests: AgentToolsTestCase {
         XCTAssertEqual(try names(open, "files"), ["KVAENAN.gpx"])
     }
 
-    func testAnImportIsOneStepOfUndoAndANewNameIsNone() async throws {
-        let open = try await open()
-        try put(open, ["inbox/a.md": "A", "inbox/b.md": "B"])
-        let ids = try await take(open, "texts", "a.md", "b.md").answer?.sources?.map(\.id) ?? []
-        XCTAssertEqual(ids.count, 2)
-        let renamed = try await rename(open, "name", try XCTUnwrap(ids.first), "Other").answer
-        XCTAssertEqual(renamed?.source?.path, "texts/\(ids[0])-Other.md")
-        func listed() async -> Set<String> { Set((try? JSONParser.parse(await open.book.project))?.object?.object("texts")?.entries.map(\.key) ?? []) }
-        _ = await open.queue.request(EditRequest(basedOn: await open.book.revision, edit: .undo))
-        let undone = await listed()
-        XCTAssertEqual(undone, ["arrival", "notebook", "return"])
-        _ = await open.queue.request(EditRequest(basedOn: await open.book.revision, edit: .redo))
-        let again = await listed()
-        XCTAssertEqual(again, Set(["arrival", "notebook", "return"] + ids))
+    // MARK: Undo and a new name
+
+    /// Where the open book lists a source, and that its file is there; nil when it lists none. On disk after a save.
+    private func place(_ open: Open, _ list: String, _ id: String, _ file: StaticString = #filePath, _ line: UInt = #line) async throws -> String? {
         try await open.queue.saveNow()
-        XCTAssertEqual(try open.file("texts/\(ids[0])-Other.md"), Data("A".utf8))
+        let project = try JSONParser.parse(open.file("project.json")).object
+        guard let path = project?.object(list)?.string(id) else { return nil }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: open.folder.path + "/" + path), "\(path) is listed, and is not there", file: file, line: line)
+        return path
+    }
+    private func step(_ open: Open, _ edit: EditRequest.Edit, _ file: StaticString = #filePath, _ line: UInt = #line) async {
+        let outcome = await open.queue.request(EditRequest(basedOn: await open.book.revision, edit: edit))
+        guard case .applied = outcome else { return XCTFail("\(outcome)", file: file, line: line) }
+    }
+    private func operations(_ text: String) throws -> EditRequest.Edit {
+        .operations(try XCTUnwrap(JSONParser.parse(Data(text.utf8)).array).items.map { EditOperation(try XCTUnwrap(Value($0).record)) })
+    }
+
+    func testAnImportIsOneStepOfUndoAndANewNameIsNone() async throws {
+        for (kind, list, name) in [(AgentSourceKind.markdown, "texts", "a.md"), (.file, "files", "a.gpx")] {
+            let open = try await openAnew()
+            try put(open, ["inbox/" + name: "A"])
+            let imported = try await take(open, "import", name, kind: kind).answer, id = try XCTUnwrap(imported?.sources?.first?.id)
+            let renamed = try await rename(open, "name", id, "Other").answer, path = try XCTUnwrap(renamed?.source?.path)
+            XCTAssertTrue(path.contains("\(id)-Other."), path)
+            await step(open, .undo)
+            let undone = try await place(open, list, id)
+            XCTAssertNil(undone)
+            await step(open, .redo)
+            let again = try await place(open, list, id)
+            XCTAssertEqual(again, path)
+            XCTAssertEqual(try open.file(path), Data("A".utf8))
+            // Another name after that, and the same once more.
+            let third = try await rename(open, "third", id, "Third").answer?.source?.path
+            await step(open, .undo)
+            await step(open, .redo)
+            let last = try await place(open, list, id)
+            XCTAssertEqual(last, third)
+        }
+    }
+
+    /// The source is taken out by a step that waits in Redo while it gets its new name.
+    func testARemovalOfASourceThatGotANewName() async throws {
+        for (kind, list, id) in [("text", "texts", "arrival"), ("file", "files", "kvaenan")] {
+            let open = try await openAnew()
+            await step(open, try operations(#"[{"op":"remove_sources","kind":"\#(kind)","sources":["\#(id)"]}]"#))
+            let removed = try await place(open, list, id)
+            XCTAssertNil(removed)
+            await step(open, .undo)
+            let path = try await rename(open, "name", id, "Other").answer?.source?.path
+            await step(open, .redo)
+            let gone = try await place(open, list, id)
+            XCTAssertNil(gone)
+            await step(open, .undo)
+            let back = try await place(open, list, id)
+            XCTAssertEqual(back, path)
+            XCTAssertNotNil(path)
+        }
+    }
+
+    /// What was written after the new name goes back and forth with it, and nothing is written under the old one.
+    func testATextThatIsEditedUnderItsNewName() async throws {
+        let open = try await open()
+        try put(open, ["inbox/a.md": "A"])
+        let imported = try await take(open, "import", "a.md").answer, id = try XCTUnwrap(imported?.sources?.first?.id)
+        let renamed = try await rename(open, "name", id, "Other").answer, path = try XCTUnwrap(renamed?.source?.path)
+        _ = try await open.session.apply(Data(#"{"text":{"id":"\#(id)","contents":"Edited"}}"#.utf8), basedOn: await open.book.revision)
+        for _ in 1...2 { await step(open, .undo) }
+        await step(open, .redo)
+        let first = try await place(open, "texts", id)
+        XCTAssertEqual(first, path)
+        XCTAssertEqual(try open.file(path), Data("A".utf8))
+        await step(open, .redo)
+        let second = try await place(open, "texts", id)
+        XCTAssertEqual(second, path)
+        XCTAssertEqual(try open.file(path), Data("Edited".utf8))
+        XCTAssertEqual(try names(open, "texts").filter { $0.hasPrefix(id) }.count, 1)
+    }
+
+    /// The user took the book on disk, which has the old name, and takes that back: this step did move the file.
+    func testANewNameThatWasDiscardedAndBroughtBack() async throws {
+        let theirs = String(decoding: try AgentCalls().project, as: UTF8.self).replacingOccurrences(of: "\"title\":", with: "\"title\" :")
+        for (list, id) in [("texts", "arrival"), ("files", "kvaenan")] {
+            let open = try await openAnew(), project = open.folder.appendingPathComponent("project.json")
+            let old = try JSONParser.parse(open.file("project.json")).object?.object(list)?.string(id)
+            open.window.say(.free) { if $0 == 2 { try? Data(theirs.utf8).write(to: project) } }
+            let pending = try await rename(open, "name", id, "Other").answer
+            XCTAssertEqual(pending?.committed, .pending)
+            let conflict = await open.session.current.outsideChange
+            _ = try await open.session.resolve(try XCTUnwrap(conflict).id, keeping: .outside)
+            let discarded = try await place(open, list, id)
+            XCTAssertEqual(discarded, old)
+            await step(open, .undo)
+            let back = try await place(open, list, id)
+            XCTAssertEqual(back, list == "texts" ? "texts/Other.md" : "files/Other.gpx")
+            await step(open, .redo)
+            _ = try await place(open, list, id)
+        }
+    }
+
+    func testABookAsItWasOpenedHasTheNewName() async throws {
+        let open = try await open(), path = try await rename(open, "name", "kvaenan", "Other").answer?.source?.path
+        await step(open, try operations(#"[{"op":"remove_sources","kind":"file","sources":["kvaenan"]}]"#))
+        _ = try await open.session.revert(to: .opened)
+        let back = try await place(open, "files", "kvaenan")
+        XCTAssertEqual(back, "files/Other.gpx")
+        XCTAssertEqual(back, path)
+    }
+
+    // MARK: Another program at the same file
+
+    /// It saves the file under the old name, which the book on disk still lists, while the agent's new name is on its way.
+    func testWhatIsSavedUnderTheOldNameMeanwhileIsKept() async throws {
+        let open = try await open(), folder = open.folder, old = folder.appendingPathComponent("files/kvaenan.gpx")
+        open.window.say(.free) { if $0 == 2 { try? Data("Newer.\n".utf8).write(to: old) } }
+        let answer = try await rename(open, "name", "kvaenan", "Other").answer
+        XCTAssertEqual(answer?.source?.path, "files/Other.gpx")
+        XCTAssertEqual(try open.file("files/Other.gpx"), Data("Newer.\n".utf8))
+        XCTAssertEqual(try names(open, "files"), ["Other.gpx"])
+
+        // Both were changed: neither goes.
+        let new = folder.appendingPathComponent("files/Third.gpx"), other = folder.appendingPathComponent("files/Other.gpx")
+        open.window.say(.free) {
+            guard $0 == 2 else { return }
+            try? Data("One.\n".utf8).write(to: other)
+            try? Data("Two.\n".utf8).write(to: new)
+        }
+        _ = try await rename(open, "third", "kvaenan", "Third")
+        XCTAssertEqual(try open.file("files/Third.gpx"), Data("Two.\n".utf8))
+        XCTAssertEqual(try open.file("files/Other.gpx"), Data("One.\n".utf8))
+    }
+
+    /// The same for a text, which the session holds: the user is asked, and the version on disk goes where the book lists the text.
+    func testATextThatWasChangedUnderItsOldNameMeanwhile() async throws {
+        let open = try await open(), old = open.folder.appendingPathComponent("texts/arrival.md")
+        open.window.say(.free) { if $0 == 2 { try? Data("Newer.\n".utf8).write(to: old) } }
+        let pending = try await rename(open, "name", "arrival", "Other").answer
+        XCTAssertEqual(pending?.committed, .pending)
+        let conflict = await open.session.current.outsideChange
+        _ = try await open.session.resolve(try XCTUnwrap(conflict).id, keeping: .outside)
+        let path = try await place(open, "texts", "arrival")
+        XCTAssertEqual(path, "texts/Other.md")
+        XCTAssertEqual(try open.file("texts/Other.md"), Data("Newer.\n".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+    }
+
+    private func openAnew() async throws -> Open {
+        try? FileManager.default.removeItem(at: work.appendingPathComponent("Book.imageflow"))
+        return try await open()
     }
 }

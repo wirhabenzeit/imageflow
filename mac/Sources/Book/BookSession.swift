@@ -419,8 +419,12 @@ public actor BookSession {
     private func take(_ direction: BookStep.Direction, _ revision: BookRevision?, _ context: RulesContext) async throws -> BookCommit? {
         try await editing {
             guard revision == nil || revision == snapshot.revision else { throw BookError.staleRevision }
-            guard let step = history.next(direction) else { return nil }
+            guard var step = history.next(direction) else { return nil }
             let left = step.edits(direction == .undo ? .redo : .undo)
+            let target = Self.applying(step.edits(direction), to: snapshot.documents)
+            step.moved = places.moves(in: target, from: Self.applying(left, to: snapshot.documents)) { path in
+                path.hasPrefix("/") || target[path] != nil || snapshot.resources[path] != nil
+            }
             // The step may be from before the book had its id, which stays.
             let untouched = left.allSatisfy { path, edit in
                 guard case .write(let bytes) = edit else { return snapshot.documents[path] == nil }
@@ -428,8 +432,8 @@ public actor BookSession {
             }
             // What an import copied into the book stays listed, as its file stays in the folder.
             let unlists = direction == .undo && !step.takesSourcesBack && !step.undo.keys.filter(BookPath.manifests.contains).isEmpty
-                && !BookFormat.sources(snapshot.documents).isSubset(of: BookFormat.sources(Self.applying(step.undo, to: snapshot.documents)))
-            let change = untouched && !unlists ? BookChange(edits: step.edits(direction), label: step.label)
+                && !BookFormat.sources(snapshot.documents).isSubset(of: BookFormat.sources(target))
+            let change = untouched && !unlists && step.moved.isEmpty ? BookChange(edits: step.edits(direction), label: step.label)
                 : try await replay(step, direction, context)
             let name = (direction == .undo ? "Undo " : "Redo ") + step.label
             return try commit(change, taking: true, returning: step.state(direction), recordedAs: name) { history, _ in
@@ -469,7 +473,9 @@ public actor BookSession {
             func edits(_ documents: [String: Data]) -> [String: FileEdit] {
                 Dictionary(uniqueKeysWithValues: paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) })
             }
-            let step = BookStep(label: version == .saved ? "Revert to Saved" : "Revert to Last Opened", undo: edits(target), redo: edits(snapshot.documents))
+            var step = BookStep(label: version == .saved ? "Revert to Saved" : "Revert to Last Opened", undo: edits(target), redo: edits(snapshot.documents))
+            // On disk the sources are where the book there says.
+            if version == .opened { step.moved = places.moves(in: target, from: nil) { _ in false } }
             let change = version == .saved ? BookChange(edits: step.undo, label: step.label) : try await replay(step, .undo, context)
             return try commit(change) { history, step in history.record(step) }
         }
@@ -503,6 +509,7 @@ public actor BookSession {
             if let returned = change.rulesState, Self.applying(change.edits, to: before.documents) == documents { state = returned }
             if state == nil, let returning, returning.documents == documents { state = returning.value }
             publish(documents, before.resources, state)
+            if !change.undoable { places.moved(from: before.documents, to: documents) }
         }
         // Undo and Redo are taken even if the book is that way already.
         if taking || !redo.isEmpty {
@@ -581,8 +588,10 @@ public actor BookSession {
     private func publish(_ documents: [String: Data], _ resources: [String: FileStamp], _ rulesState: (any Sendable)? = nil) {
         let paths = Self.differing(documents, snapshot.documents).union(Self.differing(resources, snapshot.resources))
         untold = (untold?.before ?? snapshot, paths.union(untold?.paths ?? []))
+        if !paths.isDisjoint(with: BookPath.manifests) { places.follow(documents) }
         snapshot = BookSnapshot(revision: .next(), folder: snapshot.folder, bookID: bookID, documents: documents, resources: resources, rulesState: rulesState)
     }
+    private var places = SourcePlaces()
 
     // MARK: - Saving
 
@@ -1171,40 +1180,51 @@ public actor BookSession {
         try? await replaceResources { own.takeBack(in: $0.path) }
     }
 
+    /// A file in `files/` and the copy of it under another name, as both were when it was made.
+    public struct SecondName: Sendable { let old: String, new: String, digest: String }
+
     /// Gives a file in `files/` a second name, where the book is to look for it from the next edit on. The file keeps the first one, too, so whichever of the two books is on disk
-    /// finds it: `drop(resource:)` takes away the name that is not needed any more. After a crash both may be there, as a copy may be that no list names. Names that are one to
-    /// the volume, as they differ only in case, are exchanged at once, for which it returns true.
+    /// finds it. `drop` takes the first away when the book is saved, or the second if the edit is not made. After a crash both may be there, as a copy may be that no list names.
+    /// Names that are one to the volume, as they differ only in case, are exchanged at once, and the answer is nil.
     @discardableResult
-    public func duplicate(resource path: String, as name: String) async throws -> Bool {
+    public func duplicate(resource path: String, as name: String) async throws -> SecondName? {
         guard BookPath.resourceFolders.contains(where: { path.hasPrefix($0 + "/") && name.hasPrefix($0 + "/") }) else { throw BookError.invalidChange("These files cannot be renamed.") }
         let folder = snapshot.folder.path, staged = folder + "/" + BookPath.staging()
         defer { BookFiles.remove(staged) }
-        let isSame = try await offMain { () -> Bool in
+        let copy = try await offMain { () -> SecondName? in
             let (file, other) = (try BookFiles.info(folder + "/" + path), try BookFiles.infoIfPresent(folder + "/" + name))
             guard BookFiles.isRegular(file) else { throw BookError.invalidChange("\(path) is no file.") }
             if let other {
                 guard other.st_ino == file.st_ino, other.st_dev == file.st_dev else { throw BookFiles.failure("Renaming", name, EEXIST) }
-                return true
+                return nil
             }
             guard copyfile(folder + "/" + path, staged, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else { throw BookFiles.failure("Copying", path) }
             try BookFiles.syncFile(staged)
-            return false
+            return SecondName(old: path, new: name, digest: try Self.digest(of: staged))
         }
         try await replaceResources { url in
             let target = url.path + "/" + name
-            guard try isSame || BookFiles.infoIfPresent(target) == nil else { throw BookFiles.failure("Renaming", name, EEXIST) }
-            let code = try BookFiles.move(isSame ? url.path + "/" + path : staged, target)
+            guard try copy == nil || BookFiles.infoIfPresent(target) == nil else { throw BookFiles.failure("Renaming", name, EEXIST) }
+            let code = try BookFiles.move(copy == nil ? url.path + "/" + path : staged, target)
             guard code == 0 else { throw BookFiles.failure("Renaming", path, code) }
             try BookFiles.syncDirectory((target as NSString).deletingLastPathComponent)
         }
-        return isSame
+        return copy
     }
-    /// Takes a file out of `files/` that neither this book nor the one on disk lists, nor one whose name a volume may take for the same.
-    public func drop(resource path: String) async {
-        guard BookPath.resourceFolders.contains(where: { path.hasPrefix($0 + "/") }) else { return }
+    private static func digest(of file: String) throws -> String { BookFiles.digest(try BookFiles.read(file, maximum: .max)) }
+
+    public enum Name: Sendable { case old, new }
+    /// Takes one of the two names away, unless this book or the one on disk lists it, or one that a volume may take for the same. Only a file that still has the contents that were
+    /// copied is removed. If another program has saved it since, its version takes the place of the copy, which is where the book looks for the file; if the copy was changed as well,
+    /// both stay.
+    public func drop(_ name: Name, of file: SecondName) async {
+        let (path, other) = name == .old ? (file.old, file.new) : (file.new, file.old), digest = file.digest
         let listed = [snapshot.documents, disk.documents].contains { BookFormat.files($0[BookPath.project]).map(BookPath.folded).contains(BookPath.folded(path)) }
         guard !listed else { return }
-        try? await replaceResources { BookFiles.remove($0.path + "/" + path) }
+        try? await replaceResources { url in
+            let (gone, kept) = (url.path + "/" + path, url.path + "/" + other)
+            if try Self.digest(of: gone) == digest { BookFiles.remove(gone) } else if try Self.digest(of: kept) == digest { _ = try BookFiles.move(gone, kept) }
+        }
     }
 
     /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
@@ -1417,15 +1437,30 @@ public actor BookSession {
                 drop(dropped)
             }
             var documents = snapshot.documents
-            let undo = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
+            var moved: [String] = []
             for path in change.paths { documents[path] = path == BookPath.project ? theirs[path].map(keepingID) : theirs[path] }
-            let edits = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
+            // A text that got a new name since the last save has the old one on disk. Its file goes where the book that came out of this lists it.
+            let (listed, saved) = (SourcePlaces.listed(documents), SourcePlaces.listed(disk.documents))
+            for (source, new) in places.all {
+                guard source.hasPrefix("text:"), let place = listed[source], [place, new].allSatisfy(BookPath.isDocument) else { continue }
+                var (gone, text) = (new, documents[place] ?? theirs[place] ?? documents[new])
+                if place == new {
+                    guard let old = saved[source], old != new, change.paths.contains(old), let newer = theirs[old] else { continue }
+                    (gone, text) = (old, newer)
+                }
+                documents[place] = text
+                if !listed.values.contains(gone) { documents[gone] = nil }
+                moved += [place, gone]
+            }
+            let paths = Set(change.paths + moved).sorted()
+            let edits = paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
+            let undo = paths.map { ($0, before.documents[$0].map(FileEdit.write) ?? .remove) }
             var step = BookStep(label: "Use the Version on Disk", undo: Dictionary(uniqueKeysWithValues: undo), redo: Dictionary(uniqueKeysWithValues: edits))
             (step.before, step.dropped) = (RulesState(before), dropped)
             history.record(step)
             publish(documents, snapshot.resources)
             changed(edited: true)
-            return committed(before, change.paths)
+            return committed(before, paths)
         }
     }
 

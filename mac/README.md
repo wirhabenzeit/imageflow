@@ -1170,6 +1170,10 @@ in between, and where Undo would take a photo or file out of the book's list: an
 copy stays in the folder. A photo of Lightroom or Apple Photos has no copy there, so Undo of its import takes it off the list again, as in 1.0
 (`BookChange.takesSourcesBack`). Revert to Last Opened keeps it listed.
 
+Where a source is does not go back, also not for one that the book did not list when the step was taken. The session remembers the place of every source that was located or renamed since the
+book was opened (`SourcePlaces`), by its id. A step, or the book as it was opened, that names an older place is not restored byte for byte but by the rules, which put the source where it is (`BookStep.moved`). The steps themselves are not rewritten.
+Only a step that itself exchanged the places, as taking the version on disk does, takes them back, if the file is still there. Taking that version also moves a text whose new name was not saved yet to where the book now lists it.
+
 ### Taking in a synced version
 
 `BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
@@ -1993,7 +1997,8 @@ whole book, so any open editor refuses them.
   A file that the book has already is answered with its id.
 - *A new name* (`FileRename`) is for texts and parameter files in the book's folder. It keeps the id in front, the folder and the extension. Everything that uses a source names its id, so only the book's list changes, with
   `relocate_sources`. **It is no step of Undo**, as in Electron. A text is a document of the session, so the rules move it in the same save. A parameter file has both names until the book is saved
-  (`BookSession.duplicate(resource:as:)`, then `drop(resource:)`), so the book on disk always finds it. After a crash in between an unlisted copy may stay in `files/`.
+  (`BookSession.duplicate(resource:as:)`, then `drop`), so the book on disk always finds it. After a crash in between an unlisted copy may stay in `files/`.
+  If another program saves the file under its old name meanwhile, that version becomes the book's; if it changed both files, both stay.
 
 **What an agent sees** (`inspect_book`, `get_authoring_context`) is one state of the open book, whose revision the answer names:
 

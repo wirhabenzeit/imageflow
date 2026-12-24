@@ -71,6 +71,18 @@ final class SwiftBookRulesTests: XCTestCase {
         await session.close()
     }
 
+    /// Its import does not come back with the place from before.
+    func testALocatedSourceIsWhereItWasFoundAfterUndoAndRedo() async throws {
+        let session = try await open(try makeBook())
+        let add = #"{"op":"add_sources","files":[{"kind":"file","id":"walk","path":"/old/walk.gpx","linked":true}]}"#
+        _ = try await apply(session, add, label: "Import assets")
+        _ = try await apply(session, #"{"op":"relocate_sources","sources":[{"kind":"file","id":"walk","path":"/new/walk.gpx"}]}"#, label: "Locate source")
+        _ = try await session.undo()
+        let project = try await session.redo()?.snapshot.project
+        XCTAssertEqual(try JSONParser.parse(XCTUnwrap(project)).object?.object("files")?.object("walk")?.string("path"), "/new/walk.gpx")
+        await session.close()
+    }
+
     /// Its file goes with it in the same save, and Undo of the edit before it leaves the name.
     func testATextWithAnotherNameTakesItsFileAlong() async throws {
         let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot

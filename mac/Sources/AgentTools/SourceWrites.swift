@@ -99,16 +99,16 @@ extension RenameSourceArguments: BookWrite {
         if file.kind == .markdown { return edit(book) }
 
         // Any other file has both names until the book is saved.
-        let session = place.session, isOne: Bool
-        do { isOne = try await session.duplicate(resource: rename.from, as: rename.path) } catch { throw AgentFailure("INVALID_RENAME", error.localizedDescription) }
+        let session = place.session, copy: BookSession.SecondName?
+        do { copy = try await session.duplicate(resource: rename.from, as: rename.path) } catch { throw AgentFailure("INVALID_RENAME", error.localizedDescription) }
         let withdraw = { @Sendable () async -> Void in
-            if isOne { _ = try? await session.duplicate(resource: rename.path, as: rename.from) } else { await session.drop(resource: rename.path) }
+            if let copy { await session.drop(.new, of: copy) } else { _ = try? await session.duplicate(resource: rename.path, as: rename.from) }
         }
         guard let now = await place.book(after: book, with: [rename.from, rename.path]) else {
             await withdraw()
             throw Overtaken()
         }
-        return edit(now, withdraw: withdraw) { if !isOne { await session.drop(resource: rename.from) } }
+        return edit(now, withdraw: withdraw) { if let copy { await session.drop(.old, of: copy) } }
     }
 
     func replay(_ save: SavedCheckpoints.Checkpoint, in book: BookSnapshot) -> RenameSourceResult {

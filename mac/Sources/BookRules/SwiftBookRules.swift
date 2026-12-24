@@ -204,10 +204,24 @@ public actor SwiftBookRules: BookRules {
             func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = start[path] { data } else { current } }
             removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
         }
-        let next = try then.restored(over: now, membership: removed), change = LiveChange(from: now, to: next)
+        let next = try relocated(then.restored(over: now, membership: removed), step.moved), change = LiveChange(from: now, to: next)
         var (edits, state) = files(of: next, change, snapshot)
         for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }
         return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)), rulesState: state)
+    }
+
+    /// The book with those of its sources that `places` names, by kind and id, in these places.
+    private func relocated(_ book: LiveBook, _ places: [String: String]) throws -> LiveBook {
+        let sources = places.sorted { $0.key < $1.key }.compactMap { source, path -> JSON? in
+            let parts = source.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, book.lists(ExactString(parts[1])) else { return nil }
+            return .object(JObject([("kind", .string(parts[0])), ("id", .string(parts[1])), ("path", .string(path))]))
+        }
+        if sources.isEmpty { return book }
+        let operation = JObject([("op", .string("relocate_sources")), ("sources", .array(JArray(sources)))])
+        var moved = try book.applying(.array(JArray([.object(operation)])), limit: nil, random: random).book
+        moved.id = book.id
+        return moved
     }
 
     /// What a step does to texts. A text may have moved since: its content goes where the text is in `next`, and nowhere if

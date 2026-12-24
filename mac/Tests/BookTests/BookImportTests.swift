@@ -65,8 +65,7 @@ final class BookImportTests: BookTestCase {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
         try write("a walk", folder, "files/walk.gpx")
         let session = try await open(folder), names = { try BookFiles.names(in: folder.path + "/files").sorted() }
-        let isOne = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx")
-        XCTAssertFalse(isOne)
+        let made = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx"), copy = try XCTUnwrap(made)
         XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
         XCTAssertEqual(text(folder, "files/ridge.gpx"), "a walk")
         XCTAssertEqual(try staging(folder), [])
@@ -75,13 +74,13 @@ final class BookImportTests: BookTestCase {
             do { _ = try await session.duplicate(resource: from, as: to); XCTFail(to) } catch {}
         }
         // Neither book lists it; then one of them does, first the open one and then the one on disk.
-        await session.drop(resource: "files/walk.gpx")
+        await session.drop(.old, of: copy)
         XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
         try await edit(session, ["project.json": project("files/ridge.gpx")])
-        for name in ["files/walk.gpx", "files/ridge.gpx"] { await session.drop(resource: name) }
+        for name in [BookSession.Name.old, .new] { await session.drop(name, of: copy) }
         XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
         try await session.save()
-        for name in ["files/walk.gpx", "files/ridge.gpx"] { await session.drop(resource: name) }
+        for name in [BookSession.Name.old, .new] { await session.drop(name, of: copy) }
         XCTAssertEqual(try names(), ["ridge.gpx"])
         await session.close()
     }
