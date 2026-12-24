@@ -21,7 +21,7 @@ public enum BookSchema {
 
     /// `parseDocument(projectSchema, value)`. The format is that of the project alone (`withFormat`).
     public static func parseProject(_ value: JSON) throws -> JObject {
-        if let version = value.object?.number("schemaVersion"), version == version.rounded(), version > Double(newestFormat) {
+        if let version = value.object?.number("schemaVersion"), isNewerFormat(value.object?["schemaVersion"]) {
             throw DocumentError(.newerFormat(Int(min(version, 1e9))), at: ["project.json"])
         }
         return try inside("project.json") {
@@ -31,6 +31,8 @@ public enum BookSchema {
             return project
         }
     }
+    /// Whether a `schemaVersion` is that of a newer app.
+    static func isNewerFormat(_ version: JSON?) -> Bool { version?.number.map { $0.isFinite && $0 == $0.rounded() && $0 > Double(newestFormat) } ?? false }
     /// `parseDocument(photoIndexSchema, value)`.
     public static func parsePhotos(_ value: JSON) throws -> JObject {
         try inside("photos.json") {
@@ -134,7 +136,7 @@ public struct BookManifests {
 private func read(_ value: JSON, as shape: Shape) throws -> JObject { try shape(value).object ?? JObject() }
 
 /// Runs `body`; an error it throws is then placed inside `path`. Nothing is built while all goes well.
-private func inside<T>(_ path: String..., body: () throws -> T) throws -> T {
+func inside<T>(_ path: String..., body: () throws -> T) throws -> T {
     do { return try body() } catch var error as DocumentError { error.path = path + error.path; throw error }
 }
 
@@ -294,14 +296,15 @@ private let textsShape = record { value in
 private let filesShape = record(reference(linkedFile))
 
 /// zod's `z.uuid()`: in either case, but for the one of only f, which is lower case.
-private func isUUID(_ s: String) -> Bool {
+func isUUID(_ s: String) -> Bool {
     let bytes = Array(s.utf8)
     guard bytes.count == 36 else { return false }
     for (n, byte) in bytes.enumerated() { guard [8, 13, 18, 23].contains(n) ? byte == UInt8(ascii: "-") : hexDigit(byte) != nil else { return false } }
     if ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"].contains(where: { sameBytes($0, s) }) { return true }
     return (UInt8(ascii: "1")...UInt8(ascii: "8")).contains(bytes[14]) && "89abAB".utf8.contains(bytes[19])
 }
-private func isHash(_ s: String) -> Bool { s.utf8.count == 64 && s.utf8.allSatisfy { isDigit($0) || ($0 >= 0x61 && $0 <= 0x66) } }
+/// A SHA-256 as the app writes one.
+func isHash(_ s: String) -> Bool { s.utf8.count == 64 && s.utf8.allSatisfy { isDigit($0) || ($0 >= 0x61 && $0 <= 0x66) } }
 
 private let projectFields: [Field] = [
     Field("schemaVersion", only("Invalid input") { value in (1...BookSchema.newestFormat).contains { Double($0) == value.number } }),
