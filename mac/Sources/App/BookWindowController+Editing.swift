@@ -22,6 +22,10 @@ extension BookWindowController {
             self.report(message)
             NSSound.beep()
         }
+        editing.follower.onMended = { [weak self] message in
+            guard let self, !self.coordinator.isClosing, self.status.stringValue == message else { return }
+            self.report("Loaded the book as it changed on disk.")
+        }
     }
 
     /// A new service opens the book where it is now, and the window goes on with that one as after a crash, but without a word about it.

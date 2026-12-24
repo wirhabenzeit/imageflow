@@ -20,6 +20,9 @@ enum HostModules {
     /// `imageflow` as one template file imports it; the file follows. Its `RenderedImage` names the file (`pictureScopes`).
     static let scopedPrefix = "imageflow?"
 
+    /// What the modules hold, for `TemplateCompiler.fingerprint`.
+    static var all: [String] { ["imageflow", scopedPrefix, "react", "react/jsx-runtime"].map { source($0)! } }
+
     static func source(_ name: String) -> String? {
         switch name {
         case "imageflow": return "export const { " + runtimeExports.joined(separator: ", ") + " } = globalThis.ImageFlowRuntime;"

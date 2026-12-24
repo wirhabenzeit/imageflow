@@ -17,16 +17,20 @@ struct EsbuildBuild {
     private static let plugin = "project-template"
 
     /// The options of `bundleTemplate` (desktop/project.ts), as esbuild's own Node module writes them.
-    var request: EsbuildValue {
+    static let flags: [String] = {
         let root = TemplateResolver.root
-        let flags = ["--log-level=silent", "--log-limit=0", "--sources-content=false", "--format=esm", "--tsconfig-raw={}", "--jsx=automatic",
+        return ["--log-level=silent", "--log-limit=0", "--sources-content=false", "--format=esm", "--tsconfig-raw={}", "--jsx=automatic",
                      "--sourcemap=external", "--bundle", "--metafile", "--outfile=" + root + "/template.js", "--asset-names=asset-[name]-[hash]"]
             + BundleAssembly.assetTypes.map { "--loader:" + $0 + "=file" }
+    }()
+
+    var request: EsbuildValue {
+        let root = TemplateResolver.root
         let every = { (id: Int) in EsbuildValue.array([.object(["id": .int(id), "filter": .string(".*"), "namespace": .string("")])]) }
         return .object([
             "command": .string("build"), "key": .int(0), "write": .bool(false), "context": .bool(false),
             "entries": .array([.array([.string(""), .string(TemplateResolver.path(entry))])]),
-            "flags": .array(flags.map { .string($0) }),
+            "flags": .array(Self.flags.map { .string($0) }),
             "stdinContents": .null, "stdinResolveDir": .null, "absWorkingDir": .string(root), "nodePaths": .array([]),
             "plugins": .array([.object(["name": .string(Self.plugin), "onStart": .bool(false), "onEnd": .bool(false), "onResolve": every(0), "onLoad": every(1)])]),
         ])

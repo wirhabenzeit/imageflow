@@ -79,7 +79,14 @@ final class TestControl {
     private func reply(_ value: [String: Any]) {
         if isAsked { answered = value; return }
         guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
-        fputs("TEST " + String(decoding: data, as: UTF8.self) + "\n", stderr)
+        Self.emit(data)
+    }
+
+    /// The document service has the same stderr, and Node makes a pipe non-blocking for all who have it: a long reply would then be cut where the pipe is full.
+    static func emit(_ reply: Data) {
+        let flags = fcntl(STDERR_FILENO, F_GETFL)
+        if flags & O_NONBLOCK != 0 { _ = fcntl(STDERR_FILENO, F_SETFL, flags & ~O_NONBLOCK) }
+        fputs("TEST " + String(decoding: reply, as: UTF8.self) + "\n", stderr)
     }
 
     private func handle(_ line: String) async {

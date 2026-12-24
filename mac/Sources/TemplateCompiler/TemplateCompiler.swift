@@ -7,6 +7,8 @@ public protocol TemplateCompiler: Sendable {
     /// Throws `TemplateCompileError` for a fault of the template, `TemplateCompilerFailure` when the compiler itself did not
     /// come to an answer, and `CancellationError` when the task was cancelled.
     func compile(_ template: any TemplateFiles) async throws -> TemplateBundle
+    /// Another one when the same template may come out differently: a cache keeps the bundles of each apart.
+    var fingerprint: String { get }
 }
 
 /// What a compiled template consists of: the same as `bundleTemplate` in desktop/project.ts answers.
