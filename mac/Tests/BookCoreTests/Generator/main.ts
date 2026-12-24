@@ -13,6 +13,7 @@ import { mergeFixtures } from './merge/cases';
 import { mergeRuleFixtures } from './merge-rules';
 import { readBook } from './shared';
 import { templateFixtures } from './template';
+import { layoutPickerFixtures } from './layout-picker';
 import type { Book, Fixture } from './shared';
 
 const args = process.argv.slice(2), option = (name: string) => { const at = args.indexOf('--' + name); return at < 0 ? undefined : args[at + 1]; };
@@ -56,6 +57,7 @@ if (option('large')) {
   await writeAll(join(fixtures, 'merge-rules'), mergeRuleFixtures());
   await writeMerges(fixtures, starter, 24);
   await writeAll(join(fixtures, 'template'), await templateFixtures(root));
+  await writeAll(join(fixtures, 'layout-picker'), await layoutPickerFixtures(root));
 }
 console.log('bytes written:', total);
 process.exit(0);
