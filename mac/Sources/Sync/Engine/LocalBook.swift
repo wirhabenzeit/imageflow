@@ -49,6 +49,14 @@ struct LocalBook {
         for (id, marks) in pictures.marks where facts.has(id) { observed.marks[ExactString(id)] = marks.digest }
         return observed
     }
+    /// The photos whose original was changed here since. One that is the version last synced is not, also when this Mac had an older one then: it was fetched
+    /// (`SyncEngine.fetchOriginals`), and a crash came before that was written down.
+    func changedOriginals(since synced: SyncedRecord?) -> Set<ExactString> {
+        let observed = observed
+        return observed.changedOriginals(since: synced?.synced).filter { id in
+            observed.keys[id] != nil || synced == nil || observed.digests[id] != synced?.photoDigests[id.text]
+        }
+    }
     /// A file of the book with these contents.
     func place(of digest: String) -> URL? {
         state.content.entries.first { $0.value.string == digest }.map { saved.folder.appendingPathComponent($0.key) }
@@ -71,7 +79,16 @@ extension SyncedRecord {
     init(_ header: CommitHeader, revision: String, facts: JObject, local: LocalBook, before: SyncedRecord?, photos: JObject, ahead: (originals: Set<ExactString>, marks: Set<ExactString>)) {
         self.init(commitId: header.commitID, bookId: header.bookID, bookStateRevision: revision, stateDigest: header.stateDigest)
         for (id, digest) in PushedFacts.digests(facts) { photoDigests[id.text] = digest }
-        for (id, file) in local.pictures.files where photos.has(id) && !ahead.originals.contains(ExactString(id)) { localDigests[id] = file.digest }
+        // Also of those the app has not looked at yet: a newer version replaces only a file that is known here.
+        for (id, digest) in before?.localDigests ?? [:] where photos.has(id) && !ahead.originals.contains(ExactString(id)) { localDigests[id] = digest }
+        for (id, file) in local.pictures.files where photos.has(id) && !ahead.originals.contains(ExactString(id)) {
+            // A file that the facts of the book do not know yet may be one the user has just put there. Recorded, it would count as synced, and give way to the version's.
+            let isKnown = local.facts.object(id)?.string("digest") == file.digest || before?.localDigests[id] == file.digest
+            // What the version last synced had is none of the user's either, also when another file was here in between.
+            let wasSynced = before?.photoDigests[id] == file.digest || photoDigests[id] == file.digest
+            guard isKnown || wasSynced else { continue }
+            localDigests[id] = file.digest
+        }
         func kept(_ old: [String: String]?, _ new: [String: String], _ ahead: Set<ExactString>) -> [String: String] {
             (old ?? [:]).merging(new.filter { !ahead.contains(ExactString($0.key)) }) { $1 }.filter { photos.has($0.key) }
         }
