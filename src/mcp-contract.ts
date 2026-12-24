@@ -415,6 +415,15 @@ export const mcpLimits = {
   callMs: 180_000,
 } as const;
 
+/** What an MCP server for ImageFlow answers to `initialize` as its instructions. */
+export const mcpInstructions = 'ImageFlow edits photo books that are open in the ImageFlow app. Call list_books for a book handle, then get_authoring_context; ' +
+  'its topics list the template API reference, and docs: ["authoring-workflow"] explains the order of work. Edit template files with ' +
+  'workspace tools, save book data with apply_book_changes, and verify every edit with check_book. ' +
+  'At most ' + mcpLimits.callsPerClient + ' calls run at once per connection; a further call returns CONNECTION_BUSY, so send checks and previews in batches of ' + mcpLimits.callsPerClient + ' or fewer.';
+/** The hints a tool is listed with. */
+export const mcpAnnotations = (tool: Pick<McpCatalogTool, 'title' | 'readOnly'>) =>
+  ({ title: tool.title, readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly, idempotentHint: true, openWorldHint: false });
+
 // The stdio adapter and desktop service exchange one JSON object per line over their private socket.
 export const mcpDescriptorSchema = z.strictObject({ socket: z.string().min(1).max(103), token: z.string().regex(/^[a-f0-9]{64}$/) });
 export type McpDescriptor = z.infer<typeof mcpDescriptorSchema>;
