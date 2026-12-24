@@ -43,6 +43,7 @@ public struct PickedPhoto: Equatable, Sendable {
     public let local: String
     /// Its original file name.
     public let name: String?
+    public init(cloud: String, local: String, name: String?) { (self.cloud, self.local, self.name) = (cloud, local, name) }
 }
 
 /// What the library says of a photo. Times are in ms since 1970.

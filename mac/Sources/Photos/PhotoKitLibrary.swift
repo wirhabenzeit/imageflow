@@ -132,6 +132,8 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         subscribers.add(listener)
     }
 
+    func dragged() -> [DraggedPhoto] { DraggedPhoto.last() }
+
     // MARK: Identifiers
 
     /// The archival cloud identifier of each, or nil.
