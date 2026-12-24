@@ -95,8 +95,10 @@ final class AgentAccess {
             case .listBooks: return try await AgentValue(encoding: listBooks())
             case .applyBookChanges(let request): return try await AgentValue(encoding: book(request.project).apply(request, by: caller))
             case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
+            case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
+            case .inspectBook(let request): return try await AgentValue(encoding: book(request.project).inspect(request, by: caller))
             default:
-                let tools = "list_books, apply_book_changes and list_book_checkpoints"
+                let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes and list_book_checkpoints"
                 throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
             }
         } catch let failure as AgentFailure { return failure.result }
