@@ -383,7 +383,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         const { reports, lightroom } = asked.pictures;
         pictures = new HandedPictures(reports, appLightroom((operation, params, options) => channel.request(operation, params, options), lightroom));
       }
-      const follow = asked && { folder: asked.folder, ...(asked.approvals !== undefined ? { approvals: asked.approvals } : {}), ...(pictures ? { pictures } : {}) };
+      const follow = asked && { folder: asked.folder, ...(asked.approvals !== undefined ? { approvals: asked.approvals } : {}), ...(pictures ? { pictures } : {}),
+        ...(asked.templateBundle !== undefined ? { templateBundle: asked.templateBundle } : {}) };
       const opened = inTurn(() => start(follow));
       // A change of the book seen while it opened is told after this reply, which gives the app the book's handle.
       turn = turn.then(() => new Promise<void>((resolve) => setImmediate(resolve)));
