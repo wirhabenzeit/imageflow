@@ -26,8 +26,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let isDocumentWindow: Bool
     /// Edits the book, where the app does that itself; nil where the document service does.
     let editing: BookEditing?
-    /// The changes the panels do not show yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
-    var changesToShow: [(number: Int, sheets: Set<String>?, concernsSources: Bool)] = []
+    /// The changes that the document service has not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
+    var changesToShow: [(number: Int, sheets: Set<String>?)] = []
+    /// The book whose sheets the sidebar lists, where the app edits it.
+    var shownSheets: ShownSheets?
     /// The strip's assets are of a book whose photos, texts and files were others or elsewhere.
     var assetsOutdated = false
     /// `StripAssets` is being asked.
@@ -1333,7 +1335,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
             let channel = makePageChannel()
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
-                                                   renderURL: previewURLs.first, channel: channel) else {
+                                                   renderURL: previewURLs.first { !$0.isEmpty }, channel: channel) else {
                 queuedClick = nil
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
@@ -1545,7 +1547,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// strip's state (it rides every reply that can follow a book change) and the sheet's layouts and parameters.
     private func apply(_ news: BookNews) {
         jobs.note(revision: news.revision ?? news.previews?.lazy.compactMap(ServiceURL.revision).first, info: news.info)
-        if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
+        showSheetWidth()
         // The strip of a book that the app edits is the app's own.
         if let next = news.assets, editing == nil { apply(assets: next) }
         // Only the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
@@ -1556,6 +1558,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             inspector.applyInspector(state, for: sheet)
             sidebar.applyBookSettings(state)
         }
+    }
+
+    func showSheetWidth() {
+        if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
     }
 
     func apply(assets next: AssetState) {
@@ -1572,17 +1578,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         switch event {
         case .bookChanged(let change):
             if BookJobs.automated { changesHeard.append(change.building == true ? "load" : change.redraw.map { $0 as Any } ?? change.error ?? "all") }
+            // The sheets of a book that the app edits are its own: of what the service loaded again it is only told that it does, and of the drawing.
+            if let editing, change.building != true, change.error == nil { return editing.follower.hear(change) }
             // Before the window has the book: its first previews are to be of this one.
             guard sidebar.state != nil else {
-                if change.previews != nil { changeBeforeOpen = change }
-                return
-            }
-            if let editing, !editing.follower.isNews(change) {
-                // The window shows a later book, but its previews lack what this one brought.
-                if change.previews != nil {
-                    sidebar.markDirty(Set(change.redraw ?? sidebar.state?.ids ?? []))
-                    refreshPreviewsSoon()
-                }
+                if editing == nil, change.previews != nil { changeBeforeOpen = change }
                 return
             }
             apply(change.news)
@@ -1638,10 +1638,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 Task { [weak self] in
                     do {
                         let book = try await editing.follower.open(service)
+                        let sheets = try? await editing.panels.sheets()
                         guard let self, generation == self.serviceGeneration else { return }
-                        self.apply(book.news)
+                        self.apply(BookNews(revision: book.revision, info: sheets?.info ?? book.info))
                         self.showAssets()
-                        answered(.success(book))
+                        if restarting { self.reopened(book, sheets) } else { self.opened(book, sheets) }
                     } catch is CancellationError {
                     } catch { answered(.failure(error as? ServiceFailure ?? ServiceFailure(message: error.localizedDescription))) }
                 }
@@ -1649,9 +1650,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func opened(_ book: OpenedBook) {
+    /// `sheets`: where the app edits the book, unless it knows nothing of the template yet.
+    private func opened(_ book: OpenedBook, _ sheets: ShownSheets? = nil) {
         var previews = book.previews, state = book.sidebar
-        if let change = changeBeforeOpen, editing?.follower.isNews(change) ?? true, let newer = change.previews, let sheets = change.sidebar {
+        if let change = changeBeforeOpen, let newer = change.previews, let sheets = change.sidebar {
             apply(change.news)
             (previews, state) = (newer, sheets)
         }
@@ -1661,8 +1663,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         base = URL(string: book.url)
         cookieName = book.cookieName
         coordinator.serviceReady()
-        sidebar.accept(state)
-        coordinator.hasSheets = !state.ids.isEmpty
+        if editing == nil { sidebar.accept(state) } else { showFirst(sheets, book) }
+        coordinator.hasSheets = sidebar.state?.ids.isEmpty == false
         showEmptyBook()
         guard coordinator.hasSheets else {
             previewURLs = []
@@ -1672,10 +1674,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
             coordinator.setRequested(1)
         }
-        if canvas.document.sheets.isEmpty {
-            beginPreviewPass(previews, first: coordinator.requested)
-            return
-        }
+        if canvas.document.sheets.isEmpty { return editing == nil ? beginPreviewPass(previews, first: coordinator.requested) : drawFirstPreviews() }
         previewURLs = previews
         currentRevision = previews.lazy.compactMap(ServiceURL.revision).first
         select(coordinator.requested)
@@ -1686,9 +1685,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     ///
     /// Only the sheets it draws differently are drawn again (`redraw`), and only a change on the disk is said to be one (`fromDisk`): pictures
     /// that come, and a Lightroom or Photos library that answers, load the book again as it was.
-    ///
-    /// `isEdit`: an edit of the app itself, after which only the `dirty` sheets are drawn again, and nothing is said.
-    func bookChanged(_ change: BookChanged, dirty: Set<String>? = nil, isEdit: Bool = false) {
+    func bookChanged(_ change: BookChanged) {
         coordinator.bookLoading = change.building == true
         if let error = change.error {
             report(error)
@@ -1700,49 +1697,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return
         }
         guard !coordinator.isClosing, let next = change.sidebar, let previous = sidebar.state, let urls = change.previews,
-              !next.ids.isEmpty || editing != nil, urls.count == next.ids.count else { return }
-        let ids = previous.ids
-        let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
-        // As the page does for a selected sheet that is gone: the sheet now in its place.
-        let selected = place(requested) ?? max(0, min(requested, next.ids.count - 1))
-        let moved = ids != next.ids
-        let shown = !canvas.document.sheets.isEmpty
-        coordinator.hasSheets = !next.ids.isEmpty
-        if moved {
-            queuedClick = nil
-            captureTask?.cancel()
-            coordinator.sheetsChanged(selected: selected, place: place)
-        }
+              !next.ids.isEmpty, urls.count == next.ids.count else { return }
+        let moved = previous.ids != next.ids, shown = !canvas.document.sheets.isEmpty
+        arrange(next, dirty: change.redraw.map(Set.init))
         coordinator.bookLoaded()
-        let old = Dictionary(zip(ids, canvas.document.sheets), uniquingKeysWith: { first, _ in first })
-        let before = canvas.document.sheets.map(\.id)
-        sidebar.bookChanged(next, dirty: dirty ?? change.redraw.map(Set.init))
         previewURLs = urls
         currentRevision = change.revision ?? currentRevision
-        if next.ids.isEmpty { previewTask?.cancel() }
-        if moved && shown {
-            let size = canvas.document.sheets.first?.pixelSize ?? CGSize(width: 2400, height: 1600)
-            if canvas.document.sheets.count != next.ids.count { canvas.document.selection = -1 }
-            showItems(next.ids.enumerated().map { index, id in
-                old[id] ?? SheetItem(url: previewFile(index), placeholderSize: size)
-            })
-            canvas.document.selection = requested
-            if isEdit { canvas.document.animateReorder(from: before) }
-            sidebar.sync()
-            placeBrowser()
-        }
-        // The book has its first spreads: as when it opens, the first preview gives the canvas its sheets and opens one.
-        if !shown, ids.isEmpty, moved {
-            beginPreviewPass(urls, first: requested)
-            refreshLayouts()
-            return refreshInspector()
-        }
-        if isEdit && shown {
-            refreshPreviewsSoon()
-            refreshLayouts()
-            refreshInspector()
-            return advance()
-        }
         // Without a first preview yet, the pass that draws it is not begun again: a Lightroom or Photos library that answers
         // loads the book again a moment after it opened, mostly as it was.
         if shown { drawOutdatedPreviews() } else if previewTask != nil, !moved { changedBeforeShown = true }
@@ -1753,6 +1713,30 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         advance()
     }
 
+    /// Shows other sheets in the sidebar and on the canvas. One that stays keeps its preview, wherever it is now, and a live editor its sheet; one that is new gets a placeholder.
+    /// `dirty`: the sheets to draw again, nil for all. `placeholder`: how large one is, also in a canvas that is still empty; else as the first sheet there.
+    func arrange(_ next: SidebarState, dirty: Set<String>?, placeholder: CGSize? = nil, animated: Bool = false) {
+        let ids = sidebar.state?.ids ?? [], sheets = canvas.document.sheets
+        let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
+        let moved = ids != next.ids
+        coordinator.hasSheets = !next.ids.isEmpty
+        if moved {
+            queuedClick = nil
+            captureTask?.cancel()
+            // As the page does for a selected sheet that is gone: the sheet now in its place.
+            coordinator.sheetsChanged(selected: place(requested) ?? max(0, min(requested, next.ids.count - 1)), place: place)
+        }
+        let old = Dictionary(zip(ids, sheets), uniquingKeysWith: { first, _ in first })
+        sidebar.bookChanged(next, dirty: dirty)
+        guard moved || placeholder != nil, let size = placeholder ?? sheets.first?.pixelSize else { return }
+        if sheets.count != next.ids.count { canvas.document.selection = -1 }
+        showItems(next.ids.enumerated().map { index, id in old[id] ?? SheetItem(url: previewFile(index), placeholderSize: size) })
+        canvas.document.selection = requested
+        if animated { canvas.document.animateReorder(from: sheets.map(\.id)) }
+        sidebar.sync()
+        placeBrowser()
+    }
+
     /// The live sheet was saved. A save changes the book's revision for every sheet, so only a sheet edited in this
     /// session (or one still without a preview) is captured; the others keep their preview.
     private func finished(_ index: Int, preview: String, command: DocumentCoordinator.Command) {
@@ -1760,17 +1744,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let edited = preview != previewURLs[index] && (revision == nil || revision != sessionRevision)
         if let revision { currentRevision = revision }
         previewURLs[index] = preview
-        capture(index, edited: edited, revision: revision, preview: preview, command: command)
+        capture(index, edited: edited, revision: revision, spread: ServiceURL.spread(preview), preview: preview, command: command)
     }
 
     private func finished(_ index: Int, revision: String?, command: DocumentCoordinator.Command) {
         guard let ids = sidebar.state?.ids, ids.indices.contains(index), previewURLs.indices.contains(index), canvas.document.sheets.indices.contains(index) else { return finishEnded(command) }
-        capture(index, edited: sidebar.dirtyIDs.contains(ids[index]), revision: revision, preview: previewURLs[index], command: command)
+        capture(index, edited: sidebar.dirtyIDs.contains(ids[index]), revision: revision, spread: ids[index], preview: previewURLs[index], command: command)
     }
 
     /// Keeps a picture of the sheet that leaves the editor, if it looks different. One without all the pictures its template draws is
     /// shown for now, and the sheet stays owed a preview with them.
-    private func capture(_ index: Int, edited: Bool, revision: String?, preview: String, command: DocumentCoordinator.Command) {
+    private func capture(_ index: Int, edited: Bool, revision: String?, spread: String?, preview: String, command: DocumentCoordinator.Command) {
         guard !coordinator.isClosing, edited || !canvas.document.sheets[index].isReadable, let browser,
               coordinator.beginCapture() else {
             finishEnded(command)
@@ -1784,8 +1768,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self else { return }
             var cancelled = false
             do {
-                let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision,
-                                                               spread: ServiceURL.spread(preview))
+                let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision, spread: spread)
                 try Task.checkCancellation()
                 guard !self.coordinator.isClosing else { cancelled = true; return }
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.

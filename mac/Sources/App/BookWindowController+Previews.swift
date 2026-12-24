@@ -80,6 +80,7 @@ extension BookWindowController {
             pass.completed = Set(urls.indices).subtracting(refreshing)
         } else {
             pass.identity = await previewCache.identity(base: base)
+            try Task.checkCancellation()
             // Nothing is drawn yet: from the start, with the book as it is now.
             if changedBeforeShown {
                 beginPreviewPass(previewURLs, first: requested)
