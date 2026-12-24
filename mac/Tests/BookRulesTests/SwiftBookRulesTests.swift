@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
+@testable import ImageFlowBookRules
 
 /// The document core as the rules of a book on disk: an edit, Undo and Redo, and what the store asks the rules for.
 final class SwiftBookRulesTests: XCTestCase {
@@ -35,8 +35,13 @@ final class SwiftBookRulesTests: XCTestCase {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/everything/book.json")
         return try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object?.object("template"))
     }
+    /// Not as a page reports it: the goldens' template declares a list with a default it does not accept itself, which no page may.
     private static func declarations(_ template: JObject) throws -> DefaultFormatDeclarations {
-        try DefaultFormatDeclarations(readFor: "defaultFormat", defaultFormatID: "square", declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
+        try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: "square")
+    }
+    /// As the page answers.
+    private static func reported(_ template: JObject, defaultFormat: String) -> [UInt8] {
+        Array("{\"info\":".utf8) + JSONText.compact(.record(Record(template))) + Array(",\"defaultFormatId\":\"\(defaultFormat)\"}".utf8)
     }
     private func open(_ rules: any BookRules) async throws -> BookSession {
         try await BookSession.open(folder, locations: BookLocations(books: work.appendingPathComponent("state", isDirectory: true)), rules: rules)
@@ -262,15 +267,39 @@ final class SwiftBookRulesTests: XCTestCase {
 
     // MARK: What the rules are given
 
-    /// What the service's `templates.info(book)` answers, in the format the book chose, is not taken.
     func testDeclarationsOfAnotherFormatAreRefused() throws {
-        for readFor in ["bookFormat", "landscape", ""] {
-            XCTAssertThrowsError(try DefaultFormatDeclarations(readFor: readFor, defaultFormatID: "default", declarations: "{}")) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat(readFor)) }
-        }
         // Said to be for the default format, but they are not.
         let chosen = try template()
         chosen["formatId"] = .string("landscape")
         XCTAssertThrowsError(try Self.declarations(chosen)) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat("landscape")) }
+    }
+    /// What the page of a template answers is not to be trusted.
+    func testWhatAPageReportsIsChecked() throws {
+        func fault(_ answer: [UInt8]) throws -> TemplateDeclarationFault {
+            do { _ = try DefaultFormatDeclarations(reported: answer) } catch { return try XCTUnwrap(error as? TemplateDeclarationFault, "\(error)") }
+            throw TemplateDeclarationFault(message: "nothing was refused")
+        }
+        func fault(_ answer: String) throws -> TemplateDeclarationFault { try fault(Array(answer.utf8)) }
+        let named = try fault(#"{"error":"This template needs a later ImageFlow.","issues":[{"path":"contract","message":"This template needs a later ImageFlow."},{"path":5}]}"#)
+        XCTAssertEqual(named.localizedDescription, "Template → contract: This template needs a later ImageFlow.")
+        XCTAssertEqual(named.issues, [.init(path: "contract", message: "This template needs a later ImageFlow.")])
+        // One that says the place itself.
+        let placed = try fault(#"{"error":"Template → version: Too short","issues":[{"path":"version","message":"Too short"},{"path":"label","message":"No text"}]}"#)
+        XCTAssertEqual(placed.localizedDescription, "Template → version: Too short")
+        XCTAssertEqual(placed.issues.map(\.path), ["version", "label"])
+        XCTAssertEqual(try fault(#"{"error":"maps is not defined"}"#), TemplateDeclarationFault(message: "maps is not defined"))
+        XCTAssertEqual(try fault("{\"error\":\"\(String(repeating: "x", count: 9000))\"}").message.count, 2000)
+        for nothing in ["{}", "[]", "null", #"{"info":{}}"#, #"{"error":5}"#] { XCTAssertEqual(try fault(nothing).message, "The template did not load.", nothing) }
+        XCTAssertFalse(try fault("{").message.isEmpty)
+        XCTAssertThrowsError(try DefaultFormatDeclarations(reported: Array(String(repeating: "[", count: 100_000).utf8)))
+
+        let changed = try template()
+        changed["version"] = .number(5)
+        let checked = try fault(Self.reported(changed, defaultFormat: "square"))
+        XCTAssertEqual(checked.issues.map(\.path), ["version"])
+        XCTAssertTrue(checked.message.hasPrefix("Template → version: "), checked.message)
+        let hidden = Array(#"{"info":{"spreads":{"__proto__":{}}},"defaultFormatId":"square"}"#.utf8)
+        XCTAssertEqual(try fault(hidden).issues.map(\.message), ["The template reported an invalid name."])
     }
     /// A book that chose another format than the default one, and goes back to none: it is judged by the default format again. The
     /// template's square format, the default, has a cover, and landscape has none.

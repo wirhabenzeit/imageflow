@@ -18,6 +18,8 @@ struct HiddenPageResponse: Sendable {
         self.body = .data(body)
     }
 
+    init(status: Int, headers: [String: String], file: String) { (self.status, self.headers, body) = (status, headers, .file(file)) }
+
     /// The service's answer. Not for the main thread: an inline body is decoded.
     init(_ resource: PageResource) throws {
         status = resource.status
@@ -48,7 +50,7 @@ struct HiddenPageFailure: LocalizedError {
     var errorDescription: String? { reply.message ?? "The page gave no answer." }
 }
 
-/// Pages of the app's browser engine that are never shown, which the document service has template code run in. A
+/// Pages of the app's browser engine that are never shown, in which template code runs: for the document service, and for the app itself (`TemplatePages`). A
 /// page reaches nothing but what `load` answers and the network origins it was opened with, and stays until it is
 /// closed or a job on it ends in a timeout or a lost renderer.
 @MainActor
@@ -90,7 +92,7 @@ protocol HiddenView: AnyObject {
     func close()
 }
 
-/// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there.
+/// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there, and books are not opened as documents.
 @MainActor
 protocol HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost

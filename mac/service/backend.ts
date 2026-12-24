@@ -2764,16 +2764,6 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
             return { error: errorMessage(error) };
           }
         }
-        case 'defaultDeclarations': {
-          // Not in the queue: the template of the book on show, which the answer names.
-          const book = session.book;
-          try {
-            const { info, defaultFormatId } = await templates.defaults(book);
-            return { value: { readFor: 'defaultFormat', defaultFormatId, declarations: JSON.stringify(info), ...templateOf(book) } };
-          } catch (error) {
-            return { error: errorMessage(error) };
-          }
-        }
         case 'bookInfo': {
           try {
             return { value: await bookInfo((args[0] as { revision?: string } | undefined)?.revision) };

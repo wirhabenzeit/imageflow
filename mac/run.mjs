@@ -1,5 +1,5 @@
 // Builds and opens the native app on a disposable copy of the starter book.
-// Usage: npm run build && node mac/run.mjs [--webkit] [--as-app] [--swift-document] [--book PATH | --edit PATH [--state DIR]]
+// Usage: npm run build && node mac/run.mjs [--webkit | --swift-document] [--as-app] [--book PATH | --edit PATH [--state DIR]]
 // --as-app starts the app through LaunchServices (`open`), as the Finder does: ImageFlow, not the terminal, is then the
 // app macOS asks about Photos and about the folders the book and this checkout are in. Without it the app is a child of
 // this shell and the terminal answers for it: Photos pictures then need a terminal that declares Photos use
@@ -19,7 +19,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
 const asApp = process.argv.includes('--as-app');
 const swiftDocument = process.argv.includes('--swift-document');
-const usage = () => { console.error('Usage: node mac/run.mjs [--webkit] [--as-app] [--swift-document] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
+// The WebKit build has no pages to read a template in; the app would say so too.
+if (webkit && swiftDocument) { console.error('--swift-document needs the build with the CEF editor: leave out --webkit.'); process.exit(2); }
+const usage = () => { console.error('Usage: node mac/run.mjs [--webkit | --swift-document] [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
 function pathArgument(flag) {
   const index = process.argv.indexOf(flag);
   if (index < 0) return undefined;

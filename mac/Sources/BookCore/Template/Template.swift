@@ -247,8 +247,8 @@ public struct Template: Sendable {
     public init(json bytes: [UInt8]) throws { try self.init(Self.parsed(bytes)) }
     /// Reads what the page reported, which code of the template's author can have written: refuses what `readDeclarations`
     /// of the TypeScript app refuses (`TemplateSchema`).
-    public init(reported bytes: [UInt8]) throws {
-        let json = try Self.parsed(bytes)
+    public init(reported bytes: [UInt8]) throws { try self.init(reported: Self.parsed(bytes)) }
+    public init(reported json: JSON) throws {
         try TemplateSchema.check(json)
         try self.init(json)
     }

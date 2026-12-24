@@ -53,7 +53,7 @@ async function book(t: TestContext) {
     await writeFile(join(proxies, digest + '-preview-v1.jpg'), bytes);
     return { state: 'available', fact: JSON.stringify({ digest, width: 6000, height: 4000, verified: '2026-01-01T00:00:00.000Z', revisions: { revision, contentRevision: revision } }), ...more };
   }
-  const templates = { info: () => Promise.reject(new Error('No template here.')), defaults: () => Promise.reject(new Error('No template here.')), titles: async () => ({}), close: async () => {} };
+  const templates = { info: () => Promise.reject(new Error('No template here.')), titles: async () => ({}), close: async () => {} };
   const events: JobEvent[] = [];
   async function open(reports: Record<string, PictureReport>) {
     const pictures = new HandedPictures(reports, nobody);

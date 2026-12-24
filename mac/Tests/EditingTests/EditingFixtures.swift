@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 @testable import ImageFlowBook
 import ImageFlowBookCore
-import ImageFlowBookRules
+@testable import ImageFlowBookRules
 import ImageFlowEditing
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
@@ -98,7 +98,8 @@ struct EditGolden {
         (project, photos) = (try file("savedProject", "project"), try file("savedPhotos", "photos"))
         newID = try XCTUnwrap(book.string("bookID"))
         let template = try XCTUnwrap(book.object("template"))
-        declarations = try DefaultFormatDeclarations(readFor: DefaultFormatDeclarations.readFor, defaultFormatID: try XCTUnwrap(template.string("formatId")), declarations: String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self))
+// Not as a page reports it: the goldens' template declares a list with a default it does not accept itself, which no page may.
+        declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
     }
     private static func read(_ folder: URL, _ file: String) throws -> JObject? {
         let url = folder.appendingPathComponent(file + ".json")
