@@ -222,7 +222,7 @@ extension SyncEngine {
         guard let pictures else { return }
         for digest in await pictures.withoutPreview(previewsElsewhere(local, blob)) {
             guard let preview = blob.previews[digest] else { continue }
-            do { if try await !keep(preview, of: digest, local, pictures) { outcome.previewsLeft += 1 } } catch { (outcome.previewsLeft, outcome.leftBecause) = (outcome.previewsLeft + 1, error.localizedDescription) }
+            do { if try await !keep(preview, of: digest, local, pictures) { outcome.previewsLeft += 1 } } catch { (outcome.previewsLeft, outcome.leftError) = (outcome.previewsLeft + 1, error) }
         }
     }
     /// The same for a version that is kept as a copy. An error ends the sync: there is no next time.

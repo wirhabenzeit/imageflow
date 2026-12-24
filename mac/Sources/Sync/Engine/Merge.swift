@@ -14,6 +14,8 @@ extension SyncEngine {
     func join(_ tips: [CommitHeader], _ commits: [CommitHeader], _ local: LocalBook, _ remoteID: String, _ synced: SyncedRecord?, _ request: inout Request,
               _ outcome: inout SyncOutcome) async throws -> Step {
         let id = Self.id(tips, local, synced)
+        // It names all that a divergence is made of, so a sync that asks again, as a timer does, finds the same without reading or merging anything.
+        if case .sync = request, let known = lastDivergence, known.id == id { return .done(.diverged(known)) }
         var choices: MergeChoices?, keepsCopy = false
         switch request {
         case .sync, .goOn: break

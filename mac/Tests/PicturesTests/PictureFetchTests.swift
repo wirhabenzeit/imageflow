@@ -473,6 +473,9 @@ final class BookPicturesTests: LibraryTestCase {
         // Never quiet for 60 ms.
         for _ in 0..<40 {
             library.emit(.changed(["a"]))
+            // Time moves only while the book waits for it: a book that read the time before a step and acts after
+            // several would have seen a quiet library.
+            await eventually("waiting") { time.isAwaited }
             XCTAssertEqual(library.observed.count, looks)
             time.advance(.milliseconds(10))
         }

@@ -20,6 +20,9 @@ public actor SyncEngine {
         /// This Mac, as the user knows it: it is written beside originals that it is the first to send.
         public var mac: String?
         public var now: @Sendable () -> Date = { Date() }
+        /// Whether `sync` and the others move the originals, too, before they return. Else they return once the book has synced, and `moveOriginals` does the rest, which can take
+        /// hours: whoever schedules syncs can have the next edit synced meanwhile.
+        public var movesOriginals = true
         public init(mac: String? = nil) { self.mac = mac }
     }
     let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
@@ -49,6 +52,8 @@ public actor SyncEngine {
     var looksEvery = Duration.seconds(30)
     /// During one sync: what versions have in common that are the past of both sides of a merge, by their IDs; and texts that merges have joined, by digest.
     var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
+    /// The divergence found last.
+    var lastDivergence: SyncDivergence?
     /// Take every file of a version from the remote, also one that seems to be here.
     var stagesAll = false
 
@@ -105,6 +110,12 @@ public actor SyncEngine {
     public func openNotice() async throws -> SyncRecord.Abandoned? { try await session.syncRecord().abandoned.flatMap { $0.atOpen == true ? $0 : nil } }
     public func openNoticeWasShown() async throws { try await session.change(syncRecord: .toldOfAbandoned) }
 
+    /// Whether the remote has this book, or had it (`BookQuestion.Kind.unseen`).
+    public static func isKnown(_ bookID: String, to remote: SyncRemote) async throws -> Bool {
+        if try await !remote.commits(bookID).isEmpty { return true }
+        return try await remote.deletionMarker(bookID) != nil
+    }
+
     /// The status, now and whenever it changes.
     public func statuses() -> AsyncStream<SyncStatus> {
         let (stream, listener) = AsyncStream<SyncStatus>.makeStream(bufferingPolicy: .bufferingNewest(1)), id = UUID()
@@ -134,11 +145,35 @@ public actor SyncEngine {
 
     private func run(_ request: Request) async throws -> SyncOutcome {
         var (outcome, due) = try await runInTurn(request)
-        guard let due else { return outcome }
+        guard options.movesOriginals, let due else { return outcome }
+        originalsDue = nil
         await moveOriginals(due.local, due.blob, due.tip, &outcome)
         status.outcome = outcome
         tell()
         return outcome
+    }
+    /// Without `Options.movesOriginals`: moves the originals of the version last synced, beside any sync. The answer has what is left, and `replacedOriginals`; it is nil when there is
+    /// nothing to do since the last call, or the last call is not over.
+    public func moveOriginals() async -> SyncOutcome? {
+        guard !isMovingOriginals, let due = originalsDue else { return nil }
+        originalsDue = nil
+        var moved = SyncOutcome()
+        await moveOriginals(due.local, due.blob, due.tip, &moved)
+        if var outcome = status.outcome {
+            (outcome.originalsLeft, outcome.replacedOriginals) = (moved.originalsLeft, moved.replacedOriginals)
+            if let error = moved.leftError { outcome.leftError = error }
+            status.outcome = outcome
+        }
+        tell()
+        return moved
+    }
+    /// Whether the book has changed on this Mac since its last sync, or never synced: asks nothing of the remote.
+    public func hasEdits() async throws -> Bool {
+        try await turns.wait(for: "")
+        defer { turns.end("") }
+        guard let synced = try await session.syncRecord().lastSynced else { return true }
+        let local = try await localBook()
+        return local.revision != synced.bookStateRevision || local.observed.areAhead(of: synced.synced)
     }
     private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob, tip: CommitHeader)?) {
         // One at a time: two would each send what the other sends.
@@ -154,6 +189,7 @@ public actor SyncEngine {
         do {
             let outcome = try await steps(request)
             (status.outcome, status.error) = (outcome, nil)
+            if case .diverged(let divergence) = outcome.result { lastDivergence = divergence } else { lastDivergence = nil }
             return (outcome, originalsDue)
         } catch {
             if !(error is CancellationError) { status.error = error }
