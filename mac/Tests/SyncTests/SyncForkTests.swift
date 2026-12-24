@@ -115,7 +115,16 @@ final class SyncForkTests: EngineTestCase {
                 XCTAssertEqual(try one.caption("shore"), "Later")
                 XCTAssertEqual(try copies(one).count, 1)
             } else {
-                let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: chosen))
+                // The disk has all of the copy before the commit is sent.
+                let flushed = Locked<Set<String>>([]), before = Locked<Set<String>>([])
+                try await at(one, .before, "/snapshots/") { before.change { $0 = flushed.value } }
+                let kept = try await BookFiles.$flushed.withValue({ path in flushed.change { _ = $0.insert(path) } }) { try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: chosen)) }
+                one.store.step = { _, _ in }
+                XCTAssertEqual(kept.missingInCopies, [:])
+                let name = try XCTUnwrap(kept.conflictCopies.first).lastPathComponent
+                for path in ["/project.json", "/texts/arrival.md", "/template/index.tsx", "/texts"] + (goesOnWithOwn ? ["/photos/segla.jpg", "/photos", "/assets-meta.json"] : []) {
+                    XCTAssertTrue(before.value.contains { $0.hasSuffix(name + path) }, path)
+                }
                 XCTAssertEqual([kept.conflictCopies.count, kept.pushed.count], [1, 1])
                 let copy = try XCTUnwrap(kept.conflictCopies.first), id = try one.json("project.json", in: copy)["bookId"] as? String
                 XCTAssertNotEqual(id, Self.bookID)
@@ -134,6 +143,22 @@ final class SyncForkTests: EngineTestCase {
             try await assertSame(one, other, third)
             XCTAssertEqual(try third.title() == "Theirs", !goesOnWithOwn)
         }
+    }
+
+    /// The original of the other Mac's version is not on the remote yet. The copy shows its preview, and the app hears what is missing.
+    func testACopyThatLacksAnOriginal() async throws {
+        let (one, other) = try await pair()
+        try await one.edit(#"{"project": {"template.id": "another"}}"#)
+        try await other.title("Theirs")
+        let digest = try await add("segla", "from the laptop", to: other)
+        other.store.step = { _, request in if request.hasPrefix("put"), request.contains("/originals/") { throw SyncStoreError(.unavailable) } }
+        try await fork(one, other)
+        clock.wait(60)
+        let divergence = try diverged(await one.engine.sync()), own = try await XCTUnwrapped(one.record.lastSynced).commitId
+        let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: own)), copy = try XCTUnwrap(kept.conflictCopies.first)
+        XCTAssertEqual(kept.missingInCopies, [copy: ["segla"]])
+        let preview = await one.pictures.previews[digest]
+        XCTAssertEqual(preview?.bytes, Data("preview of from the laptop".utf8))
     }
 
     /// The chosen version is the one last synced, and just as it goes into the book, a file changes for a moment. What was asked for is still done.
@@ -377,6 +402,75 @@ final class SyncForkTests: EngineTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: one.folder.appendingPathComponent("template/new.txt").path))
     }
 
+    /// One Mac deletes what another edits, and of two that are asked one keeps it. Neither the deletion nor the edit wins by itself.
+    func testDeletedOrEditedDecidedDifferently() async throws {
+        for what in ["spread", "template file"] {
+            try await begin()
+            let (one, other) = try await pair()
+            let third = try await second("Living room", of: one), path = "template/Style.css"
+            if what == "spread" {
+                try await one.removeLastSpread()
+                try await other.changeSpread(1) { $0["params"] = ["note": "a lot of work"] }
+            } else {
+                try await one.session.replaceResources { try FileManager.default.removeItem(at: $0.appendingPathComponent(path)) }
+                try await other.session.replaceResources { try Data("edited\n".utf8).write(to: $0.appendingPathComponent(path)) }
+            }
+            func isThere(_ mac: Mac) throws -> Bool { what == "spread" ? try mac.spreads().count == 2 : FileManager.default.fileExists(atPath: mac.folder.appendingPathComponent(path).path) }
+            try await fork(one, other)
+            clock.wait(60)
+            let (mine, theirs) = (try diverged(await one.engine.sync()), try diverged(await third.engine.sync()))
+            var kept = MergeChoices()
+            for conflict in theirs.conflicts { kept.byID[ExactString(conflict.id)] = conflict.localSummary.hasPrefix("Edited") ? .local : .remote }
+            // Named, since one side for all keeps what is edited.
+            var deletes = MergeChoices()
+            for conflict in mine.conflicts { deletes.byID[ExactString(conflict.id)] = .local }
+            let choices = kept, deletion = deletes, oneEngine = one.engine!, thirdEngine = third.engine!
+            let (outcome, _) = try await together(one, { try await oneEngine.resolve(mine.id, choices: deletion) }) { try await thirdEngine.resolve(theirs.id, choices: choices) }
+            _ = try diverged(outcome)
+            XCTAssertTrue(try isThere(third), what)
+            clock.wait(60)
+            let rest = try diverged(await third.engine.sync())
+            XCTAssertTrue(try isThere(third), what)
+            try await inSync(third.engine.resolve(rest.id, choices: MergeChoices(defaultSide: .local, byID: Dictionary(uniqueKeysWithValues: rest.conflicts.map { (ExactString($0.id), .local) }))))
+            for mac in [one, other] { try await inSync(mac.engine.sync()) }
+            try await assertSame(one, other, third)
+            XCTAssertTrue(try isThere(one), what)
+        }
+    }
+
+    /// Both have set a photo aside in the same spread, and decide something else, alike or not. Each photo is there once, and one that is taken back stays so.
+    func testWhatBothSetAside() async throws {
+        for alike in [true, false] {
+            try await begin()
+            let (one, other) = try await pair()
+            for (mac, title, photo) in [(one, "Mine", "segla"), (other, "Theirs", "shore")] {
+                try await mac.title(title)
+                try await mac.changeSpread(0) { $0["displaced"] = [["from": "spread", "box": "hero", "state": ["photo": photo, "params": [String: Any]()] as [String: Any]] as [String: Any]] }
+            }
+            try await fork(one, other)
+            clock.wait(60)
+            let (mine, theirs) = (try diverged(await one.engine.sync()), try diverged(await other.engine.sync())), oneEngine = one.engine!, otherEngine = other.engine!
+            let (outcome, _) = try await together(one, { try await oneEngine.resolve(mine.id, choices: MergeChoices(defaultSide: .local)) }) {
+                try await otherEngine.resolve(theirs.id, choices: MergeChoices(defaultSide: alike ? .remote : .local))
+            }
+            XCTAssertEqual(try other.setAside().sorted(), ["segla", "shore"])
+            if alike {
+                try inSync(outcome)
+                try await assertSame(one, other)
+            } else {
+                XCTAssertEqual(try diverged(outcome).conflicts.map(\.kind), [.bookField])
+                try await one.changeSpread(0) { spread in spread["displaced"] = (spread["displaced"] as? [NSDictionary])?.filter { ($0["state"] as? NSDictionary)?["photo"] as? String != "segla" } }
+                clock.wait(60)
+                let rest = try diverged(await one.engine.sync())
+                XCTAssertEqual(rest.conflicts.map(\.kind), [.bookField])
+                try await inSync(one.engine.resolve(rest.id, choices: MergeChoices(defaultSide: .local)))
+                try await inSync(other.engine.sync())
+                try await assertSame(one, other)
+                XCTAssertEqual(try one.setAside(), ["shore"])
+            }
+        }
+    }
+
     /// Decided differently it is a conflict again, whatever is edited after it.
     func testAConflictThatTwoMacsDecidedDifferently() async throws {
         let (one, other, third) = try await titles()
@@ -424,6 +518,26 @@ final class SyncForkTests: EngineTestCase {
             try await assertSame(one, other, third)
             XCTAssertEqual(try other.title(), "Mine")
             XCTAssertEqual(try other.caption("shore"), "From the living room")
+        }
+    }
+
+    /// The network went as the decision was sent, and the user decides anew. The old one does not come back.
+    func testAnotherDecisionAfterTheNetworkFailed() async throws {
+        for keepsBoth in [false, true] {
+            try await begin()
+            let (one, other, third) = try await titles()
+            let divergence = try diverged(await one.engine.sync()), isCut = cut(one, .before, "/snapshots/")
+            _ = try? await one.engine.resolve(divergence.id, choices: side(of: "Theirs", divergence))
+            XCTAssertTrue(isCut.value)
+            one.store.step = { _, _ in }
+            if keepsBoth {
+                let kept = try await one.engine.keepBoth(divergence.id, goingOnWith: version("Theirs", divergence))
+                XCTAssertEqual(try one.title(in: XCTUnwrap(kept.conflictCopies.first)), "Mine")
+                try await inSync(one.engine.resolve(diverged(kept).id, choices: MergeChoices(defaultSide: .local)))
+            } else { try await inSync(one.engine.resolve(divergence.id, choices: side(of: "Mine", divergence))) }
+            XCTAssertEqual(try one.title(), keepsBoth ? "Theirs" : "Mine")
+            for mac in [other, third] { try await inSync(mac.engine.sync()) }
+            try await assertSame(one, other, third)
         }
     }
 

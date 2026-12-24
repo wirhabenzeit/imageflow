@@ -54,7 +54,7 @@ extension SyncEngine {
     }
 
     /// Finds out what became of a commit that this Mac sent, or was about to, and does not know of. True when it is there now.
-    func settleSent(_ remoteID: String, _ synced: SyncedRecord?, _ commits: [CommitHeader], _ tips: [CommitHeader], _ local: LocalBook, _ outcome: inout SyncOutcome) async throws -> Bool {
+    func settleSent(_ remoteID: String, _ synced: SyncedRecord?, _ commits: [CommitHeader], _ tips: [CommitHeader], _ local: LocalBook, _ request: Request, _ outcome: inout SyncOutcome) async throws -> Bool {
         guard let file = try await session.sentNote() else { return false }
         guard let note = try? JSONDecoder().decode(SentNote.self, from: file), note.version == 1, note.remoteID == remoteID, note.previous == synced?.commitId,
               let header = try? CommitHeader.read(stored: note.commit), header.bookID == local.id else {
@@ -62,6 +62,11 @@ extension SyncEngine {
             return false
         }
         if !commits.contains(where: { $0.commitID == header.commitID }) {
+            // The user decides anew, and what they decided before does not count any more. Decided the same way it is the same commit again.
+            if note.record == nil, request.isDecision {
+                try await session.write(sentNote: nil)
+                return false
+            }
             // Another Mac has sent something since. If this one turns up after all, it is one more version, and in the book already. The next note replaces this one.
             guard Set(tips.map(\.commitID)) == Set(header.parents) else { return false }
             // Long after, files that nothing refers to may have been cleared away. A version without them could be read by nobody; an ordinary push sends them again.
@@ -220,14 +225,26 @@ extension SyncEngine {
 
     private func fetchPreviews(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
         guard let pictures else { return }
-        let wanted = Set(PushedFacts.digests(blob.facts).values).filter { blob.previews.has($0) }.subtracting(local.pictures.files.values.map(\.digest))
-        for digest in await pictures.withoutPreview(wanted) {
+        for digest in await pictures.withoutPreview(previewsElsewhere(local, blob)) {
             guard let preview = blob.previews[digest] else { continue }
-            do {
-                let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
-                guard let bytes = try await remote.blob(key, sha256: preview.sha256) else { outcome.previewsLeft += 1; continue }
-                await pictures.keep(SyncPreview(bytes: bytes, type: preview.type), of: digest)
-            } catch { (outcome.previewsLeft, outcome.leftBecause) = (outcome.previewsLeft + 1, error.localizedDescription) }
+            do { if try await !keep(preview, of: digest, local, pictures) { outcome.previewsLeft += 1 } } catch { (outcome.previewsLeft, outcome.leftBecause) = (outcome.previewsLeft + 1, error.localizedDescription) }
         }
+    }
+    /// The same for a version that is kept as a copy. An error ends the sync: there is no next time.
+    func keepPreviews(_ local: LocalBook, _ blob: StateBlob) async throws {
+        guard let pictures else { return }
+        for digest in await pictures.withoutPreview(previewsElsewhere(local, blob)) {
+            if let preview = blob.previews[digest] { _ = try await keep(preview, of: digest, local, pictures) }
+        }
+    }
+    private func previewsElsewhere(_ local: LocalBook, _ blob: StateBlob) -> Set<String> {
+        Set(PushedFacts.digests(blob.facts).values).filter { blob.previews.has($0) }.subtracting(local.pictures.files.values.map(\.digest))
+    }
+    /// False when the remote does not have it.
+    private func keep(_ preview: PreviewBlob, of digest: String, _ local: LocalBook, _ pictures: any SyncPictures) async throws -> Bool {
+        let key = try BlobKey.proxy(local.id, originalDigest: digest, ext: preview.type.rawValue)
+        guard let bytes = try await remote.blob(key, sha256: preview.sha256) else { return false }
+        await pictures.keep(SyncPreview(bytes: bytes, type: preview.type), of: digest)
+        return true
     }
 }

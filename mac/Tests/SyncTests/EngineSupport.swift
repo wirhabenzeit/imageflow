@@ -100,6 +100,18 @@ final class Mac: @unchecked Sendable {
         try await edit(String(decoding: JSONSerialization.data(withJSONObject: ["project": ["spreads": Array(left)]]), as: UTF8.self))
         try await session.save()
     }
+    func changeSpread(_ number: Int, _ change: (NSMutableDictionary) -> Void) async throws {
+        try await session.save()
+        let spreads = try XCTUnwrap(json("project.json")["spreads"] as? [NSDictionary]).map { NSMutableDictionary(dictionary: $0) }
+        change(spreads[number])
+        try await edit(String(decoding: JSONSerialization.data(withJSONObject: ["project": ["spreads": spreads]]), as: UTF8.self))
+        try await session.save()
+    }
+    /// The photos that the first spread has set aside.
+    func setAside() throws -> [String] {
+        let displaced = try XCTUnwrap(json("project.json")["spreads"] as? [NSDictionary])[0]["displaced"] as? [NSDictionary] ?? []
+        return displaced.compactMap { ($0["state"] as? NSDictionary)?["photo"] as? String }
+    }
     func caption(_ photo: String) throws -> String? { (try json("photos.json")[photo] as? NSDictionary)?["caption"] as? String }
     var record: SyncRecord { get async throws { try await session.syncRecord() } }
 

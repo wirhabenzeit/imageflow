@@ -32,6 +32,28 @@ final class JoinedVersionsTests: XCTestCase {
         XCTAssertEqual(try mergeBooks(base: base, local: there, remote: there).conflicts.count, 0)
     }
 
+    /// A photo that both have deleted since, while a setting still names it.
+    func testWhatIsInDisputeGetsIntoNoBook() throws {
+        let one = try book("A", spread("x"), photos: #"{"a": {"path": "photos/a.jpg", "caption": "One"}}"#), other = try book("A", spread("x"))
+        let edited = try book("A", spread("x"), photos: #"{"a": {"path": "photos/a.jpg", "caption": "Two"}}"#), now = try book("A", spread("x", #"{"opener": "a"}"#))
+        for others in [other, edited] {
+            let base = try XCTUnwrap(agreement(of: [one, others]))
+            XCTAssertTrue(base.photos.has("a"))
+            XCTAssertTrue(try mergeBooks(base: base, local: now, remote: now).photos.isEmpty)
+        }
+        XCTAssertEqual(try mergeBooks(base: one, local: now, remote: now).photos.keys, ["a"], "one that nobody disputes comes back")
+    }
+    /// What both set aside in a spread that was in dispute.
+    func testWhatWasSetAsideInADispute() throws {
+        func version(_ photos: String...) throws -> BookVersion {
+            let displaced = photos.map { #"{"from": "spread", "box": "one", "state": {"photo": "\#($0)", "params": {}}}"# }.joined(separator: ", ")
+            return try book("A", #"{"id": "x", "definition": "one", "params": {}, "boxes": {}, "elements": {}, "displaced": [\#(displaced)]}"#, photos: #"{"a": {"path": "photos/a.jpg"}, "b": {"path": "photos/b.jpg"}}"#)
+        }
+        let base = try XCTUnwrap(agreement(of: [version("a", "b"), book("A", "")]))
+        XCTAssertEqual(try mergeBooks(base: base, local: version("a"), remote: version("a", "b")).conflicts.map(\.id), ["spread-field:spreads/x/displaced"])
+        XCTAssertEqual(try mergeBooks(base: base, local: version("a", "b"), remote: version("a", "b")).conflicts.count, 0)
+    }
+
     func testFactsOfTwoVersions() throws {
         func fact(_ digest: String, _ day: Int, _ rating: Int) -> String { #"{"digest": "\#(digest)", "width": 1, "height": 1, "verified": "2026-12-0\#(day)T10:00:00.000Z", "extra": {"rating": \#(rating)}}"# }
         func facts(_ fact: String) throws -> JObject { try object(#"{"a": \#(fact)}"#) }

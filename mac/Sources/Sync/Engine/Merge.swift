@@ -151,7 +151,8 @@ extension SyncEngine {
             let base = try await base(past.common(inBook, and: next.id), past, local), texts = try await texts(base.content, version.content, next.book.content, local)
             // With several versions one place can be in question more than once.
             let prefix = versions.count > 2 ? next.id + " " : ""
-            var given = MergeChoices(defaultSide: choices?.defaultSide)
+            var given = choices ?? MergeChoices()
+            given.byID = [:]
             for (id, side) in choices?.byID ?? [:] where id.text.hasPrefix(prefix) { given.byID[ExactString(String(id.text.dropFirst(prefix.count)))] = side }
             do {
                 let merged = try mergeBooks(base: base, local: version, remote: next.book, texts: texts, choices: given)
@@ -201,11 +202,12 @@ extension SyncEngine {
         let base: BookVersion
         if let clean = try await clean(versions, past, local) { base = clean.version } else {
             // Each of them goes before the others once, so whatever is in question between any two comes out differently.
-            var ways: [BookVersion] = []
+            var ways: [BookVersion] = [], first = MergeChoices(defaultSide: .local)
+            first.isStrict = true
             do {
                 for (n, version) in versions.enumerated() {
                     let others = versions.enumerated().filter { $0.offset != n }.map(\.element)
-                    ways.append(try await joined([version] + others, past, local, MergeChoices(defaultSide: .local)).version)
+                    ways.append(try await joined([version] + others, past, local, first).version)
                 }
             } catch is NotMergeable { ways = versions.map(\.book) }
             base = agreement(of: ways) ?? versions[0].book
@@ -295,13 +297,21 @@ extension SyncEngine {
     }
     /// Makes sure that a version of the remote lies beside the book as a book of its own, with all that is known of it here and there: it is about to be none of the latest.
     private func keepCopy(of tip: CommitHeader, _ blob: StateBlob, _ local: LocalBook, _ outcome: inout SyncOutcome) async throws {
-        let revision = try blob.revision(for: tip)
+        let revision = try blob.revision(for: tip), files = FileManager.default
+        // Nobody asks for them again: the copy does not sync, and this version is none of the latest soon.
+        try await keepPreviews(local, blob)
+        /// The originals that have not arrived yet from the Mac that has them. The copy shows their previews.
+        func tellWhatIsMissing(in copy: URL) {
+            let missing = blob.originals.keys.filter { id in PushedFacts.place(of: blob.photos.object(id)).map { !files.fileExists(atPath: copy.appendingPathComponent($0).path) } ?? false }
+            if !missing.isEmpty { outcome.missingInCopies[copy] = missing.sorted() }
+        }
         if let copy = copies[revision], try await self.revision(ofCopy: copy, local) == revision {
+            tellWhatIsMissing(in: copy)
             if !outcome.conflictCopies.contains(copy) { outcome.conflictCopies.append(copy) }
             return
         }
         // On the volume of the book, where the copy of a file takes no space.
-        let files = FileManager.default, folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: local.saved.folder, create: true)
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: local.saved.folder, create: true)
         defer { try? files.removeItem(at: folder) }
         /// False when neither this Mac nor the remote has it.
         func get(_ key: BlobKey, _ digest: String, _ path: String, here: URL?) async throws -> Bool {
@@ -317,7 +327,6 @@ extension SyncEngine {
             guard let digest = digest.string, try await get(.content(local.id, digest: digest), digest, path, here: local.place(of: digest)) else { throw SyncFormatError.incomplete }
         }
         for (id, original) in blob.originals.entries {
-            // One that never arrived is a picture that is missing in the copy, as it is in the book.
             guard let path = PushedFacts.place(of: blob.photos.object(id)), !files.fileExists(atPath: folder.appendingPathComponent(path).path) else { continue }
             let here = local.pictures.files[id].flatMap { $0.digest == original.digest ? $0.url : nil }
             _ = try await get(.original(local.id, digest: original.digest, ext: original.ext), original.digest, path, here: here)
@@ -331,6 +340,7 @@ extension SyncEngine {
         outcome.conflictCopies.append(copy)
         guard try await self.revision(ofCopy: copy, local) == revision else { throw SyncEngineError.copyDiffers(copy) }
         copies[revision] = copy
+        tellWhatIsMissing(in: copy)
     }
     private func revision(ofCopy copy: URL, _ local: LocalBook) async throws -> String? {
         guard FileManager.default.fileExists(atPath: copy.path), let book = try? await SavedBook.ofCopy(copy, as: local.id, ownedFiles: LocalBook.ownedFiles) else { return nil }

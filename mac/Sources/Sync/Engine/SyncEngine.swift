@@ -94,6 +94,13 @@ public actor SyncEngine {
         case sync, resolve(SyncDivergence.ID, MergeChoices, keepingCopy: Bool), keepBoth(SyncDivergence.ID, SyncDivergence.Version.ID?)
         /// The rest of `keepBoth`: the book is this version now, as the user chose, and what else the remote has is to give way.
         case goOn(with: String)
+        /// The user has just said what is to become of the versions.
+        var isDecision: Bool {
+            switch self {
+            case .resolve, .keepBoth: return true
+            case .sync, .goOn: return false
+            }
+        }
     }
     enum Step { case again, done(SyncOutcome.Result) }
 
@@ -150,7 +157,7 @@ public actor SyncEngine {
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
         // Commits go first when a book is deleted, so without any the marker says whether it was.
         if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
-        if try await settleSent(remoteID, synced, commits, tips, local, &outcome) { return .again }
+        if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
 
         if Self.isArriving(tips, commits) { return .done(.remoteBehind) }
 

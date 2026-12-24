@@ -30,6 +30,9 @@ public struct SyncOutcome: Sendable {
     public internal(set) var changed: Set<String> = []
     /// The versions that were kept beside the book: this Mac's, and those of the remote that could not be joined.
     public internal(set) var conflictCopies: [URL] = []
+    /// Of the copies of other Macs' versions: the photos, by ID, whose originals had not arrived on the remote. The copies do not sync, so they never get them; the Mac
+    /// that sent the version still has them.
+    public internal(set) var missingInCopies: [URL: [String]] = [:]
     /// Originals of this book that are not on the remote yet though this Mac has them, and previews of the version that this Mac could not get. The next sync tries again.
     public internal(set) var originalsLeft = 0, previewsLeft = 0
     /// Why, for the last of these.

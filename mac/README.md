@@ -1413,6 +1413,8 @@ was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book
 
 Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them.
 
+**What both Macs set aside in one spread** a merge puts into one order, whichever Mac merges: what both had, then the rest. TypeScript has the other Mac's first.
+
 **Books Electron opens and Swift refuses**, with this error:
 
 | In `project.json` or `photos.json` | What the user would see |
@@ -1675,7 +1677,7 @@ may be nowhere else: then `copyUnfinished` is what is left.
 | 1 | `sync/staged/`: the files of the merge; the conflict copy, if one was asked for | Nothing has changed. The copy stays; a second may come of the next try. |
 | 2 | This Mac's edits, if it has some, as a version of their own after the one last synced: the push above, all its steps, with `lastSynced`. Then the commits are listed again | One more version on the remote, and the next sync joins them all. A choice the user made is asked for again. |
 | 3 | The texts that were joined | No commit refers to them. |
-| 4 | `sync/push.json` with the merge, without a record for `sync.json` | The next sync sends the very same merge, with the choices in it, if the remote has the same versions still. Else it joins anew. |
+| 4 | `sync/push.json` with the merge, without a record for `sync.json` | The next sync sends the very same merge, with the choices in it, if the remote has the same versions still. Else it joins anew. If the user decides again instead (`resolve`, `keepBoth`), the note is dropped, and only the new decision counts. |
 | 5 | The snapshot and the commit, which follows every version it has in it; the note goes | The next sync takes the merge in, as one that follows its own version. The same when the reply was lost, or another Mac was first with this commit. |
 | 6 | `takeIn`, with `lastSynced` the merge | As for any pull. |
 
@@ -1684,7 +1686,8 @@ An edit the user makes anywhere in between is one after `lastSynced`, which is j
 **Keep both:** the chosen version of the remote is staged and checked, then the copy is made and compared, then the version is taken in, and `lastSynced` is that one alone. *A crash after the copy:* the book is as it was, and is asked about again; a second copy may come of it.
 Then the others of the remote are joined with it as above. If that is not possible, each of them is written beside the book as a book of its own, with the originals that this Mac or the remote has, flushed, read again and compared; only when all are there, a
 commit with the chosen version's snapshot follows them all (steps 4 to 6). *A crash before that commit's note:* the versions are all still on the remote, and are asked about again; second copies may come of it. *After it:* the next sync sends the commit.
-The template of such a copy is one the user has to allow, as for any book from elsewhere.
+The template of such a copy is one the user has to allow, as for any book from elsewhere. An original that has not arrived on the remote is not in the copy, which does not sync and so never gets it: the previews are fetched before the commit, and
+the outcome names the photos (`missingInCopies`). The Mac that sent the version still has them.
 
 ### Differences from Electron
 

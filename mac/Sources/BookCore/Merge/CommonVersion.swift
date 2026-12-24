@@ -14,6 +14,11 @@ public func agreement(of versions: [BookVersion]) -> BookVersion? {
 private let mark = "\u{0}disputed"
 /// Whether a digest of such a version stands for contents, or for a dispute about them.
 public func isDisputed(_ digest: String) -> Bool { sameBytes(digest, mark) }
+/// Whether any part of a value of such a version is in dispute: then it is nothing to put into a book.
+func hasDispute(_ value: JSON) -> Bool {
+    if let object = value.object { return object.has(mark) || object.allValues.contains(where: hasDispute) }
+    return value.array?.items.contains(where: hasDispute) ?? value.string.map(isDisputed) ?? false
+}
 
 private func agreed(_ a: JSON?, _ b: JSON?) -> JSON? {
     if same(a, b) { return a }

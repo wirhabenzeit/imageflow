@@ -27,13 +27,16 @@ public struct SavedBook: Sendable {
             var documents = try BookDisk.read(folder).documents
             documents[BookPath.project] = documents[BookPath.project].map { BookFormat.with(id: id, $0) }
             let book = try SavedBook(folder, documents, owned: ownedFiles)
-            var folders: Set<String> = [folder.path, folder.deletingLastPathComponent().path]
-            for path in Array(BookPath.manifests) + Array(book.files.keys) + Array(book.template.keys) {
-                guard let info = try BookFiles.infoIfPresent(folder.path + "/" + path), BookFiles.isRegular(info) else { continue }
-                try BookFiles.syncFile(folder.path + "/" + path)
-                folders.formUnion(BookPath.folders(of: path).map { folder.path + "/" + $0 })
+            // All of it, the originals too: it may be the only copy.
+            func flush(_ folder: String) throws {
+                for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
+                    let path = folder + "/" + name, info = try BookFiles.info(path)
+                    if BookFiles.isDirectory(info) { try flush(path) } else if BookFiles.isRegular(info) { try BookFiles.syncFile(path) }
+                }
+                try BookFiles.syncDirectory(folder)
             }
-            for folder in folders { try BookFiles.syncDirectory(folder) }
+            try flush(folder.path)
+            try BookFiles.syncDirectory(folder.deletingLastPathComponent().path)
             return book
         }
     }
