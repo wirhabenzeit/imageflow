@@ -78,9 +78,15 @@ final class InspectorTests: XCTestCase {
         }))])
     }
     private func content(_ item: InspectorModel.Content, page: PageSide?) -> JSON {
-        record([("id", .string(item.id)), ("kind", .string(item.kind.rawValue)), ("label", .string(item.label))]
-               + (item.kind == .photoSet || item.kind == .element ? [("page", page.map { .string($0.rawValue) } ?? .null), ("value", .string(item.value))] : [("value", .string(item.value)), ("page", page.map { .string($0.rawValue) } ?? .null)])
-               + [("source", item.source.map(text)), ("items", item.kind == .photoSet ? .list(item.items.map { content($0, page: page) }) : nil), ("overLimit", item.isOverLimit ? .bool(true) : nil)])
+        // In separate statements: as one expression the compiler gives up on the CI runner.
+        let side: (String, JSON?) = ("page", page.map { JSON.string($0.rawValue) } ?? JSON.null)
+        let value: (String, JSON?) = ("value", JSON.string(item.value))
+        let items: JSON? = item.kind == .photoSet ? JSON.list(item.items.map { content($0, page: page) }) : nil
+        let overLimit: JSON? = item.isOverLimit ? JSON.bool(true) : nil
+        var pairs: [(String, JSON?)] = [("id", JSON.string(item.id)), ("kind", JSON.string(item.kind.rawValue)), ("label", JSON.string(item.label))]
+        pairs += item.kind == .photoSet || item.kind == .element ? [side, value] : [value, side]
+        pairs += [("source", item.source.map(text)), ("items", items), ("overLimit", overLimit)]
+        return record(pairs)
     }
     private func formats(_ formats: InspectorModel.Formats) -> JSON {
         .record([("current", .string(formats.current)), ("missing", formats.isMissing ? .string(formats.current) : .null),
