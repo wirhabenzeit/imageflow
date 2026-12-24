@@ -304,7 +304,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
-| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through, in Swift. Nothing uses it yet (see [The sync storage](#the-sync-storage)). |
+| `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift. The app does not use it yet (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
 | `Sources/Agents` | `ImageFlowAgents`: the tools agents may call, and which arguments they take (see [The agent contract](#the-agent-contract)). |
 | `Sources/AgentLink` | `ImageFlowAgentLink`: the connection between the app and its helper for agents (see [Agent access](#agent-access)). |
 | `AgentHelper` | `Contents/Helpers/imageflow-mcp`, the program that agents start, a package of its own with the MCP Swift SDK (see [Agent access](#agent-access)). |
@@ -1212,6 +1212,7 @@ folder would look like a mixture on a Mac that knows no better.
 
 - `BookSession.open(…, finishingSyncHere: true)`, after `unfinishedSyncElsewhere`. It finishes the pull in this folder and makes the state its own (`home.json`, right before the marker goes). *Tell the user before:* only if they moved
   the book; if this is a copy, the original, when its disk is back, is the one without its state, does not finish by itself, and is refused. If the original is there, the call changes nothing (`unfinishedSync`).
+  A file that the first attempt had moved aside stays in the book folder under its hidden name (`.imageflow-…`), without a notice: the name was written down with the old place.
 - `BookSession.copyUnfinished(_:to:locations:)`, the last resort where the state is lost. It writes the files as they are into a new book where nothing is yet, with a new `bookId` and no sync record, and only reads the folder. It also copies
   the files the pull had moved aside, and returns them. *Tell the user before:* pages, texts and template may be of two versions and not fit together; the whole version is still in the sync, for another Mac or a fresh download; the original
   stays; the copy does not sync until they start it, and then as another book.
@@ -1566,9 +1567,9 @@ under 0.05 ms. Those that change the list of photos took longer: `replace_source
 
 ## The sync storage
 
-`Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: the first part of sync without Node
+`Sources/Sync` (`ImageFlowSync`) is `desktop/sync-store.ts` and `desktop/sync-remote.ts` in Swift: sync without Node
 ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md)), with the remote layout of [ADR 0012](../docs/decisions/0012-sync-backend-and-library.md) as it is. **The app
-does not use or link it yet**, and there is no engine and no schedule. It imports Foundation, CryptoKit and `ImageFlowBookCore`. The iCloud store is a library of its own
+does not use or link it yet**, and nothing decides when a book syncs. The storage imports Foundation, CryptoKit and `ImageFlowBookCore`; only [the engine](#the-sync-engine) in `Engine/` knows an open book. The iCloud store is a library of its own
 beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one builds without CloudKit; a build that takes all of `Sources/Sync` as one module has to leave that folder out.
 
 | | |
@@ -1576,7 +1577,7 @@ beside it, `ImageFlowSyncCloudKit` in `Sources/Sync/CloudKit`, so this one build
 | `SyncStore` | What a transport has to do: put if absent, get, download, head, list, delete, and what only some can (`features`): batches, copies, a change feed, notifications. An object that is missing, or there already, is an answer; the rest is a `SyncStoreError`. Cancelling the task stops a call. |
 | `MemoryStore`, `FolderStore` | For tests and development. `MemoryStore(.likeCloudKit)` has a change feed and batches and no copies, as iCloud. A folder is the same for `FolderStore` and the Electron app's. |
 | `SyncRemote` | The layout over a store: commits, blobs, the identity, tombstones, the key index. It checks the digest of every blob it reads or stores. |
-| `RemoteRecords.swift` | The only file that reads the JSON of a record. A snapshot is bytes with a digest here. |
+| `RemoteRecords.swift` | Reads and writes the records of `ImageFlowBookCore` (`CommitHeader`, `RemoteIdentity`, `BookTombstone`) as they are stored. A snapshot is bytes with a digest here. |
 | `RemoteCache` | What is kept of a remote between launches. So far only in memory. |
 
 Differences from TypeScript:
@@ -1608,6 +1609,74 @@ Differences from TypeScript:
 `swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
 Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
 the repository's `node_modules` and is skipped without them.
+
+## The sync engine
+
+`SyncEngine` (`Sources/Sync/Engine`) syncs one open book with one remote, whenever it is asked to. It is `desktop/sync-engine.ts` in Swift, without what works on closed books. It sees a `BookSession`, a `SyncRemote` over any `SyncStore`,
+and the app's pictures through `SyncPictures`; it knows neither AppKit nor CloudKit nor a schedule. **The app does not use it yet.**
+
+| Call | |
+| --- | --- |
+| `sync(automatic:)` | Sends, takes in, or joins what both sides changed. Conflicts change nothing: the outcome is `diverged`, with both values of each, both titles and dates, and the Macs as far as they are known. |
+| `start()`, `stop()` | The book syncs on this Mac from now on, or no longer. A book that has a history with another remote is not started here (`off(.otherRemote)`). |
+| `resolve(id, choices:, keepingCopy:)` | Joins with the choice for each conflict, or one side for all. |
+| `keepBoth(id, goingOnWith:)` | This Mac's version becomes a book of its own beside this one, `<Book> (Conflict <date>).imageflow`, and this book the one of the remote. |
+| `openNotice()`, `openNoticeWasShown()` | A pull that was given up when the book was opened (`abandoned` with `atOpen`), to tell the user once. |
+| `status`, `statuses()` | Whether it runs, the last outcome, the last error, and `needsUpdate` when a newer ImageFlow writes to this remote. |
+| `SyncRepair.after(error)`, `fetchLostFiles` | What can be offered for a book that does not open as a sync was cut off, best first. |
+
+A divergence has an ID, made of the versions on the remote, the state of the book here and the version last synced. `resolve` and `keepBoth` act on just that one; if anything changed since, they do nothing and answer with the divergence as it is now.
+
+**How it goes.** In steps (`SyncEngine.step`), at most ten. Each saves the book and reads it from the disk, lists the commits, decides (`SyncDecision`) and does one thing. So an edit or another Mac's push in between is seen by the next step, and
+a sync that was cut off anywhere is gone on with by the next. A book that never comes to rest ends as `neverAtRest`, with nothing lost on either side.
+
+**What must hold**
+
+- *A commit names as its parents only versions that the book here has in it,* and all the latest ones of the remote. So nothing another Mac sent falls out of the history.
+- *This Mac's version gives way only when it is elsewhere:* on the remote, in the merge, or in a conflict copy that was flushed, read again and found to have the same state revision. And `takeIn` compares the book once more.
+- *A file that cannot be read stops the sync* (`SnapshotRefused.unreadable`). One the book refers to and that is gone comes back from the version last synced, as nobody removed it from the book.
+- *A pull that was given up is never a version to begin with.* Without `lastSynced` nothing is merged: the book counts as this Mac's own version and both are kept. Only if it still has the state it was given up in is it replaced without a copy.
+- *A remote that lacks the version last synced gets nothing* (`remoteBehind`), nor does one with a newer format, a deleted book, or another identity.
+
+### What is written, in which order
+
+**A push**
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | The files the remote lacks, and the previews, under their digests | No commit refers to them. The next push finds them, or a clean-up takes them away. |
+| 2 | `sync/push.json` in the book's state: the commit, its snapshot, and the record of 4 | The next sync looks for that commit. It is not there, so the very same one is sent, if the remote is as it was and still has the files. Else an ordinary push or merge follows. |
+| 3 | The snapshot and then the commit (one batch where the store has batches) | The next sync finds the commit and only does 4. The same when the reply was lost. No second version comes of it. |
+| 4 | `sync.json`: `lastSynced`, without `abandoned` | The note names an older version than `lastSynced` and is dropped. |
+| 5 | The note goes; then the originals, one by one; then missing previews are fetched | What is left is counted in the outcome, and the next sync goes on with it. |
+
+If the commit of 3 arrives only after another push or merge, it is one more version, whose edits the book has already, and is joined without a conflict.
+
+**A pull** writes nothing but `sync/staged/` before `BookSession.takeIn`, whose steps are [above](#taking-in-a-synced-version). Cut off before the marker, the book is the old one and the next sync begins again with the files that are staged; after it, the
+session or the next opening finishes. If a staged file is lost then, the next sync, or `fetchLostFiles` for a book that does not open, gets it again. The manifests are on no remote and are made again from the snapshot; only the same bytes count. Those of a *merge*
+may be nowhere else: then `copyUnfinished` is what is left.
+
+**A merge** is taken in first and sent afterwards, by an ordinary push. `lastSynced` is the remote's version then, and the merge an edit after it. *A crash in between:* the next sync pushes. With several versions on the remote only the last is
+recorded; the others are joined again, which finds the same changes on both sides, but may ask again about a conflict that was decided.
+
+**Keep both:** the version of the remote is staged and checked, then the copy is made and compared, then the version is taken in. *A crash after the copy:* the book is as it was, and is asked about again; a second copy may come of it.
+
+### Differences from Electron
+
+- The merge goes into the book before it goes to the remote. Electron stages the merge, sends its commit, and then pulls it.
+- The commit is written down before it is sent. Electron recognizes a version whose reply was lost by its state, so after another edit it merges with its own.
+- Conflicts never have a provisional winner in the book, also not when the user asked for the sync.
+- An automatic sync leaves several versions that were just sent (15 s) to the Mac that sent the last, and says until when (`waiting`).
+- With several versions on the remote and a conflict, each conflict is asked per version.
+
+**Not here:** when to sync; downloading a book this Mac does not have, and originals; replacing an original in `photos/` that another Mac exported anew (the old file stays, and still counts as older); a cover for the library (the last one is passed
+on); beginning a new history for a book that was deleted from sync; copying originals inside the store for a duplicated book; originals of closed books and clean-up; the template library. A commit does not say which Mac sent it, and the format stays:
+`SyncDivergence.Version.mac` is known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in. Previews of one picture made by the two apps differ, and are not matched.
+
+One engine per book and session: two would send the same edits twice.
+
+`SyncEngineTests` and `SyncEngineCrashTests` have two to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
+(`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
 
 ## The edit queue
 

@@ -36,6 +36,10 @@ public struct MergeConflict: Sendable {
     public let winner: MergeSide
     /// Whole files or overlapping texts, for which the app suggests keeping a copy.
     public var isFileConflict: Bool { kind == .templateFile || kind == .fileContent || kind == .textContent }
+    /// The same under another ID: where several merges follow each other, each has conflicts of its own.
+    public func named(_ id: String) -> MergeConflict {
+        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner)
+    }
 }
 
 /// How the user settled conflicts of an earlier merge of the same versions.

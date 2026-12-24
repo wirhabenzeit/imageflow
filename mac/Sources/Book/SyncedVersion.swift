@@ -57,8 +57,10 @@ public struct StagedVersion: Sendable {
     public let book: any SyncedBook
     /// The state revision of the book on this Mac that the version was made from: the local input of the merge, or the last synced state.
     public let basedOn: String
-    /// What the book has last synced once it is this version. `bookStateRevision` is the version's own.
+    /// What the book has last synced once it is this version.
     public let record: SyncedRecord
+    /// The version's own state revision. nil: it is the synced one. A merge with edits of this Mac is another: the book then counts as edited since.
+    public var stateRevision: String?
     public var previousCommit: String?
     /// Originals in `photos/` that the version replaced, with the digest each has here. They go, if they still have it: whoever names one knows that the
     /// new one can be had.
