@@ -51,7 +51,7 @@ enum PictureHash {
     static func isDigest(_ text: String) -> Bool { text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
 }
 
-enum PictureProviderKind: String, Hashable, Sendable, CaseIterable { case photos, lightroom }
+public enum PictureProviderKind: String, Hashable, Sendable, CaseIterable { case photos, lightroom }
 
 /// Where a picture is, as its photos.json entry records it.
 enum PictureLocator: Hashable, Sendable {

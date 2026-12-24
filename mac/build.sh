@@ -9,7 +9,7 @@ else echo "mac/build.sh: not checked whether the generated Swift is up to date (
 # The document service's bundles, which it would otherwise make itself as the first window opens.
 if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
-# The book store, the document rules, the picture providers and the template compiler (the last two linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
+# The book store, the document rules, the picture providers and the template compiler (linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
 modules=.build/mac-modules
 module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
@@ -69,6 +69,13 @@ template_compiler() {
   mkdir -p "$1/Helpers"
   cp "$binary" "$1/Helpers/esbuild"
 }
+# The plugin for Lightroom Classic, which the app installs on request (mac/Sources/Pictures/LightroomApp.swift).
+lightroom_plugin() {
+  # $1 Contents folder
+  mkdir -p "$1/Resources"
+  rm -rf "$1/Resources/ImageFlow.lrplugin"
+  cp -R resources/ImageFlow.lrplugin "$1/Resources/"
+}
 plist() {
   # $1 Contents folder, $2 executable, $3 bundle id suffix, $4 extra keys
   cat > "$1/Info.plist" <<PLIST
@@ -92,6 +99,7 @@ if [[ "${1:-}" == "--webkit" ]]; then
   contents=.build/mac-webkit/ImageFlow.app/Contents
   mkdir -p "$contents/MacOS"
   template_compiler "$contents"
+  lightroom_plugin "$contents"
   plist "$contents" ImageFlow '' "$document_types<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
   swiftc -O -D IMAGEFLOW_WEBKIT -target arm64-apple-macosx14.0 -framework WebKit -framework QuickLookUI "${canvas[@]}" "${app[@]}" mac/Sources/Editor/WebKit/*.swift "${imports[@]}" \
     -o "$contents/MacOS/ImageFlow"
@@ -138,6 +146,7 @@ if [[ ! -f "$out/.bundled-$version" ]]; then
   touch "$out/.bundled-$version"
 fi
 template_compiler "$contents"
+lightroom_plugin "$contents"
 plist "$contents" ImageFlow '' "$document_types"
 flags=(-O2 -mmacosx-version-min=13.0 -std=c++20 -fobjc-arc -I"$sdk")
 clang++ "${flags[@]}" mac/Sources/Editor/CEF/Helper.mm -F"$frameworks" -framework "$name" -framework Foundation -o "$out/helper"
