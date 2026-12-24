@@ -20,6 +20,23 @@ final class KnownDifferenceTests: XCTestCase {
         XCTAssertThrowsError(try book.applying(operations), line: line) { XCTAssertEqual($0 as? CommandError, error, line: line) }
     }
 
+    /// The editor has what the other Mac set aside first, so two Macs that merge the same come out with different books.
+    func testWhatBothSetAsideIsInOneOrder() throws {
+        func version(_ photos: String...) throws -> BookVersion {
+            let displaced = photos.map { #"{"from":"spread","box":"one","state":{"photo":""# + $0 + #"","params":{}}}"# }.joined(separator: ",")
+            let project = try JSONParser.parse(Array((#"{"schemaVersion":3,"title":"T","template":{"id":"t","version":"1"},"texts":{},"files":{},"spreads":[{"id":"s","definition":"wide","params":{},"elements":{},"boxes":{},"displaced":["# + displaced + "]}]}").utf8))
+            return BookVersion(project: try XCTUnwrap(project.object), photos: JObject(["a", "b", "c"].map { ($0, .record([("path", .string("photos/" + $0 + ".jpg"))])) }), content: JObject())
+        }
+        func kept(_ local: BookVersion, _ remote: BookVersion) throws -> [String] {
+            let merged = try mergeBooks(base: version("c"), local: local, remote: remote)
+            return (merged.project.array("spreads")?.items[0].object?.array("displaced")?.items ?? []).compactMap { $0.object?.object("state")?.string("photo") }
+        }
+        let (one, other) = (try version("c", "b"), try version("c", "a"))
+        XCTAssertEqual(try kept(one, other), ["c", "a", "b"])
+        XCTAssertEqual(try kept(other, one), ["c", "a", "b"])
+        XCTAssertEqual(try kept(version("b"), other), ["a", "b"], "one has taken it back")
+    }
+
     /// The editor swaps the photo with the text that a photo box holds since a template changed.
     func testADropOntoAPhotoBoxThatHoldsATextIsRefused() throws {
         let book = try book(boxes: #"{"one":{"photo":"a","params":{}},"two":{"text":"story","params":{}}}"#)

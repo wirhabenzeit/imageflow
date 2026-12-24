@@ -1,4 +1,5 @@
 import XCTest
+import ImageFlowBookCore
 @testable import ImageFlowSync
 
 /// `SyncRemote`, over the stores it will meet: with a change feed, as iCloud has, and without.
@@ -17,7 +18,7 @@ final class SyncRemoteTests: XCTestCase {
         try await store.delete([key])
         try await store.putIfAbsent(key, .bytes(data(text)))
     }
-    private func assertCommits(_ remote: SyncRemote, _ expected: [CommitRecord], line: UInt = #line) async throws {
+    private func assertCommits(_ remote: SyncRemote, _ expected: [CommitHeader], line: UInt = #line) async throws {
         let found = try await remote.commits(book)
         XCTAssertEqual(found.sorted { $0.commitID < $1.commitID }, expected.sorted { $0.commitID < $1.commitID }, line: line)
     }
@@ -60,9 +61,6 @@ final class SyncRemoteTests: XCTestCase {
             // A snapshot other than the one named is never stored, nor its commit.
             await assertThrows(.damaged(key: try! content("named").key)) { try await remote.put(commit(book, state: "named"), state: data("other")) }
             // Nor a commit that could not be read back.
-            await assertThrows(.invalidCommit) { try await remote.put(commit(book, title: String(repeating: "x", count: 401))) }
-            await assertThrows(.invalidCommit) { try await remote.put(commit(book, at: "2026-02-29T10:00:00.000Z")) }
-            await assertThrows(.invalidCommit) { try await remote.put(commit(book, ["none"])) }
             try await assertCommits(remote, [first, second, fork])
         }
     }
@@ -79,7 +77,7 @@ final class SyncRemoteTests: XCTestCase {
         try await assertCommits(remote, [first, second])
         XCTAssertEqual(store.requests(), ["all"], "what this Mac just sent is not read back")
         // Too large for one request.
-        let large = Data(count: MemoryStore.batchLimit), third = CommitRecord(commitID: UUID().uuidString, bookID: book, parents: [], bookStateRevision: first.bookStateRevision, createdAt: first.createdAt, title: "", stateDigest: SyncDigest.of(large))
+        let large = Data(count: MemoryStore.batchLimit), third = try CommitHeader(commitID: UUID().uuidString, bookID: book, parents: [], bookStateRevision: first.bookStateRevision, createdAt: first.createdAt, title: "", stateDigest: SyncDigest.of(large))
         try await remote.put(third, state: large)
         try await assertCommits(remote, [first, second, third])
     }
@@ -96,8 +94,7 @@ final class SyncRemoteTests: XCTestCase {
             // By another Mac's remote too, which did not send it.
             try await SyncRemote(store).put(sent)
             try await assertCommits(remote, [sent])
-            var different = sent
-            different.title = "Other"
+            let different = sent.titled("Other")
             await assertThrows(.differentCommit) { try await remote.put(different) }
             try await assertCommits(remote, [sent])
         }
@@ -139,10 +136,10 @@ final class SyncRemoteTests: XCTestCase {
         try await overEachStore { store in
             let remote = SyncRemote(store), good = commit(book), folder = try RemoteKey.snapshots(book)
             try await remote.put(good)
-            let text = String(decoding: try good.encoded(), as: UTF8.self)
+            let text = String(decoding: try good.stored(), as: UTF8.self)
             // Half written, no commit, an older version, another book's, the copy of a sync service, and what is no JSON file.
             for (name, body) in [("half.json", String(text.prefix(80))), ("list.json", "[1]"), ("old.json", text.replacingOccurrences(of: #""version":2"#, with: #""version":1"#)),
-                                 ("other.json", String(decoding: try commit(other).encoded(), as: UTF8.self)), ("less.json", text.replacingOccurrences(of: #""title":"Book","#, with: "")), ("note.txt", text)] {
+                                 ("other.json", String(decoding: try commit(other).stored(), as: UTF8.self)), ("less.json", text.replacingOccurrences(of: #""title":"Book","#, with: "")), ("note.txt", text)] {
                 try await store.putIfAbsent(folder + name, .bytes(data(body)))
             }
             try await assertCommits(remote, [good])
@@ -179,9 +176,8 @@ final class SyncRemoteTests: XCTestCase {
             try await assertCommits(here, [first, second])
             XCTAssertEqual(store.requests().filter { $0.hasPrefix("get") }, [])
             // One that was deleted and stored again is read again.
-            var changed = first
-            changed.title = "Changed"
-            try await replace(store, try RemoteKey.commit(book, first.commitID), String(decoding: try changed.encoded(), as: UTF8.self))
+            let changed = first.titled("Changed")
+            try await replace(store, try RemoteKey.commit(book, first.commitID), String(decoding: try changed.stored(), as: UTF8.self))
             try await assertCommits(here, [changed, second])
         }
     }
@@ -310,7 +306,7 @@ final class SyncRemoteTests: XCTestCase {
             let again = try await another.deleteBook(book)
             XCTAssertEqual(again, tombstone)
             // One of a newer version.
-            for key in [try RemoteKey.tombstone(book), try RemoteKey.deletionMarker(book)] { try await replace(store, key, #"{"version":2}"#) }
+            for key in [try RemoteKey.tombstone(book), try RemoteKey.deletedMarker(book)] { try await replace(store, key, #"{"version":2}"#) }
             await assertThrows(.newerFormat) { try await another.tombstone(book, .fresh) }
             let books = try await another.books()
             XCTAssertEqual(books, [.init(bookID: book, state: .newer), .init(bookID: other, state: .synced)])
@@ -441,6 +437,11 @@ final class SyncRemoteTests: XCTestCase {
         XCTAssertGreaterThan(sync.count, 5)
         for (file, imports) in sync {
             XCTAssertTrue(imports.allSatisfy { ["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains($0) }, "\(file): \(imports)")
+        }
+        // The engine is about an open book, so it knows that and its rules.
+        for (file, imports) in try imports(in: sources.appendingPathComponent("Engine")) {
+            let allowed = ["import Foundation", "import ImageFlowBook", "import ImageFlowBookCore", "import ImageFlowBookRules"]
+            XCTAssertTrue(imports.allSatisfy(allowed.contains), "\(file): \(imports)")
         }
         // The iCloud store is a target of its own, in which one file meets CloudKit.
         let cloudKit = try imports(in: sources.appendingPathComponent("CloudKit")).filter { $0.value.contains { $0.contains("CloudKit") } }

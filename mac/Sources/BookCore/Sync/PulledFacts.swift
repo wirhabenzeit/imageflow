@@ -6,11 +6,7 @@ public enum PulledFacts {
     /// `here`: the file. One that is damaged, or was written by a newer version, says nothing, and neither does an entry that is not valid.
     public static func merged(photos: JObject, here: [UInt8]?, remote: JObject, keepLocal: Set<String>) -> [(id: String, fact: JObject?)] {
         let file = here.flatMap { try? JSONParser.parse($0) }?.object
-        let written = file?.number("version") == 1 ? file?.object("assets") ?? JObject() : JObject(), local = JObject()
-        for (id, entry) in written.entries {
-            let alone = JObject([("version", .number(1)), ("assets", .record([(id, entry)]))])
-            if let fact = try? SyncSchema.assetsMeta(.object(alone)).object?.object("assets")?.object(id) { local[id] = .object(fact) }
-        }
+        let written = file?.number("version") == 1 ? file?.object("assets") ?? JObject() : JObject(), local = PushedFacts.read(here)
         let kept = Set(keepLocal.map(ExactString.init))
         let facts = photos.entries.compactMap { id, _ -> (id: String, fact: JObject?)? in
             let mine = local.object(id), theirs = remote.object(id)

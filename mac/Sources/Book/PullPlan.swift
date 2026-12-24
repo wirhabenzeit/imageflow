@@ -103,20 +103,27 @@ struct PullPlan: Codable, Sendable {
     }
 
     /// Records the version as last synced and takes the marker away, in one step.
-    func conclude(in state: StateFolder) throws {
-        var synced = synced
-        let marks = synced.localProps
-        synced.localProps = [:]
+    func conclude(in state: StateFolder) throws { try Self.store(synced, removing: ["pull", "abandoned"], in: state) }
+
+    /// Records a version as last synced, and takes these members away.
+    static func store(_ synced: SyncedRecord, removing gone: Set<String>, in state: StateFolder) throws {
         // Without `localProps`, which Electron refuses here.
-        let encoded = Self.object(JSONObject(try Self.encoder.encode(synced))!.ordered.filter { $0.key != "localProps" })
-        let record = try Self.changing(state.bytes(Self.recordName), setting: ("lastSynced", encoded), removing: ["pull", "abandoned"])
+        let encoded = object(JSONObject(try encoder.encode(synced))!.ordered.filter { $0.key != "localProps" })
+        try store(changing(state.bytes(recordName), setting: ("lastSynced", encoded), removing: gone), marks: synced.localProps, in: state)
+    }
+    /// The record, and the marks that belong to it.
+    static func store(_ record: Data, marks: [String: String], in state: StateFolder) throws {
         // First, and naming the record that follows: after a crash in between it counts for nothing, and the pull is concluded again.
-        if !marks.isEmpty {
-            struct Marks: Encodable { let version = 1, record: String, lastSynced: [String: String] }
-            try Self.replaceDurably(state, Self.marksName, with: try Self.encoder.encode(Marks(record: BookFiles.digest(record), lastSynced: marks)))
-        }
-        try Self.replaceDurably(state, Self.recordName, with: record)
-        if marks.isEmpty { BookFiles.remove(state.path + "/" + Self.marksName) }
+        if !marks.isEmpty { try replaceDurably(state, marksName, with: try encoder.encode(Marks(version: 1, record: BookFiles.digest(record), lastSynced: marks))) }
+        try replaceDurably(state, recordName, with: record)
+        if marks.isEmpty { BookFiles.remove(state.path + "/" + marksName) }
+    }
+    private struct Marks: Codable { let version: Int, record: String, lastSynced: [String: String]? }
+    /// The marks of the last synced version, if the file belongs to this `sync.json`.
+    static func marks(of record: Data?, in state: StateFolder) -> [String: String] {
+        guard let record, let bytes = try? state.bytes(marksName), let marks = try? JSONDecoder().decode(Marks.self, from: bytes),
+              marks.version == 1, marks.record == BookFiles.digest(record), let own = marks.lastSynced, own.values.allSatisfy(isDigest) else { return [:] }
+        return own
     }
 
     /// Gives the pull up, in one step: the record has no `pull` and no `lastSynced` any more, and `trace` says why. The rest stays.
@@ -133,7 +140,7 @@ struct PullPlan: Codable, Sendable {
     }()
 
     /// `sync.json` with one member set and others gone; what else is in it stays byte for byte. nil: a new one.
-    private static func changing(_ file: Data?, setting member: (key: String, value: Data), removing gone: Set<String>) throws -> Data {
+    static func changing(_ file: Data?, setting member: (key: String, value: Data), removing gone: Set<String>) throws -> Data {
         guard let record = JSONObject(file ?? Data("{\"version\":1}".utf8)) else {
             throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.")
         }
@@ -144,7 +151,7 @@ struct PullPlan: Codable, Sendable {
         if let at = members.firstIndex(where: { $0.key == member.key }) { members[at].value = member.value } else { members.append(member) }
         return object(members) + Data("\n".utf8)
     }
-    private static func object(_ members: [(key: String, value: Data)]) -> Data {
+    static func object(_ members: [(key: String, value: Data)]) -> Data {
         var out = Data("{".utf8)
         for (index, member) in members.enumerated() {
             if index > 0 { out += Data(",".utf8) }

@@ -1,0 +1,81 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowBookRules
+
+/// The book on this Mac, as one step of a sync sees it: saved, read from the disk, and with what is known of its pictures.
+struct LocalBook {
+    let saved: SavedBook, id: String
+    let state: SyncState
+    /// `assets-meta.json` and `mirror.json`, by photo and by source.
+    let facts: JObject, mirror: JObject
+    let pictures: SyncPicturesHere
+    var revision: String { state.revision }
+    var title: String { state.project.string("title") ?? "" }
+
+    /// Throws `SnapshotRefused.unreadable` when a file of the book could not be read: without it the book would look as if the file had been removed.
+    init(_ saved: SavedBook, id: String, pictures: SyncPicturesHere) throws {
+        (self.saved, self.id, self.pictures) = (saved, id, pictures)
+        state = try Self.state(saved)
+        facts = PushedFacts.read(saved.facts.map(Array.init))
+        mirror = MirrorReadings.read(saved.mirror.map(Array.init))
+    }
+    static func state(_ saved: SavedBook) throws -> SyncState {
+        func readings(_ files: [String: ContentReading]) -> [ExactString: FileReading] {
+            Dictionary(files.map { path, reading in
+                switch reading {
+                case .digest(let digest): return (ExactString(path), .digest(digest))
+                case .missing: return (ExactString(path), .missing)
+                case .danglingLink: return (ExactString(path), .danglingLink)
+                case .unreadable: return (ExactString(path), .unreadable)
+                }
+            }) { one, _ in one }
+        }
+        return try SyncState(BookSchema.load(project: Array(saved.project), photos: Array(saved.photos)), files: readings(saved.files), template: readings(saved.template))
+    }
+    /// The texts and files a `project.json` has in the book's folder.
+    @Sendable static func ownedFiles(_ project: Data) throws -> [String] { SyncState.ownedFiles(of: try BookSchema.parseProject(JSONParser.parse(Array(project)))) }
+
+    /// What is seen of the photos, as far as the book's facts are of just that. Where the app has not recorded yet what it sees, there is nothing to send.
+    var observed: ObservedPhotos {
+        var observed = ObservedPhotos()
+        for (id, file) in pictures.files where facts.object(id)?.string("digest") == file.digest { observed.digests[ExactString(id)] = file.digest }
+        for (id, key) in pictures.keys {
+            guard pictures.files[id] == nil, let digest = facts.object(id)?.string("digest") else { continue }
+            observed.digests[ExactString(id)] = digest
+            observed.keys[ExactString(id)] = key
+        }
+        // One without a fact has nothing that could carry its marks.
+        for (id, marks) in pictures.marks where facts.has(id) { observed.marks[ExactString(id)] = marks.digest }
+        return observed
+    }
+    /// A file of the book with these contents.
+    func place(of digest: String) -> URL? {
+        state.content.entries.first { $0.value.string == digest }.map { saved.folder.appendingPathComponent($0.key) }
+    }
+    /// When the user's last edit was saved.
+    var savedAt: Date? {
+        ["project.json", "photos.json"].compactMap { try? FileManager.default.attributesOfItem(atPath: saved.folder.appendingPathComponent($0).path)[.modificationDate] as? Date }.max()
+    }
+}
+
+extension SyncedRecord {
+    var synced: SyncedCommit {
+        func exact(_ map: [String: String]) -> [ExactString: String] { Dictionary(map.map { (ExactString($0.key), $0.value) }) { one, _ in one } }
+        return SyncedCommit(commitID: commitId, bookStateRevision: bookStateRevision, photoDigests: exact(photoDigests), localDigests: exact(localDigests), localKeys: exact(localKeys),
+                            localMarks: exact(localProps))
+    }
+
+    /// What is recorded once this Mac's book holds a version whose facts of the photos are `facts`. What a photo in `ahead` was compared with stays as it was, so that it
+    /// still counts as changed here until it was sent.
+    init(_ header: CommitHeader, revision: String, facts: JObject, local: LocalBook, before: SyncedRecord?, photos: JObject, ahead: (originals: Set<ExactString>, marks: Set<ExactString>)) {
+        self.init(commitId: header.commitID, bookId: header.bookID, bookStateRevision: revision, stateDigest: header.stateDigest)
+        for (id, digest) in PushedFacts.digests(facts) { photoDigests[id.text] = digest }
+        for (id, file) in local.pictures.files where photos.has(id) && !ahead.originals.contains(ExactString(id)) { localDigests[id] = file.digest }
+        func kept(_ old: [String: String]?, _ new: [String: String], _ ahead: Set<ExactString>) -> [String: String] {
+            (old ?? [:]).merging(new.filter { !ahead.contains(ExactString($0.key)) }) { $1 }.filter { photos.has($0.key) }
+        }
+        localKeys = kept(before?.localKeys, local.pictures.keys, ahead.originals)
+        localProps = kept(before?.localProps, local.pictures.marks.mapValues(\.digest), ahead.marks)
+    }
+}

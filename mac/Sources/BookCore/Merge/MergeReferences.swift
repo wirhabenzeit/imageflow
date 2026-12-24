@@ -43,7 +43,7 @@ extension Merger {
     func restoreReferenced(_ kind: MergeConflict.Kind, _ section: String, _ noun: String, _ ids: [String], into merged: JObject, _ base: JObject?, _ local: JObject?, _ remote: JObject?, removed: inout Set<ExactString>) {
         func present(_ v: JSON?) -> JSON? { v?.isNull == true ? nil : v }
         for id in ids where !merged.has(id) && !removed.contains(ExactString(id)) {
-            guard let restored = present(local?[id]) ?? present(remote?[id]) ?? base?[id] else { continue }
+            guard let restored = present(local?[id]) ?? present(remote?[id]) ?? base?[id].flatMap({ hasDispute($0) ? nil : $0 }) else { continue }
             let here = local?.has(id) ?? false, there = remote?.has(id) ?? false, path = [section, id, "referenced"], place = "\(noun) “\(id)”"
             let keeping: MergeSide = here ? .local : .remote, winner = chooseSide(kind, path, keeping)
             if winner == keeping { merged[id] = restored } else { removed.insert(ExactString(id)) }

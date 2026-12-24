@@ -20,6 +20,21 @@ public struct CommitHeader: Equatable, Sendable {
         self.createdAt = createdAt; self.title = ExactString(Self.shortened(title)); self.stateDigest = stateDigest; self.coverDigest = coverDigest
         _ = try SyncSchema.object(.refused, SyncSchema.commitHeader)(json)
     }
+    /// A commit whose ID says all that is in it: whoever makes the same one gets the same ID, and it is one commit on the remote.
+    public init(joining parents: [CommitHeader], bookStateRevision: String, title: String, stateDigest: String) throws {
+        // The time and the cover of the latest: nothing here may depend on the Mac.
+        func header(_ id: String) throws -> CommitHeader {
+            guard let last = parents.last else { throw SyncFormatError.incomplete }
+            return try CommitHeader(commitID: id, bookID: last.bookID, parents: parents.map(\.commitID), bookStateRevision: bookStateRevision, createdAt: last.createdAt, title: title,
+                                    stateDigest: stateDigest, coverDigest: parents.compactMap(\.coverDigest).last)
+        }
+        var hex = Array(ContentDigest.of(try header(Self.unnamed).encoded()).utf8.prefix(32))
+        // As a UUID of version 8, which is for hashes.
+        (hex[12], hex[16]) = (UInt8(ascii: "8"), UInt8(ascii: "a"))
+        let parts = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(decoding: hex[$0], as: UTF8.self) }
+        self = try header(parts.joined(separator: "-"))
+    }
+    private static let unnamed = "00000000-0000-0000-0000-000000000000"
     private init(_ header: JObject) {
         commitID = header.string("commitId") ?? ""; bookID = header.string("bookId") ?? ""; parents = header.array("parents")?.strings ?? []
         bookStateRevision = header.string("bookStateRevision") ?? ""; createdAt = header.string("createdAt") ?? ""; title = ExactString(header.string("title") ?? "")

@@ -36,11 +36,17 @@ public struct MergeConflict: Sendable {
     public let winner: MergeSide
     /// Whole files or overlapping texts, for which the app suggests keeping a copy.
     public var isFileConflict: Bool { kind == .templateFile || kind == .fileContent || kind == .textContent }
+    /// The same under another ID: where several merges follow each other, each has conflicts of its own.
+    public func named(_ id: String) -> MergeConflict {
+        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner)
+    }
 }
 
 /// How the user settled conflicts of an earlier merge of the same versions.
 public struct MergeChoices: Sendable {
     public var defaultSide: MergeSide?, byID: [ExactString: MergeSide]
+    /// `defaultSide` wins every conflict without a choice of its own, also where it has removed what the other side edited or uses. Otherwise the side that still has it does.
+    public var isStrict = false
     public init(defaultSide: MergeSide? = nil, byID: [ExactString: MergeSide] = [:]) { self.defaultSide = defaultSide; self.byID = byID }
 }
 
@@ -63,7 +69,7 @@ public struct MergeRefused: Error, Equatable, LocalizedError {
 /// wins, and the conflict is reported.
 public func mergeBooks(base: BookVersion, local: BookVersion, remote: BookVersion, texts: [ExactString: TextVersions] = [:],
                        prefer: MergeSide = .remote, choices: MergeChoices = MergeChoices()) throws -> MergedBook {
-    let merger = Merger(prefer: choices.defaultSide ?? prefer, byID: choices.byID)
+    let merger = Merger(prefer: choices.defaultSide ?? prefer, byID: choices.byID, isStrict: choices.isStrict)
     // The merge shares records with what it is given and changes them, so it gets copies.
     return try merger.merge(base.copy, local.copy, remote.copy, texts)
 }
