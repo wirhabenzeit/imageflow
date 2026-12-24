@@ -153,8 +153,9 @@ export const pageAsks = {
 /** What the page tells the app unasked. Each is the present state of its kind; a newer one replaces one on its way. */
 export const pageEvents = {
   editBar: editBarReport,
-  /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. */
-  editing: named('PageEditing', z.object({ active: boolean })),
+  /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. An
+   * editor has a label and says where it is (`ActiveBookEditor`): an agent may change the other sheets meanwhile. */
+  editing: named('PageEditing', z.object({ active: boolean, label: string.optional(), spread: string.optional(), page: string.optional(), field: string.optional() })),
   /** Whether the page has edits that it has not asked the app for yet, or that were not answered. */
   pending: named('PagePending', z.object({ active: boolean })),
   /** Whether keys go into a text of the page: Undo is then the text's. */

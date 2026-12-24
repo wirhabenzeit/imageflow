@@ -1,11 +1,12 @@
 // Agent access of the app with `--swift-document`: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
-// `tools/list` while the app is closed, `list_books`, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed
-// and started again, a crash, and the invocation of agents that were connected to the Electron app.
+// `tools/list` while the app is closed, `list_books`, changes of the book by an agent (in the window, beside the user's typing, taken back, sent twice) and its history of saves,
+// a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
+// that were connected to the Electron app.
 // Everything is in a temporary folder; no configuration of an agent is read or written.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/agents.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -13,6 +14,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { build } from 'esbuild';
+import { windowOf } from './swift-document-edits.mjs';
 
 const contents = resolve('.build/mac/ImageFlow.app/Contents'), helper = join(contents, 'Helpers/imageflow-mcp'), executable = join(contents, 'MacOS/ImageFlow');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-agents-')));
@@ -23,6 +26,23 @@ const book = join(copies, 'books/Agents.imageflow');
 await mkdir(userData, { recursive: true });
 await cp('sample/starter', book, { recursive: true });
 await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
+// The starter's own editor of an element is a map, which needs the internet. This one saves a turn with each click.
+const template = join(book, 'template/index.tsx'), code0 = await readFile(template, 'utf8');
+const code1 = code0.replace('    panorama: spread({', `    dial: spread({
+      label: 'Dial',
+      elements: { dial: {
+        label: 'Dial', parameters: { turns: p.number({ label: 'Turns', default: 0 }) },
+        editor: { label: 'Edit dial', parameters: ['turns'], presentation: 'inline',
+          component: ({ values, set }) => <button style={{ width: '100%', height: '100%' }} onClick={() => set({ turns: values.turns + 1 })}>{values.turns}</button> },
+      } },
+      render: (ctx) => <Paper context={ctx}><ctx.Element id="dial" rect={ctx.geometry.spread('bleed')}><span>{ctx.elements.dial.params.turns}</span></ctx.Element></Paper>,
+    }),
+$&`);
+assert.notEqual(code1, code0);
+await writeFile(template, code1);
+const manifest = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
+manifest.spreads.splice(-1, 0, { id: 'dial', definition: 'dial', params: {}, boxes: {}, elements: { dial: { params: {} } } });
+await writeFile(join(book, 'project.json'), JSON.stringify(manifest, null, 2) + '\n');
 
 let failed = 0, apps = 0;
 async function check(name, body) {
@@ -67,7 +87,12 @@ class App {
     });
   }
   agents(on) { return this.request({ cmd: 'agents', ...(on === undefined ? {} : { on }) }); }
-  opened() { return until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.find(one => one.book === 'Agents')); }
+  /** The first start after a build takes long. The template is not the starter's own any more, so the app asks about it each time, and does not quit before it has an answer. */
+  async opened() {
+    const asks = one => one.book === 'Agents' && one.sheets.some(({ buttons }) => buttons.includes('Not Now'));
+    await until('the book is open', async () => (await this.request({ cmd: 'state' })).documents.some(asks), 90);
+    await this.request({ cmd: 'press', title: 'Not Now' });
+  }
   async quit() { await this.request({ cmd: 'quit' }); await this.ended; }
 }
 
@@ -83,9 +108,17 @@ const call = (client, name, args = {}) => client.callTool({ name, arguments: arg
 const code = result => { assert.equal(result.isError, true, JSON.stringify(result).slice(0, 300)); return result.structuredContent.error.code; };
 const exists = path => lstat(path).then(() => true, () => false);
 
+const tokens = new Set();
+/** What the connection file says now. */
+async function connected() {
+  const now = JSON.parse(await readFile(connection, 'utf8'));
+  tokens.add(now.token);
+  return now;
+}
+
 /** Sends lines to the app's socket and returns all it answers until it closes the connection. */
 async function raw(...lines) {
-  const socket = connect(JSON.parse(await readFile(connection, 'utf8')).socket);
+  const socket = connect((await connected()).socket);
   let answer = '';
   socket.on('data', data => { answer += data; });
   socket.on('error', () => {});
@@ -117,7 +150,7 @@ try {
   let first;
   await check('on: a private file and socket, and the open book', async () => {
     assert.equal((await app.agents(true)).on, true);
-    const { socket } = JSON.parse(await readFile(connection, 'utf8'));
+    const { socket } = await connected();
     for (const [path, mode] of [[connection, 0o600], [socket, 0o600], [dirname(socket), 0o700]]) assert.equal((await lstat(path)).mode & 0o777, mode, path);
     const result = await call(claude, 'list_books');
     assert.notEqual(result.isError, true);
@@ -143,6 +176,189 @@ try {
     assert.equal(project.history.undo, 'Add Line');
   });
 
+  // What the user sees, and what the agent does.
+  const window = windowOf(command => app.request({ cmd: 'window', book: 'Agents', command }), until);
+  const shown = () => app.request({ cmd: 'editing', book: 'Agents' }), menu = action => app.request({ cmd: 'action', book: 'Agents', action });
+  const saved = async name => JSON.parse(await readFile(join(book, name + '.json'), 'utf8')), spread = (project, id) => project.spreads.find(one => one.id === id);
+  const now = async () => (await call(claude, 'list_books')).structuredContent.projects[0];
+  const heading = (spread, value) => ({ op: 'set_parameter', scope: 'spread', spread, key: 'heading', value });
+  let keys = 0, change;
+  const apply = async (operations, more = {}) => {
+    const { project, revision } = await now();
+    const args = { project, expectedRevision: revision, idempotencyKey: 'check-' + ++keys, label: 'Agent change ' + keys, operations, ...more };
+    return { args, result: await call(claude, 'apply_book_changes', args) };
+  };
+  const setting = async key => (await window.inspector('state')).bookFields.find(field => field.key === key)?.value;
+  /** Until the page has drawn the book as it is now, and all else shows it. */
+  const isShown = () => until('the window shows the book as it is', async () => { const all = await shown(); return all.isCurrent && all.pageTook?.[0] === all.number && all; }, 20);
+
+  await check('a dry run says what would change, and changes nothing', async () => {
+    await app.request({ cmd: 'save', book: 'Agents' });
+    const before = await shown(), files = await saved('project');
+    const { result: { structuredContent: plan } } = await apply([heading('coast', 'Only planned')], { dryRun: true });
+    assert.deepEqual([plan.state, plan.committed, plan.dryRun, plan.affectedSpreads], ['ready', false, true, ['coast']]);
+    const after = await shown();
+    assert.deepEqual([after.number, after.undo], [before.number, before.undo]);
+    assert.deepEqual(await saved('project'), files);
+  });
+  await check('a change shows in page, settings and sidebar, is on disk when it is answered, and ⌘Z takes all of it back', async () => {
+    const { ids } = await window.settled(), old = spread(await saved('project'), 'coast').params.heading;
+    await window.select(ids.indexOf('coast'));
+    await window.sidebar('settings', { collapsed: false });
+    assert.equal(await setting('headingFont'), 'serif');
+    await window.timed(async () => { change = await apply([heading('coast', 'Written by an agent'), { op: 'set_parameter', scope: 'document', key: 'headingFont', value: 'sans' }, { op: 'duplicate_spread', spread: 'coast' }]); }, 'the agent’s change');
+    const answer = change.result.structuredContent;
+    assert.deepEqual([answer.state, answer.committed, answer.history.undo], ['ready', true, 'Agent change ' + keys], JSON.stringify(answer));
+    assert.equal(spread(await saved('project'), 'coast').params.heading, 'Written by an agent');
+    assert.equal((await now()).revision, answer.revision);
+    await isShown();
+    assert.equal(await setting('headingFont'), 'sans');
+    await until('the sidebar has the new spread', async () => (await shown()).ids.length === ids.length + 1);
+    // Settings is still open from switching agents on, and would have the ⌘Z if it were in front.
+    await app.request({ cmd: 'front', book: 'Agents' });
+    assert.equal((await menu('undoBook:')).enabled, true);
+    await until('the sidebar is as before', async () => (await shown()).ids.length === ids.length);
+    await isShown();
+    assert.equal(await setting('headingFont'), 'serif');
+    await app.request({ cmd: 'save', book: 'Agents' });
+    assert.equal(spread(await saved('project'), 'coast').params.heading, old);
+    assert.equal((await shown()).redo, 'Agent change ' + keys);
+  });
+  await check('the same request again changes nothing, and one for an older book is refused', async () => {
+    const before = await shown();
+    const again = (await call(claude, 'apply_book_changes', change.args)).structuredContent;
+    assert.deepEqual([again.replayed, again.checkpointId], [true, change.result.structuredContent.checkpointId]);
+    const stale = await call(claude, 'apply_book_changes', { ...change.args, idempotencyKey: 'stale', expectedRevision: change.result.structuredContent.revision });
+    assert.equal(code(stale), 'REVISION_CONFLICT');
+    assert.deepEqual(stale.structuredContent.error.changed, ['project.json']);
+    assert.equal(stale.structuredContent.error.currentRevision, (await now()).revision);
+    const wrong = await apply([heading('coast', 'Not made'), { op: 'remove_spread', spread: 'nowhere' }]);
+    assert.equal(code(wrong.result), 'SPREAD_NOT_FOUND');
+    assert.equal(wrong.result.structuredContent.error.operationIndex, 1);
+    assert.equal((await shown()).number, before.number);
+  });
+  await check('where the user is typing an agent is refused; another spread it may change, and the typing goes on', async () => {
+    const { ids } = await window.settled();
+    await window.select(ids.indexOf('title'));
+    await window.click(0.73, 0.83);
+    await until('typing', async () => await window.bar() === 'text' && (await shown()).typing, 10);
+    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    await window.tell({ cmd: 'surface', text: 'typed ' });
+    await until('typed', async () => (await typed())?.includes('typed '), 5);
+    const before = await shown();
+    for (const operations of [[heading('title', 'Over the typing')], [{ op: 'set_title', title: 'The whole book' }]]) {
+      const { result } = await apply(operations);
+      assert.equal(code(result), 'EDIT_IN_PROGRESS');
+      const { activeEditor } = result.structuredContent.error;
+      assert.equal(activeEditor.spread, 'title');
+      assert.match(activeEditor.field, /heading/);
+    }
+    assert.equal((await shown()).number, before.number);
+    const beside = await apply([heading('weather', 'Beside the typing')]);
+    assert.equal(beside.result.structuredContent.committed, true, JSON.stringify(beside.result.structuredContent));
+    await until('the page has it', async () => (await shown()).pageTook?.[0] >= before.number + 1);
+    assert.ok((await typed()).includes('typed '));
+    await window.act('done');
+    await until('the typing is saved', async () => spread(await saved('project'), 'title').params.heading.includes('typed '));
+    assert.equal(spread(await saved('project'), 'weather').params.heading, 'Beside the typing');
+    assert.equal((await shown()).refused.count, before.refused.count);
+    const { result } = await apply([heading('title', 'After the typing')]);
+    assert.equal(result.structuredContent.committed, true);
+  });
+  await check('what the user changes in an open editor is saved, whatever an agent does beside it', async () => {
+    const { ids } = await window.settled(), before = await shown();
+    await window.select(ids.indexOf('dial'));
+    const editing = () => window.evaluate('JSON.stringify(window.__imageflowEditing ?? "")');
+    await window.evaluate(`(void window.__imageflowOpenEditor({ element: 'dial' }), 'true')`);
+    await until('the editor is open', async () => await editing() === 'element editor', 30);
+    const turns = async () => spread(await saved('project'), 'dial').elements.dial.params?.turns ?? 0;
+    const click = async () => { const last = await turns(); await window.click(0.5, 0.5); return last; };
+    await until('it takes clicks', async () => { await click(); await sleep(500); return await turns() > 0; }, 30);
+    await sleep(1000);
+    // The page sends its edits late, and the second time does not even say that it has one: then the agent is faster.
+    const hold = says => window.evaluate(`(() => {
+      const channel = window.__imageflowChannel, request = window.__heldRequest ??= channel.request, event = window.__heldEvent ??= channel.event;
+      channel.request = (type, ...rest) => type === 'requestEdit' ? new Promise(done => setTimeout(done, 3000)).then(() => request.call(channel, type, ...rest)) : request.call(channel, type, ...rest);
+      channel.event = (type, ...rest) => type === 'pending' && !${says} ? undefined : event.call(channel, type, ...rest);
+      return 'true';
+    })()`);
+    try {
+      for (const says of [true, false]) {
+        await hold(says);
+        const last = await click();
+        await sleep(400);
+        const { result } = await apply([heading('coast', 'Beside the editor ' + says)]);
+        // An edit under way comes first, and makes a newer book than the agent knows.
+        if (says) assert.equal(code(result), 'REVISION_CONFLICT');
+        else {
+          assert.equal(result.structuredContent.committed, true, JSON.stringify(result.structuredContent));
+          assert.equal(await turns(), last, 'the agent was first');
+        }
+        await until('the change of the editor is saved', async () => await turns() === last + 1, 15);
+        assert.equal(await editing(), 'element editor');
+      }
+    } finally { await window.evaluate(`(() => { const channel = window.__imageflowChannel; channel.request = window.__heldRequest; channel.event = window.__heldEvent; return 'true'; })()`); }
+    assert.equal(spread(await saved('project'), 'coast').params.heading, 'Beside the editor false');
+    assert.equal((await shown()).refused.count, before.refused.count);
+    // It goes on, too.
+    const last = await click();
+    await until('the next click is saved', async () => await turns() === last + 1, 15);
+    await window.select(ids.indexOf('coast'));
+  });
+  await check('a value in a field of the window that is not entered yet keeps an agent out, too', async () => {
+    const { id, value } = await window.typeInInspector();
+    const { result } = await apply([heading('weather', 'Not now')]);
+    assert.equal(code(result), 'EDIT_IN_PROGRESS');
+    assert.match(result.structuredContent.error.message, /Nothing can be saved while it is open\.$/);
+    await app.request({ cmd: 'endTyping', book: 'Agents' });
+    await until('it is entered', async () => JSON.stringify(spread(await saved('project'), id)).includes(JSON.stringify(value).slice(1, -1)));
+  });
+  await check('a call that is given up while it waits for the window changes nothing, and can be made again', async () => {
+    const { project, revision } = await now(), before = await shown(), stop = new AbortController();
+    const args = { project, expectedRevision: revision, idempotencyKey: 'given-up', label: 'Given up', operations: [heading('coast', 'Given up')] };
+    // The page says that it has an edit under way.
+    const pending = active => window.evaluate(`(window.__imageflowChannel.event('pending', { active: ${active} }), 'true')`);
+    await pending(true);
+    await sleep(200);
+    const waiting = assert.rejects(claude.callTool({ name: 'apply_book_changes', arguments: args }, { signal: stop.signal }));
+    await sleep(500);
+    stop.abort();
+    await waiting;
+    // The app hears of it through the helper, on another way than of the window: what is made before that counts.
+    await sleep(1000);
+    await pending(false);
+    await sleep(700);
+    assert.equal((await shown()).number, before.number);
+    const { structuredContent: answer } = await call(claude, 'apply_book_changes', args);
+    assert.deepEqual([answer.committed, answer.replayed], [true, undefined], JSON.stringify(answer));
+  });
+  await check('the history has every save, by whom, and Electron can read it', async () => {
+    const list = async args => (await call(claude, 'list_book_checkpoints', { project: first.project, ...args })).structuredContent;
+    const all = await list({ limit: 50 }), labels = all.checkpoints.map(one => one.label);
+    assert.equal(all.nextCursor, null);
+    assert.deepEqual(all.changedOutsideSinceLatest, []);
+    assert.deepEqual(all.checkpoints.flatMap(one => one.changedOutsideBefore ?? []), []);
+    const agents = all.checkpoints.filter(one => one.origin === 'mcp');
+    assert.equal(agents.length, 5, labels.join('|'));
+    assert.ok(labels.includes('Undo ' + change.args.label), labels.join('|'));
+    const { checkpoints: [one] } = await list({ idempotencyKey: change.args.idempotencyKey });
+    assert.equal(one.checkpointId, change.result.structuredContent.checkpointId);
+    assert.equal(one.mcp.client, 'Check agent');
+    assert.equal(one.mcp.changes.length, 3);
+    const ledgers = (await readdir(work, { recursive: true })).filter(path => path.endsWith('history/ledger.jsonl'));
+    assert.equal(ledgers.length, 1, ledgers.join('|'));
+    const reader = join(work, 'reader.mjs');
+    await build({ entryPoints: ['desktop/persistence.ts'], outfile: reader, bundle: true, platform: 'node', format: 'esm', logLevel: 'error',
+      banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)});` } });
+    const { bookStateFolder, configurePersistence, readSaveLedger } = await import(reader);
+    configurePersistence(join(work, 'electron'));
+    await mkdir(join(await bookStateFolder(book, true), 'history'));
+    await cp(join(work, ledgers[0]), join(await bookStateFolder(book, true), 'history/ledger.jsonl'));
+    const { records, unreadable } = await readSaveLedger(book);
+    assert.equal(unreadable, 0);
+    assert.deepEqual(records.map(record => record.checkpoint).reverse(), all.checkpoints.map(one => one.checkpointId));
+  });
+
   await check('other tools say that they are not there yet, and wrong arguments what is wrong', async () => {
     const result = await call(claude, 'check_book', { project: first.project });
     assert.equal(code(result), 'TOOL_NOT_AVAILABLE');
@@ -156,7 +372,7 @@ try {
     assert.notEqual((await call(claude, 'list_books')).isError, true);
   });
   await check('the socket: a wrong token, no token, and a line without an end', async () => {
-    const { token } = JSON.parse(await readFile(connection, 'utf8'));
+    const { token } = await connected();
     const list = JSON.stringify({ type: 'call', id: '1', name: 'list_books', args: {} });
     for (const lines of [[JSON.stringify({ type: 'hello', token: '0'.repeat(64), name: 'Other' }), list], [list]]) {
       const answers = await raw(...lines);
@@ -187,20 +403,23 @@ try {
   });
 
   await check('closed: file and socket are gone; started again it is still on, with another token and handle', async () => {
-    const before = JSON.parse(await readFile(connection, 'utf8'));
+    const before = await connected();
     await app.quit();
     assert.equal(await exists(connection), false);
     assert.equal(await exists(dirname(before.socket)), false);
     assert.equal(code(await call(claude, 'list_books')), 'CONNECTION_UNAVAILABLE');
     app = await new App().start(book);
     await app.opened();
-    const after = JSON.parse(await readFile(connection, 'utf8'));
+    const after = await connected();
     assert.notEqual(after.token, before.token);
     const [project] = (await call(claude, 'list_books')).structuredContent.projects;
     assert.notEqual(project.project, first.project);
+    assert.equal(code(await call(claude, 'apply_book_changes', change.args)), 'PROJECT_CLOSED');
+    const again = (await call(claude, 'apply_book_changes', { ...change.args, project: project.project })).structuredContent;
+    assert.deepEqual([again.replayed, again.checkpointId], [true, change.result.structuredContent.checkpointId], JSON.stringify(again));
   });
   await check('what an app that was killed left is no obstacle, and is removed', async () => {
-    const before = JSON.parse(await readFile(connection, 'utf8'));
+    const before = await connected();
     app.child.kill('SIGKILL');
     await app.ended;
     assert.equal(await exists(connection), true);
@@ -231,7 +450,7 @@ try {
     assert.notEqual((await call(claude, 'list_books')).isError, true);
   });
   await check('turned off: agents are cut off, and nothing is left', async () => {
-    const { socket } = JSON.parse(await readFile(connection, 'utf8'));
+    const { socket } = await connected();
     assert.equal((await app.agents(false)).on, false);
     assert.equal(await exists(connection), false);
     assert.equal(await exists(dirname(socket)), false);
@@ -239,7 +458,13 @@ try {
     assert.deepEqual(JSON.parse(await readFile(join(userData, 'native-settings.json'), 'utf8')), { agentAccess: false });
     await app.quit();
   });
-  await check('the token is in no message and no argument', async () => { assert.doesNotMatch(log, /[0-9a-f]{64}/); });
+  await check('the token is in no message and no argument', async () => {
+    assert.ok(tokens.size >= 3);
+    for (const token of tokens) assert.ok(/^[0-9a-f]{64}$/.test(token) && !log.includes(token));
+  });
+} catch (error) {
+  failed += 1;
+  console.log('FAIL ' + (error.stack ?? error));
 } finally {
   for (const client of clients) await client.close().catch(() => {});
   for (const app of running) { app.child.kill('SIGKILL'); await app.ended; }

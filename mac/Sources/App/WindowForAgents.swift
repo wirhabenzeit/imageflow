@@ -1,0 +1,53 @@
+import ImageFlowAgents
+import ImageFlowAgentTools
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowBookRules
+import ImageFlowTemplateCompiler
+
+/// What the tools of agents ask about a book's window (`AgentBook`).
+@MainActor
+final class WindowForAgents: AgentWindow {
+    private weak var document: BookDocument?
+    init(_ document: BookDocument) { self.document = document }
+
+    func state() async -> WindowState {
+        guard let document, let book = document.book else { return .free }
+        // First: the user's edits on their way were chosen in the book as it is, also those of an editor that is still open.
+        if book.pageHasEdits || document.editing.running > 0 { return .busy("an edit") }
+        if let open = book.pageEditing {
+            guard let label = open.label else { return .busy("a drag") }
+            return .editing(OpenEditor(label: label, spread: open.spread, page: open.page, field: open.field))
+        }
+        // A field of the window itself has no sheet to keep: like a focused field of the Electron app it holds back the whole book.
+        if let typed = book.inspector?.uncommittedLoss(in: book.window.firstResponder) {
+            if case .parameter(_, _, let key, _, _, _, _, _, let label) = typed { return .editing(OpenEditor(label: "Inspector", field: label ?? key)) }
+            return .editing(OpenEditor(label: "Inspector"))
+        }
+        return .free
+    }
+
+    func originals(of book: BookSnapshot) async -> RulesContext {
+        var known: [ExactString: PhotoOriginal?] = [:]
+        for (id, photo) in await document?.editing.pictures?.details() ?? [:] {
+            guard let width = photo.width, let height = photo.height, width > 0, height > 0 else { continue }
+            known[ExactString(id)] = PhotoOriginal(width: width, height: height, caption: photo.caption)
+        }
+        return RulesContext(originals: known)
+    }
+
+    func templateFault() async -> TemplateFault? {
+        guard let editing = document?.editing else { return nil }
+        if case .fault(let error) = await editing.template.current() {
+            return TemplateFault(isCompileError: true, error.problems.map { problem in
+                let place = problem.location.map { AgentDiagnostic.Location(path: $0.path, line: Double($0.line), column: Double($0.column)) }
+                return AgentDiagnostic(code: "template-compile-error", stage: .template, severity: .error, message: problem.message, location: place, suggestion: problem.suggestion)
+            })
+        }
+        guard let issues = await editing.declarations.report()?.issues else { return nil }
+        return TemplateFault(isCompileError: false, issues.map { issue in
+            AgentDiagnostic(code: issue.code ?? "template-load-failed", stage: .template, severity: .error, message: issue.message,
+                            location: issue.location?.path.map { AgentDiagnostic.Location(path: $0) }, suggestion: issue.suggestion)
+        })
+    }
+}

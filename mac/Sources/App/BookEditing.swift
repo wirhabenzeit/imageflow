@@ -91,7 +91,7 @@ final class BookEditing: DocumentHistory {
     /// An edit by one of the app's controls. `basedOn` is the book the control showed when the user began, never the one there is when the edit is sent; nil, where that
     /// is not known, is no book. What is open in the page is entered first, which makes a newer book.
     @discardableResult
-    func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .refuse) async -> Bool {
+    func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .applyBeside) async -> Bool {
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false
@@ -113,10 +113,10 @@ final class BookEditing: DocumentHistory {
             return nil
         }
     }
-    /// New contents for a text in the book's folder, chosen against the book with `basedOn`. A newer one refuses it: it would lose what the text became there.
+    /// New contents for a text in the book's folder, chosen against the book with `basedOn`. One in which the text is another refuses it: it would lose what the text became there.
     @discardableResult
     func write(_ contents: String, to text: String, basedOn: BookRevision) async -> Bool {
-        heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)))))
+        heard(await queue.request(EditRequest(basedOn: basedOn, edit: .text(ExactString(text), contents: ExactString(contents)), ifStale: .applyBeside)))
     }
     /// Whatever came last is meant, also what the page enters just before.
     private func step(_ edit: EditRequest.Edit) {
@@ -177,7 +177,8 @@ final class BookEditing: DocumentHistory {
             for one in ready { one.resume() }
         }
     }
-    private var running = 0
+    /// How many of them the book has not answered.
+    private(set) var running = 0
     private var idle: [CheckedContinuation<Void, Never>] = []
     /// Returns when every edit of the app's own controls has been answered. Not for use in one of them.
     func whenDone() async {
@@ -232,9 +233,9 @@ final class BookEditing: DocumentHistory {
             guard case .array(let list)? = try? JSONParser.parse(text) else { return refuse("INVALID_OPERATION", Self.unsupported) }
             edit = .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })
         }
-        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now.
+        // Undo is of whatever came last. An edit says what the page showed, and may mean another box than there is now, unless what changed since is elsewhere.
         let outcome = await queue.request(EditRequest(operationID: OperationID(request.operationId), basedOn: BookRevision(id: request.basedOn), edit: edit,
-                                                      label: request.label, ifStale: request.history == nil ? .refuse : .apply))
+                                                      label: request.label, ifStale: request.history == nil ? .applyBeside : .apply))
         switch outcome {
         case .applied(let applied):
             await pageHas(applied.follower.number)

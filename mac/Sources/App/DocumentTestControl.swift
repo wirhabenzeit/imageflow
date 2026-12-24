@@ -17,6 +17,7 @@ import ImageFlowEditing
 ///   {"cmd":"press","title":…}                    a button of a sheet
 ///   {"cmd":"copyPlace","path":…}                 what the panel of Save a Copy… answers
 ///   {"cmd":"action","book":…,"action":"undo:"}   sends a menu command to the window, if its menu item would be enabled
+///   {"cmd":"front","book":…}                    makes the window the key one, if the app is active, as a click on it does; "was" is the title of the one before
 ///   {"cmd":"validate","book":…,"actions":[…]}    whether the menu commands are enabled, and their titles
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
@@ -92,6 +93,10 @@ final class DocumentTestControl {
             guard let button = sheets.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == text("title") }) else { throw EditorError("No button " + text("title")) }
             button.performClick(nil)
         case "copyPlace": UnsavedSheet.place = URL(fileURLWithPath: text("path"))
+        case "front":
+            let window = try document(command).book!.window, before = NSApp.keyWindow?.title
+            window.makeKeyAndOrderFront(nil)
+            return ["was": before ?? NSNull()]
         case "action":
             let window = try document(command).book!.window, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
             guard offer(item, window) else { return ["enabled": false] }

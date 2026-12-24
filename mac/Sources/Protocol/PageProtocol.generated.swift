@@ -162,6 +162,10 @@ struct PageFinished: Codable, Equatable {
 
 struct PageEditing: Codable, Equatable {
     let active: Bool
+    var label: String? = nil
+    var spread: String? = nil
+    var page: String? = nil
+    var field: String? = nil
 }
 
 struct PagePending: Codable, Equatable {
