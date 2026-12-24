@@ -30,7 +30,7 @@ final class AgentBookTests: AgentToolsTestCase {
         open.window.say(.editing(OpenEditor(label: "crop editor")))
         let answer = try await open.apply(open.request("plan", title, dryRun: true)).answer
         XCTAssertEqual(answer?.committed, .bool(false))
-        XCTAssertEqual(answer?.revision, before.snapshot.contents)
+        XCTAssertEqual(answer?.revision, before.snapshot.listed.contents)
         XCTAssertNil(answer?.checkpointId)
         let after = await open.session.current
         XCTAssertEqual(after.number, before.number)

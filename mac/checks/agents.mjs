@@ -1,6 +1,6 @@
 // Agent access of the app with `--swift-document`: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
 // `tools/list` while the app is closed, `list_books`, changes of the book by an agent (in the window, beside the user's typing, taken back, sent twice) and its history of saves,
-// what it sees of the book and its template, before and after an edit, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
+// what it sees of the book and its template, before and after an edit, a text it imports and one it renames, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
 // that were connected to the Electron app.
 // Everything is in a temporary folder; no configuration of an agent is read or written.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/agents.mjs
@@ -419,6 +419,34 @@ try {
     const mended = await inspect('summary');
     assert.deepEqual([mended.checks.declarations, mended.diagnostics], ['passed', []]);
     assert.equal(mended.templateIdentity.current.hash, summary.templateIdentity.current.hash);
+  });
+  await check('an agent imports a text and renames one, on the open book', async () => {
+    const send = async (tool, args) => {
+      const { project, revision } = await now();
+      const { structuredContent: answer } = await call(claude, tool, { project, expectedRevision: revision, idempotencyKey: 'check-' + ++keys, ...args });
+      assert.equal(answer.committed, true, JSON.stringify(answer));
+      return answer;
+    };
+    const listed = async answer => {
+      const { structuredContent: view } = await call(claude, 'inspect_book', { project: first.project, view: 'sources', limit: 100 });
+      assert.equal(view.revision, answer.revision);
+      return new Map(view.items.map(({ id, path }) => [id, path]));
+    };
+    await mkdir(join(book, 'inbox'), { recursive: true });
+    await writeFile(join(book, 'inbox/From an agent.md'), 'Hello\n');
+    const imported = await send('import_sources', { kind: 'markdown', paths: ['inbox/From an agent.md'] }), [{ id }] = imported.sources;
+    assert.equal((await listed(imported)).get(id), `texts/${id}-From an agent.md`);
+    assert.equal((await now()).history.undo, 'Import assets');
+    const renamed = await send('rename_source', { source: id, name: 'Greeting' }), path = `texts/${id}-Greeting.md`;
+    assert.equal(renamed.source.path, path);
+    assert.equal((await listed(renamed)).get(id), path);
+    assert.equal(await readFile(join(book, path), 'utf8'), 'Hello\n');
+    assert.equal((await readdir(join(book, 'texts'))).filter(name => name.startsWith(id)).length, 1);
+    assert.equal((await now()).history.undo, 'Import assets', 'a new name is no step of Undo');
+    // The page has the whole book again, as after any change of its files, and follows the next edit.
+    await until('the window has the new files', async () => (await shown()).isCurrent, 20);
+    assert.equal((await apply([heading('coast', 'After the import')])).result.structuredContent.committed, true);
+    await isShown();
   });
   await check('what needs a rendered page says that it is not there yet, and wrong arguments what is wrong', async () => {
     assert.equal(code(await call(claude, 'inspect_book', { project: first.project, view: 'elements', spread: 'coast' })), 'TOOL_NOT_AVAILABLE');

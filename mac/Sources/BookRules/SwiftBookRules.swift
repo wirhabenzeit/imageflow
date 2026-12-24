@@ -133,10 +133,27 @@ public actor SwiftBookRules: BookRules {
         // The core gives a book its id when project.json changes anyway, but the store does with any edit.
         var book = edit.book
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
-        let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
+        var (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
+        if edit.relocates { try edits.merge(movedTexts(from: before, to: book, snapshot)) { $1 } }
         var change = BookChange(edits: edits, label: label, undoable: !edit.relocates, reply: reply(edit), rulesState: state)
         change.takesSourcesBack = SourceMembership(removedBetween: edit.book, and: before) != SourceMembership()
         return change
+    }
+
+    /// A text that has another name in the book's folder takes its file along, so that a save changes both at once. The other files of a book are not the rules' to write.
+    private func movedTexts(from old: LiveBook, to new: LiveBook, _ snapshot: BookSnapshot) throws -> [String: FileEdit] {
+        let (before, after) = (old.textFiles, new.textFiles)
+        var edits: [String: FileEdit] = [:]
+        for (id, path) in after {
+            // Names that differ only in how an accent is composed are one to the volume and to the store.
+            guard let from = before[id], from.text != path.text else { continue }
+            guard let contents = snapshot.documents[from.text] else { throw CommandError("SOURCE_NOT_FOUND", "Missing book file: " + from.text) }
+            guard snapshot.documents[path.text] == nil else { throw CommandError("DUPLICATE_SOURCE", "Another asset already has this name.") }
+            edits[path.text] = .write(contents)
+            // Another text may be listed with the same file.
+            if !after.values.contains(from) { edits[from.text] = .remove }
+        }
+        return edits
     }
 
     /// New contents for a text in the book's folder. The manifests stay as they are.

@@ -6,6 +6,7 @@ import ImageFlowAgents
 import ImageFlowBookCore
 @testable import ImageFlowBookRules
 import ImageFlowEditing
+@testable import ImageFlowPictures
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
 func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable () async -> Value) async throws -> Value {
@@ -15,13 +16,13 @@ func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ l
     }
 }
 
-/// Fixtures/calls.json, which Generator/main.ts writes.
+/// Fixtures/calls.json or sources.json, which the generator writes.
 struct AgentCalls {
     let project: Data, photos: Data, declarations: DefaultFormatDeclarations
     let steps: [JObject], fingerprints: [JObject]
 
-    init() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/calls.json")
+    init(_ name: String = "calls") throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
         let all = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object)
         project = Data(try XCTUnwrap(all.string("project")).utf8)
         photos = Data(try XCTUnwrap(all.string("photos")).utf8)
@@ -57,6 +58,12 @@ final class TestWindow: AgentWindow, @unchecked Sendable {
         return lock.withLock { fault.map(AgentTemplate.fault) ?? declared }
     }
     func pictures() async -> [String: AgentPicture] { lock.withLock { photos } }
+    /// Where the previews of imported photos go.
+    var previews: PicturePreviewStore?
+    func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport? {
+        guard let previews else { return nil }
+        return await FileImport.looking(at: files, as: kind, links: false, isExplicit: false, accept: accept, sources: FileSource.all(project: book.project, photos: book.photos), in: book.folder.path, previews)
+    }
 }
 
 /// Declarations that cannot be had.
@@ -97,6 +104,10 @@ class AgentToolsTestCase: XCTestCase {
         func apply(_ request: ApplyBookChangesArguments, _ file: StaticString = #filePath, _ line: UInt = #line) async throws -> Result<ApplyBookChangesResult, Error> {
             try await soon("the call", file, line) { do { return .success(try await agent.apply(request, by: AgentToolsTestCase.caller)) } catch { return .failure(error) } }
         }
+        /// A tool that only `AgentBook` knows, with what it threw.
+        func call<Answer: Sendable>(_ file: StaticString = #filePath, _ line: UInt = #line, _ work: @escaping @Sendable (AgentBook) async throws -> Answer) async throws -> Result<Answer, Error> {
+            try await soon("the call", file, line) { [agent] in do { return .success(try await work(agent)) } catch { return .failure(error) } }
+        }
         func file(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
     }
     static let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
@@ -109,6 +120,7 @@ class AgentToolsTestCase: XCTestCase {
         var files = ["project.json": calls.project, "photos.json": calls.photos, "template/index.tsx": Data("export default {};\n".utf8)]
         let sources = try JSONParser.parse(calls.project).object
         for (_, text) in sources?.object("texts")?.entries ?? [] { if let path = text.string ?? text.object?.string("path") { files[path] = Data("A text.\n".utf8) } }
+        for (_, text) in sources?.object("files")?.entries ?? [] { if let path = text.string { files[path] = Data("A file.\n".utf8) } }
         for (path, bytes) in files {
             let file = folder.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -130,6 +142,7 @@ class AgentToolsTestCase: XCTestCase {
         let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, saving: saving)
         sessions.append(session)
         let queue = EditQueue(session, rules: rules), window = TestWindow(), handle = UUID().uuidString.lowercased()
+        window.previews = try PicturePreviewStore(folder: work.appendingPathComponent("previews", isDirectory: true))
         if let template = template as? Declared { window.declared = .declared(template.declarations) }
         return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, Self.reference, patience: patience), handle: handle)
     }
@@ -144,8 +157,8 @@ class AgentToolsTestCase: XCTestCase {
     }
 }
 
-extension Result where Success == ApplyBookChangesResult, Failure == Error {
-    var answer: ApplyBookChangesResult? { try? get() }
+extension Result where Failure == Error {
+    var answer: Success? { try? get() }
     var refusal: AgentFailure? { if case .failure(let error) = self { return error as? AgentFailure }; return nil }
     var isCancelled: Bool { if case .failure(is CancellationError) = self { return true }; return false }
 }

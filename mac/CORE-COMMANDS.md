@@ -58,7 +58,7 @@ group needs beyond them goes into a file of its own.
 | Command | Ported | Changes | Editor | Still needed |
 | --- | --- | --- | --- | --- |
 | `add_sources` (new) | yes | photos, texts, files; puts sources in | own, `addProvided` and `addFile` of `desktop/project.ts` | The app copies or approves the files first. No operation of the TypeScript rules, so agents cannot send it there |
-| `relocate_sources` (new) | yes | photos, texts, files; says where originals are | own, `reference` of `desktop/source-actions.ts` | No step of Undo, so no other operation may be in the batch. No operation of the TypeScript rules |
+| `relocate_sources` (new) | yes | photos, texts, files; says where originals are, or that a text or file has another name in the book's folder | own, `reference` of `desktop/source-actions.ts` | No step of Undo, so no other operation may be in the batch. No operation of the TypeScript rules |
 | `set_photo_metadata` | yes | photos | own | |
 | `replace_source` | yes | spreads, cover, photos | – | The app has to pass `originals` (`RulesContext`); `SwiftBookRules` refuses it without them |
 | `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |

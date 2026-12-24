@@ -1171,6 +1171,42 @@ public actor BookSession {
         try? await replaceResources { own.takeBack(in: $0.path) }
     }
 
+    /// Gives a file in `files/` a second name, where the book is to look for it from the next edit on. The file keeps the first one, too, so whichever of the two books is on disk
+    /// finds it: `drop(resource:)` takes away the name that is not needed any more. After a crash both may be there, as a copy may be that no list names. Names that are one to
+    /// the volume, as they differ only in case, are exchanged at once, for which it returns true.
+    @discardableResult
+    public func duplicate(resource path: String, as name: String) async throws -> Bool {
+        guard BookPath.resourceFolders.contains(where: { path.hasPrefix($0 + "/") && name.hasPrefix($0 + "/") }) else { throw BookError.invalidChange("These files cannot be renamed.") }
+        let folder = snapshot.folder.path, staged = folder + "/" + BookPath.staging()
+        defer { BookFiles.remove(staged) }
+        let isSame = try await offMain { () -> Bool in
+            let (file, other) = (try BookFiles.info(folder + "/" + path), try BookFiles.infoIfPresent(folder + "/" + name))
+            guard BookFiles.isRegular(file) else { throw BookError.invalidChange("\(path) is no file.") }
+            if let other {
+                guard other.st_ino == file.st_ino, other.st_dev == file.st_dev else { throw BookFiles.failure("Renaming", name, EEXIST) }
+                return true
+            }
+            guard copyfile(folder + "/" + path, staged, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else { throw BookFiles.failure("Copying", path) }
+            try BookFiles.syncFile(staged)
+            return false
+        }
+        try await replaceResources { url in
+            let target = url.path + "/" + name
+            guard try isSame || BookFiles.infoIfPresent(target) == nil else { throw BookFiles.failure("Renaming", name, EEXIST) }
+            let code = try BookFiles.move(isSame ? url.path + "/" + path : staged, target)
+            guard code == 0 else { throw BookFiles.failure("Renaming", path, code) }
+            try BookFiles.syncDirectory((target as NSString).deletingLastPathComponent)
+        }
+        return isSame
+    }
+    /// Takes a file out of `files/` that neither this book nor the one on disk lists, nor one whose name a volume may take for the same.
+    public func drop(resource path: String) async {
+        guard BookPath.resourceFolders.contains(where: { path.hasPrefix($0 + "/") }) else { return }
+        let listed = [snapshot.documents, disk.documents].contains { BookFormat.files($0[BookPath.project]).map(BookPath.folded).contains(BookPath.folded(path)) }
+        guard !listed else { return }
+        try? await replaceResources { BookFiles.remove($0.path + "/" + path) }
+    }
+
     /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
     /// It is no edit. `approvals` has them, and `durability` says the same as before once more.
     public func approve(_ grants: [SourceGrant], lookingIn folder: String? = nil) async throws {

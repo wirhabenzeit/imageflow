@@ -149,8 +149,8 @@ final class DocumentPictures {
     /// The linked texts and parameter files, by key.
     func linked() async -> [String: LinkedDocument] { await own.linked() }
     /// What these files would be in the book, as it is now (`FileImport`).
-    func looking(at paths: [String], links: Bool, isExplicit: Bool, accept: [String], in book: BookSnapshot) async -> FileImport {
-        await own.looking(at: paths, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, folder: book.folder)
+    func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], in book: BookSnapshot) async -> FileImport {
+        await own.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, project: book.project, photos: book.photos, folder: book.folder)
     }
     /// The file at `path` for a source, by key. Throws why it cannot be one.
     func located(_ key: String, at path: String, accept: [String]) async throws -> FoundOriginal { try await own.located(key, at: path, accept: accept, place: Self.place(of: session)) }

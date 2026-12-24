@@ -521,7 +521,7 @@ With `--swift-document` files come into a book by the app (`BookEditing+Sources.
 - **One command**, `add_sources`, puts all on the lists: one step of Undo. **Undo leaves the copies in the folder**, as the Electron app does, since Redo needs them.
 - **Photos dragged out of Photos** arrive as files inside its library, small copies that Photos keeps for itself. The system's drag pasteboard names the photos, and those are linked (`PhotosDrop`). A file from there that the last drag does not name is refused.
 - **Locate…** takes the chosen file for the source, whatever its bytes are. **Locate Folder…** looks for everything that is missing: a file at its own path only needs to be approved; any other is found by name and bytes, which are known of photos from their
-  facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
+  facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`, which also takes a relative path, for a new name in the book's folder. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
 
 `checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
 **Not there:** Electron also looks by itself in the folders that were chosen for Locate Folder… earlier; here they are remembered in `approvals.json`, and only looked in when chosen again.
@@ -1941,8 +1941,8 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`
-and `list_book_checkpoints` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
+`import_sources`, `rename_source` and `list_book_checkpoints` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
@@ -1971,7 +1971,8 @@ and one that takes nothing of what the app writes for 30 s is closed.
 
 **A change by an agent** (`Sources/AgentTools`, one `AgentBook` for each open book) is an `EditRequest` like the user's, so it shows in the window and is one step of Undo. Around it:
 
-- *Revisions* are of the book's contents (`BookSnapshot.contents`), not the session's: after Undo the book has its old one again.
+- *Revisions* are of the book's contents (`BookSnapshot.contents`), not the session's: after Undo the book has its old one again. Files that the book does not list, as Undo of an import
+  leaves them in the folder, do not count.
 - *The user goes first.* The window is asked before the edit is sent and again when the rules have answered (`EditTerms.origin`), right before the commit. An editor open in the page keeps
   its spread, or its page of a split one; a crop, and a value typed into a field of the window but not entered, keep the whole book (`EDIT_IN_PROGRESS`). The page says where its editor is with
   `editing`. A drag, and edits of the user that are under way, are waited for, up to 30 s. That is done outside the queue, where those edits may wait themselves.
@@ -1983,6 +1984,16 @@ and one that takes nothing of what the app writes for 30 s is closed.
   Undo brings the change back, and then the request counts as made again.
 - *The template* of a book has to load, as for any edit. `dryRun` plans by the same rules, also beside an open editor. It is bounded as a change is:
   the rules wait 20 s for a template that does not answer, and the call tries again until its 30 s are over, so after about 40 s at most it is answered with `EDIT_IN_PROGRESS`.
+
+`import_sources` and `rename_source` (`SourceWrites.swift`) go the same way: `AgentBook.commit` asks a request (`BookWrite`) for its edit, and for how to take back what it prepared if the edit is not made. Both concern the
+whole book, so any open editor refuses them.
+
+- *An import* takes files from the book's `inbox/`, looks at them as an import by the user does (see [Files, and originals that were moved](#files-and-originals-that-were-moved)), and always copies them. It is one step of Undo, "Import assets"; the history
+  of saves has it as "Import sources", as in Electron. All files are imported or none: one that cannot be read is named in an `INVALID_IMPORT`. Electron leaves it out without a word, and gives the ids of the others with the wrong paths.
+  A file that the book has already is answered with its id.
+- *A new name* (`FileRename`) is for texts and parameter files in the book's folder. It keeps the id in front, the folder and the extension. Everything that uses a source names its id, so only the book's list changes, with
+  `relocate_sources`. **It is no step of Undo**, as in Electron. A text is a document of the session, so the rules move it in the same save. A parameter file has both names until the book is saved
+  (`BookSession.duplicate(resource:as:)`, then `drop(resource:)`), so the book on disk always finds it. After a crash in between an unlisted copy may stay in `files/`.
 
 **What an agent sees** (`inspect_book`, `get_authoring_context`) is one state of the open book, whose revision the answer names:
 

@@ -3,6 +3,7 @@ import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
+import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
 /// What the tools of agents ask about a book's window (`AgentBook`).
@@ -43,6 +44,10 @@ final class WindowForAgents: AgentWindow {
         return Dictionary(uniqueKeysWithValues: reports.map { id, report in
             (id, AgentPicture(fact: report.fact, file: details[id]?.original, thumbnail: details[id]?.thumbnail, problem: report.problem))
         })
+    }
+
+    func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport? {
+        await document?.editing.pictures?.looking(at: files, as: kind, links: false, isExplicit: false, accept: accept, in: book)
     }
 
     func template() async -> AgentTemplate {

@@ -5,8 +5,9 @@ public struct BookCheckpoint: Sendable {
     /// Who asked for the edit.
     public enum Origin: Sendable {
         case app
-        /// An agent. `record` is the JSON object that the line has under `mcp`: which request it was and what it did.
-        case agent(record: Data)
+        /// An agent. `record` is the JSON object that the line has under `mcp`: which request it was and what it did. `label`: what the history calls it, if Undo calls it
+        /// something else.
+        case agent(record: Data, label: String? = nil)
     }
     /// A UUID.
     let id = UUID().uuidString.lowercased()
@@ -20,6 +21,7 @@ public struct BookCheckpoint: Sendable {
     /// `digest` is of a file: only that is kept of the book, so that lines may wait.
     init(_ label: String, _ origin: Origin, before: BookSnapshot, after: BookSnapshot, digest: (Data) -> String) {
         var label = String(label.prefix(160))
+        if case .agent(_, let own?) = origin { label = own }
         while label.utf16.count > 160 { label.removeLast() }
         (self.label, self.origin) = (label, origin)
         (self.before, self.after) = ([before.project, before.photos].map(digest), [after.project, after.photos].map(digest))
@@ -36,7 +38,7 @@ public struct BookCheckpoint: Sendable {
             let label = String(decoding: try JSONSerialization.data(withJSONObject: one.label, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
             var line = "{\"version\":1,\"checkpoint\":\"\(one.id)\",\"time\":\"\(clock.string(from: one.time))\",\"origin\":"
             var record = ""
-            if case .agent(let bytes) = one.origin { record = ",\"mcp\":" + String(decoding: bytes, as: UTF8.self) }
+            if case .agent(let bytes, _) = one.origin { record = ",\"mcp\":" + String(decoding: bytes, as: UTF8.self) }
             line += record.isEmpty ? "\"app\"" : "\"mcp\""
             return line + ",\"label\":\(label),\"manifests\":{\(manifests.joined(separator: ","))}\(record)}"
         }

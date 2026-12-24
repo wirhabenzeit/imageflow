@@ -57,7 +57,7 @@ public struct FileSource: Hashable, Sendable {
     }
 
     /// Those of a book, by key in order.
-    static func all(project: Data?, photos: Data) -> [FileSource] {
+    public static func all(project: Data?, photos: Data) -> [FileSource] {
         let project = project.flatMap { try? PictureJSON(parsing: $0) }
         let groups: [(Kind, PictureJSON?)] = [(.photo, try? PictureJSON(parsing: photos)), (.markdown, project?["texts"]), (.file, project?["files"])]
         return groups.flatMap { kind, entries in (entries?.object ?? [:]).compactMap { FileSource(kind, $0.key, $0.value) } }.sorted { $0.key < $1.key }

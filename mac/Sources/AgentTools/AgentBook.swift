@@ -4,6 +4,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookRules
 import ImageFlowEditing
+import ImageFlowPictures
 
 /// Who calls.
 public struct AgentCaller: Sendable {
@@ -23,6 +24,8 @@ public protocol AgentWindow: Sendable {
     func template() async -> AgentTemplate
     /// Of all photos of the book, by ID.
     func pictures() async -> [String: AgentPicture]
+    /// What these files would be in the book, each as a source of this kind (`FileImport`). nil when the book is closed.
+    func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport?
 }
 
 /// An open book for the agents: what they change and look up of it. One for as long as the book is open, since it remembers their requests.
@@ -49,14 +52,14 @@ public actor AgentBook {
     /// What agents call this state of the book.
     public func revision(of book: BookSnapshot) -> String {
         if let known = told.last(where: { $0.book.revision == book.revision }) { return known.revision }
-        let revision = book.contents
+        let book = book.listed, revision = book.contents
         told.append((revision, book))
         if told.count > 8 { told.removeFirst() }
         return revision
     }
     /// Refuses a change that was chosen against another book: `revisionConflict` of desktop/authoring-service.ts.
     private func expect(_ expected: String, _ book: BookSnapshot) throws {
-        let old = told.last { $0.revision == expected }?.book, current = revision(of: book)
+        let old = told.last { $0.revision == expected }?.book, book = book.listed, current = revision(of: book)
         guard current != expected else { return }
         var changed: [String] = []
         if let old {
@@ -136,45 +139,51 @@ public actor AgentBook {
         return try SavedCheckpoints(history).list(asked)
     }
 
-    // MARK: apply_book_changes
+    // MARK: The tools that change the book
 
     /// Requests that were carried out, by their key.
     private var receipts: [String: Receipt] = [:]
     private struct Receipt {
-        let request: ApplyBookChangesArguments
-        var result: ApplyBookChangesResult
+        let request: any BookWrite
+        var result: any WriteAnswer
         /// Of a change that is in the open book and could not be saved yet: what it came to if it is.
         var pending: Made?
     }
-    private struct Made { let edit: AppliedEdit, result: ApplyBookChangesResult }
+    private struct Made { let edit: AppliedEdit, result: any WriteAnswer, settle: (@Sendable () async -> Void)? }
     static let maximumReceipts = 1000
 
     /// The change before, which has its answer first.
     private var last: Task<Void, Never>?
 
+    public func apply(_ request: ApplyBookChangesArguments, by client: AgentCaller) async throws -> ApplyBookChangesResult {
+        guard request.dryRun else { return try await change(request, client) }
+        let wish = Wish(), work = Task { try await plan(request, wish) }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { wish.end() }
+    }
+    public func importSources(_ request: ImportSourcesArguments, by client: AgentCaller) async throws -> ImportSourcesResult { try await change(request, client) }
+    public func renameSource(_ request: RenameSourceArguments, by client: AgentCaller) async throws -> RenameSourceResult { try await change(request, client) }
+
     /// Throws an `AgentFailure`, or a `CancellationError` when the calling task was cancelled before the change was made. One that was made is seen through whether or not
     /// anybody waits: it is saved, recorded, and its answer kept for the same request sent again.
-    public func apply(_ request: ApplyBookChangesArguments, by client: AgentCaller) async throws -> ApplyBookChangesResult {
+    private func change<Request: BookWrite>(_ request: Request, _ client: AgentCaller) async throws -> Request.Answer {
         let wish = Wish()
-        let work: Task<ApplyBookChangesResult, Error>
-        if request.dryRun { work = Task { try await plan(request, wish) } } else {
-            work = Task { [last] in
-                await last?.value
-                return try await carryOut(request, client, wish)
-            }
-            last = Task { _ = await work.result }
+        let work = Task { [last] in
+            await last?.value
+            return try await carryOut(request, client, wish)
         }
+        last = Task { _ = await work.result }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { wish.end() }
     }
 
-    private func carryOut(_ request: ApplyBookChangesArguments, _ client: AgentCaller, _ wish: Wish) async throws -> ApplyBookChangesResult {
+    private func carryOut<Request: BookWrite>(_ request: Request, _ client: AgentCaller, _ wish: Wish) async throws -> Request.Answer {
         try wish.check()
         guard await session.current.snapshot.bookID != nil else { throw AgentFailure.readOnly }
         // A change that the user discarded was never made, so the request is a new one: most likely it was chosen against another book than there is now.
         // The receipt stays: Undo brings the change back.
         if let receipt = receipts[request.idempotencyKey], !(await isDiscarded(receipt)) {
-            guard receipt.request == request else { throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request.") }
-            var result = receipt.result
+            guard receipt.request as? Request == request, var result = receipt.result as? Request.Answer else {
+                throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request.")
+            }
             do {
                 if let made = receipt.pending { result = try await saved(made, of: request) }
                 result.replayed = true
@@ -182,16 +191,15 @@ public actor AgentBook {
             } catch is Discarded {}
         }
         let arguments = try AgentValue(encoding: request).value
-        let record = RequestRecord(.applyBookChanges, key: request.idempotencyKey, arguments, client)
+        let record = RequestRecord(Request.tool, key: request.idempotencyKey, arguments, client)
         // Before the revision, which the request itself changed if it was carried out.
         if let earlier = try await savedRequest(request.idempotencyKey) {
             let tool = earlier.mcp?["tool"]?.text?.text ?? ""
-            // What the tool was called in the betas.
-            let isKnown = tool == record.tool.rawValue || tool == "apply_project_changes"
+            let isKnown = tool == record.tool.rawValue || tool == Request.formerTool
             guard isKnown, earlier.mcp?["requestFingerprint"]?.text?.text == RequestRecord.fingerprint(tool, arguments) else {
                 throw AgentFailure("IDEMPOTENCY_CONFLICT", "This key was already used for a different request in this book.", ["checkpointId": AgentValue(.text(ExactString(earlier.id)))])
             }
-            return await replay(earlier)
+            return await replay(request, earlier)
         }
         guard receipts.count < Self.maximumReceipts else {
             throw AgentFailure("SESSION_LIMIT", "This book has taken 1000 write requests since it was opened. Close and reopen it for a new handle.")
@@ -207,35 +215,28 @@ public actor AgentBook {
         }
     }
     /// The answer to a request that was carried out before the book was opened: `ledgerReplay` of desktop/authoring-service.ts.
-    private func replay(_ save: SavedCheckpoints.Checkpoint) async -> ApplyBookChangesResult {
+    private func replay<Request: BookWrite>(_ request: Request, _ save: SavedCheckpoints.Checkpoint) async -> Request.Answer {
         let now = await session.current
-        let references = (save.mcp?["references"]?.record?.entries ?? []).compactMap { entry in entry.value.text.map { (entry.key.text, $0.text) } }
-        let notice = "This request was already committed at \(save.time) and was not applied again. The book may have changed since; inspect it before the next edit."
+        var result = request.replay(save, in: now.snapshot)
+        result.notice = "This request was already committed at \(save.time) and was not applied again. The book may have changed since; inspect it before the next edit."
             + (save.mcp?["truncated"]?.isTrue == true ? " The recorded change list was shortened." : "")
-        var result = ApplyBookChangesResult(state: .ready, revision: revision(of: now.snapshot), committed: .bool(true), dryRun: false, changes: save.texts("changes"),
-                                            affectedSpreads: save.texts("affectedSpreads"), references: AgentMap(references), checkpointId: .value(save.id))
-        result.requestFingerprint = save.mcp?["requestFingerprint"]?.text?.text
-        (result.history, result.notice, result.replayed) = (AgentHistory(undo: now.history.undo, redo: now.history.redo), notice, true)
-        result.affectedCover = save.mcp?["affectedCover"]?.isTrue == true
-        result.more = named
-        return result
+        (result.checkpointId, result.requestFingerprint, result.replayed) = (.value(save.id), save.mcp?["requestFingerprint"]?.text?.text, true)
+        return complete(result, now.snapshot, now.history)
     }
-    private var named: AgentMap<AgentValue> { ["project": AgentValue(.text(ExactString(handle)))] }
-
-    private func result(_ report: EditReport, _ revision: String, isDryRun: Bool) -> ApplyBookChangesResult {
-        var result = ApplyBookChangesResult(state: .ready, revision: revision, committed: .bool(!isDryRun), dryRun: isDryRun, changes: report.messages, affectedSpreads: report.affectedSpreads,
-                                            references: AgentMap(report.references.map { ($0.name, $0.spread) }), reflow: report.reflow)
-        if !report.unchanged.isEmpty { result.unchanged = report.unchanged }
-        (result.renumbered, result.affectedCover, result.more) = (report.renumbered, report.affectsCover, named)
-        return result
+    /// With what every answer has: the book, the revision it is of, and its history.
+    private func complete<Answer: WriteAnswer>(_ answer: Answer, _ book: BookSnapshot, _ history: BookHistoryState?) -> Answer {
+        var answer = answer
+        answer.revision = revision(of: book)
+        answer.tell("project", AgentValue(.text(ExactString(handle))))
+        if let history { answer.tell(AgentHistory(undo: history.undo, redo: history.redo)) }
+        return answer
     }
 
     /// What a round of `commit` ended with other than the edit.
     private enum Obstacle: Error { case busy(String) }
 
-    private func commit(_ request: ApplyBookChangesArguments, _ record: RequestRecord, _ wish: Wish) async throws -> ApplyBookChangesResult {
-        let operations = request.operations.map(\.value), footprint = EditFootprint(operations), window = self.window
-        let edit = EditRequest.Edit.operations(operations.map { EditOperation($0.record ?? Record()) })
+    private func commit<Request: BookWrite>(_ request: Request, _ record: RequestRecord, _ wish: Wish) async throws -> Request.Answer {
+        let footprint = request.footprint, window = self.window
         /// Waited for outside the queue: what the window is busy with may be an edit of its own that waits there.
         @Sendable func ask() async throws {
             switch await window.state() {
@@ -256,7 +257,12 @@ public actor AgentBook {
             let judged = Judged()
             do {
                 try await ask()
-                let context = await facts(for: operations, now.snapshot)
+                let edit: PreparedEdit<Request.Answer>
+                switch try await request.prepare(now.snapshot, WritePlace(session: session, window: window)) {
+                case .done(let answer, isKept: false): return complete(answer, now.snapshot, nil)
+                case .done(let answer, isKept: true): return unchanged(answer, now.snapshot, now.history, request, record)
+                case .edit(let prepared): edit = prepared
+                }
                 let terms = EditTerms(origin: { reply in
                     let report = EditReport(reply)
                     judged.report = report
@@ -265,17 +271,16 @@ public actor AgentBook {
                         judged.obstacle = error
                         throw error
                     }
-                    return .agent(record: record.saved(report))
+                    return .agent(record: record.saved(report, sources: edit.sources), label: edit.savedAs)
                 }, mayCommit: { try wish.check() })
-                switch await queue.request(EditRequest(basedOn: now.snapshot.revision, edit: edit, label: request.label, context: context), terms: terms) {
-                case .applied(let edit):
-                    do { return try await done(edit, judged.report, request, record) } catch is Discarded { continue }
+                switch await queue.request(EditRequest(basedOn: edit.book.revision, edit: .operations(edit.operations), label: edit.label, context: edit.context), terms: terms) {
+                case .applied(let applied):
+                    do { return try await done(applied, edit.answer(judged.report), edit.settle, request, record) } catch is Discarded { continue }
                 case .unchanged(_, let history, _):
-                    var result = result(judged.report, revision(of: now.snapshot), isDryRun: false)
-                    (result.checkpointId, result.requestFingerprint, result.history) = (.null, record.fingerprint, AgentHistory(undo: history.undo, redo: history.redo))
-                    receipts[request.idempotencyKey] = Receipt(request: request, result: result)
-                    return result
+                    await edit.withdraw()
+                    return unchanged(edit.answer(judged.report), now.snapshot, history, request, record)
                 case .refused(let refusal):
+                    await edit.withdraw()
                     try wish.check()
                     if let obstacle = judged.obstacle { throw obstacle }
                     // The book has changed since, which the next round looks into.
@@ -284,8 +289,14 @@ public actor AgentBook {
                 }
             } catch Obstacle.busy(let what) {
                 try await pause(for: what, until: end)
-            }
+            } catch is Overtaken { continue }
         }
+    }
+    private func unchanged<Request: BookWrite>(_ answer: Request.Answer, _ book: BookSnapshot, _ history: BookHistoryState, _ request: Request, _ record: RequestRecord) -> Request.Answer {
+        var result = complete(answer, book, history)
+        (result.checkpointId, result.requestFingerprint) = (.null, record.fingerprint)
+        receipts[request.idempotencyKey] = Receipt(request: request, result: result)
+        return result
     }
     /// Throws the reason for the agent. A template that is not known to be at fault is still being read.
     private func explain(_ refusal: EditRefusal) async throws -> Never {
@@ -301,9 +312,6 @@ public actor AgentBook {
         }
         try? await Task.sleep(for: min(patience / 4, .milliseconds(250)))
     }
-    private func facts(for operations: [Value], _ book: BookSnapshot) async -> RulesContext {
-        operations.contains { $0.record?["op"]?.text == "replace_source" } ? await window.originals(of: book) : RulesContext()
-    }
 
     /// The user took the version on disk while the change was not saved, so it is in no book.
     private struct Discarded: Error {}
@@ -313,15 +321,14 @@ public actor AgentBook {
     }
 
     /// The change is in the open book. From here on nothing stops it but the user.
-    private func done(_ edit: AppliedEdit, _ report: EditReport, _ request: ApplyBookChangesArguments, _ record: RequestRecord) async throws -> ApplyBookChangesResult {
-        var result = result(report, revision(of: edit.book), isDryRun: false)
+    private func done<Request: BookWrite>(_ edit: AppliedEdit, _ answer: Request.Answer, _ settle: (@Sendable () async -> Void)?, _ request: Request, _ record: RequestRecord) async throws -> Request.Answer {
+        var result = complete(answer, edit.book, edit.history)
         (result.checkpointId, result.requestFingerprint) = (edit.checkpoint.map { .value($0) } ?? .null, record.fingerprint)
-        result.history = AgentHistory(undo: edit.history.undo, redo: edit.history.redo)
-        return try await saved(Made(edit: edit, result: result), of: request)
+        return try await saved(Made(edit: edit, result: result, settle: settle), of: request)
     }
     /// Has the change saved, and keeps the answer. Throws `Discarded`.
-    private func saved(_ made: Made, of request: ApplyBookChangesArguments) async throws -> ApplyBookChangesResult {
-        var result = made.result
+    private func saved<Request: BookWrite>(_ made: Made, of request: Request) async throws -> Request.Answer {
+        var result = made.result as! Request.Answer
         var problem: Error?
         // Below the 180 s after which the call is given up.
         do { try await queue.saveNow(within: 60) } catch { problem = error }
@@ -333,31 +340,32 @@ public actor AgentBook {
         }
         if let error = problem {
             let message = "The change was made in ImageFlow but is not saved yet: \(error.localizedDescription) ImageFlow keeps trying. Send the same request with the same idempotencyKey to find out whether it is saved."
-            result = ApplyBookChangesResult(state: .error, revision: nil, committed: .pending, checkpointId: made.result.checkpointId, requestFingerprint: made.result.requestFingerprint)
-            result.more = AgentMap(named.entries.map { ($0.key.text, $0.value) } + [("error", AgentValue(AgentFailure("SAVE_RECOVERY_REQUIRED", message).error))])
-            receipts[request.idempotencyKey] = Receipt(request: request, result: result, pending: made)
-        } else {
-            if case .waiting = fate {
-                result.notice = "The change is saved, but could not be written into the book's history yet. ImageFlow tries again with the next save."
-            }
-            receipts[request.idempotencyKey] = Receipt(request: request, result: result)
+            var pending = Request.Answer.of(.error, .pending)
+            (pending.checkpointId, pending.requestFingerprint) = (result.checkpointId, result.requestFingerprint)
+            pending.tell("project", AgentValue(.text(ExactString(handle))))
+            pending.tell("error", AgentValue(AgentFailure("SAVE_RECOVERY_REQUIRED", message).error))
+            receipts[request.idempotencyKey] = Receipt(request: request, result: pending, pending: made)
+            return pending
         }
+        await made.settle?()
+        if case .waiting = fate {
+            result.notice = "The change is saved, but could not be written into the book's history yet. ImageFlow tries again with the next save."
+        }
+        receipts[request.idempotencyKey] = Receipt(request: request, result: result)
         return result
     }
 
     /// `dryRun`. It is of the book as it is now, and says so if that is not the one the agent knows.
     private func plan(_ request: ApplyBookChangesArguments, _ wish: Wish) async throws -> ApplyBookChangesResult {
         guard await session.current.snapshot.bookID != nil else { throw AgentFailure.readOnly }
-        let operations = request.operations.map(\.value)
         let end = ContinuousClock.now + patience
         while true {
             try wish.check()
             do {
-                let (report, book) = try await queue.plan(operations.map { EditOperation($0.record ?? Record()) }) { await self.facts(for: operations, $0) }
+                let (report, book) = try await queue.plan(request.edit) { [window] in await request.facts($0, window) }
                 try wish.check()
-                let current = revision(of: book)
-                var result = result(report, current, isDryRun: true)
-                if current != request.expectedRevision {
+                var result = complete(ApplyBookChangesResult(report, isDryRun: true), book, nil)
+                if let current = result.revision, current != request.expectedRevision {
                     result.revisionMoved = AgentRevisionMoved(expectedRevision: request.expectedRevision, revision: current)
                     result.notice = "The book changed after expectedRevision, for example through an edit in ImageFlow, so this was planned at the current revision. Review the result; to save, pass revision as expectedRevision."
                 }

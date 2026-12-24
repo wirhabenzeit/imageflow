@@ -71,6 +71,25 @@ final class SwiftBookRulesTests: XCTestCase {
         await session.close()
     }
 
+    /// Its file goes with it in the same save, and Undo of the edit before it leaves the name.
+    func testATextWithAnotherNameTakesItsFileAlong() async throws {
+        let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot
+        let texts = try XCTUnwrap(JSONParser.parse(start.project).object?.object("texts")).entries
+        let (id, path) = try XCTUnwrap(texts.lazy.compactMap { entry in entry.value.string.map { (entry.key, $0) } }.first), contents = try XCTUnwrap(start.documents[path])
+        func rename(_ to: String) -> String { #"{"op":"relocate_sources","sources":[{"kind":"text","id":""# + id + #"","path":""# + to + #""}]}"# }
+        _ = try await apply(session, count, label: "Count")
+        _ = try await apply(session, rename("texts/new name.md"), label: "Rename source")
+        _ = try await session.undo()
+        let now = await session.current
+        XCTAssertEqual(now.snapshot.documents["texts/new name.md"], contents)
+        XCTAssertNil(now.snapshot.documents[path])
+        XCTAssertNil(now.history.undo)
+        if let taken = texts.compactMap(\.value.string).first(where: { $0 != path }) {
+            do { _ = try await apply(session, rename(taken), label: "Rename source"); XCTFail("taken") } catch {}
+        }
+        await session.close()
+    }
+
     func testAnEditIsSavedTakenBackAndRepeated() async throws {
         let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot
         let edit = try await apply(session, count, label: "Count")

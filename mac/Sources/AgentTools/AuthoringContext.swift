@@ -80,11 +80,7 @@ struct AuthoringContext: Sendable {
         guard folders.contains(where: { actual.hasPrefix(root + "/" + $0 + "/") }) else { throw AgentFailure("PATH_NOT_ALLOWED", "The path points outside the book folder it must be in.") }
         return URL(fileURLWithPath: actual)
     }
-    private static func real(_ path: String) -> String? {
-        guard let real = realpath(path, nil) else { return nil }
-        defer { free(real) }
-        return String(cString: real)
-    }
+    private static func real(_ path: String) -> String? { RealPath.of(path) }
 
     /// Folders that nobody edits file by file, listed as one entry each.
     private static let generated = ["template/vendor/", "template/.imageflow-sdk/", "template/fonts/"]
