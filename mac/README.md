@@ -1289,6 +1289,11 @@ opens copies of the books with `openBook` of `service/backend.ts`, hands it the 
 for every sheet, then again after layout switches, other edits and changes of the format. A photo's revision and the ID of a drawing are
 different in every run, so names stand for them. The tile key is TypeScript's byte for byte, except for a text whose front matter
 is YAML that Swift does not read (see above): the key then holds the header as it is written.
+`Sources/BookCore/Panels/` computes what the window's panels show from the book, its template and the selection. Nothing in the app
+uses it yet. `LiveBook.inspector(of:onPage:photos:)` is `inspectorModel` of `src/inspector-model.ts`, so it has the sections, groups and
+conditions of Electron, with what is on the sheet, the formats and the selected photo from `service/inspector-parts.ts`. `Generator/inspector.ts`
+writes `Fixtures/inspector/<book>.json`: every sheet, page, box and element of the sample books as the selection. It takes the
+declarations from `Fixtures/template/`, so `main.ts` writes those first.
 What the panels show is compared with what the document service itself answers: `Generator/sheet-list.ts` lets `service/backend.ts` follow each book through
 many states, and tells it what the template declares, so no template runs and no browser starts. `Fixtures/sheet-list/<book>.json` holds the states and the answers.
 
