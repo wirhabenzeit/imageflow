@@ -32,7 +32,8 @@ extension BookWindowController {
             guard let self else { return }
             switch access {
             case "authorized":
-                self.retrySources()
+                // A book that the app edits hears of it from the library.
+                if self.editing == nil { self.retrySources() }
             case "unsupported-system", "unsupported-build":
                 self.alertSheet("ImageFlow cannot read the Photos library.", detail: access == "unsupported-system"
                     ? "Photos from Apple Photos need macOS 15.2 or later." : "This build of ImageFlow cannot read the Photos library.")

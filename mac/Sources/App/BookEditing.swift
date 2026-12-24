@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowBookRules
 import ImageFlowEditing
+import ImageFlowPictures
 
 /// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
 /// the page and the window. What the panels show of it is `panels`' affair.
@@ -14,6 +15,8 @@ final class BookEditing: DocumentHistory {
     let panels: BookPanels
     /// Keeps the document service up to date, as long as there is one.
     let follower: ServiceFollower
+    /// Those of Apple Photos and Lightroom Classic; nil where the app could not set up its libraries.
+    let pictures: DocumentPictures?
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
@@ -34,10 +37,11 @@ final class BookEditing: DocumentHistory {
     /// For checks: when the page last said that it shows a book.
     private(set) var pageTook: (number: Int, at: TimeInterval)?
 
-    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool) {
+    init(_ session: BookSession, _ parts: BookParts, isCopy: Bool, pictures libraries: PictureLibraries?, facts: Data?) {
         self.session = session
         queue = EditQueue(session, rules: parts.rules)
-        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations)
+        pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
+        follower = ServiceFollower(session: session, queue: queue, rules: parts.rules, declarations: parts.declarations, pictures: pictures)
         panels = follower
         self.isCopy = isCopy
         close = parts.declarations.close
@@ -53,6 +57,7 @@ final class BookEditing: DocumentHistory {
     func end() {
         following?.cancel()
         follower.stop()
+        pictures?.close()
         close()
         settle(all: true)
     }

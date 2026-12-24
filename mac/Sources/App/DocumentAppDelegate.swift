@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowPictures
 
 /// The app with `--swift-document`: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app without it.
 @MainActor
@@ -10,6 +11,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private let launch: DocumentLaunch
     private var controller: BookDocumentController!
     private var testControl: DocumentTestControl?
+    private var pictures: PictureLibraries?
 
     init(engine: EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -21,7 +23,14 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = DocumentMenu.withoutBook()
-        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil))
+        do { pictures = try PictureLibraries.ofApp(work: options.work) } catch { _ = controller.presentError(error) }
+        if let pictures {
+            Task {
+                // Without it Lightroom's photos stay offline, and say so.
+                do { try await pictures.start() } catch { fputs("ImageFlow cannot listen for Lightroom Classic: \(error.localizedDescription)\n", stderr) }
+            }
+        }
+        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures))
         for url in launch.books {
             controller.openDocument(withContentsOf: url, display: true) { [controller] _, _, error in
                 guard let error else { return }
@@ -31,8 +40,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         testControl = DocumentTestControl(controller)
     }
 
-    /// Volumes that report no changes, such as network shares.
+    /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {
+        pictures?.checkAccess()
         for document in controller.books { Task { await document.session.checkOutside() } }
     }
 
@@ -65,6 +75,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         for document in controller.books { document.book?.close() }
+        pictures?.stop()
         engine.stop()
     }
 }

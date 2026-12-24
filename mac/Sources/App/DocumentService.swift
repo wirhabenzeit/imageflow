@@ -48,7 +48,7 @@ final class DocumentService {
         let writer = input.fileHandleForWriting
         let channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
         self.channel = channel
-        self.photos = photos.map { PhotosBridge(library: $0, channel: channel) }
+        self.photos = photos.map { PhotosBridge(library: $0, channel: channel, isWatched: !follows) }
         // Test only: of the direction from the service to the app.
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }
         channel.answer(ConfirmBookTrustRequest.self) { [weak self] request in
@@ -91,6 +91,9 @@ final class DocumentService {
         // Off the main thread: an inline body is decoded.
         return try await Task.detached(priority: .userInitiated) { try HiddenPageResponse(resource) }.value
     }
+
+    /// Answers what the service asks, beside what it always may.
+    func answer<R: ServiceRequest>(_ request: R.Type, _ handler: @escaping @MainActor (R) async throws -> R.Reply) { channel.answer(request, handler) }
 
     /// Sends a request and waits for its reply. A cancelled task stops waiting, and no request is sent for one that
     /// was cancelled before.

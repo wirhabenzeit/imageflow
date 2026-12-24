@@ -15,6 +15,7 @@ extension BookWindowController {
         }
         editing.onChange = { [weak self] in self?.sheetsChange($0, $1, concernsSources: $2) }
         editing.panels.onBook = { [weak self] in self?.show($0) }
+        editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
         editing.follower.onMoved = { [weak self] in Task { await self?.bookMoved() } }
         editing.follower.onProblem = { [weak self] message in
             guard let self, !self.coordinator.isClosing else { return }

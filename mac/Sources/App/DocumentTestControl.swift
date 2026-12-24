@@ -162,7 +162,7 @@ final class DocumentTestControl {
             return ["number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
-                    "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy]
+                    "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]
         case "picture":
             let window = try document(command).book!.window
             guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming),

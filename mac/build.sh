@@ -9,7 +9,7 @@ else echo "mac/build.sh: not checked whether the generated Swift is up to date (
 # The document service's bundles, which it would otherwise make itself as the first window opens.
 if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
-# The book store, the document rules, the picture providers and the template compiler (linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
+# The book store, the document rules, the picture libraries and the template compiler (linked, not used yet) are modules of their own, as in Package.swift: some of their names are also in the app's sources. They change
 # seldom, so each is built only when its sources, its flags, the compiler or a module below it changed. Both editors link the same ones.
 modules=.build/mac-modules
 module_flags=(-O -whole-module-optimization -target arm64-apple-macosx13.0 -parse-as-library)
