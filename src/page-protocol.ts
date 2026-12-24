@@ -161,6 +161,9 @@ export const pageEvents = {
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
   marks: pageMarks,
+  /** What the sheets of a book that the app edits itself are called, by spread: the name its layout gives each, or the layout's label. All sheets of the
+   * revision, but for those that the template failed to name. The app keeps for these what it had. */
+  names: named('PageNames', z.object({ revision: string, names: z.record(string, string) })),
   /** The last save of the page's own that the document service took. */
   saved: named('PageSaved', z.object({ revision: string })),
   /** For tests: nothing in the product sends it. */

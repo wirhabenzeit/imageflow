@@ -2728,6 +2728,13 @@ export function App() {
         .map(({ edits, occurrence, order, owner }) => ({ edits, occurrence, order, ...(owner ? { owner: { type: owner.type, id: owner.id } } : {}) })) }] : [];
     }) } satisfies PageEvents['marks']) : undefined;
   useEffect(() => { if (marksKey) window.__imageflowChannel?.event('marks', JSON.parse(marksKey)); }, [marksKey]);
+  // It lists the sheets itself too, but only the template knows their names. They are of the app's own revision of the book. The frame runs the template's code.
+  const tellNames = (names: Record<string, string>, id: string) => {
+    const book = current.current, revision = book?.id === id ? book.followed?.revision : undefined;
+    if (!book || !revision || !names || typeof names !== 'object') return;
+    window.__imageflowChannel?.event('names', { revision, names: Object.fromEntries(book.project.spreads
+      .filter(({ id: sheet }) => Object.hasOwn(names, sheet) && typeof names[sheet] === 'string').map(({ id: sheet }) => [sheet, names[sheet].slice(0, 1000)])) });
+  };
   const sourcesPanel = useMemo(() => (summary && <Sources view={sourcesView} summary={summary} tab={sourceTab} setTab={setSourceTab}
           selected={selectedSource ? { [selectedSource.kind]: selectedSource.id } : {}} choose={chooseSource}
           failure={setError} changed={adoptSource} sourceAction={runSourceAction} usage={usage} writable={writable} busy={!!busy} importSources={importSources} quickLook={setQuick}
@@ -3361,6 +3368,7 @@ export function App() {
                       busy={busyCursor} hold={holdPreview}
                       inlineEditing={inlineEditing} onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }}
                       cropPreview={cropPreview} emptied={emptiedBox} accept={acceptCandidate}
+                      onNames={tellNames}
                       onReady={(rev, spreadIdReady) => {
                         if (acceptCandidate(rev)) {
                           const entry = { project: rev, spread: spreadIdReady };

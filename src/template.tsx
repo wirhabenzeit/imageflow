@@ -1685,12 +1685,14 @@ const shownValue = (value: unknown) => {
  * spread list, the canvas and the locations of findings. A sheet shown as two pages joins its pages' names as
  * `sheetLayoutLabel` does, a page without a title standing in with its layout's label. A sheet none of whose layouts
  * names it is left out, so its layout's label stays.
+ *
+ * A layout that throws ends the reading, unless `failed` takes its error: its sheet is then left out too.
  */
 export function pageTitles(book: RenderProject, template: Template, sequence: { spreads: { page: UnitPages }[] }, index: BookIndex,
-  positions: Record<string, FlowPosition>): Record<string, string> {
+  positions: Record<string, FlowPosition>, failed?: (spread: string, error: unknown) => void): Record<string, string> {
   const format = resolveFormat(template.format);
   const titles: Record<string, string> = {};
-  book.project.spreads.forEach((sheet, i) => {
+  const read = (sheet: SpreadState, i: number) => {
     let named = false;
     const parts = (sheet.split ? pageSides : [undefined]).map((side) => {
       const spread = scopeSpread(sheet, side);
@@ -1717,6 +1719,10 @@ export function pageTitles(book: RenderProject, template: Template, sequence: { 
       return text;
     });
     if (named) titles[sheet.id] = parts.join(' / ');
+  };
+  book.project.spreads.forEach((sheet, i) => {
+    if (!failed) return read(sheet, i);
+    try { read(sheet, i); } catch (error) { failed(sheet.id, error); }
   });
   return titles;
 }

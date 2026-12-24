@@ -11,13 +11,13 @@ import type { Template } from '../src/template';
 const render = () => null;
 const months = ['January', 'February', 'March', 'April'];
 
-function titles(format: object, spreads: Record<string, object>, sheets: object[]) {
+function titles(format: object, spreads: Record<string, object>, sheets: object[], failed?: (spread: string, error: unknown) => void) {
   const template: Template = chooseFormat(templateSchema.parse({ id: 'titles', version: '1', contract: 1, format,
     parameters: { first: p.number({ label: 'First month', default: 0, min: 0, max: 3 }) }, spreads }));
   const input: RenderProject = { project: projectSchema.parse({ title: 'Titles', schemaVersion: 2, template: { id: 'titles', version: '1' }, spreads: sheets }),
     photos: {}, files: {}, texts: {}, mode: 'edit', template: { script: '', assets: {} } };
   const sequence = pageSequence(input.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-  return pageTitles(input, template, sequence, bookIndex(input, template, sequence), {});
+  return pageTitles(input, template, sequence, bookIndex(input, template, sequence), {}, failed);
 }
 
 // A wall calendar: no facing pages, each month page named after its place among the month pages.
@@ -54,6 +54,15 @@ test('an empty title keeps the label, and an invalid one is an error of its layo
   }
   assert.throws(() => titles(calendar, calendarLayouts(() => { throw new Error('no month'); }), sheets),
     (error: unknown) => error instanceof SpreadError && error.spread === 'a' && /Month could not name its page: no month/.test(error.message));
+});
+
+test('a caller that takes the errors gets the names of the other sheets', () => {
+  const layouts = { month: { label: 'Month', parameters: { name: p.string({ label: 'Name', default: '' }) },
+    title: ({ params }: { params: { name: string } }) => { if (params.name === 'bad') throw new Error('no month'); return params.name; }, render } };
+  const errors: [string, string][] = [];
+  const sheets = ['May', 'bad', 'June'].map((name) => ({ id: name.toLowerCase(), definition: 'month', params: { name } }));
+  assert.deepEqual(titles(calendar, layouts, sheets, (spread, error) => errors.push([spread, (error as Error).message])), { may: 'May', june: 'June' });
+  assert.deepEqual(errors, [['bad', 'Month could not name its page: no month']]);
 });
 
 test('a sheet shown as two pages joins its pages\' names, with labels for the others', () => {

@@ -280,8 +280,7 @@ final class ServiceFollower {
         return (state.previews, state.sidebar, state.revision)
     }
     private static func drawing(_ number: Int, _ id: String, _ previews: [String], _ sheets: SidebarState, followsEdit: Bool, redraw: Set<String>?) -> ShownDrawing {
-        func byID(_ values: [String]) -> [String: String] { Dictionary(zip(sheets.ids, values), uniquingKeysWith: { first, _ in first }) }
-        return ShownDrawing(number: number, id: id, previews: byID(previews), names: byID((sheets.labels ?? []).map(\.name)), followsEdit: followsEdit, redraw: redraw)
+        ShownDrawing(number: number, id: id, previews: Dictionary(zip(sheets.ids, previews), uniquingKeysWith: { first, _ in first }), followsEdit: followsEdit, redraw: redraw)
     }
 
     /// The service tells of a change by itself: a picture it has now, a template it read again.

@@ -17,8 +17,6 @@ struct ShownDrawing {
     /// The drawing's own name: one book can be drawn again, with other pictures.
     let id: String
     let previews: [String: String]
-    /// What the sheets of that book are called.
-    let names: [String: String]
     /// It follows changes of the book, whose sheets the window knows.
     var followsEdit: Bool
     /// The sheets that look different besides those of the changes; nil: all.

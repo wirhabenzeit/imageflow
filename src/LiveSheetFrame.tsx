@@ -37,7 +37,7 @@ const sheetUrl = (revision: string, spread: string) =>
  * iframe replaces it when the template bundle, network permissions, print format, reload or render error asks for one.
  */
 export function LiveSheetFrame({
-  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onReady, accept,
+  project, spread, bookKey = project, reloadEpoch = 0, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onNames, onReady, accept,
 }: {
   project: string;
   spread: string;
@@ -50,6 +50,8 @@ export function LiveSheetFrame({
   cropPreview?: CropPreview;
   emptied?: EmptiedBox;
   onMetadata?: (metadata: SheetMetadata, project: string) => void;
+  /** What all sheets of the book are called, before this one is drawn; without those that their layout fails to name. */
+  onNames?: (names: Record<string, string>, project: string) => void;
   onReady?: (project: string, spread: string) => void;
   accept?: (project: string) => boolean;
 }) {
@@ -139,6 +141,7 @@ export function LiveSheetFrame({
 
   const receive = useEffectEvent((event: MessageEvent<
     | { type: 'sheet-geometry'; spread: string; revision?: string; metadata: SheetMetadata }
+    | { type: 'sheet-names'; revision: string; names: Record<string, string> }
     | { type: 'sheet-ready'; spread: string; revision?: string }
     | { type: 'sheet-update-failed'; spread: string; revision: string; message: string }
     | { type: 'inline-editing-applied'; key: string }
@@ -151,6 +154,7 @@ export function LiveSheetFrame({
     if (!frame) return;
     if (id !== current.shownId && accept && !accept(frame.revision)) return;
     const data = event.data;
+    if (data.type === 'sheet-names') return onNames?.(data.names, data.revision);
     if (data.type === 'sheet-geometry') {
       const revision = typeof data.revision === 'string' ? data.revision : frame.revision;
       if (frame.pending && revision !== frame.pending.revision) return;
