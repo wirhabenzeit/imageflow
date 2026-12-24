@@ -12,9 +12,9 @@ struct FileChange: Equatable, Sendable {
 /// replaced, `exchanged` and `returned` are where the look at a displaced file can fail. After `synced` a save has succeeded, and an error at a later point is ignored.
 enum SaveStep: Equatable, Sendable {
     case checked, staged(String), recording, recorded, looked(String), exchanged(String), replaced(String), synced, returned(String), forgotten, cleaned, noted
-    /// Those of a pull (`PullRun`): all is staged beside the book, the marker is there, a file of the template or the like has its new contents or is gone, the
+    /// Those of a pull (`PullRun`): all is staged beside the book, the book folder says that a pull is under way, the marker is there, a file of the template or the like has its new contents or is gone, the
     /// documents are saved, everything is in place and flushed, and the record says so.
-    case pullPrepared, pullMarked, pullPlaced(String), pullRemoved(String), pullSaved, pullSettled, pullRecorded
+    case pullPrepared, pullSigned, pullMarked, pullPlaced(String), pullRemoved(String), pullSaved, pullSettled, pullRecorded
 }
 
 /// Replaces files of a book folder so that a reader finds the old book or the new one.

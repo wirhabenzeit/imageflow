@@ -103,7 +103,7 @@ public enum SyncTaken: Sendable {
 public final class OpenEdit: @unchecked Sendable {
     private let edits: OpenEdits
     private let id: UUID
-    init(_ edits: OpenEdits) { (self.edits, id) = (edits, edits.begin()) }
+    init(_ edits: OpenEdits) throws { (self.edits, id) = (edits, try edits.begin()) }
     /// It was entered, or given up. What it became, if anything, was handed to the book before. More than once does nothing.
     public func end() { edits.end(id) }
     deinit { end() }
@@ -114,13 +114,27 @@ final class OpenEdits: @unchecked Sendable {
     private let lock = NSLock()
     private var open: Set<UUID> = []
     private var waiting: [RulesCall<Void>] = []
+    /// Whether a synced version is being put in place: then none can be begun.
+    private var isHeld = false
     var isEmpty: Bool { lock.withLock { open.isEmpty } }
 
-    fileprivate func begin() -> UUID {
+    fileprivate func begin() throws -> UUID {
         let id = UUID()
-        lock.withLock { _ = open.insert(id) }
+        try lock.withLock {
+            guard !isHeld else { throw BookError.syncing }
+            open.insert(id)
+        }
         return id
     }
+    /// Lets none begin from here on, unless one is open. The look and the hold are one step.
+    func hold() -> Bool {
+        lock.withLock {
+            guard open.isEmpty else { return false }
+            isHeld = true
+            return true
+        }
+    }
+    func letGo() { lock.withLock { isHeld = false } }
     fileprivate func end(_ id: UUID) {
         let ready = lock.withLock { () -> [RulesCall<Void>] in
             guard open.remove(id) != nil, open.isEmpty else { return [] }

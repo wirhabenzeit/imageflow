@@ -122,7 +122,8 @@ public actor BookSession {
     /// The folder as the session last read or wrote it. Edits are unsaved where `snapshot` differs, and a file on disk was
     /// changed outside where it differs.
     private var disk: BookDisk
-    private let opened: [String: Data]
+    /// The documents that Revert to Last Opened goes back to. A synced version replaces those it changed.
+    private var opened: [String: Data]
     private var history = BookHistory()
     /// What `updateReport` has not been told yet: the book before, and what has changed since.
     private var untold: (before: BookSnapshot, paths: Set<String>)?
@@ -178,7 +179,7 @@ public actor BookSession {
     private var imports: [BookImport] = []
     /// A synced version that is only partly on disk, with the contents of its documents: `takeIn` marked it and could not end. Until it is in place no edit
     /// is taken, nothing is saved and the folder is not looked at: what is there is neither version. It was marked with nothing unsaved.
-    private var pull: (plan: PullPlan, documents: [String: Data?])?
+    private var pull: (plan: PullPlan, marker: Data, documents: [String: Data?])?
     private var pullFailures = 0
     private var pullRetry: Task<Void, Never>?
     private var takesIn = false
@@ -213,7 +214,11 @@ public actor BookSession {
                                     resources: opened.disk.resources)
         try await RulesCall.answer(within: rulesPatience, timer: saving.rulesTimer) { try await rules.validate(snapshot) }
         let session = BookSession(opened, snapshot, rules, access, locations, rulesPatience, saving)
-        if access == .edit { LiveSessions.shared.add(session) }
+        if access == .edit {
+            LiveSessions.shared.add(session)
+            // `openNotices` has them.
+            if let state = opened.state { KeptFiles.forget(state) }
+        }
         await session.watch()
         return session
     }
@@ -269,7 +274,11 @@ public actor BookSession {
                 if let pending = try PendingSave.findElectron(folder: path, state: theirs) ?? state.flatMap(PendingSave.find) {
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish \(pending.path).")
                 }
-                disk = try Coordinated().read(folder) { try BookDisk.read($0, aside: true) }
+                let known = state
+                disk = try Coordinated().read(folder) { url in
+                    try PullSign.check(url.path, state: known)
+                    return try BookDisk.read(url, aside: true)
+                }
                 try BookFormat.check(disk.documents)
             }
         }
@@ -802,7 +811,11 @@ public actor BookSession {
     /// Tells what the saver did besides, also when it fails.
     private func telling<T>(_ body: (BookSaver.Found) async throws -> T) async throws -> T {
         let told = BookSaver.Found()
-        defer { for notice in told.all { say(.notice(notice)) } }
+        defer {
+            for notice in told.all { say(.notice(notice)) }
+            // What a pull kept was written down for the next opening, in case this one does not get to say it.
+            if !told.all.isEmpty, let state { KeptFiles.forget(state) }
+        }
         return try await body(told)
     }
 
@@ -1134,10 +1147,14 @@ public actor BookSession {
     private func writeCopy(to url: URL) async throws {
         guard pull == nil else { throw BookError.unfinishedSync }
         guard interrupted == nil else { throw BookError.saveInterrupted("Save the book before copying it.") }
-        let (folder, documents, coordination, locations) = (try await locate(), snapshot.documents, self.coordination, self.locations)
+        let (folder, documents, coordination, locations, state) = (try await locate(), snapshot.documents, self.coordination, self.locations, self.state)
         let approvals = try await currentApprovals()
         try await offMain {
-            try coordination.read(folder) { try BookCopy(source: $0.path, documents: documents).write(to: url, approvals: approvals, locations) }
+            try coordination.read(folder) { source in
+                // A reader does not take part in the pull of the session that edits the book.
+                try PullSign.check(source.path, state: state)
+                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, locations)
+            }
         }
     }
 
@@ -1302,6 +1319,8 @@ public actor BookSession {
                     if try state.flatMap(PendingSave.find) != nil {
                         throw BookError.interruptedSave("The last save of this book is not finished yet. The next one finishes it.")
                     }
+                    // Nor between the beginning and the end of a pull: of another session, for a reader, or of another Mac in a shared folder.
+                    try PullSign.check(url.path, state: state)
                     if try isEditable && BookFiles.names(in: url.path).contains(where: BookPath.isAside) { return nil }
                     return try BookDisk.read(url, aside: !isEditable)
                 }
@@ -1471,8 +1490,9 @@ public actor BookSession {
     }
 
     /// The user begins something that is not in the book until it is entered: typing in a text, a crop, a field of a panel. Until `OpenEdit.end` no synced
-    /// version is taken in. At once and from any thread, so that it counts from the first key on.
-    public nonisolated func beginEdit() -> OpenEdit { OpenEdit(openEdits) }
+    /// version is taken in. At once and from any thread, so that it counts from the first key on. Throws `syncing` while one is being put in place, also until
+    /// a pull that could not end is finished: what the user would begin then is of a book that is about to be another.
+    public nonisolated func beginEdit() throws -> OpenEdit { try OpenEdit(openEdits) }
 
     /// `isBusy` says whether an edit is under way in a queue in front of the session (`waitBeforeClosing`): then no synced version is taken in.
     public nonisolated func holdBackSync(while isBusy: @escaping @Sendable () -> Bool) { queues.add(isBusy: isBusy) }
@@ -1596,7 +1616,9 @@ public actor BookSession {
         defer { edits.leave() }
         try Task.checkCancellation()
         guard !closed, closing == 0 else { return refuse(BookError.closed) }
-        guard isQuiet, snapshot.revision == seen.revision, unsaved.isEmpty else { return .edited }
+        // The last look is one step with the hold: from here on nobody can begin to type, however long another program keeps the folder.
+        guard isQuiet, snapshot.revision == seen.revision, unsaved.isEmpty, openEdits.hold() else { return .edited }
+        defer { if pull == nil { openEdits.letGo() } }
         isBegun = true
         let result: PullPreparation.Result
         do {
@@ -1616,7 +1638,7 @@ public actor BookSession {
             ready.discard()
             return refuse(error)
         case .unfinished(let error):
-            (pull, pullFailures, durable) = ((ready.plan, ready.documents), 1, nil)
+            (pull, pullFailures, durable) = ((ready.plan, ready.marker, ready.documents), 1, nil)
             changed()
             return .answer(.unfinished(BookError.saving(error, folder.lastPathComponent)))
         case .finished(let resources, let modified):
@@ -1640,6 +1662,8 @@ public actor BookSession {
         for (path, bytes) in changes {
             disk.documents[path] = bytes
             documents[path] = path == BookPath.project ? bytes.map(keepingID) : bytes
+            // Else Revert to Last Opened would take the sync back.
+            opened[path] = documents[path]
         }
         let texts = Self.differing(documents, snapshot.documents), paths = texts.union(Self.differing(resources, snapshot.resources)).sorted()
         (disk.resources, folderModified) = (resources, modified)
@@ -1654,23 +1678,25 @@ public actor BookSession {
 
     /// Goes on with a pull that could not end. Needs a turn in `files`; throws when it still cannot.
     private func finishPull() async throws {
-        guard let (plan, documents) = pull, let state else { return }
+        guard let (plan, marker, documents) = pull, let state else { return }
         do {
             let folder = try await locate()
             await edits.enter(self)
             defer { edits.leave() }
             guard !closed else { throw BookError.closed }
+            // No edit is open: `take` holds them back until here.
             let (coordination, probe, way) = (self.coordination, self.probe, self.way)
             let (resources, modified) = try await telling { told in
                 try await offMain {
                     try coordination.write(folder) { url in
-                        var run = PullRun(folder: url.path, state: state, plan: plan, way: way, probe: probe, found: told)
+                        var run = PullRun(folder: url.path, state: state, plan: plan, marker: marker, way: way, probe: probe, found: told)
                         defer { for slot in run.slots.values { BookFiles.remove(slot) } }
                         return (try run.finish(), try? BookFiles.modified(url.path))
                     }
                 }
             }
             (pull, pullFailures) = (nil, 0)
+            openEdits.letGo()
             _ = tookIn(documents, resources, modified)
         } catch {
             pullFailures += 1

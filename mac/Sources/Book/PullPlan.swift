@@ -3,7 +3,7 @@ import Foundation
 
 /// What taking in a synced version does to the book folder, written down before the first file changes.
 ///
-/// Two files in `<state>/sync/` make the record:
+/// Two files in `<state>/sync/` make the record, and one in the book folder says that there is one (`PullSign`):
 /// - `sync.json` gets the member `pull`, exactly as Electron writes it (`syncStateSchema`, desktop/sync-pull.ts). It is **the marker**: from the instant it
 ///   is there the pull is only ever finished, never taken back.
 /// - `pull-plan.json`, this value, lies there before the marker. It names the marker by its SHA-256 (as `sync-marks.json` names its record), so a plan
@@ -50,13 +50,17 @@ struct PullPlan: Codable, Sendable {
 
     /// The plan of the pull that is marked in `state`; nil when none is, or when the marker is not one of ours.
     static func marked(in state: StateFolder) throws -> PullPlan? {
-        guard let marker = try marker(in: state), let bytes = try state.bytes(name), let plan = try? JSONDecoder().decode(PullPlan.self, from: bytes),
-              plan.version == 1, plan.marker == marker else { return nil }
+        guard let marker = try marker(in: state), let plan = try kept(in: state), plan.marker == marker else { return nil }
         // It says which files are replaced, so nothing in it is taken on trust.
         let isSound = plan.resources.allSatisfy { (isContent($0.path) && !BookPath.isDocument($0.path)) || (isOriginal($0.path) && $0.after == nil) }
             && plan.documents.allSatisfy { BookPath.isDocument($0.path) && ($0.after != nil || !BookPath.manifests.contains($0.path)) }
             && (plan.resources + plan.documents).allSatisfy { $0.after.map(isDigest) != false && BookPath.isKept($0.aside) }
         return isSound ? plan : nil
+    }
+    /// The plan, whether its pull is marked or not.
+    static func kept(in state: StateFolder) throws -> PullPlan? {
+        guard let bytes = try state.bytes(name), let plan = try? JSONDecoder().decode(PullPlan.self, from: bytes), plan.version == 1 else { return nil }
+        return plan
     }
     /// SHA-256 of the marker in `sync.json`.
     static func marker(in state: StateFolder) throws -> String? {
@@ -132,7 +136,7 @@ struct PullPlan: Codable, Sendable {
     }
 
     /// The disk has the new file when this returns. When it throws, there is the old one or the new one.
-    private static func replaceDurably(_ state: StateFolder, _ name: String, with bytes: Data) throws {
+    static func replaceDurably(_ state: StateFolder, _ name: String, with bytes: Data) throws {
         let path = state.path + "/" + name, folder = (path as NSString).deletingLastPathComponent
         try BookFiles.makeFolder(folder, mode: 0o700)
         let staged = folder + "/sync-" + BookFiles.newName() + ".tmp"

@@ -10,8 +10,11 @@ public enum BookError: Error, Equatable {
     case unreadable(file: String, reason: String)
     /// A save was left unfinished that cannot be finished safely, or the book is opened read-only.
     case interruptedSave(String)
-    /// Electron left a sync half done: some files are of one version and some of another. This store does not finish it.
+    /// A sync was left half done: some files are of one version and some of another. It was begun by Electron, on another Mac or in another folder, or cannot
+    /// be finished now. The book is not shown.
     case unfinishedSync
+    /// A synced version is being put in place, which takes a moment. Nothing can be begun in the book until then.
+    case syncing
     /// Another session on this Mac edits the book.
     case alreadyOpen
     /// The session was opened for reading.
@@ -64,7 +67,8 @@ extension BookError: LocalizedError {
         case .unreadable(let file, let reason): return "\(file) could not be read. \(reason)"
         case .interruptedSave(let reason): return reason
         case .unfinishedSync:
-            return "A sync of this book was interrupted and is only half done. It has to be finished before the book can be used."
+            return "A sync of this book was interrupted: some of its files are of the new version and some of the old one. It has to be finished before the book can be used."
+        case .syncing: return "ImageFlow is putting a synced version of the book in place."
         case .alreadyOpen: return "This book is already open for editing in another ImageFlow session."
         case .readOnly: return "This book is open for reading only."
         case .notWritable(let name): return "\(name) cannot be changed. You may not have permission, or it is locked."
@@ -98,7 +102,8 @@ extension BookError {
         case .newerFormat: return "Choose ImageFlow > Check for Updates."
         case .unreadable: return "Bring the file back from a backup or an older version, or repair it, then try again."
         case .interruptedSave: return "Open the book for editing on the Mac that saved it last. If that does not help, keep the files it names and contact support."
-        case .unfinishedSync: return "Open the book in the version of ImageFlow that synced it, wait for the sync to end, then open it here."
+        case .unfinishedSync: return "Open the book on the Mac and in the version of ImageFlow that began the sync, which finishes it. If this is a copy of the book, open the original, then make the copy again."
+        case .syncing: return "Try again in a moment."
         case .alreadyOpen: return "Go to the window that shows it, or quit the other ImageFlow and try again."
         case .readOnly: return "To change it, make a copy, or allow writing to the folder in the Finder and open it again."
         case .notWritable: return "Check Sharing & Permissions and Locked in the Finder’s Get Info window. You can also save a copy elsewhere."
