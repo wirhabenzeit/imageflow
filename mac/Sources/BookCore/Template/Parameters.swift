@@ -46,10 +46,10 @@ extension Parameter {
 }
 
 /// `#` and six hexadecimal digits.
-private func isColor(_ s: String) -> Bool { s.utf8.count == 7 && s.utf8.first == UInt8(ascii: "#") && s.utf8.dropFirst().allSatisfy { hexDigit($0) != nil } }
+func isColor(_ s: String) -> Bool { s.utf8.count == 7 && s.utf8.first == UInt8(ascii: "#") && s.utf8.dropFirst().allSatisfy { hexDigit($0) != nil } }
 
 /// zod's `z.iso.date()`: YYYY-MM-DD, a day of the Gregorian calendar.
-private func isDate(_ s: String) -> Bool {
+func isDate(_ s: String) -> Bool {
     let bytes = Array(s.utf8)
     guard bytes.count == 10, bytes[4] == UInt8(ascii: "-"), bytes[7] == UInt8(ascii: "-") else { return false }
     var digits = bytes
