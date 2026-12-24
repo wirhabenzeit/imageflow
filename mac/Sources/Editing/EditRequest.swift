@@ -40,6 +40,9 @@ public struct EditRequest: Equatable, Sendable {
     public enum StaleRule: Equatable, Sendable {
         /// Refuse it (`EditRefusal.stale`). The rule unless the sender says otherwise.
         case refuse
+        /// Carry it out if all it changes is as the sender saw it, and refuse it otherwise. For what the user made on a page: an agent may have changed another sheet
+        /// a moment ago, before the page shows it.
+        case applyBeside
         /// Carry it out if it is valid in the book as it is now. Only for a command that names all it is about, so that it means the same in any book.
         case apply
         /// Carry it out if this is so in the book as it is now, and refuse it otherwise (`EditRefusal.changed`). For a command that names a place, and means

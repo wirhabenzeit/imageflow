@@ -404,6 +404,73 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
+    // MARK: Beside another change
+
+    private func heading(_ spread: ExactString, _ text: ExactString) -> EditOperation { .setParameter(ParameterAddress(sheet: spread, key: "heading"), to: .text(text)) }
+    /// What the user does in the book from before `other`: `code` is why it is refused, nil if it is carried out.
+    private func beside(_ first: [EditOperation], _ other: EditOperation, _ users: [EditOperation], _ code: String?, _ what: String, _ line: UInt = #line) async throws {
+        let book = try await open(EditGolden("everything"))
+        for operation in first {
+            let outcome = await book.ask(operation)
+            XCTAssertNil(outcome.refusal, "\(what)", line: line)
+        }
+        // Each is an edit that the book takes when nothing came between.
+        let control = await book.ask(.operations(users))
+        XCTAssertNil(control.refusal, "\(what)", line: line)
+        if control.edit != nil { _ = await book.ask(.undo) }
+        let start = await book.revision
+        let others = await book.ask(other)
+        XCTAssertNotNil(others.edit, "\(what): \(others)", line: line)
+        let before = await book.session.current.snapshot.project
+        let outcome = await book.queue.request(EditRequest(basedOn: start, edit: .operations(users), ifStale: .applyBeside))
+        XCTAssertEqual(outcome.refusal?.code, code, "\(what): \(outcome)", line: line)
+        let after = await book.session.current.snapshot.project
+        XCTAssertEqual(after == before, code != nil, what, line: line)
+        await book.session.abandon()
+    }
+
+    /// In the book the user saw it changes nothing there, in the one of now it would.
+    func testAnEditThatRepeatsWhatItSawDoesNotTakeBackANewerValue() async throws {
+        let stale = EditRefusal.stale, agents = heading("coast", "By the agent"), clear = try operation(#"{"op":"clear_box","spread":"coast","box":"hero"}"#)
+        let first = [heading("coast", "The coast")], same = heading("coast", "The coast"), more = count(7)
+        try await beside(first, agents, [same, more], stale, "one that says the old value beside another")
+        try await beside(first, agents, [same], stale, "one that only says the old value")
+        let photo = try XCTUnwrap(JSONParser.parse(EditGolden("everything").photos).object?.keys.first)
+        try await beside([clear], .placePhoto(ExactString(photo), in: "hero", of: "coast", page: nil), [clear], stale, "a box that was empty")
+        try await beside(first, agents, [count(7)], nil, "another sheet")
+    }
+
+    func testNothingGoesInAcrossAnotherFormatOrTemplate() async throws {
+        let stale = EditRefusal.stale, format = EditOperation.selectFormat("landscape"), jacket = EditOperation.selectFormat("blurbJacket"), square = EditOperation.selectFormat("square")
+        let photo = try XCTUnwrap(JSONParser.parse(EditGolden("everything").photos).object?.keys.first)
+        let crop = try operation(#"{"op":"set_crop","spread":"coast","box":"hero","centerX":0.25,"centerY":0.5,"zoom":1.5}"#)
+        let cover = try operation(#"{"op":"set_crop","cover":true,"box":"hero","centerX":0.25,"centerY":0.5,"zoom":1.5}"#)
+        let place = EditOperation.placePhoto(ExactString(photo), in: "hero", of: coverID, page: nil), onCoast = EditOperation.placePhoto(ExactString(photo), in: "hero", of: "coast", page: nil)
+        try await beside([onCoast], format, [crop], stale, "a crop on a spread")
+        try await beside([jacket, place], square, [cover], stale, "a crop on the jacket")
+        try await beside([], format, [title], stale, "the title")
+        try await beside([], heading("coast", "By the agent"), [format], stale, "a format, after another sheet changed")
+        // Without them the crop is fine.
+        try await beside([onCoast], count(6), [crop], nil, "a crop beside another sheet")
+        try await beside([jacket, place], count(6), [cover], nil, "a crop on the jacket beside a sheet")
+    }
+
+    func testNothingGoesInAcrossOtherTemplateFiles() async throws {
+        for changesTemplate in [false, true] {
+            let book = try await open(EditGolden("everything"))
+            _ = await book.ask(heading("coast", "One"))
+            let seen = await book.revision
+            if changesTemplate {
+                try Data("export default { changed: true };\n".utf8).write(to: book.folder.appendingPathComponent("template/index.tsx"))
+                await book.session.checkOutside()
+            }
+            _ = await book.ask(heading("coast", "By the agent"))
+            let outcome = await book.queue.request(EditRequest(basedOn: seen, edit: .operations([count(7)]), ifStale: .applyBeside))
+            XCTAssertEqual(outcome.refusal?.code, changesTemplate ? EditRefusal.stale : nil, "\(outcome)")
+            await book.session.abandon()
+        }
+    }
+
     // MARK: The follower
 
     private func title(_ project: Data) throws -> String? { try JSONParser.parse(project).object?.string("title") }
@@ -519,7 +586,7 @@ final class EditQueueTests: EditingTestCase {
         try await check([text("For a moment."), text("Another text.")], needsReload: true, "a text and back: the service may have read it in between")
         try await check([count(4)], needsReload: false, "the reload was passed on")
         try await check(try (0..<UpdateReport.mostSteps + 5).map { try setTitle("Edit \($0)") }, needsReload: true, "more than are looked at one by one")
-        try await check([count(5)], needsReload: false, "it has caught up")
+        try await check([count(6)], needsReload: false, "it has caught up")
         await book.session.abandon()
     }
 

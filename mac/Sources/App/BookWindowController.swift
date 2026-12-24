@@ -52,12 +52,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var editBarActions: EditBarActions?
     /// The last the connected page said of each.
     private var pageBar: EditBarState?
-    private var pageEditing = false
+    private(set) var pageEditing: PageEditing?
     /// Text is being typed in the page: ⌘Z is about that.
     private(set) var pageTyping = false
     /// The page has edits the app has not answered, or has not even been asked for.
     private(set) var pageHasEdits = false
-    var pageHasEditor: Bool { pageEditing || editBarState.kind != .none }
+    var pageHasEditor: Bool { pageEditing != nil || editBarState.kind != .none }
     /// The bar follows the page: the editor is live on a sheet.
     private var editBarFollows = false
     private var editBarVersion = -1
@@ -302,7 +302,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.applyEditBar()
         }
         next.observe(PageEventEditing.self) { [weak self] editing in
-            self?.pageEditing = editing.active
+            self?.pageEditing = editing.active ? editing : nil
             self?.applyEditBar()
         }
         next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
@@ -325,7 +325,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
             self.pageBar = nil
-            self.pageEditing = false
+            self.pageEditing = nil
             self.pageTyping = false
             self.pageHasEdits = false
             self.hideEditBar()
@@ -364,7 +364,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         pageMenu.close()
         editBarActions = nil
         pageBar = nil
-        pageEditing = false
+        pageEditing = nil
         pageTyping = false
         pageHasEdits = false
     }
@@ -415,7 +415,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func applyEditBar() {
         guard editBarFollows, !presentation.isRevealing else { return }
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else { return hideEditBar() }
-        reportEditing(pageEditing)
+        reportEditing(pageEditing != nil)
         guard let next = pageBar, next.version > editBarVersion else { return }
         editBarVersion = next.version
         let wasText = editBarState.kind == .text

@@ -60,6 +60,19 @@ public struct BookCommit: Sendable {
     public let history: BookHistoryState
     /// Which of the session's states it left (`BookUpdate.number`).
     public let number: Int
+    /// What the history of saves calls it once it is on disk (`BookCheckpoint`); nil when it changed neither manifest.
+    public let checkpoint: String?
+}
+
+/// Who asks for an edit, and whether it is still wanted when the rules have answered.
+public struct EditTerms: Sendable {
+    /// Asked with the reply of the rules, before anything is changed, also when the edit changes nothing. Says who the edit is by; what it throws refuses the edit.
+    public var origin: @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin
+    /// The last word: nothing comes between its return and the commit. What it throws refuses the edit.
+    public var mayCommit: @Sendable () throws -> Void
+    public init(origin: @escaping @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin = { _ in .app }, mayCommit: @escaping @Sendable () throws -> Void = {}) {
+        (self.origin, self.mayCommit) = (origin, mayCommit)
+    }
 }
 
 /// One open book: the committed state, its revision, Undo, saving, and changes from outside.
@@ -173,6 +186,20 @@ public actor BookSession {
     private var searching = false
     private var lastFailure: BookError?
     private var lookPending = false
+    /// Edits whose line in the history of saves is not written yet, in order: those a full disk had no room for, then those that are not on disk. The oldest go where the
+    /// history can never be written.
+    private var unrecorded: [BookCheckpoint] = []
+    static let maximumUnrecorded = 1000
+    /// Those the user dropped for the version on disk, which never were in it; Undo of that has them (`BookStep.dropped`).
+    private var discarded: Set<String> = []
+    /// The digests of the last manifests: what one edit left is what the next begins with.
+    private var digests: [(bytes: Data, digest: String)] = []
+    private func digest(_ bytes: Data) -> String {
+        if let known = digests.last(where: { $0.bytes == bytes }) { return known.digest }
+        digests.append((bytes, BookFiles.digest(bytes)))
+        if digests.count > 4 { digests.removeFirst() }
+        return digests.last!.digest
+    }
     /// What was learned of pictures and is not in `assets-meta.json` yet; nil for one that the book has no more.
     private var pictureFacts: [String: Data?] = [:]
     /// Files that were copied into the book and that the book on disk does not list yet.
@@ -369,12 +396,16 @@ public actor BookSession {
     /// the caller chose the edit against: if the book has moved on by the time it is the edit's turn, it is refused.
     ///
     /// Returns when the edit is committed, whatever the disk does; the session saves it later.
-    public func apply(_ commands: Data, basedOn revision: BookRevision, context: RulesContext = RulesContext()) async throws -> BookCommit {
+    public func apply(_ commands: Data, basedOn revision: BookRevision, context: RulesContext = RulesContext(), terms: EditTerms = EditTerms()) async throws -> BookCommit {
         try await editing {
             guard revision == snapshot.revision else { throw BookError.staleRevision }
             let (rules, snapshot) = (self.rules, self.snapshot)
-            let change = try await ask { try await rules.apply(commands, to: snapshot, context: context) }
-            return try commit(change) { history, step in
+            let (change, origin) = try await ask {
+                let change = try await rules.apply(commands, to: snapshot, context: context)
+                return (change, try await terms.origin(change.reply))
+            }
+            try terms.mayCommit()
+            return try commit(change, origin: origin) { history, step in
                 if change.undoable { history.record(step) }
             }
         }
@@ -400,7 +431,11 @@ public actor BookSession {
                 && !BookFormat.sources(snapshot.documents).isSubset(of: BookFormat.sources(Self.applying(step.undo, to: snapshot.documents)))
             let change = untouched && !unlists ? BookChange(edits: step.edits(direction), label: step.label)
                 : try await replay(step, direction, context)
-            return try commit(change, taking: true, returning: step.state(direction)) { history, _ in history.move(direction) }
+            let name = (direction == .undo ? "Undo " : "Redo ") + step.label
+            return try commit(change, taking: true, returning: step.state(direction), recordedAs: name) { history, _ in
+                history.move(direction)
+                if direction == .undo { bringBack(step.dropped) } else { drop(step.dropped) }
+            }
         }
     }
 
@@ -441,7 +476,8 @@ public actor BookSession {
     }
 
     /// `returning`: what the rules had for the book a step of Undo leads back to.
-    private func commit(_ change: BookChange, taking: Bool = false, returning: RulesState? = nil,
+    /// `recordedAs`: the name in the history of saves, if it is another than the step's.
+    private func commit(_ change: BookChange, taking: Bool = false, returning: RulesState? = nil, origin: BookCheckpoint.Origin = .app, recordedAs name: String? = nil,
                         _ remember: (inout BookHistory, BookStep) -> Void) throws -> BookCommit {
         let before = snapshot
         var documents = before.documents
@@ -475,15 +511,21 @@ public actor BookSession {
             step.takesSourcesBack = change.takesSourcesBack
             remember(&history, step)
         }
+        var checkpoint: BookCheckpoint?
+        if !BookPath.manifests.isDisjoint(with: Self.differing(before.documents, snapshot.documents)) {
+            checkpoint = BookCheckpoint(name ?? change.label, origin, before: before, after: snapshot, digest: digest)
+            unrecorded.append(checkpoint!)
+            if unrecorded.count > Self.maximumUnrecorded { unrecorded.removeFirst() }
+        }
         // The edit may have ended a conflict.
         if !redo.isEmpty, let outside { reconcile(outside.found, outside.change.problem) }
         changed(edited: !redo.isEmpty)
-        return committed(before, redo.keys.sorted(), change.reply)
+        return committed(before, redo.keys.sorted(), change.reply, checkpoint: checkpoint?.id)
     }
 
     /// After `changed`, which counts the state.
-    private func committed(_ before: BookSnapshot, _ paths: [String], _ reply: Data? = nil) -> BookCommit {
-        BookCommit(before: before, snapshot: snapshot, paths: paths, reply: reply, history: history.state, number: updateReport.number)
+    private func committed(_ before: BookSnapshot, _ paths: [String], _ reply: Data? = nil, checkpoint: String? = nil) -> BookCommit {
+        BookCommit(before: before, snapshot: snapshot, paths: paths, reply: reply, history: history.state, number: updateReport.number, checkpoint: checkpoint)
     }
 
     /// The `bookId` is not the rules' to change, nor Undo's, nor another program's while the book is open: the state on
@@ -770,8 +812,12 @@ public actor BookSession {
             guard !closed else { throw BookError.closed }
             // From here to its end the save is of this snapshot, whatever is edited meanwhile.
             let target = snapshot
+            let edits = unrecorded.last?.id
             let changes = savingID && disk.documents[BookPath.project] != target.documents[BookPath.project] ? unsaved.union([BookPath.project]) : unsaved
-            guard !changes.isEmpty else { return target.revision }
+            guard !changes.isEmpty else {
+                await writeHistory(upTo: edits)
+                return target.revision
+            }
             await clearSign()
             // The manifests are one thing: neither is saved beside a version of the other the session has not seen.
             let gainsID = disk.documents[BookPath.project] != target.documents[BookPath.project]
@@ -798,6 +844,7 @@ public actor BookSession {
                 }
                 durable = target.revision
                 changed()
+                await writeHistory(upTo: edits)
                 await noteHome()
                 await writePictureFacts()
                 try? await offMain { try probe(.noted) }
@@ -833,6 +880,57 @@ public actor BookSession {
     private func takeInterrupted(_ found: BookDisk) {
         guard let target = interrupted else { return }
         for path in interruptedPaths where found.documents[path] == target.documents[path] { disk.documents[path] = target.documents[path] }
+    }
+
+    // MARK: - The history of saves
+
+    /// Writes down the edits up to `last`, which are on disk now or were taken back there. Needs a turn in `files`. **Only after the save**: an edit in the history
+    /// counts as made, so an agent that asks for it again is told so. A crash in between leaves an edit without its line; asked for again, it is refused as chosen
+    /// against an older book. What cannot be written is tried again with the next save; the book is safe all the same.
+    private func writeHistory(upTo last: String?) async {
+        guard let last, let end = unrecorded.lastIndex(where: { $0.id == last }), let state else { return }
+        for index in 0...end { unrecorded[index].isSaved = true }
+        let edits = Array(unrecorded[0...end]), folder = snapshot.folder.path
+        guard (try? await offMain { try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(BookCheckpoint.lines(edits)) }) != nil else { return }
+        // Edits made meanwhile may have pushed out the first of them.
+        unrecorded.removeAll { one in edits.contains { $0.id == one.id } }
+    }
+
+    /// Takes edits that are not on disk out of the history of saves: the version on disk is used instead. One that Undo brought back and that has been saved since stays.
+    private func drop(_ edits: [BookCheckpoint]) {
+        let gone = Set(unrecorded.filter { !$0.isSaved }.map(\.id)).intersection(edits.map(\.id))
+        discarded.formUnion(gone)
+        unrecorded.removeAll { gone.contains($0.id) }
+    }
+    /// They are in the book again, which the next save writes.
+    private func bringBack(_ edits: [BookCheckpoint]) {
+        let back = edits.filter { discarded.remove($0.id) != nil }
+        unrecorded = (unrecorded + back).suffix(Self.maximumUnrecorded)
+    }
+
+    /// What became of an edit that `BookCommit.checkpoint` names.
+    public enum EditFate: Sendable {
+        /// The history on disk has it, or has had it.
+        case recorded
+        case waiting
+        /// The user took the version on disk instead (`resolve`) before it was saved. Undo of that brings it back.
+        case discarded
+    }
+    public func fate(of checkpoint: String) -> EditFate {
+        if discarded.contains(checkpoint) { return .discarded }
+        return unrecorded.contains { $0.id == checkpoint } ? .waiting : .recorded
+    }
+
+    /// The saves of this book that the history on this Mac still holds. Throws when it cannot be read; none is no error.
+    public func savedHistory() async throws -> SavedHistory {
+        try await withFiles {
+            let (state, folder, locations) = (self.state, snapshot.folder.path, self.locations)
+            return try await offMain {
+                let lines = try state?.bytes(SaveLedger.name) ?? ElectronState(folder, locations).ledger(of: folder)
+                func digest(_ name: String) -> String? { (try? BookFiles.read(folder + "/" + name, maximum: BookPath.maximumSize(name))).map(BookFiles.digest) }
+                return SavedHistory(lines: lines ?? Data(), project: digest(BookPath.project), photos: digest(BookPath.photos))
+            }
+        }
     }
 
     // MARK: - Closing
@@ -991,6 +1089,9 @@ public actor BookSession {
         defer { files.leave() }
         // A save that was under way may have written everything.
         if dropped { dropped = hasUnsavedEdits || lost || outside != nil }
+        // Edits that were taken back before they were saved left nothing to save, but are in the history. Those that are dropped are not.
+        let isWhole = !hasUnsavedEdits && !lost && outside == nil
+        await writeHistory(upTo: isWhole ? unrecorded.last?.id : unrecorded.last(where: \.isSaved)?.id)
         await clearSign()
         await noteHome()
         watcher = nil
@@ -1274,12 +1375,17 @@ public actor BookSession {
                 changed(edited: true)
                 return committed(before, [])
             }
+            var dropped: [BookCheckpoint] = []
+            if !BookPath.manifests.isDisjoint(with: change.paths) {
+                dropped = unrecorded.filter { !$0.isSaved }
+                drop(dropped)
+            }
             var documents = snapshot.documents
             let undo = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             for path in change.paths { documents[path] = path == BookPath.project ? theirs[path].map(keepingID) : theirs[path] }
             let edits = change.paths.map { ($0, documents[$0].map(FileEdit.write) ?? .remove) }
             var step = BookStep(label: "Use the Version on Disk", undo: Dictionary(uniqueKeysWithValues: undo), redo: Dictionary(uniqueKeysWithValues: edits))
-            step.before = RulesState(before)
+            (step.before, step.dropped) = (RulesState(before), dropped)
             history.record(step)
             publish(documents, snapshot.resources)
             changed(edited: true)

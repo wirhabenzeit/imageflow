@@ -624,17 +624,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A setting of the whole book is the same one in any book.
     static func rule(for basis: ControlBasis?, scope: String) -> EditRequest.StaleRule { scope == "document" ? .apply : rule(for: basis) }
     /// A setting beside a photo: of that photo in its box, or one the template marked there, which may be of the whole book, of the layout or an element of it,
-    /// or of another box. Which photo that one held is not known here, so only the very book that was shown will do.
+    /// or of another box. Which photo that one held is not known here, so nothing of the sheet may be another than was shown.
     private static func rule(for address: ParameterAddress, in basis: ControlBasis?) -> EditRequest.StaleRule {
         guard address.sheet != nil else { return .apply }
-        if case .box(let id) = address.owner { return id.text == basis?.box ? rule(for: basis) : .refuse }
+        if case .box(let id) = address.owner { return id.text == basis?.box ? rule(for: basis) : .applyBeside }
         var layout = basis
         layout?.box = nil
         return rule(for: layout)
     }
     /// A setting of a layout or a box is of what the control showed: that layout, and that photo in the box.
     private static func rule(for basis: ControlBasis?) -> EditRequest.StaleRule {
-        guard let basis, let layout = basis.layout else { return .refuse }
+        guard let basis, let layout = basis.layout else { return .applyBeside }
         return .applyIf(.init(sheet: ExactString(basis.spread), page: basis.page.flatMap(PageSide.init), layout: ExactString(layout),
                               box: basis.box.map { .init(ExactString($0), photo: basis.photo.map { ExactString($0) }) }))
     }

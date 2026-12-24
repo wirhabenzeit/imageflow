@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAgentLink
+import ImageFlowAgentTools
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
@@ -73,9 +74,9 @@ final class AgentAccess {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             listener = try AgentListener(connectionFile: connectionFile, contract: contract, version: version, onClients: { [weak self] clients in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(clients) } }
-            }, answer: { [weak self] call, _ in
+            }, answer: { [weak self] call, client in
                 guard let self else { throw LinkError("CONNECTION_CLOSED", "ImageFlow is quitting.") }
-                return try await self.answer(call)
+                return try await self.answer(call, AgentCaller(name: client.name, session: client.session))
             })
         } catch { problem = error.localizedDescription }
     }
@@ -88,20 +89,30 @@ final class AgentAccess {
 
     // MARK: Tools
 
-    private func answer(_ call: AgentCall) async throws -> AgentValue {
-        if case .listBooks = call { return try await AgentValue(encoding: listBooks()) }
-        throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only list_books is.")
+    private func answer(_ call: AgentCall, _ caller: AgentCaller) async throws -> AgentValue {
+        do {
+            switch call {
+            case .listBooks: return try await AgentValue(encoding: listBooks())
+            case .applyBookChanges(let request): return try await AgentValue(encoding: book(request.project).apply(request, by: caller))
+            case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
+            default:
+                let tools = "list_books, apply_book_changes and list_book_checkpoints"
+                throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
+            }
+        } catch let failure as AgentFailure { return failure.result }
+    }
+    private func book(_ handle: String) throws -> AgentBook {
+        guard let document = controller.books.first(where: { $0.agentHandle == handle && $0.closing == nil }) else { throw AgentFailure.closed }
+        return document.agent
     }
 
     private func listBooks() async -> ListBooksResult {
         var projects: [ListBooksResult.Project] = []
         for document in controller.books where document.closing == nil {
             let state = await document.session.current, snapshot = state.snapshot
-            // Off the main thread: it hashes the documents.
-            let (title, revision) = await Task.detached { () -> (String, String) in
-                let title = (try? JSONParser.parse(snapshot.project))?.object?.string("title")
-                return (title ?? snapshot.folder.deletingPathExtension().lastPathComponent, snapshot.contents)
-            }.value
+            // Neither on the main thread: they read the whole book.
+            let revision = await document.agent.revision(of: snapshot)
+            let title = await Task.detached { (try? JSONParser.parse(snapshot.project))?.object?.string("title") ?? snapshot.folder.deletingPathExtension().lastPathComponent }.value
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
             // `sync` is missing, as for every book that does not sync: this app cannot yet.

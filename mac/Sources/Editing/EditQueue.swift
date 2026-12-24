@@ -14,7 +14,7 @@ import ImageFlowBookRules
 /// **Closing** is the session's (`BookSession.close`, `prepareToClose`, `closeAll`), which first waits for the edits submitted before. One submitted later
 /// waits for what becomes of the book: it is carried out if the book stays open, and else refused as `EditRefusal.closed`.
 public final class EditQueue: @unchecked Sendable {
-    private let session: BookSession
+    let session: BookSession
     let rules: SwiftBookRules
 
     private let lock = NSLock()
@@ -26,6 +26,15 @@ public final class EditQueue: @unchecked Sendable {
     /// Requests whose answers, with the bytes in them, were given up.
     private var forgotten: Set<OperationID> = []
     private let maximumAnswers: Int
+    /// The last books that edits met or left, the newest last (`StaleRule.applyBeside`). The session's history keeps their files anyway.
+    private var books: [BookSnapshot] = []
+    func known(_ revision: BookRevision) -> BookSnapshot? { lock.withLock { books.last { $0.revision == revision } } }
+    private func remember(_ commit: BookCommit) {
+        lock.withLock {
+            for book in [commit.before, commit.snapshot] where !books.contains(where: { $0.revision == book.revision }) { books.append(book) }
+            if books.count > 16 { books.removeFirst(books.count - 16) }
+        }
+    }
 
     /// `rules` are those the session was opened with. `maximumAnswers`: how many are kept for repeated requests. The session's history keeps
     /// the files of about as many states anyway.
@@ -39,8 +48,9 @@ public final class EditQueue: @unchecked Sendable {
 
     /// Puts an edit in the queue; its place is taken when this returns. The edit is carried out whether or not anyone waits for the answer.
     /// The same request sent again gets the answer of the first, and changes nothing. Another one with an id that was used is refused.
+    /// `terms`: for a sender who may change their mind until the edit is made. Not looked at for a request that was sent before.
     @discardableResult
-    public func submit(_ request: EditRequest) -> EditAnswer {
+    public func submit(_ request: EditRequest, terms: EditTerms = EditTerms()) -> EditAnswer {
         lock.withLock {
             let id = request.operationID
             if let known = answers[id] {
@@ -52,7 +62,7 @@ public final class EditQueue: @unchecked Sendable {
             if forgotten.contains(id) { return EditAnswer(EditRefusal(EditRefusal.answered, "ImageFlow has already dealt with this change.")) }
             let task = Task { [last] in
                 _ = await last?.value
-                let outcome = await self.carryOut(request)
+                let outcome = await self.carryOut(request, terms)
                 self.finish(id)
                 return outcome
             }
@@ -61,7 +71,7 @@ public final class EditQueue: @unchecked Sendable {
         }
     }
 
-    public func request(_ request: EditRequest) async -> EditOutcome { await submit(request).value }
+    public func request(_ request: EditRequest, terms: EditTerms = EditTerms()) async -> EditOutcome { await submit(request, terms: terms).value }
 
     /// Whether an edit that was submitted has no answer yet.
     private var isWorking: Bool { lock.withLock { answers.count > answered.count } }
@@ -76,32 +86,38 @@ public final class EditQueue: @unchecked Sendable {
         }
     }
 
-    private func carryOut(_ request: EditRequest) async -> EditOutcome {
+    private func carryOut(_ request: EditRequest, _ terms: EditTerms) async -> EditOutcome {
         do {
-            guard let commit = try await commit(request) else {
+            guard let commit = try await commit(request, terms) else {
                 let now = await session.current
                 return .unchanged(now.snapshot.revision, now.history, messages: [])
             }
+            remember(commit)
             if commit.paths.isEmpty { return .unchanged(commit.snapshot.revision, commit.history, messages: AppliedEdit.messages(commit.reply, "unchanged")) }
             let needsReload = await FollowerBook.needsReload(commit.paths, from: commit.before, to: commit.snapshot, rules)
-            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload), reply: commit.reply))
+            return .applied(AppliedEdit(follower: FollowerBook(commit.snapshot, commit.history, number: commit.number, needsReload: needsReload), reply: commit.reply, checkpoint: commit.checkpoint))
         } catch { return .refused(EditRefusal(error)) }
     }
 
     /// nil when there is nothing to undo or repeat. An edit chosen against an older book is judged here (`EditRequest.StaleRule`). The session gets the revision
     /// for which that was done, and compares it when it is the edit's turn there.
-    private func commit(_ request: EditRequest) async throws -> BookCommit? {
+    private func commit(_ request: EditRequest, _ terms: EditTerms) async throws -> BookCommit? {
+        var beside: BookRevision?
         while true {
             do {
-                let revision = try await self.revision(for: request)
+                let revision: BookRevision
+                if let beside { revision = beside } else { revision = try await self.revision(for: request) }
                 switch request.edit {
                 case .undo: return try await session.undo(basedOn: revision, context: request.context)
                 case .redo: return try await session.redo(basedOn: revision, context: request.context)
                 case .operations(let operations):
-                    return try await session.apply(EditRequest.commands(operations, label: request.label), basedOn: revision, context: request.context)
+                    return try await session.apply(EditRequest.commands(operations, label: request.label), basedOn: revision, context: request.context, terms: terms)
                 case .text(let id, let contents):
                     return try await session.apply(EditRequest.text(id, contents: contents, label: request.label), basedOn: revision, context: request.context)
                 }
+            } catch BookError.staleRevision where request.ifStale == .applyBeside {
+                beside = try await self.revision(beside: request)
+                if beside == nil { throw BookError.staleRevision }
             } catch BookError.staleRevision where request.ifStale != .refuse {
                 // Something besides this queue changed the book just now. Once more, with the new one.
                 continue
@@ -113,11 +129,21 @@ public final class EditQueue: @unchecked Sendable {
     }
     /// The book the edit may be carried out on.
     private func revision(for request: EditRequest) async throws -> BookRevision {
-        if case .refuse = request.ifStale { return request.basedOn }
+        if request.ifStale == .refuse || request.ifStale == .applyBeside { return request.basedOn }
         let now = await session.current.snapshot
         if case .applyIf(let expectation) = request.ifStale, try await !expectation.isMet(in: rules.loaded(now)) { throw PlaceChanged() }
         if case .applyIfEmpty = request.ifStale, try await !rules.loaded(now).spreads.isEmpty { throw NotEmpty() }
         return now.revision
+    }
+
+    /// What these operations would do to the book as it is after the edits submitted so far, by the rules that would carry them out. Changes nothing. Throws an `EditRefusal`.
+    public func plan(_ operations: [EditOperation], context: @Sendable (BookSnapshot) async -> RulesContext = { _ in RulesContext() }) async throws -> (report: EditReport, book: BookSnapshot) {
+        await editsSubmitted()
+        let now = await session.current.snapshot
+        do {
+            let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: now, context: context(now))
+            return (EditReport(change.reply), now)
+        } catch { throw EditRefusal(error) }
     }
 
     /// What New Spread adds behind this one, in the book after the edits submitted so far. nil if nothing fits there, or the spread is gone.

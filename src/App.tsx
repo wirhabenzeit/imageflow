@@ -2639,11 +2639,12 @@ export function App() {
   // or a drag of a spread. Not `textEditing`: it follows focus events, which an editor that closes while it holds the
   // focus does not send, so it can stay set with nothing left to protect.
   const userEditing = activeEditor?.label ?? (reorder.dragging ? 'a drag' : '');
+  const editingReport = JSON.stringify({ active: !!userEditing, ...activeEditor });
   useEffect(() => {
     if (!embeddedMode) return;
     (window as unknown as { __imageflowEditing?: string }).__imageflowEditing = userEditing;
-    window.__imageflowChannel?.event('editing', { active: !!userEditing });
-  }, [userEditing]);
+    window.__imageflowChannel?.event('editing', JSON.parse(editingReport));
+  }, [userEditing, editingReport]);
   // An agent's save beside an open editor leaves the toolbar as it was: Undo, Redo, Export and Book settings wait for
   // it (agentSettled), so they need not grey out and back with every save (F-042). The menus still refuse meanwhile.
   const quietAgent = agentWorking === 'beside' || agentRendering;
