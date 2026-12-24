@@ -6,12 +6,12 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 
-/// The calls that Generator/main.ts made to the Electron app's service, made here, with the same answers.
+/// The calls that the generator made to the Electron app's service, made here, with the same answers.
 final class AgentCallsTests: AgentToolsTestCase {
     /// Gives what differs in every run the names it has in the file: by the order in which it first occurs.
     private struct Names {
         private var names: [(value: String, name: String)] = []
-        private static let pattern = try! NSRegularExpression(pattern: #"\d{4}-\d\d-\d\dT[\d:.]+Z|\b[0-9a-f]{64}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"#)
+        private static let pattern = try! NSRegularExpression(pattern: #"\d{4}-\d\d-\d\dT[\d:.]+Z|\b[0-9a-f]{64}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b(?:ph|tx|fl)-[0-9a-f]{8}-[0-9a-f]{3}\b"#)
 
         mutating func naming(_ text: String) -> String {
             var out = "", at = text.startIndex
@@ -21,7 +21,7 @@ final class AgentCallsTests: AgentToolsTestCase {
                 at = range.upperBound
                 if found.contains("T") { out += "TIME"; continue }
                 if let known = names.first(where: { $0.value == found }) { out += known.name; continue }
-                let kind = found.count == 64 ? "h" : "u"
+                let kind = found.count == 64 ? "h" : found.count == 15 ? "s" : "u"
                 let name = kind + String(names.filter { $0.name.hasPrefix(kind) }.count + 1)
                 names.append((found, name))
                 out += name
@@ -31,8 +31,11 @@ final class AgentCallsTests: AgentToolsTestCase {
         func real(_ text: String) -> String { names.reduce(text) { $0.replacingOccurrences(of: "\"\($1.name)\"", with: "\"\($1.value)\"") } }
     }
 
-    func testCallsAreAnsweredAsElectronAnswersThem() async throws {
-        let calls = try AgentCalls(), folder = try makeBook(calls)
+    func testCallsAreAnsweredAsElectronAnswersThem() async throws { try await replay("calls") }
+    func testImportsAndNewNamesAreAnsweredAsElectronAnswersThem() async throws { try await replay("sources") }
+
+    private func replay(_ file: String) async throws {
+        let calls = try AgentCalls(file), known = Set(try XCTUnwrap(JSONParser.parse(calls.photos).object).entries.map(\.key)), folder = try makeBook(calls)
         let contract = try AgentContract(resources: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Agents/Resources").standardizedFileURL)
         var book = try await open(folder, Declared(calls.declarations)), names = Names()
         _ = names.naming(book.handle)
@@ -44,6 +47,22 @@ final class AgentCallsTests: AgentToolsTestCase {
                 let answer = await book.queue.request(EditRequest(basedOn: await book.book.revision, edit: .undo))
                 guard case .applied = answer else { return XCTFail("\(name): \(answer)") }
                 try await book.queue.saveNow()
+                continue
+            }
+            if let files = step.object("files") {
+                for (path, bytes) in files.entries {
+                    let file = folder.appendingPathComponent(path)
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try XCTUnwrap(Data(base64Encoded: bytes.string ?? "")).write(to: file)
+                }
+                continue
+            }
+            if let expected = step["sources"] {
+                let sources = try Self.sources(in: folder, but: known)
+                let given = try JSONParser.parse(Data(names.naming(Self.inOrder(sources, of: Value(expected))).utf8))
+                XCTAssertEqual(Self.text(Value(given)), Self.text(Value(expected)), name)
+                let there = try ["texts", "files"].flatMap { try FileManager.default.contentsOfDirectory(atPath: folder.path + "/" + $0) }
+                XCTAssertEqual(Set(there.map { names.naming($0.precomposedStringWithCanonicalMapping) }), Set(step.array("inFolder")?.items.compactMap(\.string) ?? []), name)
                 continue
             }
             if step["reopen"] != nil {
@@ -68,16 +87,28 @@ final class AgentCallsTests: AgentToolsTestCase {
                 do {
                     switch call {
                     case .applyBookChanges(let asked): return try AgentValue(encoding: try await agent.apply(asked, by: Self.caller))
+                    case .importSources(let asked): return try AgentValue(encoding: try await agent.importSources(asked, by: Self.caller))
+                    case .renameSource(let asked): return try AgentValue(encoding: try await agent.renameSource(asked, by: Self.caller))
                     case .listBookCheckpoints(let asked): return try AgentValue(encoding: try await agent.checkpoints(asked))
                     default: return AgentValue(.null)
                     }
                 } catch { return (error as? AgentFailure)?.result ?? AgentValue(.text(ExactString("\(error)"))) }
             }
             // Which key comes first is no part of the contract.
-            let expected = Self.sorted(Value(try XCTUnwrap(step["result"])))
+            let expected = Self.text(Value(try XCTUnwrap(step["result"])))
             let given2 = try JSONParser.parse(Data(names.naming(Self.inOrder(answer.value, of: Value(try XCTUnwrap(step["result"])))).utf8))
-            XCTAssertEqual(Self.sorted(Value(given2)), expected, name)
+            XCTAssertEqual(Self.text(Value(given2)), expected, name)
         }
+    }
+    /// What a book on disk says of its sources, but for the photos it had before.
+    private static func sources(in folder: URL, but known: Set<String>) throws -> Value {
+        let project = try XCTUnwrap(JSONParser.parse(Data(contentsOf: folder.appendingPathComponent("project.json"))).object)
+        let photos = try XCTUnwrap(JSONParser.parse(Data(contentsOf: folder.appendingPathComponent("photos.json"))).object)
+        var added = Record(), all = Record()
+        for (id, photo) in photos.entries where !known.contains(id) { added.set(ExactString(id), Value(photo)) }
+        for list in ["texts", "files"] { all.set(ExactString(list), Value(try XCTUnwrap(project[list]))) }
+        all.set("photos", .record(added))
+        return .record(all)
     }
     /// The text of an answer with its fields in the order of the expected one, by which names are given.
     private static func inOrder(_ value: Value, of model: Value) -> String { String(decoding: JSONText.compact(ordered(value, model)), as: UTF8.self) }
@@ -92,6 +123,7 @@ final class AgentCallsTests: AgentToolsTestCase {
         default: return value
         }
     }
+    private static func text(_ value: Value) -> String { String(decoding: JSONText.compact(sorted(value)), as: UTF8.self) }
     private static func sorted(_ value: Value) -> Value {
         switch value {
         case .list(let items): return .list(items.map(sorted))
@@ -104,9 +136,9 @@ final class AgentCallsTests: AgentToolsTestCase {
     }
 
     func testARequestHasTheFingerprintElectronGivesIt() throws {
-        let cases = try AgentCalls().fingerprints
-        XCTAssertEqual(cases.count, 2)
-        for one in cases { XCTAssertEqual(RequestRecord.fingerprint("apply_book_changes", Value(try XCTUnwrap(one["args"]))), one.string("fingerprint")) }
+        let cases = try AgentCalls().fingerprints + AgentCalls("sources").fingerprints
+        XCTAssertEqual(cases.count, 5)
+        for one in cases { XCTAssertEqual(RequestRecord.fingerprint(one.string("tool") ?? "apply_book_changes", Value(try XCTUnwrap(one["args"]))), one.string("fingerprint")) }
     }
 
     /// The limits of `checkpointLine`: Electron takes no line above 64 KiB.

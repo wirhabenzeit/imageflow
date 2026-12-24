@@ -22,17 +22,24 @@ public struct FileImport: Equatable, Sendable {
     public private(set) var files: [File] = []
     /// What it has, what is of no type that it takes, and what cannot be read.
     public private(set) var existing = 0, skipped = 0, failed = 0
+    /// The source that each file is or becomes in the book, by the path it was given or found under; none for one that cannot be taken.
+    public private(set) var ids: [String: String] = [:]
 
-    private static let photoTypes: Set<String> = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif"]
+    /// The extensions of the photos this app reads.
+    public static let photoTypes: Set<String> = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif"]
+
+    /// The extension of a file as the types here have it.
+    public static func type(of path: String) -> String { FileName.type(path) }
 
     /// `paths` are files, and folders with whatever is in them. `links`: they stay where they are, unless they are in the book. `isExplicit`: the user said so for these
     /// alone, so that a photo the book has linked may be copied as well, and the other way round. `accept` are the types of the template's file parameters.
-    static func looking(at paths: [String], links: Bool, isExplicit: Bool, accept: [String], sources: [FileSource], in folder: String, _ store: PicturePreviewStore) async -> FileImport {
+    /// `kind`: what all of them are to be, whatever else their types might be.
+    static func looking(at paths: [String], as wanted: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], sources: [FileSource], in folder: String, _ store: PicturePreviewStore) async -> FileImport {
         let work = PictureWorkQueue(atOnce: 4)
         let all = (try? await work.run { walk(paths) }) ?? []
         // The preview of a photo is made of the bytes that are looked at anyway.
         let looked = await withTaskGroup(of: (Int, Looked).self) { group in
-            for (at, path) in all.enumerated() { group.addTask { (at, (try? await work.run { look(at: path, accept, store) }) ?? .failed) } }
+            for (at, path) in all.enumerated() { group.addTask { (at, (try? await work.run { look(at: path, wanted, accept, store) }) ?? .failed) } }
             return await group.reduce(into: [Looked](repeating: .failed, count: all.count)) { $0[$1.0] = $1.1 }
         }
         return (try? await work.run {
@@ -43,14 +50,16 @@ public struct FileImport: Equatable, Sendable {
                     continue
                 }
                 let isOutside = !original.hasPrefix(folder + "/"), isLinked = links && isOutside
-                if held.has(kind, path, original, size: size, digest: digest, linked: isExplicit && !path.hasPrefix(folder + "/") ? links : nil) {
+                if let known = held.id(kind, path, original, size: size, digest: digest, linked: isExplicit && !path.hasPrefix(folder + "/") ? links : nil) {
                     own.existing += 1
+                    own.ids[path] = known
                     continue
                 }
                 let id = kind.prefix + UUID().uuidString.lowercased().prefix(12), name = FileName.last(path)
                 let file = File(kind: kind, id: id, original: original, path: isLinked ? original : kind.folder + "/" + id + "-" + FileName.stored(name), isLinked: isLinked,
                                 title: FileName.stem(name), dialect: kind == .markdown && isOutside ? dialect(of: original) : nil)
                 own.files.append(file)
+                own.ids[path] = id
                 held.add(file, copiedFrom: original)
             }
             return own
@@ -86,10 +95,11 @@ public struct FileImport: Equatable, Sendable {
         /// `digest` of a photo, which had to be read.
         case usable(FileSource.Kind, size: Int64, digest: String?)
     }
-    private static func look(at path: String, _ accept: [String], _ store: PicturePreviewStore) -> Looked {
+    private static func look(at path: String, _ wanted: FileSource.Kind?, _ accept: [String], _ store: PicturePreviewStore) -> Looked {
         let file = URL(fileURLWithPath: path), type = FileName.type(path)
         guard let info = FileStamp(file) else { return .failed }
-        let kind: FileSource.Kind? = photoTypes.contains(type) ? .photo : type == ".md" ? .markdown : accept.contains(type) ? .file : nil
+        var kind: FileSource.Kind? = photoTypes.contains(type) ? .photo : type == ".md" ? .markdown : accept.contains(type) ? .file : nil
+        if let wanted, kind != wanted { kind = wanted == .file && accept.contains(type) ? .file : nil }
         guard info.isFile, let kind else { return .skipped }
         guard info.size <= Int64(kind.maximumMegabytes) << 20, access(path, R_OK) == 0 else { return .failed }
         guard kind == .photo else { return .usable(kind, size: info.size, digest: nil) }
@@ -100,29 +110,29 @@ public struct FileImport: Equatable, Sendable {
     /// What the book has. The same photo is one with the same bytes; a text or another file is one that the user writes, so it is the same only as the book's own copy
     /// of a file of that name.
     private struct Held {
-        private struct One { let kind: FileSource.Kind, path: String, isLinked: Bool }
+        private struct One { let id: String, kind: FileSource.Kind, path: String, isLinked: Bool }
         private var all: [One]
         private var digests: [String: String?] = [:]
-        init(_ sources: [FileSource], _ folder: String) { all = sources.map { One(kind: $0.kind, path: $0.isLinked ? $0.path : folder + "/" + $0.path, isLinked: $0.isLinked) } }
+        init(_ sources: [FileSource], _ folder: String) { all = sources.map { One(id: $0.id, kind: $0.kind, path: $0.isLinked ? $0.path : folder + "/" + $0.path, isLinked: $0.isLinked) } }
         /// One that comes twice in an import is there the second time; until the copies are made, its bytes are at the original.
         mutating func add(_ file: File, copiedFrom original: String) {
-            all.append(One(kind: file.kind, path: original, isLinked: file.isLinked))
+            all.append(One(id: file.id, kind: file.kind, path: original, isLinked: file.isLinked))
             if !file.isLinked { names[original] = FileName.last(file.path) }
         }
         private var names: [String: String] = [:]
 
         /// `linked`: only such a one counts; nil for any.
-        mutating func has(_ kind: FileSource.Kind, _ path: String, _ original: String, size: Int64, digest known: String?, linked: Bool?) -> Bool {
+        mutating func id(_ kind: FileSource.Kind, _ path: String, _ original: String, size: Int64, digest known: String?, linked: Bool?) -> String? {
             let same = all.filter { $0.kind == kind && (linked == nil || $0.isLinked == linked) }
-            if same.contains(where: { $0.path == path || $0.path == original }) { return true }
+            if let one = same.first(where: { $0.path == path || $0.path == original }) { return one.id }
             var own = known
             for one in same {
                 if kind != .photo, one.isLinked || FileName.readable(names[one.path] ?? one.path) != FileName.stored(FileName.last(path)) { continue }
                 guard FileStamp(URL(fileURLWithPath: one.path)).map({ $0.isFile && $0.size == size }) == true else { continue }
                 if own == nil { own = digest(original) }
-                if let own, digest(one.path) == own { return true }
+                if let own, digest(one.path) == own { return one.id }
             }
-            return false
+            return nil
         }
         private mutating func digest(_ path: String) -> String? {
             if let known = digests[path] { return known }
@@ -151,6 +161,8 @@ enum FileName {
     /// Where its extension begins: none for a name with no other full stop than the first character.
     private static func dot(_ name: String) -> String.Index? { name.lastIndex(of: ".").flatMap { $0 == name.startIndex ? nil : $0 } }
     static func stem(_ name: String) -> String { dot(name).map { String(name[..<$0]) } ?? name }
+    /// Its extension as it is written, with the full stop.
+    static func dotted(_ name: String) -> String { dot(name).map { String(name[$0...]) } ?? "" }
     /// Its extension in lower case, with the full stop.
     static func type(_ path: String) -> String { let name = last(path); return dot(name).map { name[$0...].lowercased() } ?? "" }
     /// `storedFileName`: what a copy is called.

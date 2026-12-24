@@ -1,5 +1,5 @@
 // Sources whose originals are somewhere else now: what the Electron app does when one is located (`relocateSource` of desktop/source-actions.ts), which is no step
-// of Undo.
+// of Undo. A path in the book's folder is that of a copy with another name (`renameSource`).
 import { reference } from '../../../../../desktop/source-actions';
 import type { SourceKind } from '../../../../../src/source-locations';
 import type { ProjectFiles } from '../../../../../src/project';
@@ -10,7 +10,7 @@ type Move = { kind: SourceKind; id: string; path: string };
 /** `spreads`: those that show one of the photos. */
 const relocate = (moves: Move[], spreads: (files: ProjectFiles) => string[]): EditorCommand => ({
   op: { op: 'relocate_sources', sources: moves.map(({ kind, id, path }) => ({ kind: kind === 'markdown' ? 'text' : kind, id, path })) }, undoable: false,
-  carryOut(files) { for (const { kind, id, path } of moves) reference(files, { kind, id }, path, true); },
+  carryOut(files) { for (const { kind, id, path } of moves) reference(files, { kind, id }, path, path.startsWith('/')); },
   answer(before, after) {
     const isMoved = JSON.stringify(before) !== JSON.stringify(after);
     return { changes: isMoved ? [moves.length === 1 ? '1 asset located.' : moves.length + ' assets located.'] : [], affectedSpreads: isMoved ? spreads(before) : [], reflow: isMoved && moves.some(({ kind }) => kind === 'markdown') };
@@ -40,6 +40,12 @@ export const relocate_sources: MakeCases = (cases) => {
   make('of a photo that is taken out', (h) => {
     later(h); h.command(relocate([move('photo', 'moved')], none)); h.apply([{ op: 'remove_sources', kind: 'photo', sources: ['moved'] }]);
     h.undo(); h.command(relocate([move('photo', 'moved', 2)], none)); h.redo(); h.undo();
+  });
+  const named = (kind: SourceKind, id: string, path: string): Move => ({ kind, id, path });
+  const renamed = [named('markdown', 'moved', 'texts/Ä new name.md'), named('markdown', 'copied', 'texts/deep/new.md'), named('file', 'moved', 'files/new.gpx')];
+  make('new names in the book', (h) => {
+    later(h); h.record({ undoable: false }, (book) => { book.project.texts.copied = { path: 'texts/deep/copied.md', dialect: 'obsidian' }; });
+    h.apply([title]); for (const one of renamed) h.command(relocate([one], none)); h.undo(); h.redo();
   });
   const photo = Object.keys(files.photoIndex)[0], shows = (book: ProjectFiles) => book.project.spreads.filter((spread) => JSON.stringify(spread).includes(JSON.stringify(photo))).map(({ id }) => id);
   if (files.photoIndex[photo].path && !files.project.cover) make('of a photo that is shown', (h) => h.command(relocate([move('photo', photo)], shows)));

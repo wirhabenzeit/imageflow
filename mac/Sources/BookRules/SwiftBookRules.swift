@@ -133,10 +133,27 @@ public actor SwiftBookRules: BookRules {
         // The core gives a book its id when project.json changes anyway, but the store does with any edit.
         var book = edit.book
         if let id = snapshot.bookID, !edit.change.isEmpty, book.id == nil { book.id = ExactString(id) }
-        let (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
+        var (edits, state) = files(of: book, edit.change, snapshot, gainsID: book.id != before.id)
+        if edit.relocates { try edits.merge(movedTexts(from: before, to: book, snapshot)) { $1 } }
         var change = BookChange(edits: edits, label: label, undoable: !edit.relocates, reply: reply(edit), rulesState: state)
         change.takesSourcesBack = SourceMembership(removedBetween: edit.book, and: before) != SourceMembership()
         return change
+    }
+
+    /// A text that has another name in the book's folder takes its file along, so that a save changes both at once. The other files of a book are not the rules' to write.
+    private func movedTexts(from old: LiveBook, to new: LiveBook, _ snapshot: BookSnapshot) throws -> [String: FileEdit] {
+        let (before, after) = (old.textFiles, new.textFiles)
+        var edits: [String: FileEdit] = [:]
+        for (id, path) in after {
+            // Names that differ only in how an accent is composed are one to the volume and to the store.
+            guard let from = before[id], from.text != path.text else { continue }
+            guard let contents = snapshot.documents[from.text] else { throw CommandError("SOURCE_NOT_FOUND", "Missing book file: " + from.text) }
+            guard snapshot.documents[path.text] == nil else { throw CommandError("DUPLICATE_SOURCE", "Another asset already has this name.") }
+            edits[path.text] = .write(contents)
+            // Another text may be listed with the same file.
+            if !after.values.contains(from) { edits[from.text] = .remove }
+        }
+        return edits
     }
 
     /// New contents for a text in the book's folder. The manifests stay as they are.
@@ -187,10 +204,24 @@ public actor SwiftBookRules: BookRules {
             func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = start[path] { data } else { current } }
             removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
         }
-        let next = try then.restored(over: now, membership: removed), change = LiveChange(from: now, to: next)
+        let next = try relocated(then.restored(over: now, membership: removed), step.moved), change = LiveChange(from: now, to: next)
         var (edits, state) = files(of: next, change, snapshot)
         for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }
         return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)), rulesState: state)
+    }
+
+    /// The book with those of its sources that `places` names, by kind and id, in these places.
+    private func relocated(_ book: LiveBook, _ places: [String: String]) throws -> LiveBook {
+        let sources = places.sorted { $0.key < $1.key }.compactMap { source, path -> JSON? in
+            let parts = source.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, book.lists(ExactString(parts[1])) else { return nil }
+            return .object(JObject([("kind", .string(parts[0])), ("id", .string(parts[1])), ("path", .string(path))]))
+        }
+        if sources.isEmpty { return book }
+        let operation = JObject([("op", .string("relocate_sources")), ("sources", .array(JArray(sources)))])
+        var moved = try book.applying(.array(JArray([.object(operation)])), limit: nil, random: random).book
+        moved.id = book.id
+        return moved
     }
 
     /// What a step does to texts. A text may have moved since: its content goes where the text is in `next`, and nowhere if

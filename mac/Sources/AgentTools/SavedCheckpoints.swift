@@ -34,13 +34,18 @@ struct RequestRecord: Sendable {
     }
 
     /// What a line of the history has under `mcp`. The lists are cut so that a line stays below the 64 KiB Electron reads: `checkpointLine` of desktop/persistence.ts.
-    func saved(_ report: EditReport) -> Data {
+    /// `sources`: of an import or a new name, which have those and nothing else.
+    func saved(_ report: EditReport, sources: [String]? = nil) -> Data {
         let changes = report.messages.map { Self.cut($0, 300) }
         var limit = 200
         var isCut = max(changes.count, report.affectedSpreads.count, report.references.count) > limit
         while true {
             var fields: [(ExactString, Value)] = [("tool", .text(ExactString(tool.rawValue))), ("idempotencyKey", .text(ExactString(key))), ("requestFingerprint", .text(ExactString(fingerprint))),
                                                   ("session", .text(ExactString(client.session))), ("client", .text(ExactString(Self.cut(client.name, 120))))]
+            if let sources {
+                fields.append(("sources", .list(sources.map { .text(ExactString($0)) })))
+                return Data(JSONText.compact(.record(AgentFailure.record(fields))))
+            }
             fields.append(("changes", .list(changes.prefix(limit).map { .text(ExactString($0)) })))
             fields.append(("affectedSpreads", .list(report.affectedSpreads.prefix(limit).map { .text(ExactString($0)) })))
             fields.append(("references", .record(AgentFailure.record(report.references.prefix(limit).map { (ExactString($0.name), .text(ExactString($0.spread))) }))))

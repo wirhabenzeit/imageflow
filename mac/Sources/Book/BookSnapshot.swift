@@ -166,6 +166,12 @@ enum BookFormat {
         return texts.members.compactMap { texts.string($0.key) }
     }
 
+    /// Where the parameter files are that the book lists.
+    static func files(_ project: Data?) -> [String] {
+        guard let files = project.flatMap(JSONObject.init)?.object("files") else { return [] }
+        return files.members.compactMap { files.string($0.key) ?? files.object($0.key)?.string("path") }
+    }
+
     /// The photos and files the book lists.
     static func sources(_ documents: [String: Data]) -> Set<String> {
         let photos = documents[BookPath.photos].flatMap(JSONObject.init)?.members ?? []

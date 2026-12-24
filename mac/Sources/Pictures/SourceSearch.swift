@@ -92,9 +92,9 @@ struct SourceSearch: Sendable {
 }
 
 extension OpenBookPictures {
-    /// Looks at files the user chose for the book (`FileImport`). `project` and `photos` are the book as it is now. `links` and `isExplicit` as there.
-    public func looking(at paths: [String], links: Bool, isExplicit: Bool, accept: [String], project: Data, photos: Data, folder: URL) async -> FileImport {
-        await FileImport.looking(at: paths, links: links, isExplicit: isExplicit, accept: accept, sources: FileSource.all(project: project, photos: photos), in: folder.path, store)
+    /// Looks at files the user chose for the book (`FileImport`). `project` and `photos` are the book as it is now. `kind`, `links` and `isExplicit` as there.
+    public func looking(at paths: [String], as kind: FileSource.Kind? = nil, links: Bool, isExplicit: Bool, accept: [String], project: Data, photos: Data, folder: URL) async -> FileImport {
+        await FileImport.looking(at: paths, as: kind, links: links, isExplicit: isExplicit, accept: accept, sources: FileSource.all(project: project, photos: photos), in: folder.path, store)
     }
 
     /// The file at `path` for the source with this key, or why it cannot be one. `accept` are the types of the template's file parameters.

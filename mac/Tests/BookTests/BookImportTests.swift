@@ -57,6 +57,59 @@ final class BookImportTests: BookTestCase {
         await session.close()
     }
 
+    /// A parameter file with another name has both until the book on disk says the new one.
+    func testASecondNameForAFile() async throws {
+        let folder = try makeBook()
+        func project(_ path: String) -> String { Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"files\": { \"walk\": \"\(path)\" },\n  \"spreads\":") }
+        try write(project("files/walk.gpx"), folder, "project.json")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
+        try write("a walk", folder, "files/walk.gpx")
+        let session = try await open(folder), names = { try BookFiles.names(in: folder.path + "/files").sorted() }
+        let made = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx"), copy = try XCTUnwrap(made)
+        XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
+        XCTAssertEqual(text(folder, "files/ridge.gpx"), "a walk")
+        XCTAssertEqual(try staging(folder), [])
+        // Not a name that is taken, and nothing outside the folders for such files.
+        for (from, to) in [("files/walk.gpx", "files/ridge.gpx"), ("files/walk.gpx", "texts/walk.md"), ("files/none.gpx", "files/new.gpx")] {
+            do { _ = try await session.duplicate(resource: from, as: to); XCTFail(to) } catch {}
+        }
+        // Neither book lists it; then one of them does, first the open one and then the one on disk.
+        await session.drop(.old, of: copy)
+        XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
+        try await edit(session, ["project.json": project("files/ridge.gpx")])
+        for name in [BookSession.Name.old, .new] { await session.drop(name, of: copy) }
+        XCTAssertEqual(try names(), ["ridge.gpx", "walk.gpx"])
+        try await session.save()
+        for name in [BookSession.Name.old, .new] { await session.drop(name, of: copy) }
+        XCTAssertEqual(try names(), ["ridge.gpx"])
+        await session.close()
+    }
+
+    /// The old name is to go, but has to wait for its turn, and meanwhile the book lists it again, as Redo may.
+    func testANameThatIsListedAgainBeforeItGoes() async throws {
+        let folder = try makeBook()
+        func project(_ path: String) -> String { Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"files\": { \"walk\": \"\(path)\" },\n  \"spreads\":") }
+        try write(project("files/walk.gpx"), folder, "project.json")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
+        try write("a walk", folder, "files/walk.gpx")
+        let session = try await open(folder), made = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx"), copy = try XCTUnwrap(made)
+        try await edit(session, ["project.json": project("files/ridge.gpx")])
+        try await session.save()
+
+        let (within, begun) = AsyncStream<Void>.makeStream(), letting = DispatchSemaphore(value: 0)
+        let holding = Task { try await session.replaceResources { _ in begun.finish(); letting.wait() } }
+        for await _ in within {}
+        let dropping = Task { await session.drop(.old, of: copy) }
+        while await session.waiting.files == 0 { await Task.yield() }
+        try await edit(session, ["project.json": project("files/walk.gpx")])
+        letting.signal()
+        try await holding.value
+        await dropping.value
+        XCTAssertEqual(text(folder, "files/walk.gpx"), "a walk")
+        try await session.save()
+        await session.close()
+    }
+
     func testAllOrNone() async throws {
         let folder = try makeBook(), good = FileToCopy(original: try original(), path: path), session = try await open(folder), before = try contents(folder)
         for bad in [FileToCopy(original: work.path + "/none.jpg", path: "photos/ph-0123abcd-999-b.jpg"), FileToCopy(original: good.original, path: "../ph-0123abcd-999-b.jpg"),
