@@ -396,6 +396,15 @@ test('the app decides whether the template of a followed book reaches the sites 
   const summary = async () => ((await backend.call('currentProject', [])) as { value: { id: string; network: string[] } }).value;
   const follow = async (request: ReturnType<typeof handed>) => await backend.call('follow', [request]) as { value?: { revision: string; reloaded: boolean }; error?: string };
   assert.deepEqual((await summary()).network, []);
+  // Of a frame and of the template's script, which a worker made of it is held to: the same, but for who may show the frame.
+  const policies = async () => {
+    const { id } = await summary(), get = async (path: string) => ((await backend.fetchRender('http://render/render/' + id + path)) as { headers: Record<string, string> }).headers;
+    const [frame, script] = [(await get(''))['content-security-policy'], (await get('/template/template.js'))['content-security-policy']];
+    assert.ok(script && frame.startsWith(script), script);
+    return script;
+  };
+  const closed = await policies();
+  assert.match(closed, /connect-src 'self';.*worker-src 'self'$/);
 
   const state = handed(fixture.stored);
   assert.equal((await follow({ ...state, reachesSites: false } as typeof state)).value?.reloaded, false);
@@ -406,6 +415,7 @@ test('the app decides whether the template of a followed book reaches the sites 
   assert.deepEqual((await summary()).network, declared);
   assert.deepEqual((await follow(handed(fixture.stored))).error, undefined);
   assert.deepEqual((await summary()).network, declared, 'they stay until the app says otherwise');
+  assert.match(await policies(), /connect-src 'self' https:\/\/tiles\.example https:\/\/\*\.maps\.example;.*worker-src 'self' blob:/);
   // A follow that fails takes nothing along.
   await writeFile(join(fixture.folder, 'template/index.tsx'), 'export default {{{;\n');
   assert.ok((await follow(handed(fixture.stored, { reachesSites: false, reload: true }))).error);

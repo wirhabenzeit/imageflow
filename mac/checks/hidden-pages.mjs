@@ -265,7 +265,10 @@ try {
   assert.match(unserved.message, /did not load/);
 
   // A browser closed while Chromium still creates it, as on quitting right after opening a book, used to take the app down.
-  for (let n = 0; n < 3; n++) assert.equal((await request({ cmd: 'hiddenPages', op: 'brief' })).closed, true);
+  // Its request context has to be ready first, so one is closed before Chromium was asked, and others some milliseconds later.
+  for (const after of [undefined, undefined, ...Array.from({ length: 16 }, (_, n) => n * 2), 50, 100]) {
+    assert.equal((await request({ cmd: 'hiddenPages', op: 'brief', after })).closed, true);
+  }
   await sleep(500);
   assert.equal((await probe('"still here"')).value, 'still here');
 

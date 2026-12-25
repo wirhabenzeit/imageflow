@@ -59,8 +59,8 @@ public struct TemplateSites: Equatable, Sendable {
     }
 }
 
-/// Which sites the template of an open book may reach, and when the user is asked, as `editorNetwork` and `updateNetwork` of desktop/document-session.ts have it. It asks and
-/// writes nothing itself.
+/// Which sites the template of an open book may reach, and when the user is asked, as `editorNetwork` of desktop/document-session.ts has it. It asks and writes nothing itself,
+/// and has something recorded only for a book that the user trusts. That a template is ImageFlow's own says nothing about the book: once it is changed, the book is one like any other.
 public struct TemplateGate: Equatable, Sendable {
     public struct Step: Equatable, Sendable {
         /// What the template may reach from now on.
@@ -74,33 +74,21 @@ public struct TemplateGate: Equatable, Sendable {
         public var notice: String?
     }
 
-    /// The template before, and what it was allowed.
-    private var last: (template: TemplateSites, allowed: [String])?
     /// What the user said Not Now to since the book was opened.
     private var declined: [TemplateSites] = []
     public init() {}
 
-    public static func == (a: Self, b: Self) -> Bool { a.last?.template == b.last?.template && a.last?.allowed == b.last?.allowed && a.declined == b.declined }
-
-    /// The template is this one now, or the record is another one.
-    public mutating func look(at template: TemplateSites, _ trust: TemplateTrust) -> Step {
+    /// The template is this one now, or the record is another one. nil: what the template declares cannot be read. It then reaches nothing, not even what it did before.
+    public func look(at template: TemplateSites?, _ trust: TemplateTrust) -> Step {
         var step = Step()
-        defer { last = (template, step.allowed) }
         // As in Electron, one that cannot be told from another reaches nothing.
-        guard template.hash != nil else { return step }
-        var (isTrusted, known) = (trust.isTrusted, trust.sites)
-        if !isTrusted, let last, !last.allowed.isEmpty, last.template.hash != template.hash {
-            // One of ImageFlow's own templates was edited: the book keeps what it could reach, and is the user's from here on.
-            (step.record, step.recordHash) = (last.allowed, last.template.hash)
-            (isTrusted, known) = (true, last.allowed)
-        }
-        if isTrusted {
+        guard let template, template.hash != nil else { return step }
+        if trust.isTrusted {
             step.allowed = template.declared
-            let added = template.declared.filter { !known.contains($0) }
+            let added = template.declared.filter { !trust.sites.contains($0) }
             if !added.isEmpty {
-                step.record += added
-                if step.recordHash == nil { step.recordHash = template.hash }
-                if !known.isEmpty { step.notice = "This book’s template now also loads maps or data from " + added.joined(separator: ", ") + "." }
+                (step.record, step.recordHash) = (added, template.hash)
+                if !trust.sites.isEmpty { step.notice = "This book’s template now also loads maps or data from " + added.joined(separator: ", ") + "." }
             }
         } else if template.isOwn {
             step.allowed = template.declared

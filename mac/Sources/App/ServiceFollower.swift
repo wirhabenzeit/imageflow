@@ -43,6 +43,8 @@ final class ServiceFollower {
     private var latest: FollowerBook?
     /// What the service was told: which files outside the book it may read, and whether the template may reach the sites it declares. Whom the user trusts is not its affair.
     private var approvals: Data?, reachesSites = false
+    /// The sites that the drawings on show could reach. With others every sheet may look different, though the book is the same.
+    private var drawnWith: [String] = []
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
     /// How often the service has read again what is not in the app's book: pictures, linked files, the sites the template may reach.
@@ -88,6 +90,7 @@ final class ServiceFollower {
         await sites.look()
         guard self.service === service else { throw CancellationError() }
         reachesSites = sites.isAllowed
+        drawnWith = sites.allowed
         // The app has the libraries: also without any picture to hand over, the service is to connect to none.
         let handed = await handOver(to: service)
         guard self.service === service else { throw CancellationError() }
@@ -279,6 +282,7 @@ final class ServiceFollower {
     }
 
     private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> (previews: [String], sidebar: SidebarState, revision: String) {
+        order.began()
         let bundle = send.reload ? try await templateBundle() : nil
         guard self.service === service else { throw CancellationError() }
         if send.approvals { approvals = await Self.approvals(session) }
@@ -286,6 +290,7 @@ final class ServiceFollower {
         if send.reload { await sites.look() }
         guard self.service === service else { throw CancellationError() }
         reachesSites = sites.isAllowed
+        let reached = sites.allowed
         let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
         let answer = try await service.ask(FollowBookRequest(revision: book.revision.id, order: book.number, project: text(book.project), photos: text(book.photos),
                                                              approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil, templateBundle: bundle, reachesSites: reachesSites))
@@ -295,7 +300,8 @@ final class ServiceFollower {
         order.drew(state.revision, send.number)
         if answer.reloaded { loads += 1 }
         shown = book.revision
-        drawing = Self.drawing(send.number, state.revision, state.previews, state.sidebar, followsEdit: true, redraw: [])
+        drawing = Self.drawing(send.number, state.revision, state.previews, state.sidebar, followsEdit: true, redraw: reached == drawnWith ? [] : nil)
+        drawnWith = reached
         return (state.previews, state.sidebar, state.revision)
     }
     private static func drawing(_ number: Int, _ id: String, _ previews: [String], _ sheets: SidebarState, followsEdit: Bool, redraw: Set<String>?) -> ShownDrawing {

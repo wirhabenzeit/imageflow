@@ -100,11 +100,22 @@ composition); `checks/template-text.mjs` types, inserts and composes in one.
 
 For [books as documents](#books-as-documents) the app also decides every request of the editor browser itself, those of workers and redirects included (`EditorRequestRule`, asked by `IFMakeResourceFilter` in
 `Guard.inc`): it lets through what the document service and the app serve, and the [sites the template may reach](#sites-a-template-may-reach). The content security
-policy of the pages says the same, but the service writes that. CEF does not ask about WebSockets, so only that policy stops them in the editor.
+policy of the pages says the same, but the service writes that.
 
-`checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
-network gate, neither engine limits WebRTC in the editor yet (hidden pages do), and in WebKit, and in a CEF window without `--swift-document`, only the content security policy limits the hosts a page
-reaches.
+CEF asks that filter only about what a page or its own workers load. So each editor browser has a request context of its own, in memory (`Sources/Editor/CEF/EditorContext.inc`), which stops the rest:
+
+- Requests that belong to no page, as those of service and shared workers, are cancelled, in every book.
+- Sockets, preconnects, WebTransport and WebRTC over TCP go through a proxy that is not there, but to the origins the app and the service serve and to the `https` sites the template may reach (`HiddenPageProxy`, as in
+  hidden pages). It follows the list while the editor is open. A template may not use WebSockets, also not to its declared sites: a policy that names an `https:` site allows no `wss:`.
+- Chromium looks up no name and connects to nothing ahead of time (`net.network_prediction_options`), and WebRTC sends no UDP past the proxy (`webrtc.ip_handling_policy`). Both hold in every book.
+
+A browser is created once its context is ready, so an editor may be closed before Chromium was asked for one. Cookies and `localStorage` of an editor are its own and end with it.
+What stays open: in a window without `--swift-document` the app does not know the sites, so there is no proxy: WebRTC can reach a relay over TCP there, and only the service's policy stops sockets and preconnects. On a Mac with a proxy of its own the
+rules are a PAC script, which knows hosts but neither ports nor schemes, and Chromium never sends connections to this Mac itself through a proxy then.
+
+`checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. In WebKit, which does not
+limit WebRTC in the editor either, and in a CEF window without `--swift-document`, only the content security policy limits the hosts a page reaches. The service sends that policy with
+scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused (`codePolicy` in `service/backend.ts`, `service/editor-server.mjs`).
 
 ### Sites a template may reach
 
@@ -136,15 +147,16 @@ Trust belongs to the book, as in Electron: a trusted one is never asked about ag
 
 - **`TemplateGate`** (`Sources/Book/TemplateTrust.swift`, tested without the app) decides from three things: what the template declares, the hash of its files, and the book's record. A trusted book reaches every declared site; a site that is new to it is
   recorded, and the status bar says "This book’s template now also loads maps or data from …", unless no site was recorded before. A template of ImageFlow's own (`Resources/own-templates.json`, written by `build.sh`) reaches its sites without a
-  question; if it is edited while the book is open, these stay the book's. Any other book reaches none, and is asked.
+  question, but only while it is that template: its book is not trusted for it, and nothing is recorded. Once it is edited the book is asked like any other (Electron's `updateNetwork` keeps the sites). Any other book reaches none, and is asked. While
+  the declarations cannot be read, a book reaches nothing, trusted or not.
 - **`BookSites`** (`Sources/App/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
   book asks again when its template or its sites change, and when it is opened again; nothing is written.
 - **The record** is `approvals.json` in the app's own [state of the book](#books-as-documents), which also has the linked originals: `trust:book` for the book, and `network:<site>` for each site with the hash of the template that asked. Any of
   these makes a book trusted, as in Electron. The form is Electron's, whose record of a book is copied there when the book is opened here for the first time; a downloaded book has `trust:book` from the start. Electron's own store is only read,
   so what is trusted here afterwards is not known there. A record that cannot be read trusts nothing, and is left as it is. If the answer cannot be written (a read-only book), it holds until the book is closed.
 - **Where it is held.** `ReachableSites` is the one list. The request filter of the editor browser reads it for each request, and a hidden page (previews, layout tiles, Book check, export) gets from it what it may reach when it is made, so both hold it even if the service's
-  content security policy does not; WebSockets in the editor are the exception, WebRTC there is not limited at all. The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
-- The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing.
+  content security policy does not. What the filter is not asked about [goes by the same list](#template-code). The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
+- The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing. Other sites are a reason to draw every sheet again, though the book is the same.
 - Not done: Settings → Templates' trust by hash is not consulted, a declined question is not asked again when an element editor opens, and there is no "Stop Trusting This Book's Template…".
 
 `checks/swift-trust.mjs`, the second half of `checks/template-trust.mjs` (`--only swift`), runs it in the app with a server on this Mac as the sites, a service that sends no content security policy, and that service stopped while the

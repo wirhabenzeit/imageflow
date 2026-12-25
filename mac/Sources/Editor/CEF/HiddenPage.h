@@ -95,6 +95,6 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 FOUNDATION_EXTERN NSData *_Nullable IFHiddenPageImage(NSData *json);
 
 /// The names of the cookies in the editor's store. For the window checks.
-FOUNDATION_EXTERN void IFGlobalCookieNames(void (^completion)(NSArray<NSString *> *names));
+FOUNDATION_EXTERN void IFEditorCookieNames(void (^completion)(NSArray<NSString *> *names));
 
 NS_ASSUME_NONNULL_END

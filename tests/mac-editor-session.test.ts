@@ -17,6 +17,7 @@ test('two books on one host keep their sessions apart', async (t) => {
     await rm(dist, { recursive: true, force: true });
   });
   await mkdir(join(dist, 'assets'));
+  await writeFile(join(dist, 'assets/app.js'), 'export {};');
   await writeFile(join(dist, 'index.html'), '<!doctype html><title>frame</title>');
   const { startEditor } = await import(pathToFileURL(resolve('mac/service/editor-server.mjs')).href);
 
@@ -24,7 +25,9 @@ test('two books on one host keep their sessions apart', async (t) => {
   const books = [];
   for (let index = 0; index < 2; index++) {
     let told: { cookieName?: string } = {};
-    const editor = await startEditor({ dist: async () => dist, call: async () => null, fetchRender: async () => ({ status: 404 }),
+    const editor = await startEditor({ dist: async () => dist, call: async () => null, fetchRender: async (target: string) => target.endsWith('.js')
+        ? { status: 200, headers: { 'content-type': 'text/javascript', 'content-security-policy': "default-src 'none'" }, body: '' } : { status: 404 },
+      offlinePolicy: "default-src 'none'; connect-src 'self'",
       setOrigins: (origins: { cookieName?: string }) => { told = origins; } });
     servers.push(editor);
     const page = await fetch(editor.url);
@@ -42,6 +45,13 @@ test('two books on one host keep their sessions apart', async (t) => {
     books.push({ name, frame: editor.origins.render + '/render/' + randomUUID() });
   }
   assert.equal(jar.size, 2);
+  // Scripts on the origin of the frames bring the policy that a worker made of one is held to, and none becomes a service worker.
+  const [{ frame, name }] = books, cookie = name + '=' + jar.get(name);
+  const script = await fetch(frame + '/template/template.js', { headers: { cookie } });
+  assert.equal(script.headers.get('content-security-policy'), "default-src 'none'");
+  const asset = await fetch(new URL('/assets/app.js', frame));
+  assert.equal(asset.headers.get('content-security-policy'), "default-src 'none'; connect-src 'self'");
+  assert.equal((await fetch(frame + '/template/template.js', { headers: { cookie, 'service-worker': 'script' } })).status, 403);
 
   const status = async (url: string, cookies: [string, string][]) => {
     const response = await fetch(url, { headers: { cookie: cookies.map((entry) => entry.join('=')).join('; ') } });

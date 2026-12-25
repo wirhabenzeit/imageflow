@@ -258,6 +258,24 @@ final class HiddenPageRulesTests: XCTestCase {
         XCTAssertFalse(rule.allows(tile))
     }
 
+    func testTheEditorsProxyLeadsToWhatTheAppServesAndTheSitesOfNow() {
+        let sites = ReachableSites(), served = ["http://127.0.0.1:5001/secret/", "http://localhost:5002/render/a?view=sheet"]
+        let own = "<-loopback>;http://127.0.0.1:5001;http://localhost:5002"
+        XCTAssertEqual(sites.proxy(served: served), .fixed(bypass: own))
+        var heard: [HiddenPageProxy] = []
+        sites.follow {
+            heard.append(sites.proxy(served: served))
+            return heard.count < 2
+        }
+        sites.set(["https://tiles.example"])
+        sites.set([])
+        sites.set(["https://tiles.example"])
+        XCTAssertEqual(heard, [.fixed(bypass: own + ";https://tiles.example:443"), .fixed(bypass: own)], "until it wants to hear no more")
+        guard case .script(let script) = sites.proxy(served: served, route: { _ in "PROXY proxy.example:3128" }) else { return XCTFail("no script") }
+        XCTAssertTrue(script.contains(#"["http://127.0.0.1:5001/","http://localhost:5002/"]"#))
+        XCTAssertTrue(script.contains(#"["tiles.example",false,"PROXY proxy.example:3128"]"#))
+    }
+
     func testTheWrappedScriptHoldsTheLimit() {
         let script = HiddenPageEvaluation.wrap("'a' // ends in a comment", maxLength: 7)
         XCTAssertTrue(script.contains("'a' // ends in a comment\n)"), "a trailing comment does not swallow the wrapper")

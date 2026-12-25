@@ -336,9 +336,10 @@ final class TestControl {
 
     private func hiddenPages(_ command: [String: Any], _ book: BookWindowController) async {
         if command["op"] as? String == "brief" {
-            // Closed in the turn that made it, so before Chromium has made its browser.
+            // Closed in the turn that made it, so before Chromium was asked for its browser, or `after` some milliseconds: while Chromium creates it.
             guard let view = book.engine.makeEditorView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), url: "about:blank", renderURL: nil, sites: nil,
                                                         channel: PageChannel()) else { return reply(["error": "no browser was made"]) }
+            if let after = command["after"] as? Int { try? await Task.sleep(for: .milliseconds(after)) }
             book.engine.closeEditorView(view)
             return reply(["closed": true])
         }

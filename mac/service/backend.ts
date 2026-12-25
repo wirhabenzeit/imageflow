@@ -117,6 +117,8 @@ import type { AssetPlace, AssetState, BookHistory, BookInfo, FamilyChoiceGroup, 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Same production render-frame CSP desktop/main.ts installs (non-dev value).
 const productionCsp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:";
+/** What template code may load, in a frame or in a worker. Workers are named also where the book may reach no site: scripts of its own, as before, and no `blob:`. */
+const codePolicy = (origins: readonly string[]) => renderPolicy(productionCsp, origins) + (origins.length ? '' : "; worker-src 'self'");
 // Desktop renders editor previews through the ImageIO addon and keeps sharp for print work. The bundle
 // loads that addon from the staged desktop folder (build.mjs banner); sharp remains the fallback for
 // formats ImageIO does not render and for print work. Disabling libvips' operation cache and decoding
@@ -2471,7 +2473,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (!snapshot) return notFound();
     ensurePreviewPictureScope(snapshot.pictureSession);
     const origin = editorOriginValue || editorOrigin || 'http://127.0.0.1';
-    const policy = renderPolicy(productionCsp, originsFor(snapshot.book)) + '; frame-ancestors ' + origin + "; base-uri 'self'";
+    const policy = codePolicy(originsFor(snapshot.book)) + '; frame-ancestors ' + origin + "; base-uri 'self'";
     return { policy, snapshot };
   }
 
@@ -2548,6 +2550,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const backend = {
     kind: 'node',
     allowsPictureWrites: true,
+    /** For the app's own scripts, which name no book. */
+    offlinePolicy: codePolicy([]),
     bookFolder,
     workDirectory: work,
     get activeId() { return activeId; },
@@ -2855,8 +2859,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         if (!book && session.book.templateHash === id) book = session.book;
         const bytes = book?.assets.files.get(asset);
         if (!bytes) return notFound();
+        const type = assetTypes[extname(asset).toLowerCase()] ?? 'application/octet-stream';
         return result(200, Buffer.from(bytes), {
-          'content-type': assetTypes[extname(asset).toLowerCase()] ?? 'application/octet-stream',
+          'content-type': type,
+          // A worker is held to what came with its own script, not to the policy of the frame that started it.
+          ...(type.includes('javascript') ? { 'content-security-policy': codePolicy(originsFor(book!)) } : {}),
         });
       }
 

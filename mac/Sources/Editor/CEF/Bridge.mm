@@ -244,6 +244,11 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, copy) IFNavigationRule rule;
 @property(nonatomic, copy) IFRequestRule access;
 @property(nonatomic, strong) IFPageNotices *notices;
+// The browser's own request context (EditorContext.inc), whether it takes settings yet, and its proxy (nil: the system's).
+@property(nonatomic, assign) cef_request_context_t *context;
+@property(nonatomic, assign) BOOL contextReady;
+@property(nonatomic, copy) NSDictionary<NSString *, NSString *> *proxy;
+@property(nonatomic, assign) BOOL creating;  // the browser was asked for and has not arrived
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closeSent;  // CEF was told to close the browser
 @property(nonatomic, assign) BOOL closed;
@@ -492,6 +497,24 @@ void IFSendBrowserClose(IFCefBrowserBox *box) {
 }
 
 void IFRequestCloseForBox(IFCefBrowserBox *box);
+bool IFCreateContext(IFCefBrowserBox *box, NSString *url);
+void IFReleaseContext(cef_request_context_t *context);
+
+/// The box has no browser, and gets none any more.
+void IFFinishBox(IFCefBrowserBox *box) {
+  if (!box || box.closed) return;
+  box.closed = YES;
+  IFReleaseContext(box.context);
+  box.context = nullptr;
+  box.contextReady = NO;
+  if (NSView *container = box.container) {
+    if (objc_getAssociatedObject(container, &kIFBoxAssociationKey) == box) {
+      objc_setAssociatedObject(container, &kIFBoxAssociationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+  }
+  box.container = nil;
+  IFUnregisterBox(box);
+}
 
 void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
                                    cef_browser_t *browser) {
@@ -512,6 +535,7 @@ void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
 
   // Keep the callback's reference as our stored browser reference.
   box.browser = browser;
+  box.creating = NO;
 
   if (box.closeRequested) {
     // Close requested while creation was still pending. Not from in here: a windowless browser is destroyed within
@@ -588,17 +612,7 @@ void CEF_CALLBACK IFOnBeforeClose(cef_life_span_handler_t *self,
   }
 
   if (box) {
-    box.closed = YES;
-    NSView *container = box.container;
-    if (container) {
-      id associated = objc_getAssociatedObject(container, &kIFBoxAssociationKey);
-      if (associated == box) {
-        objc_setAssociatedObject(container, &kIFBoxAssociationKey, nil,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      }
-    }
-    box.container = nil;
-    IFUnregisterBox(box);
+    IFFinishBox(box);
     // The box is going away and no longer retains itself through the client's
     // raw pointer; drop it so any later life-span callback cannot bridge a
     // deallocated object.
@@ -640,7 +654,8 @@ void IFResetSurfaceInput(NSView *view);
 
 namespace {
 
-bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
+/// Called once `context` has its settings.
+bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString, cef_request_context_t *context) {
   if (!box || box.closed || box.closeRequested || box.browser) {
     return false;
   }
@@ -769,9 +784,12 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
   }
 
   // Transfer the initial client reference (refs == 1) to CEF.
+  context->base.base.add_ref(&context->base.base);  // the browser's
+  box.creating = YES;
   const int created = cef_browser_host_create_browser(
       &windowInfo, &client->client, &cefURL, &browserSettings, nullptr,
-      nullptr);
+      context);
+  if (!created) box.creating = NO;
   cef_string_clear(&cefURL);
   return created != 0;
 }
@@ -783,6 +801,8 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
   box.closeRequested = YES;
   // While creation is pending there is nothing to close yet: this is called again once the browser has arrived.
   if (!box.browser || box.closeSent || !gCEFInitialized) {
+    // The context was not ready yet, so no browser was asked for, and none will be.
+    if (!box.browser && !box.creating) IFFinishBox(box);
     return;
   }
   box.closeSent = YES;
@@ -1534,7 +1554,8 @@ NSString *IFStartCEF(void) {
   }
 }
 
-NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFRequestRule access, IFPageNotices *notices) {
+NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFRequestRule access, NSDictionary<NSString *, NSString *> *proxy,
+                        IFPageNotices *notices) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
@@ -1544,6 +1565,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IF
     box.container = container;
     box.rule = rule;
     box.access = access;
+    box.proxy = proxy;
     box.notices = notices;
 
     IFRegisterBox(box);
@@ -1558,7 +1580,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IF
       urlString = @"about:blank";
     }
 
-    if (!IFStartBrowserCreation(box, urlString)) {
+    if (!IFCreateContext(box, urlString)) {
       IFUnregisterBox(box);
       objc_setAssociatedObject(container, &kIFBoxAssociationKey, nil,
                                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1625,30 +1647,6 @@ void IFClickBrowser(NSView *view, int x, int y) {
   event.modifiers = 0;
   host->send_mouse_click_event(host, &event, MBT_LEFT, 1, 1);
   host->base.release(&host->base);
-}
-
-void IFDeleteSessionCookie(const char *url, const char *name) {
-  if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
-    return;
-  }
-  if (!url || !*url || !name || !*name) {
-    return;
-  }
-  @autoreleasepool {
-    cef_cookie_manager_t *manager = cef_cookie_manager_get_global_manager(nullptr);
-    if (!manager) {
-      return;
-    }
-    cef_string_t cefURL{};
-    cef_string_t cefName{};
-    if (IFSetCefString(&cefURL, url) && IFSetCefString(&cefName, name)) {
-      // Nothing waits for the deletion, so no callback.
-      manager->delete_cookies(manager, &cefURL, &cefName, nullptr);
-    }
-    cef_string_clear(&cefURL);
-    cef_string_clear(&cefName);
-    manager->base.release(&manager->base);
-  }
 }
 
 void IFCEFEvaluateJavaScript(NSView *view, const char *expression,
@@ -1833,3 +1831,4 @@ void IFStopCEF(void) {
 }  // extern "C"
 
 #include "HiddenPage.inc"
+#include "EditorContext.inc"

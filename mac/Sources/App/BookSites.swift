@@ -56,7 +56,7 @@ final class BookSites {
 
     /// The template or the record may be another one.
     func lookSoon() { Task { await look() } }
-    /// Returns once `allowed` is of the template as it is now. Of one that is broken nothing new is known, and nothing new is shown.
+    /// Returns once `allowed` is of the template as it is now. While what it declares cannot be read, as of a broken one, that is nothing.
     func look() async {
         let before = looking
         let next = Task {
@@ -68,20 +68,23 @@ final class BookSites {
     }
 
     private func decide() async {
-        guard !isEnded, let (bundle, declared) = try? await declarations.sites() else { return }
-        var hash: String?
-        if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
+        guard !isEnded else { return }
+        var template: TemplateSites?
+        if let (bundle, declared) = try? await declarations.sites() {
+            var hash: String?
+            if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
+            template = TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
+        }
         var trust = TemplateTrust(await session.approvals)
         if let answered { trust = trust.trusting(answered) }
         guard !isEnded else { return }
-        let template = TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
         let step = gate.look(at: template, trust), isOther = step.allowed != allowed
         allowed = step.allowed
         reachable.set(allowed)
         if isOther { onChange?() }
         if !step.record.isEmpty { await keep(step.record, step.recordHash) }
         if let notice = step.notice { onNotice?(notice) }
-        if !step.question.isEmpty { question(step.question, template) }
+        if let template, !step.question.isEmpty { question(step.question, template) }
     }
 
     /// The book does not wait for the answer. One question at a time: what comes meanwhile is looked at after it.

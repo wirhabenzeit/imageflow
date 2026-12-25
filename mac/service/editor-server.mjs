@@ -326,7 +326,7 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
     }
   }
 
-  async function serveAsset(res, pathname, method) {
+  async function serveAsset(res, pathname, method, policy) {
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Method not allowed.');
     const name = pathname.slice('/assets/'.length);
     if (!name || !/^[A-Za-z0-9._-]+$/.test(name) || name === '.' || name === '..') throw new HttpError(404, 'Asset not found.');
@@ -347,6 +347,7 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
       // Vite fingerprints these assets. Each run also has a fresh origin and browser profile.
       'Cache-Control': 'private, max-age=3600, immutable',
       'X-Content-Type-Options': 'nosniff',
+      ...(policy && entry.type.includes('javascript') ? { 'Content-Security-Policy': policy } : {}),
     });
     res.end(method === 'HEAD' ? undefined : entry.body);
   }
@@ -754,7 +755,7 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
     // scripts or fetch anything. Loaded as <img> or fetch() sources the policy does not apply to consumers.
     const contentPolicy = type.includes('svg') || type.includes('html')
       ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
-      : {};
+      : headers['content-security-policy'] ? { 'Content-Security-Policy': headers['content-security-policy'] } : {};
     res.writeHead(status, {
       'Content-Type': headers['content-type'] || 'application/octet-stream',
       'Content-Length': body.length,
@@ -925,6 +926,8 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
     res.setHeader('Origin-Agent-Cluster', '?1');
     validateHost(req, renderPort);
     checkRenderSiteFetch(req);
+    // The app has no service worker, and one of a template would outlive its page and load what no page asks for.
+    if (req.headers['service-worker']) throw new HttpError(403, 'Service workers are not allowed.');
     const url = new URL(req.url, renderOrigin);
     const pictureWrite = req.method === 'PUT' && backend.allowsPictureWrites === true &&
       /^\/render\/[a-f0-9-]{36}\/(?:picture|place)\/[a-f0-9]{64}$/.test(url.pathname);
@@ -935,7 +938,8 @@ export async function startEditor(backend, { channelSource = undefined } = {}) {
       return;
     }
     if (url.pathname.startsWith('/assets/')) {
-      await serveAsset(res, url.pathname, req.method);
+      // For a worker made of one.
+      await serveAsset(res, url.pathname, req.method, backend.offlinePolicy);
       return;
     }
     if (!url.pathname.startsWith('/render/')) throw new HttpError(404, 'Not found.');

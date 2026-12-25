@@ -26,6 +26,9 @@ struct FollowOrder: Equatable {
     /// The book could not be saved. Until it can, the service is sent what two files can tell.
     private var cannotSave = false
     private var approvalsDue = false
+    /// What fell due while the service was being sent something, which may have been too early for it. Nil while nothing is sent.
+    private var since: Since?
+    private struct Since: Equatable { var reload = false, approvals = false }
     /// The service would refuse this one again.
     private var refused: Int?
     /// Why, for the user. Gone once the service has taken a book.
@@ -39,15 +42,19 @@ struct FollowOrder: Equatable {
     mutating func heard(_ number: Int, needsReload: Bool) {
         guard number > newest else { return }
         newest = number
-        if needsReload { reloadDue = true }
+        guard needsReload else { return }
+        reloadDue = true
+        since?.reload = true
     }
     mutating func approvalsChanged() {
         approvalsDue = true
+        since?.approvals = true
         refused = nil
     }
     /// What the service reads besides the two files is another one: a linked text or parameter file.
     mutating func readAgain() {
         reloadDue = true
+        since?.reload = true
         refused = nil
     }
     /// What the last one was refused for is gone.
@@ -68,16 +75,20 @@ struct FollowOrder: Equatable {
         return .send(Send(number: newest, reload: reloads, approvals: approvalsDue))
     }
 
+    /// What is sent is read from here on: what changes later has to be sent again.
+    mutating func began() { since = Since() }
     mutating func took(_ sent: Send, drawing: String) {
         shown = max(shown, sent.number)
-        if sent.reload { reloadDue = false }
-        if sent.approvals { approvalsDue = false }
-        (refused, problem) = (nil, nil)
+        if sent.reload { reloadDue = since?.reload ?? false }
+        if sent.approvals { approvalsDue = since?.approvals ?? false }
+        (refused, problem, since) = (nil, nil, nil)
         drew(drawing, sent.number)
     }
     /// The service keeps what it had. The approvals go with the next book: they may be what it lacks.
     mutating func refused(_ sent: Send, _ problem: String) {
-        (refused, self.problem) = (sent.number, problem)
+        // With what changed meanwhile it may take the same book.
+        refused = since.map { $0 == Since() } ?? true ? sent.number : nil
+        (self.problem, since) = (problem, nil)
         approvalsDue = true
     }
 

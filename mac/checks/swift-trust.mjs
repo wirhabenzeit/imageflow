@@ -1,12 +1,16 @@
 // The part of template-trust.mjs about books that the app edits itself (`--swift-document`): the app asks, keeps the answer and holds the pages of the template to it, and the
 // document service has no part in that. The template of the check asks two sites for something wherever it is drawn, a server of the check's own on this Mac that counts who gets
-// through. The service is started through a script that takes the security policies off its pages: what is refused in the editor is refused by the app's own filter.
+// through. The service is started through a script that takes the security policies off its pages, and serves them a script for workers: what is refused in the editor is refused by
+// the app itself. Besides `fetch` the template tries every other way out,
+// of which the app's request filter hears only some. Names that are looked up are read from Chromium's own log.
 // Nothing here reaches the internet: no other name is resolved.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createSocket } from 'node:dgram';
 import { createServer } from 'node:https';
+import { createServer as createPlainServer } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -20,19 +24,42 @@ async function until(what, read, test = Boolean, seconds = 40) {
 
 /** `trusted`: a book that the user trusted in the Electron app, whose data folder is `electron`. */
 export async function checkSwiftTrust({ dir, note, trusted, electron }) {
-  const root = join(dir, 'documents'), userData = join(root, 'data'), hits = [];
+  const root = join(dir, 'documents'), userData = join(root, 'data'), hits = [], greeted = new Set();
   await mkdir(root, { recursive: true });
   const [key, cert] = ['key.pem', 'cert.pem'].map(name => join(root, name));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', key, '-out', cert], { stdio: 'ignore' });
-  const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, (request, response) => {
-    hits.push({ site: request.headers.host.split('.')[0], where: new URL(request.url, 'https://x').searchParams.get('where') });
+  const hit = (request, by = '') => hits.push({ site: request.headers.host.split('.')[0], where: new URL(request.url, 'https://x').searchParams.get('where') + by });
+  const server = createServer({ key: await readFile(key), cert: await readFile(cert), SNICallback: (name, done) => { greeted.add(name); done(null); } }, (request, response) => {
+    hit(request);
     response.writeHead(200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     response.end('here');
   });
+  server.on('upgrade', (request, socket) => { hit(request, ' socket'); socket.destroy(); });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
+  // What WebRTC would talk to, and WebTransport, which uses the port of the sites.
+  const strays = [], relay = createSocket('udp4'), quic = createSocket('udp4'), relayStream = createPlainServer(socket => { strays.push('relay by TCP'); socket.destroy(); });
+  relay.on('message', () => strays.push('WebRTC'));
+  quic.on('message', () => strays.push('WebTransport'));
+  await new Promise(done => relay.bind(0, '127.0.0.1', done));
+  await new Promise(done => quic.bind(server.address().port, '127.0.0.1', done));
+  await new Promise(done => relayStream.listen(0, '127.0.0.1', done));
   const { port } = server.address(), site = 'https://site.localhost:' + port, other = 'https://other.localhost:' + port;
+  const inWorker = `const kind = new URL(location.href).searchParams.get('kind');
+for (const site of ['${site}', '${other}']) {
+  fetch(site + '/?where=' + kind).catch(() => {});
+  try { new WebSocket(site.replace('https', 'wss') + '/?where=' + kind); } catch {}
+  try { new WebTransport(site + '/?where=' + kind).ready.catch(() => {}); } catch {}
+}
+`;
   const service = join(root, 'service.mjs');
-  await writeFile(service, `import { ServerResponse } from 'node:http';
+  await writeFile(service, `import { Server, ServerResponse } from 'node:http';
+const { emit } = Server.prototype;
+Server.prototype.emit = function (name, request, response) {
+  if (name !== 'request' || !/\\/template\\/probe\\.js\\?/.test(request.url)) return emit.apply(this, arguments);
+  response.writeHead(200, { 'content-type': 'text/javascript' });
+  response.end(${JSON.stringify(inWorker)});
+  return true;
+};
 const { writeHead } = ServerResponse.prototype;
 ServerResponse.prototype.writeHead = function (status, headers) {
   return writeHead.call(this, status, Object.fromEntries(Object.entries(headers ?? {}).filter(([name]) => name.toLowerCase() !== 'content-security-policy')));
@@ -45,7 +72,25 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
 {
   const page = globalThis as any;
   if (page.document && page.location.pathname.startsWith('/render/')) setTimeout(() => {
-    for (const site of ['${site}', '${other}']) page.fetch(site + '/?where=' + (page.top === page ? 'hidden' : 'editor')).catch(() => {});
+    const where = page.top === page ? 'hidden' : 'editor', attempt = (work: () => unknown) => { try { Promise.resolve(work()).catch(() => {}); } catch {} };
+    for (const site of ['${site}', '${other}']) attempt(() => page.fetch(site + '/?where=' + where));
+    if (where === 'editor') {
+      const script = (kind: string) => page.location.pathname.replace(/\\/$/, '') + '/template/probe.js?kind=' + kind;
+      attempt(() => page.navigator.serviceWorker.register(script('service')));
+      attempt(() => new page.SharedWorker(script('shared')));
+      attempt(() => new page.Worker(script('module'), { type: 'module' }));
+      attempt(() => new page.WebSocket('${other}'.replace('https', 'wss') + '/?where=editor'));
+      attempt(() => new page.WebTransport('${other}/?where=editor'));
+      for (const [rel, name] of [['preconnect', 'connected'], ['dns-prefetch', 'looked-up']])
+        page.document.head.append(Object.assign(page.document.createElement('link'), { rel, href: 'https://' + name + '.localhost:${port}' }));
+      attempt(async () => {
+        const peer = page.__peer = new page.RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${relay.address().port}' },
+          { urls: ['stun:broadcasthost:9999', 'turn:broadcasthost:9999?transport=tcp'], username: 'a', credential: 'b' },
+          { urls: 'turn:127.0.0.1:${relayStream.address().port}?transport=tcp', username: 'a', credential: 'b' }] });
+        peer.createDataChannel('out');
+        await peer.setLocalDescription(await peer.createOffer());
+      });
+    }
   }, 0);
 }
 `;
@@ -74,7 +119,7 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     const work = join(root, 'work ' + name), log = [], waiting = new Map();
     await mkdir(work);
     const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', work, '--node', process.execPath, '--service', service, '--swift-document', '--user-data', data,
-      '--use-mock-keychain', '--disable-background-networking', '--ignore-certificate-errors', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE 127.0.0.1',
+      '--use-mock-keychain', '--log-net-log=' + join(root, 'net ' + name + '.json'), '--disable-background-networking', '--ignore-certificate-errors', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE broadcasthost , EXCLUDE 127.0.0.1',
       ...books.flatMap(book => ['--book', book]), '-ApplePersistenceIgnoreState', 'YES'],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(root, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(root, 'service') }, stdio: ['pipe', 'ignore', 'pipe'] });
     children.push(child);
@@ -104,11 +149,20 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
         await request({ cmd: 'close', book });
         await until(book + ' is closed', async () => (await request({ cmd: 'state' })).documents.map(one => one.book), books => !books.includes(book));
       },
+      /** How often the previews of a book were drawn, all of them. */
+      passes: () => log.filter(line => line.startsWith('Preview pass finished: 18 sheets, 0 failures')).length,
       sites: async book => (await request({ cmd: 'editing', book })).sites,
       question: (book, sites) => until('the question', () => request({ cmd: 'window', book, command: { cmd: 'trust', op: 'state' } }).catch(() => ({})), state => state.asking && state.sheet && state.origins.join() === sites.join()),
       shown: book => until('the page of ' + book, async () => (await request({ cmd: 'state' })).documents.find(one => one.book === book)?.page && await inWindow(book, { cmd: 'sidebar', op: 'state' }),
         state => state && state.ready && state.rendered && state.aligned, 90),
       refused: async book => (await inWindow(book, { cmd: 'refusals' })).refusals.filter(one => one.kind === 'request').map(one => new URL(one.url).origin),
+      /** Waits until the template has tried every way out: what its workers ask for is refused by name. */
+      async tried(book) {
+        const { refusals } = await until('the workers have asked', () => inWindow(book, { cmd: 'refusals' }),
+          state => ['service', 'shared', 'module'].every(kind => state.refusals.some(one => one.url === other + '/?where=' + kind)));
+        assert.ok(refusals);
+        await sleep(4000);
+      },
       /** `body` while the document service does nothing. */
       async alone(book, body) {
         const { pid } = await inWindow(book, { cmd: 'service' });
@@ -119,6 +173,13 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
         await request({ cmd: 'quit' }).catch(() => {});
         assert.equal(await Promise.race([exited, sleep(20_000, 'still running', { ref: false })]), 0, log.slice(-30).join('\n'));
       } };
+  }
+  /** The names that Chromium looked up in a launch that has quit. */
+  async function lookups(name) {
+    const { constants, events } = JSON.parse(await readFile(join(root, 'net ' + name + '.json'), 'utf8')), names = new Set();
+    const types = Object.entries(constants.logEventTypes).filter(([type]) => type.startsWith('HOST_RESOLVER')).map(([, id]) => id);
+    for (const { type, params } of events) if (params?.host && types.includes(type)) names.add(params.host.replace(/^https?:\/\//, '').replace(/:\d+$/, ''));
+    return names;
   }
   const got = (from, name, where) => hits.slice(from).some(one => one.site === name && one.where === where);
   /** The editor and a hidden page both get through to the site from here on. */
@@ -136,17 +197,13 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     await first.shown('Asked');
     assert.deepEqual(await first.sites('Asked'), []);
     await until('the filter refuses both sites', () => first.refused('Asked'), refused => refused.includes(site) && refused.includes(other));
-    assert.deepEqual(hits, [], 'nothing reached a site');
-    note('Swift: the book opens and is drawn under the question; the editor’s filter refuses its sites, and nothing gets out');
+    await first.tried('Asked');
+    assert.deepEqual([hits, strays, [...greeted]], [[], [], []], 'nothing reached a site');
+    note('Swift: the book opens and is drawn under the question; the editor refuses its sites also to service, shared and module workers, to sockets, WebTransport, WebRTC and preconnects');
 
-    // Asked, declined, asked again for another template and trusted, all without the service.
+    // Trusted without the service. Nothing else changes, so the pages have to be drawn again for the answer alone.
+    await until('the previews', () => first.passes(), passes => passes === 1, 60);
     await first.alone('Asked', async () => {
-      await first.answer('Asked', false);
-      await sleep(500);
-      assert.equal((await first.trust('Asked')).asking, false);
-      assert.deepEqual(await record('Asked'), {}, 'Not Now is not kept');
-      await change(asked, code => code + '\n// Changed.\n');
-      await first.question('Asked', [site]);
       await first.answer('Asked', true);
       await until('the sites', () => first.sites('Asked'), sites => sites.join() === site);
       const kept = await until('the record', () => record('Asked'), value => value['trust:book']);
@@ -156,8 +213,12 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
       assert.equal((await first.trust('Asked')).asking, false, 'what was looked at before the answer does not ask again');
     });
     await reached(0);
-    assert.equal(hits.some(one => one.site === 'other'), false, 'a site that is not declared');
-    note('Swift: without the document service, Not Now was asked again after a change of the template, and Trust This Book was kept; then editor and previews reached the site, and no other');
+    await until('the previews drawn with the site', () => first.passes(), passes => passes === 2);
+    await until('a worker reaches the site', () => got(0, 'site', 'module'));
+    await sleep(4000);
+    // No socket: a policy that names an `https:` site allows none there, and neither does the proxy.
+    assert.deepEqual([[...new Set(hits.map(one => one.site + ' ' + one.where))].sort(), strays, [...greeted]], [['site editor', 'site hidden', 'site module'], [], ['site.localhost']], 'only the declared site, and only by a page and its workers');
+    note('Swift: Trust This Book was kept without the document service; then the editor and all previews were drawn again with the site, and reached no other');
 
     // Closed and opened again in the same app.
     await first.close('Asked');
@@ -172,13 +233,29 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     await until('the sites of an own template', () => first.sites('Own'), sites => sites.length === 2);
     assert.equal((await first.trust('Own')).asking, false);
     await first.question('Declined', [site]);
-    await first.answer('Declined', false);
+    await first.alone('Declined', async () => {
+      await first.answer('Declined', false);
+      await sleep(500);
+      assert.equal((await first.trust('Declined')).asking, false);
+      assert.deepEqual(await record('Declined'), {}, 'Not Now is not kept');
+      await change(declined, code => code + '\n// Changed.\n');
+      await first.question('Declined', [site]);
+      await first.answer('Declined', false);
+    });
     await first.close('Declined');
     await first.request({ cmd: 'open', paths: [declined] });
     await first.question('Declined', [site]);
     await first.answer('Declined', false);
+    // The own one is changed while it is open: its book is one like any other then.
+    await change(own, code => code + '\n// Changed.\n');
+    await until('the question', () => first.trust('Own'), state => state.asking && state.origins.length === 2);
+    assert.deepEqual([await first.sites('Own'), await record('Own')], [[], {}], 'nobody trusted it');
+    await first.answer('Own', false);
     await first.quit();
-    note('Swift: opened again, the trusted book asked nothing and the declined one did; a template of ImageFlow’s own asks nothing');
+    const looked = await lookups('first');
+    assert.ok(looked.has('site.localhost'), [...looked].join());
+    assert.deepEqual([...looked].filter(name => /^(other|connected|looked-up)\.|^broadcasthost/.test(name)), [], 'names that were looked up');
+    note('Swift: opened again, the trusted book asked nothing; the declined one did, and without the document service also after a change of its template; a template of ImageFlow’s own asks nothing until it is changed');
 
     // Another launch, and a template that wants more.
     from = hits.length;
@@ -187,13 +264,19 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     await until('the editor reaches the site', () => got(from, 'site', 'editor'));
     assert.equal((await second.trust('Asked')).asking, false);
     assert.equal(hits.some(one => one.site === 'other'), false);
+    // While nobody knows what it declares it reaches nothing.
+    const version = /\n  version: '[^']*',/.exec(await readFile(join(asked, 'template/index.tsx'), 'utf8'))[0];
+    await change(asked, code => code.replace(version, "\n  version: '',"));
+    await until('no sites', () => second.sites('Asked'), sites => !sites.length);
+    await change(asked, code => code.replace("\n  version: '',", version));
+    await until('the sites again', () => second.sites('Asked'), sites => sites.join() === site);
     await change(asked, code => code.replace(`network: ['${site}']`, `network: ['${site}', '${other}']`));
     await until('the word about the new site', async () => (await second.request({ cmd: 'editing', book: 'Asked' })).status, status => status.includes('now also loads maps or data from ' + other));
     await until('the new site is reached', () => [got(from, 'other', 'editor'), got(from, 'other', 'hidden')], both => both.every(Boolean), 60);
     assert.equal((await second.trust('Asked')).asking, false);
     assert.ok((await until('the record', () => record('Asked'), value => value['network:' + other]))['trust:book']);
     await second.quit();
-    note('Swift: after a relaunch nothing was asked; a site that the trusted template newly declares was named, kept and reached');
+    note('Swift: after a relaunch nothing was asked; while the template’s declarations could not be read it reached nothing; a site that the trusted template newly declares was named, kept and reached');
 
     if (trusted) {
       const third = await launch('third', electron, trusted);
@@ -204,6 +287,7 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     }
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    for (const one of [relay, quic, relayStream]) one.close();
     server.close();
     server.closeAllConnections();
   }
