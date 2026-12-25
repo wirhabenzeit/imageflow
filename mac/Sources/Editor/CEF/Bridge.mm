@@ -244,6 +244,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, copy) IFNavigationRule rule;
 @property(nonatomic, strong) IFPageNotices *notices;
 @property(nonatomic, assign) BOOL closeRequested;
+@property(nonatomic, assign) BOOL closeSent;  // CEF was told to close the browser
 @property(nonatomic, assign) BOOL closed;
 // Lazily attached DevTools observer for evaluations and snapshot captures.
 @property(nonatomic, strong) IFCefDevToolsState *devTools;
@@ -489,6 +490,8 @@ void IFSendBrowserClose(IFCefBrowserBox *box) {
   host->base.release(&host->base);
 }
 
+void IFRequestCloseForBox(IFCefBrowserBox *box);
+
 void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
                                    cef_browser_t *browser) {
   auto *handler = reinterpret_cast<IFLifeSpanHandler *>(self);
@@ -510,11 +513,12 @@ void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
   box.browser = browser;
 
   if (box.closeRequested) {
-    // Close requested while creation was still pending.
-    IFSendBrowserClose(box);
-    return;
+    // Close requested while creation was still pending. Not from in here: a windowless browser is destroyed within
+    // close_browser(), and CEF, which goes on creating it when this returns, then crashes.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      IFRequestCloseForBox(box);
+    });
   }
-
 }
 
 void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame);
@@ -775,15 +779,12 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
   if (!box || box.closed) {
     return;
   }
-  if (!box.browser) {
-    // Creation may still be pending; on_after_created will finish closing.
-    box.closeRequested = YES;
-    return;
-  }
-  if (box.closeRequested) {
-    return;
-  }
   box.closeRequested = YES;
+  // While creation is pending there is nothing to close yet: this is called again once the browser has arrived.
+  if (!box.browser || box.closeSent || !gCEFInitialized) {
+    return;
+  }
+  box.closeSent = YES;
   if ([box.container isKindOfClass:IFSurface.class]) IFResetSurfaceInput(box.container);
   IFSendBrowserClose(box);
 }
@@ -1784,9 +1785,12 @@ void IFStopCEF(void) {
         [NSDate timeIntervalSinceReferenceDate] + 5.0;
     while ((gBoxes.count > 0 || IFHiddenPagesLeft()) &&
            [NSDate timeIntervalSinceReferenceDate] < deadline) {
+      // Again each time, for browsers that were still being created: what they left on the main queue for this does not
+      // run in here if the app was quit from a block on that queue.
       for (IFCefBrowserBox *box in [gBoxes copy]) {
         IFRequestCloseForBox(box);
       }
+      IFCloseHiddenPages();
       if (gCEFInitialized && !gCEFInShutdown && !gPumpActive) {
         IFPumpPerformWork();
       }
