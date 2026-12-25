@@ -31,6 +31,11 @@ final class BookDocumentWindow: NSWindow {
         super.sendEvent(event)
     }
 
+    /// ⇧W, which is no key equivalent for AppKit without Command: it comes here when nothing in the window has taken it as text.
+    override func keyDown(with event: NSEvent) {
+        if document?.book?.presents(event) != true { super.keyDown(with: event) }
+    }
+
     /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.
     private var typing: NSTextView? { firstResponder as? NSTextView }
 

@@ -159,6 +159,7 @@ final class TestControl {
         case "chrome":
             chrome(command, book)
         case "page": await page(command, book)
+        case "presentation": await presentation(command, book)
         case "pageMenu": pageMenu(command, book)
         case "pointer": reply(await Self.pointer.run(command, book))
         case "writeText":
@@ -174,6 +175,53 @@ final class TestControl {
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    /// `{"cmd":"presentation"}`: whether the book is presented, and how. `choose` takes that item of the menu bar, as a click does; `key` with its `code`, or a click at
+    /// `click` (parts of the width and height), goes to the presentation's window, or with `"in": "book"` to the book's; `script` is evaluated in its page, and a picture of that saved to `path`.
+    private func presentation(_ command: [String: Any], _ book: BookWindowController) async {
+        let menus = (book.window as? BookDocumentWindow)?.menuBar?.items.compactMap(\.submenu) ?? []
+        for menu in menus where menu.title == "View" { menu.update() }
+        if let title = command["choose"] as? String {
+            guard let menu = menus.first(where: { $0.indexOfItem(withTitle: title) >= 0 }), menu.item(withTitle: title)!.isEnabled else { return reply(["error": "no enabled menu item " + title]) }
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        }
+        if let key = command["key"] as? String, let code = command["code"] as? Int {
+            guard let window = command["in"] as? String == "book" ? book.window : book.bookPresentation?.window else { return reply(["error": "no presentation"]) }
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                // The first may have closed it.
+                guard window.isVisible, let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: command["shift"] as? Bool == true ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                     windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(code)) else { continue }
+                window.sendEvent(event)
+            }
+        }
+        if let at = command["click"] as? [Double], at.count == 2, let window = book.bookPresentation?.window {
+            // To the view itself: AppKit takes the first click in a window without the keyboard for itself, and under a locked screen no window has it.
+            let place = NSPoint(x: at[0] * window.frame.width, y: (1 - at[1]) * window.frame.height), view = window.contentView?.hitTest(place)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                if type == .leftMouseDown { view?.mouseDown(with: event) } else { view?.mouseUp(with: event) }
+            }
+        }
+        for menu in menus where menu.title == "View" { menu.update() }
+        let item = menus.flatMap(\.items).first { $0.action == #selector(BookWindowController.togglePresentation) }
+        var state: [String: Any] = ["open": book.bookPresentation != nil, "title": item?.title ?? "", "enabled": item?.isEnabled ?? false, "windows": NSApp.windows.filter { $0 is PresentationWindow }.count]
+        if let shown = book.bookPresentation {
+            state["sheet"] = shown.sheet
+            state["connected"] = shown.page.isConnected
+            state["fills"] = shown.window.frame == shown.window.screen?.frame && shown.view.frame.size == shown.window.frame.size
+            #if IMAGEFLOW_CEF
+            state["surface"] = IFSurfaceDebugState(shown.view) ?? "{}"
+            if let path = command["path"] as? String, let engine = book.engine as? CEFEngine {
+                do { try await engine.capture(shown.view, .zero, scale: 1).write(to: URL(fileURLWithPath: path)) } catch { state["error"] = error.localizedDescription }
+            }
+            #endif
+            if let script = command["script"] as? String {
+                do { state["result"] = try await book.engine.evaluate(shown.view, script) ?? NSNull() } catch { state["error"] = error.localizedDescription }
+            }
+        }
+        reply(state)
     }
 
     /// `{"cmd":"pageMenu"}`: the menu the page asked for, which waits unseen; `choose` answers it with the entry of that title, `dismiss` with none.

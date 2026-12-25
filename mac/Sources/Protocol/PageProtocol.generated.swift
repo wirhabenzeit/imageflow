@@ -190,6 +190,11 @@ struct PageSaved: Codable, Equatable {
     let revision: String
 }
 
+struct PagePresentation: Codable, Equatable {
+    var spread: String? = nil
+    let ended: Bool
+}
+
 struct PageNote: Codable, Equatable {
     let text: String
 }
@@ -229,6 +234,12 @@ struct AppAsksSpreadCommand: AppAsk {
     typealias Reply = PageActionResult
     static let operation = "spreadCommand"
     let command: String
+    let spread: String
+}
+
+struct AppAsksStartPresentation: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "startPresentation"
     let spread: String
 }
 
@@ -325,6 +336,12 @@ struct PageAsksOpenSheet: PageAsk {
     let spread: String
 }
 
+struct PageAsksPresentationZoom: PageAsk {
+    typealias Reply = PageActionResult
+    static let operation = "presentationZoom"
+    let command: String
+}
+
 enum PageEventEditBar: PageEvent {
     typealias State = EditBarReport
     static let operation = "editBar"
@@ -358,6 +375,11 @@ enum PageEventNames: PageEvent {
 enum PageEventSaved: PageEvent {
     typealias State = PageSaved
     static let operation = "saved"
+}
+
+enum PageEventPresentation: PageEvent {
+    typealias State = PagePresentation
+    static let operation = "presentation"
 }
 
 enum PageEventNote: PageEvent {

@@ -57,6 +57,9 @@ NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, IFN
 void IFSetBrowserProxy(NSView *view, NSDictionary<NSString *, NSString *> *proxy);
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
+/// For a view that is a page by itself, not a sheet on the canvas: the page is laid out at the size the view has on the screen, and gets the wheel and the
+/// pinch (as a wheel with Control, as in every browser). Call before the first IFUpdateSurface.
+void IFSurfaceFillsWindow(NSView *view);
 
 /// Has the page painted whole, however far the canvas is zoomed in, and nothing presented until the matching
 /// IFSurfaceReleaseWhole: for a picture of the sheet. `ready` is called on the main thread, after 3 s at the latest.

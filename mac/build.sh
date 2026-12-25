@@ -108,7 +108,7 @@ editor_app() {
   cp -R dist/index.html dist/assets "$1/Resources/editor"
   # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
   cp mac/service/page-host.generated.js "$1/Resources/editor/page-host.js"
-  cp mac/service/editor-bridge.js mac/service/live-editor.mjs "$1/Resources/editor/"
+  cp mac/service/editor-bridge.js mac/service/live-editor.mjs mac/service/presentation-bridge.js "$1/Resources/editor/"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/App/BookSites.swift).
 own_templates() {

@@ -40,3 +40,13 @@ extension BookWindowController {
     func clearZoomTransform() {}
     func settleEditorZoom() {}
 }
+
+extension CEFEngine: PresentationProviding {
+    func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView? {
+        guard let view = makeEditorView(frame: frame, url: url, renderURL: renderURL, sites: sites, channel: channel, server: server) else { return nil }
+        IFSurfaceFillsWindow(view)
+        IFSetSurfaceActive(view, true)
+        return view
+    }
+    func presentationMoved(_ view: NSView, scale: CGFloat) { IFUpdateSurface(view, scale) }
+}

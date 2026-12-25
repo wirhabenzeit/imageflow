@@ -343,6 +343,8 @@ final class BookDocument: NSDocument {
             unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(may), contextInfo)
         }
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
+        // It would cover what the user may be asked.
+        book?.bookPresentation?.end()
         let (session, limit) = (session!, setup.patience)
         let task = Task {
             // Before the session refuses edits: the page may have one to make.

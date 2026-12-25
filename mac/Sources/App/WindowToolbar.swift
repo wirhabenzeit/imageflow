@@ -303,6 +303,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     }
     /// View ▸ Actual Size: sheets at their physical print size on this display.
     @objc func zoomActualSize() {
+        if book.zoomsPresentation(.zoomFit) { return }
         book.canvas.zoomToActualSize()
         book.settleEditorZoom()
         book.placeBrowser()
@@ -312,8 +313,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     @objc func undoEdit() { book.sidebar.perform("undo", sheet: book.requested) }
     @objc func redoEdit() { book.sidebar.perform("redo", sheet: book.requested) }
     /// The View menu's zoom steps, one factor of the canvas's magnification each.
-    @objc func zoomIn() { zoomCanvas(by: 1.2) }
-    @objc func zoomOut() { zoomCanvas(by: 1 / 1.2) }
+    @objc func zoomIn() { if !book.zoomsPresentation(.zoomIn) { zoomCanvas(by: 1.2) } }
+    @objc func zoomOut() { if !book.zoomsPresentation(.zoomOut) { zoomCanvas(by: 1 / 1.2) } }
 
     @objc private func zoomSegmentClicked(_ control: NSSegmentedControl) {
         switch control.selectedSegment {

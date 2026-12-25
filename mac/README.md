@@ -1039,6 +1039,18 @@ The page has the entries of its menus and their words, the app shows them: `popu
 passes them on (`spreadCommand`), and the window does what the sidebar does for them. Commands that the app cannot carry out for the page are left out (`missing`): choosing a file for a box, Edit Text…, Quick Look,
 Show in Assets, Show in Lightroom Classic and in Photos, Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
+### The presentation
+
+View → Presentation (⇧W) shows the book on the whole screen, from the selected sheet on; Present from Beginning (⌥⇧W) starts at the first. `BookPresentation` has a window without a frame over the screen
+of the book's window, and in it a page of its own, `https://editor/presentation`: Electron's (`src/PresentationWindow.tsx`), so keys, clicks, the overview and the zoom are the same. `service/presentation-bridge.js`
+gives that page the book to read, and nothing with which to change it. The page tells the app the sheet on show and when it wants to end (`presentation`), and hears of a new version of the book (`bookChanged`).
+Its surface fills the window (`IFSurfaceFillsWindow`): the page is as wide as the screen, not 1200 points as in the editor.
+
+It is not a full-screen window of macOS, which would take a Space of its own. While it has the keys, the menu bar and the Dock hide, the zoom commands are its own and the item is End Presentation. The window and
+the page go when it ends, with the book's window at the latest, and the editor is then on the sheet shown last. It is not offered while an editor is open on the page. A plain ⇧W is typed where a text has the keys.
+
+`checks/preview-mode.mjs` holds this, up to closing the book and quitting while it is on.
+
 ### Edits from the native controls
 
 A control sends with its edit what it showed when the user began: the revision of the book, the spread, the page, the layout and, for a photo, its box and file (`ControlBasis`).

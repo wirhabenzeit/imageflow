@@ -115,6 +115,8 @@ export const appAsks = {
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
+  /** Shows the book in its presentation, from this spread (or `.cover`) on: ⇧W while the page has the keys. `ok`: it is shown. */
+  startPresentation: asks({ spread: string }, done),
 } satisfies Asks;
 
 /** What the app asks of the page. */
@@ -151,6 +153,8 @@ export const pageAsks = {
   /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. Only of a page that the app itself
    * serves: the document service opens the sheets of its own. */
   openSheet: asks({ spread: string }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
+  /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
+  presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;
 
 /** What the page tells the app unasked. Each is the present state of its kind; a newer one replaces one on its way. */
@@ -169,6 +173,8 @@ export const pageEvents = {
   names: named('PageNames', z.object({ revision: string, names: z.record(string, string) })),
   /** The last save of the page's own that the document service took. */
   saved: named('PageSaved', z.object({ revision: string })),
+  /** Of the page of a presentation: the spread it shows, and whether the user has ended it there. */
+  presentation: named('PagePresentation', z.object({ spread: string.optional(), ended: boolean })),
   /** For tests: nothing in the product sends it. */
   note: named('PageNote', z.object({ text: string })),
 };

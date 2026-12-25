@@ -238,9 +238,29 @@ int IFSurfaceMouseButton(NSView *view, NSEvent *event, uint32_t *flags) {
 - (void)otherMouseDragged:(NSEvent *)event { [self forwardMouse:event]; }
 - (NSMenu *)menuForEvent:(NSEvent *)event { return nil; }
 
-// A wheel reaches CEF only for the popup widget; the page itself never scrolls under the canvas.
+// On the canvas a wheel reaches CEF only for the popup widget; the page itself never scrolls there.
 - (void)scrollWheel:(NSEvent *)event {
-  if (!IFSurfaceHandleWheel(self, event)) [super scrollWheel:event];
+  if (IFSurfaceHandleWheel(self, event)) return;
+  if (!self.fillsWindow) return [super scrollWheel:event];
+  const double unit = event.hasPreciseScrollingDeltas ? 1 : 40;
+  [self sendWheel:NSMakeSize(event.scrollingDeltaX * unit, event.scrollingDeltaY * unit) of:event
+        modifiers:event.hasPreciseScrollingDeltas ? EVENTFLAG_PRECISION_SCROLLING_DELTA : 0];
+}
+- (void)magnifyWithEvent:(NSEvent *)event {
+  if (!self.fillsWindow) return [super magnifyWithEvent:event];
+  if (event.phase & NSEventPhaseBegan) self.pinched = 0;
+  // Pages take a hundredth of the wheel for the logarithm of the scale. A wheel turns by whole steps.
+  const double wanted = self.pinched + 100 * log(std::max(0.05, 1 + event.magnification)), step = round(wanted);
+  self.pinched = wanted - step;
+  if (step) [self sendWheel:NSMakeSize(0, step) of:event modifiers:EVENTFLAG_CONTROL_DOWN | EVENTFLAG_PRECISION_SCROLLING_DELTA];
+}
+- (void)sendWheel:(NSSize)by of:(NSEvent *)event modifiers:(uint32_t)modifiers {
+  const NSPoint at = [self convertPoint:event.locationInWindow fromView:nil];
+  const uint32_t flags = IFModifiers(event) | modifiers;
+  IFWithHost(self, ^(cef_browser_host_t *host) {
+    cef_mouse_event_t mouse = IFMouseAt(self, at.x, at.y, flags);
+    host->send_mouse_wheel_event(host, &mouse, (int)lround(by.width), (int)lround(by.height));
+  });
 }
 
 - (void)resetCursorRects {
