@@ -96,7 +96,7 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 // MARK: - Asset strip
 
 /// The native asset strip: a horizontal film strip of the book's photos and text clips, with a control bar
-/// (tabs, search, Filter and View pull-downs, Import…, a thumbnail size slider), a context menu on tiles, spacebar
+/// (tabs, search, Filter and View pull-downs, Import…), a context menu on tiles, spacebar
 /// Quick Look, drags that bridge into the embedded editor, and a destination for files dropped from Finder or
 /// Photos.app. It is the AppKit counterpart of the Electron Sources strip (src/Sources.tsx, PhotoFilter.tsx,
 /// PhotoViewMenu.tsx, asset-menu.ts); the list logic itself is in `AssetListing` and `AssetFilter`.
@@ -128,8 +128,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onEditText: ((String) -> Void)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
     var onNewText: (() -> Void)?
-    /// The slider set a new tile height, so the strip's own height follows it (C-14): the host updates its
-    /// height constraint and gives the canvas the difference.
+    /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
+    /// height constraint and gives the canvas the difference (C-14).
     var onPreferredHeightChanged: (() -> Void)?
     /// Import…, the bar's button: the host opens its panel (files and folders, copy into the book or link).
     var onImport: (() -> Void)?
@@ -149,42 +149,27 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Allow Access to Photos…, the repair menu item for photos of a library ImageFlow may not read (Apple Photos).
     var onAllowPhotos: (() -> Void)?
 
-    /// One full-size row of tiles: the expanded strip's default, the size slider at its largest.
-    static let maxTileHeight: CGFloat = 120
-    /// The smallest one-row tiles the slider makes, still a clear row above the compact strip.
-    static let minTileHeight: CGFloat = 56
-    /// The expanded strip's height at the slider's largest: top border, control bar, one row and the
-    /// scroller inset below it.
+    /// The expanded strip's height until its edge is dragged: top border, control bar, tiles of 120 pt and the scroller inset below them.
     static let stripHeight: CGFloat = 1 + 30 + 13 + 120
-    /// The expanded strip's smallest height, the slider at zero: the canvas keeps the difference (C-14).
-    static let minimumHeight: CGFloat = 1 + 30 + 13 + 56
+    /// What the edge can be dragged to. At the least a text card still has its title, a line of the text and its word count; the
+    /// largest is Electron's (`limits.bottom` of src/panels.tsx), and never more than half the canvas column (`BookWindowController`).
+    static let minimumHeight: CGFloat = 120
+    static let maximumHeight: CGFloat = 600
     /// The compact strip's height: top border and one row of small tiles, no control bar.
     static let compactHeight: CGFloat = 72
 
-    /// The strip's height: compact is fixed; otherwise the slider's tile height decides it (C-14).
+    /// The strip's height: compact is fixed; otherwise it is the one its edge was dragged to.
     var preferredHeight: CGFloat {
-        compact ? Self.compactHeight : 1 + Metrics.barHeight + Metrics.scrollerInset + Self.tileHeight(for: viewOptions.tileScale)
+        compact ? Self.compactHeight : Self.bounded(viewOptions.height.map { CGFloat($0) } ?? Self.stripHeight)
     }
+    private static func bounded(_ height: CGFloat) -> CGFloat { min(maximumHeight, max(minimumHeight, height.rounded())) }
 
-    /// The tile height the slider's value makes: one row always, from `minTileHeight` to `maxTileHeight`.
-    static func tileHeight(for scale: Double) -> CGFloat {
-        let clamped = CGFloat(min(1, max(0, scale)))
-        return (minTileHeight + (maxTileHeight - minTileHeight) * clamped).rounded()
-    }
-
-    /// The slider's value a dragged strip height asks for, clamped to its range.
-    static func scale(forHeight height: CGFloat) -> Double {
-        let tiles = height - 1 - Metrics.barHeight - Metrics.scrollerInset
-        let span = maxTileHeight - minTileHeight
-        guard span > 0 else { return 1 }
-        return min(1, max(0, Double((tiles - minTileHeight) / span)))
-    }
-
-    /// Sets the tile height through its scale, as the slider and the edge drag do (C-14).
-    func setHeightScale(_ scale: Double) {
-        var options = viewOptions
-        options.tileScale = min(1, max(0, scale))
-        setViewOptions(options)
+    /// The edge is dragged: the tiles follow. `isOver` keeps the height for the book.
+    func setPanelHeight(_ height: CGFloat, isOver: Bool) {
+        let wanted = Double(Self.bounded(height)), changed = viewOptions.height != wanted
+        viewOptions.height = wanted
+        if isOver { saveViewOptions() }
+        if changed { onPreferredHeightChanged?() }
     }
 
     /// Whether the tiles say what is wrong with their source. A window of the document service leaves that to the menus.
@@ -213,7 +198,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         static let tileSpacing: CGFloat = 10
         /// What separates one group's tiles from the next, as Electron's grouped strip gaps them.
         static let groupSpacing: CGFloat = 24
-        static let scaleStep = 0.25
     }
 
     private enum DisplayedAsset {
@@ -346,9 +330,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private let newTextButton = NSButton(title: "New Text", target: nil, action: nil)
     /// The bar's Import… button: the host opens its panel (the strip styles nothing about the choice itself).
     private let importButton = NSButton(title: "Import…", target: nil, action: nil)
-    private let sizeSlider = NSSlider()
-    /// The slider's end icons, dropped while the bar is too narrow for them (the controls never overlap).
-    private var sizeIcons: [NSView] = []
     private let scrollView = NSScrollView()
     private let collectionView = AssetCollectionView()
     /// The headings above a grouped strip's runs of photos (C-10), scrolling with the tiles.
@@ -364,6 +345,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var barHeightConstraint: NSLayoutConstraint!
     /// The height the tile sizes were computed for; a change invalidates the layout.
     private var laidOutHeight: CGFloat = 0
+    /// The strip's own height at its last layout.
+    private var laidOutBounds: CGFloat = 0
 
     private var pendingDrag: PendingDrag?
     private var activeDrag: PendingDrag?
@@ -457,18 +440,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         importButton.toolTip = "Import photos, Markdown texts and other files into this book"
         importButton.setAccessibilityLabel("Import")
 
-        sizeSlider.controlSize = .small
-        sizeSlider.minValue = 0
-        sizeSlider.maxValue = 1
-        sizeSlider.doubleValue = viewOptions.tileScale
-        sizeSlider.isContinuous = true
-        sizeSlider.target = self
-        sizeSlider.action = #selector(sizeChanged)
-        sizeSlider.toolTip = "Thumbnail size (⌘+ / ⌘−)"
-        sizeSlider.setAccessibilityLabel("Thumbnail size")
-
         // Tabs and search on the left, the filter chips beside them; the pull-downs and the strip's own
-        // buttons (New Text on the Texts tab, Import… on every one) before the size slider on the right.
+        // buttons (New Text on the Texts tab, Import… on every one) after them.
         let leading = NSStackView(views: [segmentedControl, searchField, chipStack, filterButton, viewButton,
                                            newTextButton, importButton])
         leading.orientation = .horizontal
@@ -478,19 +451,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         leading.setClippingResistancePriority(.defaultLow, for: .horizontal)
         leading.translatesAutoresizingMaskIntoConstraints = false
         barView.addSubview(leading)
-        let smallIcon = NSImageView(image: NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage())
-        let largeIcon = NSImageView(image: NSImage(systemSymbolName: "photo", accessibilityDescription: nil) ?? NSImage())
-        smallIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8, weight: .regular)
-        largeIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        for icon in [smallIcon, largeIcon] { icon.contentTintColor = .secondaryLabelColor }
-        sizeIcons = [smallIcon, largeIcon]
-        let trailing = NSStackView(views: [smallIcon, sizeSlider, largeIcon])
-        trailing.orientation = .horizontal
-        trailing.alignment = .centerY
-        trailing.spacing = 4
-        trailing.translatesAutoresizingMaskIntoConstraints = false
-        barView.addSubview(trailing)
-
         configureCollection()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
@@ -537,12 +497,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
             leading.leadingAnchor.constraint(equalTo: barView.leadingAnchor, constant: 12),
             leading.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
-            leading.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -12),
+            leading.trailingAnchor.constraint(lessThanOrEqualTo: barView.trailingAnchor, constant: -12),
             searchField.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
             searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            trailing.trailingAnchor.constraint(equalTo: barView.trailingAnchor, constant: -12),
-            trailing.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
-            sizeSlider.widthAnchor.constraint(equalToConstant: 56),
 
             scrollView.topAnchor.constraint(equalTo: barView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -602,7 +559,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         collectionView.register(AssetFileItem.self, forItemWithIdentifier: assetFileItemID)
         collectionView.setAccessibilityLabel("Assets")
         collectionView.setAccessibilityHelp("Use arrow keys to select an asset. Space previews the selected assets. "
-            + "Drag an asset onto a page to place it. Command-plus and Command-minus change the thumbnail size.")
+            + "Drag an asset onto a page to place it.")
 
         // The headings above a grouped strip's runs (C-10) draw over the tiles' top band and scroll with
         // them; a click on one selects its group's photos, as Electron's heading button does.
@@ -639,19 +596,36 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         super.viewWillMove(toWindow: newWindow)
     }
 
-    /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, and the grouped
-    /// strip's headings draw where the tiles now sit.
+    /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
+    /// staying there, and the grouped strip's headings draw where the tiles now sit.
     override func layout() {
+        let anchor = leftmostTile()
         super.layout()
-        let narrow = bounds.width < 860 || (activeTab == .text && bounds.width < 960)
-        for icon in sizeIcons where icon.isHidden != narrow { icon.isHidden = narrow }
         let height = scrollView.bounds.height
         if abs(height - laidOutHeight) > 0.5 {
             laidOutHeight = height
             collectionView.collectionViewLayout?.invalidateLayout()
             reconfigureVisibleItems()
+            if let anchor { hold(anchor) }
         }
         headingOverlay.needsDisplay = true
+    }
+
+    /// The tile at the left edge of what is scrolled to, and how much of it is past the edge; nil at the very start.
+    private func leftmostTile() -> (path: IndexPath, past: CGFloat)? {
+        let left = scrollView.contentView.bounds.minX
+        guard left > 0.5, abs(bounds.height - laidOutBounds) > 0.5 else { laidOutBounds = bounds.height; return nil }
+        laidOutBounds = bounds.height
+        let shown = collectionView.visibleItems().compactMap { item in collectionView.indexPath(for: item).map { ($0, item.view.frame) } }
+        guard let first = shown.filter({ $0.1.maxX > left && $0.1.width > 0 }).min(by: { ($0.1.minX, $0.1.minY) < ($1.1.minX, $1.1.minY) }) else { return nil }
+        return (first.0, (left - first.1.minX) / first.1.width)
+    }
+    private func hold(_ anchor: (path: IndexPath, past: CGFloat)) {
+        collectionView.layoutSubtreeIfNeeded()
+        guard asset(at: anchor.path) != nil, let frame = collectionView.layoutAttributesForItem(at: anchor.path)?.frame else { return }
+        let clip = scrollView.contentView, most = max(0, collectionView.frame.width - clip.bounds.width)
+        clip.scroll(to: NSPoint(x: min(most, max(0, frame.minX + anchor.past * frame.width)), y: clip.bounds.minY))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     // MARK: - Public API
@@ -703,9 +677,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         guard options != viewOptions else { return }
         let reorders = options.photoSort != viewOptions.photoSort || options.textSort != viewOptions.textSort
             || options.grouping != viewOptions.grouping || options.gapMinutes != viewOptions.gapMinutes
-        let resizes = options.tileScale != viewOptions.tileScale
+        let before = preferredHeight
         viewOptions = options
-        sizeSlider.doubleValue = options.tileScale
         saveViewOptions()
         if reorders {
             relist(restoring: selectedIDs)
@@ -713,16 +686,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             collectionView.collectionViewLayout?.invalidateLayout()
             reconfigureVisibleItems()
         }
-        // The slider sets the tile height, and the strip's height follows it (C-14).
-        if resizes { onPreferredHeightChanged?() }
-    }
-
-    /// Larger or smaller thumbnails by one step, as ⌘+ and ⌘− do.
-    func stepTileSize(_ direction: Int) {
-        var options = viewOptions
-        options.tileScale = min(1, max(0, (options.tileScale / Metrics.scaleStep).rounded() * Metrics.scaleStep
-            + Double(direction) * Metrics.scaleStep))
-        setViewOptions(options)
+        if preferredHeight != before { onPreferredHeightChanged?() }
     }
 
     var visibleCount: Int {
@@ -960,9 +924,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         viewDefaultsKey = key
         guard let key, let data = UserDefaults.standard.data(forKey: key),
               let stored = try? JSONDecoder().decode(AssetViewOptions.self, from: data) else { return }
+        let before = preferredHeight
         viewOptions = stored
-        sizeSlider.doubleValue = stored.tileScale
         collectionView.collectionViewLayout?.invalidateLayout()
+        if preferredHeight != before { onPreferredHeightChanged?() }
     }
 
     private func saveViewOptions() {
@@ -1106,7 +1071,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Tile geometry
 
-    /// The tile height: always one row (C-14) — compact fills its row; otherwise the slider's height, with
+    /// The tile height: always one row (C-14) — compact fills its row; otherwise what the panel's height leaves, with
     /// the grouped strip's heading band above the tiles.
     private var tileHeight: CGFloat {
         let band = !compact && activeTab == .photo && viewOptions.grouping != .none ? Metrics.headingBand : 0
@@ -1120,7 +1085,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var tileDetail: AssetTileDetail {
         AssetTileDetail(showSourceBadge: viewOptions.showSourceIndicators && multipleSources,
                         showCaptureTime: viewOptions.showCaptureTime,
-                        timeOnly: viewOptions.grouping == .day, showState: showsStates)
+                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150)
     }
 
     // MARK: - Reload and reconfigure
@@ -1272,8 +1237,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let characters = event.charactersIgnoringModifiers ?? ""
         if modifiers == .command || modifiers == [.command, .shift] {
             switch characters {
-            case "=", "+": stepTileSize(1); return true
-            case "-": stepTileSize(-1); return true
             case "f" where !compact: window?.makeFirstResponder(searchField); return true
             default: return false
             }
@@ -1444,6 +1407,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     var filterPopoverVisible: Bool { filterPopover.isShown }
 
+    /// What the open popover shows, for checks and pictures.
+    var filterPopoverContent: NSView? { filterPopover.isShown ? filterPopover.contentViewController?.view : nil }
+
     /// Every control the popover holds, titled as a check reads them (C-8).
     func filterPopoverTitles() -> [String] {
         filterPopover.controlTitles()
@@ -1456,7 +1422,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// The View pull-down: the tab's sort, grouping (by day, or by a time gap C-9), capture times, source
-    /// indicators while the book's assets come from several sources (C-2), and thumbnail size.
+    /// indicators while the book's assets come from several sources (C-2).
     func viewMenuItems() -> [NSMenuItem] {
         let options = viewOptions
         var items: [NSMenuItem] = []
@@ -1511,14 +1477,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         case .file:
             items.append(assetMenuHeader("Files sort by name"))
         }
-        items.append(.separator())
-        let bigger = AssetMenuItem("Larger Thumbnails", enabled: options.tileScale < 1, key: "=") { [weak self] in
-            self?.stepTileSize(1)
-        }
-        let smaller = AssetMenuItem("Smaller Thumbnails", enabled: options.tileScale > 0, key: "-") { [weak self] in
-            self?.stepTileSize(-1)
-        }
-        items.append(contentsOf: [bigger, smaller])
         return items
     }
 
@@ -1758,9 +1716,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         onNewText?()
     }
 
-    @objc private func sizeChanged() {
-        updateView { $0.tileScale = sizeSlider.doubleValue }
-    }
 
     /// Clear Filters leaves the search alone, as the Electron strip does.
     @objc func clearFilters() {

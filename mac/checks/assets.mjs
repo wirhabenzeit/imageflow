@@ -7,16 +7,19 @@ import { checkPopups } from './popups.mjs';
 import { checkSurface } from './surface.mjs';
 import { checkTextInput } from './text-input.mjs';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-assets-'));
+// A home of its own: how the strip is shown is kept in the user's defaults.
+const home = join(dir, 'home');
+await mkdir(home);
 const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
   ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
-  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
+  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
     stdio: ['pipe', 'ignore', 'pipe'], detached: true });
 const output = createInterface({ input: child.stderr });
 const exited = new Promise(resolve => child.once('exit', resolve));
@@ -187,7 +190,7 @@ try {
   const dayHeadings = await assets('view', { grouping: 'day' });
   assert.ok(dayHeadings.sections.every(label => /(photo|unused)/.test(label) || /\d/.test(label)), 'day headings carry their counts: ' + dayHeadings.sections.join(' | '));
   const viewItems = (await assets('menu', { menu: 'view' })).menu;
-  for (const title of ['30 Minutes', '2 Hours', '6 Hours', 'Custom…', 'Larger Thumbnails', 'Smaller Thumbnails']) {
+  for (const title of ['30 Minutes', '2 Hours', '6 Hours', 'Custom…']) {
     assert.ok(viewItems.some(item => item.replace(/^✓ /, '').replace(/^\[|\]$/g, '') === title), title + ' in the View menu: ' + viewItems.join(' | '));
   }
   await assets('view', { grouping: 'none' });
@@ -234,18 +237,17 @@ try {
   assert.ok(went.sheet > 0, 'Go to navigated to an interior sheet');
   if (initial.photoPlaces[onPage].length === 1) assert.equal(went.sheet, target);
   
-  // C-14: always one row. The slider sets the tile height and the strip follows it; the canvas takes the rest.
-  const full = await assets('view', { tileScale: 1 });
-  assert.ok(full.tiles.length >= 1);
-  assert.ok(full.tiles.every(tile => Math.abs(tile.y - full.tiles[0].y) < 1), 'one row of tiles at full size');
-  assert.equal(full.stripHeight, full.preferredHeight, 'the strip is as tall as its tiles ask');
-  const small = await assets('view', { tileScale: 0 });
+  // C-14: always one row. The panel's edge sets the height and the tiles follow it; the canvas takes the rest.
+  const drag = async extent => { await request({ cmd: 'panels', op: 'drag', panel: 'assets', extent }); return assets('state'); };
+  const small = await drag(120);
   assert.ok(small.tiles.every(tile => Math.abs(tile.y - small.tiles[0].y) < 1), 'one row of tiles at the smallest size');
-  assert.ok(small.tiles[0].height < full.tiles[0].height, 'the slider sets the tile height');
-  assert.ok(small.stripHeight < full.stripHeight, 'the strip follows the slider: ' + small.stripHeight + ' vs ' + full.stripHeight);
-  assert.ok(small.height > full.height + 40, 'the canvas gains what the strip gives up: ' + small.height + ' vs ' + full.height);
-  assert.ok(small.stripHeight >= 72, 'never below the compact strip');
-  await assets('view', { tileScale: 1 });
+  assert.ok(Math.abs(small.stripHeight - 120) < 1, 'the strip is as tall as its edge was dragged to: ' + small.stripHeight);
+  const full = await drag(200);
+  assert.ok(full.tiles.length >= 1);
+  assert.ok(full.tiles.every(tile => Math.abs(tile.y - full.tiles[0].y) < 1), 'one row of tiles in a taller strip');
+  assert.equal(full.stripHeight, full.preferredHeight, 'the strip is as tall as it asks');
+  assert.ok(full.tiles[0].height > small.tiles[0].height + 78, 'the tiles follow the edge');
+  assert.ok(small.height > full.height + 78, 'the canvas gains what the strip gives up: ' + small.height + ' vs ' + full.height);
 
   // Collapsing gives the canvas the strip's height back.
   const open = (await assets('state')).height;

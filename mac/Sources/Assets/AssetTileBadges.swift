@@ -423,6 +423,8 @@ struct AssetTileDetail: Equatable {
     var timeOnly = false
     /// Whether a photo that is not as it should be says so (`assetStateLabel`).
     var showState = false
+    /// The tile is taller than its thumbnail is sharp at.
+    var isLarge = false
 }
 
 /// The photo's own picture, filling its tile edge to edge with rounded corners (C-1): nothing but the
@@ -513,6 +515,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     private var tileView: AssetTileView!
     private(set) var assetID: String?
     private(set) var configuredPath: String?
+    private var isLarge = false
 
     override func loadView() {
         let tile = AssetTileView(frame: .zero)
@@ -551,6 +554,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     func configure(photo: PhotoAsset, at index: Int, selected: Bool, detail: AssetTileDetail) {
         let previousID = assetID
         assetID = photo.id
+        isLarge = detail.isLarge
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: photo.id)
 
@@ -575,6 +579,18 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             .compactMap { $0 }.joined(separator: "\n")
 
         configureThumbnail(photo: photo, previousID: previousID)
+        if detail.isLarge { sharpen(photo) }
+    }
+
+    /// Over the thumbnail, which stands until the photo's own file is decoded. One that is not here (Lightroom's, Photos'), or whose format
+    /// takes long, keeps the thumbnail.
+    private func sharpen(_ photo: PhotoAsset) {
+        guard let path = photo.originalPath, photo.sourceState ?? "available" == "available",
+              ["jpg", "jpeg", "png", "heic", "webp"].contains((path as NSString).pathExtension.lowercased()) else { return }
+        AssetThumbnailCache.large.request(path: path) { [weak self] image in
+            guard let self, let image, self.assetID == photo.id, self.isLarge else { return }
+            (self.thumbnailView.image, self.thumbnailView.loadState) = (image, .loaded)
+        }
     }
 
     /// One mark in the bottom-right chip — flag first, then favourite, then stars — and the colour label
