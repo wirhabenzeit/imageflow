@@ -273,6 +273,22 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await writeFile(file, code);
   });
 
+  await check('template: a book whose template throws opens with its sheets, takes no edit, and recovers', async () => {
+    const file = join(twin, 'template/index.tsx'), again = launch({ IMAGEFLOW_PREVIEW_CACHE: cache }), tell = command => again.request({ cmd: 'window', book: 'Twin', command });
+    const { spreads } = JSON.parse(await readFile(join(twin, 'project.json'), 'utf8')), ids = async () => (await tell({ cmd: 'sidebar', op: 'state' }).catch(() => undefined))?.ids ?? [];
+    await writeFile(file, code.replace(parameters, "throw new Error('no such map');\n" + parameters));
+    await again.start(twin);
+    assert.deepEqual(await until('the sheets', async () => { const now = await ids(); return now.length && now; }, 60), spreads.map(one => one.id));
+    await until('why', async () => /no such map/.test((await tell({ cmd: 'chrome' })).status), 30);
+    await writeFile(file, code);
+    await until('the sheets with the cover', async () => (await ids()).length === spreads.length + 1, 60);
+    const window = windowOf(tell, until);
+    await window.settled();
+    await window.findParameter();
+    await again.request({ cmd: 'quit' });
+    await again.exited();
+  });
+
   await check('template: an app without its helpers says why it cannot draw a book', async () => {
     const checker = join(dirname(helper), 'tsc'), away = helper + '.away', other = launch({ IMAGEFLOW_PREVIEW_CACHE: join(work, 'no-helper-cache') });
     await rename(helper, away);

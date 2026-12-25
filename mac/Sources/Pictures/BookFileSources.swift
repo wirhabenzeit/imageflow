@@ -73,7 +73,7 @@ actor BookFileSources {
     private var mirrored: Set<String>?
 
     private var changes: Set<String> = [], linkedChanges: Set<String> = []
-    private var isEditing = false, isClosed = false
+    private var isEditing = false, isClosed = false, wasAsked = false
     /// How many files were read for a photo, and how many of them needed a preview; for tests.
     private(set) var reads = 0
 
@@ -81,6 +81,12 @@ actor BookFileSources {
         (self.store, self.facts, self.mailbox, self.pace, self.mirror) = (store, facts, mailbox, pace, mirror)
     }
 
+    /// The linked texts and parameter files as they are known now. From here on every change of them is told, also one that `open` finds: whoever asked may have drawn a
+    /// text that was not looked for yet.
+    func linked() -> [String: LinkedDocument] {
+        wasAsked = true
+        return documents
+    }
     func report(_ id: String) -> PictureReport? {
         states[id].map { state in
             var report = PictureReport(state)
@@ -360,7 +366,7 @@ actor BookFileSources {
             }
             guard sources[key] == own.source else { continue }
             documents[key] = next
-            if tell, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
+            if tell || wasAsked, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
         }
         let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))
         guard !readings.isEmpty || linked != mirrored else { return }

@@ -1,5 +1,5 @@
 // The app by itself: copied out of this checkout, with an environment that knows no Node, a copy of the starter book is opened, edited, saved, previewed, checked
-// and exported. Every process the app starts meanwhile is of the app or of macOS, and none has a file of this checkout open.
+// and exported. Its template is not trusted, so it reaches no site: the maps are missing, and are said to wait for permission; all else is as in a trusted book. Every process the app starts meanwhile is of the app or of macOS, and none has a file of this checkout open.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/no-node.mjs    (opens a window; a locked screen is enough)
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -17,6 +17,12 @@ await cp(resolve('.build/mac/ImageFlow.app'), app, copy);
 await mkdir(home);
 await cp(resolve('sample/starter'), book, { ...copy, filter: path => basename(path) !== 'node_modules' });
 await cp(resolve('sample/shared/photos'), join(book, 'photos'), copy);
+// A template of ImageFlow's own is not asked about. This one was changed.
+const index = join(book, 'template/index.tsx');
+await writeFile(index, await readFile(index, 'utf8') + '\n// Changed.\n');
+const project = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
+project.spreads.splice(project.spreads.findIndex(one => one.definition === 'panorama'), 1, { id: 'where', definition: 'map', params: {}, boxes: {} });
+await writeFile(join(book, 'project.json'), JSON.stringify(project, null, 2) + '\n');
 // No access to Photos: the real library is never asked, nor the user for it.
 await writeFile(join(work, 'photos.json'), JSON.stringify({ status: 'denied', onRequest: 'denied', assets: [] }));
 
@@ -27,7 +33,7 @@ const child = spawn(join(app, 'Contents/MacOS/ImageFlow'), ['--user-data', join(
     IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache') },
 });
 const exited = new Promise(done => child.once('exit', done)), pending = new Map();
-let log = '', next = 0;
+let log = '', next = 0, refused = false;
 child.stdin.on('error', () => {});
 createInterface({ input: child.stderr }).on('line', line => {
   if (!line.startsWith('TEST ')) { log += line + '\n'; return; }
@@ -66,8 +72,8 @@ const said = what => console.log('ok   ' + String(Math.round((Date.now() - start
 try {
   const list = await until('the live sheet', async () => {
     const one = (await request({ cmd: 'state' })).documents[0];
-    if (one?.sheets.some(({ buttons }) => buttons.includes('Not Now'))) await request({ cmd: 'press', title: 'Not Now' });
-    return one?.page && await tell({ cmd: 'sidebar', op: 'state' }).then(state => state.ready && state, () => undefined);
+    if (one?.sheets.some(({ buttons }) => buttons.includes('Not Now'))) { await request({ cmd: 'press', title: 'Not Now' }); refused = true; }
+    return refused && one?.page && await tell({ cmd: 'sidebar', op: 'state' }).then(state => state.ready && state, () => undefined);
   });
   said('the book is open, with ' + list.ids.length + ' sheets');
   await until('the previews', () => /Preview pass finished/.test(log));
@@ -89,14 +95,19 @@ try {
 
   await tell({ cmd: 'check', op: 'run' });
   const check = await until('the Book check', async () => { const now = await tell({ cmd: 'check', op: 'state' }); return now.ready && !now.checking && now; }, 120);
-  assert.ok(!check.findings.some(({ severity }) => severity === 'error'), JSON.stringify(check.findings).slice(0, 1000));
-  said('the Book check has run: ' + check.findings.length + ' findings, no error');
+  const errors = check.findings.filter(({ severity }) => severity === 'error');
+  assert.equal(check.state, 'ready', JSON.stringify(check.findings).slice(0, 1000));
+  assert.ok(errors.length && errors.every(one => one.code === 'rendered-image-failed'), JSON.stringify(errors).slice(0, 1000));
+  said('the Book check has run: ' + errors.length + ' maps wait for permission, no other error');
 
   const path = join(work, 'Alone.pdf');
   await tell({ cmd: 'export', op: 'run', path, surface: 'content' });
   await until('the export', async () => { const now = await tell({ cmd: 'export', op: 'state' }); return !now.exporting && (now.outcome || now.status); }, 120);
+  // What is wrong with the PDF is the maps again, and nothing that follows from them.
+  assert.match(log, new RegExp('^Export: ' + errors.length + ' × error rendered-image-failed, \\d+ × warning photo-box-empty$', 'm'));
   const pdf = await readFile(path);
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(pdf.length > 50e6, 'its photos are printed from their originals: ' + pdf.length);
   said('the book is exported: ' + (pdf.length / 1e6).toFixed(1) + ' MB');
 
   const pids = look();

@@ -50,14 +50,15 @@ extension SwiftPages {
     /// What `window.imageflowCheckReport()` answers (src/check-report.ts).
     private struct Drawn: Decodable {
         struct Finding: Decodable {
-            struct Details: Decodable { let networkPending: Bool? }
+            /// The sites that wait for the user's permission, with spaces between them.
+            struct Details: Decodable { let networkPending: String? }
             let code: String?, stage: String?, severity: String, message: String, suggestion: String?, location: FindingPlace?, occurrences: [FindingPlace]?, details: Details?
         }
         let state: String, diagnostics: [Finding]
         var report: CheckReport {
             CheckReport(state: state, issues: diagnostics.map {
                 CheckFinding(code: $0.code, stage: $0.stage, severity: $0.severity, message: $0.message, suggestion: $0.suggestion, location: $0.location, occurrences: $0.occurrences,
-                             needsPermission: $0.details?.networkPending == true ? true : nil)
+                             needsPermission: $0.details?.networkPending?.isEmpty == false ? true : nil)
             })
         }
     }

@@ -120,7 +120,9 @@ final class TemplatePages: TemplateDeclarationsSource {
     // MARK: Reading
 
     /// The declarations of the template as it is now, or what is wrong with it. Whoever asks for a state that was read before, or is being read, gets the result of that.
+    /// A page that failed is tried once more.
     private func read() async throws -> (bundle: URL, declarations: DefaultFormatDeclarations) {
+        var isAgain = false
         while true {
             guard let book else {
                 if isEnded { throw BookError.closed }
@@ -141,6 +143,10 @@ final class TemplatePages: TemplateDeclarationsSource {
                 // The template changed meanwhile, or the window was closed.
                 guard self.reading?.id == reading.id else { continue }
                 if !(error is TemplateDeclarationFault) { self.reading?.isToRepeat = true }
+                if error is Failure, !isAgain {
+                    isAgain = true
+                    continue
+                }
                 throw error
             }
         }
