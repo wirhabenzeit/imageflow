@@ -131,8 +131,10 @@ public final class OpenBookPictures: Sendable {
 
     /// Every picture, or of those asked for the ones the book still has.
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] {
-        let states = await pictures.states, all = references.lock.withLock { references.all }
-        let photos = references.lock.withLock { references.files }.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
+        let states = await pictures.states
+        let all: [PictureReference] = references.lock.withLock { references.all }
+        let given: [FileSource] = references.lock.withLock { references.files }
+        let photos = given.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
         return await all.reduce(into: fileReports(photos)) { reports, picture in
             guard ids?.contains(picture.id) ?? true else { return }
             reports[picture.id] = states[picture.id].map(PictureReport.init)

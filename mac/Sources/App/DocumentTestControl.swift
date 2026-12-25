@@ -25,7 +25,6 @@ import ImageFlowSyncSetup
 ///   {"cmd":"validate","book":…,"actions":[…]}    whether the menu commands are enabled, and their titles
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
-///   {"cmd":"pages","book":…,"folder":…}          what the pages are drawn from, made by the app, as files (mac/checks/book-pages.mjs); "fetch" asks for one address, "print" makes the copy for an export
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
@@ -226,36 +225,6 @@ final class DocumentTestControl {
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
                     "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "sites": editing.sites.allowed, "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]
-        case "pages":
-            // What the pages of the book are drawn from, as the app itself has it: "folder" gets data.json and summary.json. "fetch" asks for one address.
-            guard let pages = try document(command).book?.editing?.pages else { throw EditorError("No window") }
-            if let network = command["network"] as? [String] { pages.network = network }
-            pages.changed()
-            let started = ProcessInfo.processInfo.systemUptime, book = try await pages.current(), took = ProcessInfo.processInfo.systemUptime - started
-            if !text("folder").isEmpty {
-                let folder = URL(fileURLWithPath: text("folder"), isDirectory: true)
-                try book.data.write(to: folder.appendingPathComponent("data.json"))
-                try book.summary.write(to: folder.appendingPathComponent("summary.json"))
-            }
-            if !text("print").isEmpty {
-                // The copy for an export, with its data as "print.json", one of its photos in the file "photo", and whether an edit would stop it.
-                let copy = try await pages.forPrint { _, _ in }
-                defer { copy.end() }
-                try copy.book.data.write(to: URL(fileURLWithPath: text("print"), isDirectory: true).appendingPathComponent("print.json"))
-                try await copy.checkIsCurrent()
-                var told: [String: Any] = ["seconds": ProcessInfo.processInfo.systemUptime - started, "originals": copy.originals, "fonts": copy.fontNames.sorted()]
-                if !text("photo").isEmpty, case .file(let file)? = await pages.server.answer(BookPageServer.origin + "/render/" + copy.book.id + "/photo/" + text("photo"))?.body {
-                    told["bytes"] = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                }
-                pages.changed()
-                do { try await copy.checkIsCurrent(); told["stops"] = false } catch is SwiftPages.Changed { told["stops"] = true }
-                return told
-            }
-            guard !text("fetch").isEmpty else { return ["page": book.id, "seconds": took] }
-            guard let answer = await pages.server.answer(text("fetch")) else { throw EditorError("No such address") }
-            var told: [String: Any] = ["status": answer.status, "headers": answer.headers]
-            switch answer.body { case .data(let data): told["size"] = data.count; case .file(let file): told["file"] = file.path }
-            return told
         case "picture":
             let window = try document(command).book!.window
             guard let image = WindowPicture.of(window, .boundsIgnoreFraming),

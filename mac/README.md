@@ -2,7 +2,7 @@
 
 A native AppKit shell for ImageFlow, built on the findings of the #519 spikes (PR #528). AppKit owns the window,
 the book canvas, the thumbnail sidebar and every gesture; the React editor runs in an embedded browser placed over
-the selected sheet, and a plain Node process (no Electron) owns the book.
+the selected sheet, and Swift owns the book.
 
 The prototype edits a disposable copy of the starter book. After building the editor, `node mac/run.mjs --book PATH`
 tries a copy of an existing book (the original stays untouched), and `node mac/run.mjs --edit PATH` edits the book
@@ -10,9 +10,10 @@ where it is (see [Editing a book in place](#editing-a-book-in-place)). The nativ
 sidebar, layout picker and parameter inspector. The strip imports photos, Markdown texts and other files — copied into
 the book or linked to their originals, from its Import… panel, a Finder drop (Option links where the book copies) or
 Apple Photos and Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). It follows
-changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). `node mac/run.mjs --swift-document` runs the
-app as it is to become, with books as documents (see [Books as documents](#books-as-documents)). Without that flag opening and creating
-books in the app, sync and packaging remain open.
+changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). Books are documents of the app, which
+needs no Node for them (see [Books as documents](#books-as-documents) and [Pages without the document service](#pages-without-the-document-service)).
+`node mac/run.mjs --document-service` runs the app as it was before: one window, whose book the document service in `mac/service` has. The WebKit build
+has only that. Where this page speaks of the service, it means that mode, unless it says otherwise.
 
 ```sh
 npm run build        # the editor the app embeds, and the type check of mac/service
@@ -36,8 +37,8 @@ A book's `template.js` is code from whoever made the book. The document service,
 network, never evaluates it. `service/template-reader.ts` has it loaded in a hidden page, in the render app the
 editor's frames use (`view=declarations`), and takes the declarations and sheet names back as data, which it checks.
 The page has no server, session cookie or network: the service answers each of its requests from the built app and the
-one book, and refuses the rest. With `--swift-document` the app opens such a page itself for the rules of the book
-(see [The template of an open book](#the-template-of-an-open-book)); the service reads the template only for its panels.
+one book, and refuses the rest. Without `--document-service` the app opens such a page itself for the rules of the book
+(see [The template of an open book](#the-template-of-an-open-book)).
 
 The service's own jobs that run the template (its declarations and sheet names, the Book check and PDF export) have one
 of two hosts for their pages (`service/pages.ts`), chosen when the app says `hello`:
@@ -110,17 +111,17 @@ CEF asks that filter only about what a page or its own workers load. So each edi
 - Chromium looks up no name and connects to nothing ahead of time (`net.network_prediction_options`), and WebRTC sends no UDP past the proxy (`webrtc.ip_handling_policy`). Both hold in every book.
 
 A browser is created once its context is ready, so an editor may be closed before Chromium was asked for one. Cookies and `localStorage` of an editor are its own and end with it.
-What stays open: in a window without `--swift-document` the app does not know the sites, so there is no proxy: WebRTC can reach a relay over TCP there, and only the service's policy stops sockets and preconnects. On a Mac with a proxy of its own the
+What stays open: in a window with `--document-service` the app does not know the sites, so there is no proxy: WebRTC can reach a relay over TCP there, and only the service's policy stops sockets and preconnects. On a Mac with a proxy of its own the
 rules are a PAC script, which knows hosts but neither ports nor schemes, and Chromium never sends connections to this Mac itself through a proxy then.
 
 `checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. In WebKit, which does not
-limit WebRTC in the editor either, and in a CEF window without `--swift-document`, only the content security policy limits the hosts a page reaches. The service sends that policy with
+limit WebRTC in the editor either, and in a CEF window with `--document-service`, only the content security policy limits the hosts a page reaches. The service sends that policy with
 scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused (`codePolicy` in `service/backend.ts`, `service/editor-server.mjs`).
 
 ### Sites a template may reach
 
 A template declares the sites it loads maps or data from (`network`, ADR 0006). For [books as documents](#books-as-documents) [the app decides](#the-sites-of-a-book-as-a-document) which of them it reaches. In a window
-without `--swift-document` the service does: which of them the book's
+with `--document-service` the service does: which of them the book's
 frames, previews, Book check and PDF export may reach (`prepareNetwork` in `service/backend.ts`), as the Electron app does and
 from the same stored approvals (`source-access` in the desktop app's folder), so a book trusted in one app is trusted in the
 other:
@@ -333,15 +334,15 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `book-check.mjs` checks when the Book check runs by itself; `swift-document.mjs` runs it with `--swift-document`, and `swift-document-edits.mjs` is the part of it that edits. |
-| `Sources/Book` | `ImageFlowBook`: the book store in Swift, used by the app only with `--swift-document` (see [The book store](#the-book-store)). |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `book-check.mjs` checks when the Book check runs by itself; `swift-document.mjs` runs it without `--document-service`, and `swift-document-edits.mjs` is the part of it that edits. |
+| `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app with `--document-service` (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
-| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, used by the app only with `--swift-document` (see [The document core](#the-document-core)). |
+| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app with `--document-service` (see [The document core](#the-document-core)). |
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
-| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
-| `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
+| `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; not used by the app with `--document-service` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
+| `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, not used by the app with `--document-service` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookPages` | `ImageFlowBookPages`: what the pages of an open book load, answered by the app without the document service, and the finishing of a printed PDF (see [Pages without the document service](#pages-without-the-document-service)). |
-| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
+| `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, not used by the app with `--document-service` (see [The edit queue](#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
 | `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI (see [When books sync](#when-books-sync)). |
 | `Sources/SyncSetup` | `ImageFlowSyncSetup`: what sync is set to and through what it goes, and how a status is said, in the status bar and the menu (see [Sync in the app](#sync-in-the-app)). |
@@ -372,7 +373,8 @@ Sync proxies of originals that are not on this Mac are not read.
 ## Following a book the app edits
 
 Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
-service follows it (`service/follower.ts`). The windows of [Books as documents](#books-as-documents) do, through `Sources/App/ServiceFollower.swift`. The app opens the book with
+service can follow it (`service/follower.ts`). **The app no longer does this**: it answers its pages itself ([Pages without the document service](#pages-without-the-document-service)).
+The service's side is still here, held by `checks/follower.mjs`, until the service goes. The app opened the book with
 `openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
 photos, approvals?, reachesSites?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
 answer from it; the Book check is of the last save.
@@ -433,7 +435,7 @@ compares a followed book's answers with those of a full load after edits of each
 Another editor saving a text, a sync or an agent editing the template or `project.json` loads the book again, in place
 and in a disposable copy alike. The service uses the desktop app's folder watcher (`desktop/project-watch.ts`), which
 holds the book while it loads, so a command sent meanwhile runs against the reloaded book. Linked originals outside the
-book are watched where they are (with `--swift-document` by the app, see [Pictures that are files](#pictures-that-are-files)). Photos of Apple Photos and Lightroom Classic are watched through their providers: they
+book are watched where they are (without `--document-service` by the app, see [Pictures that are files](#pictures-that-are-files)). Photos of Apple Photos and Lightroom Classic are watched through their providers: they
 load again when the provider becomes available or reports a change (see [Photos and Lightroom pictures](#photos-and-lightroom-pictures)).
 
 - The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
@@ -445,7 +447,7 @@ load again when the provider becomes available or reports a change (see [Photos 
   photo, text and the template were with what they are), and only their previews are rendered again; without it, all are. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
   the one now in its place opens.
 - A load that draws no sheet differently (`redraw` is empty), as when Lightroom connects and has nothing new, changes nothing
-  on the screen with `--swift-document`: the page keeps its drawing and any editor open in it (`src/host-edits.ts`).
+  on the screen without `--document-service`: the page keeps its drawing and any editor open in it (`src/host-edits.ts`).
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
   sheets; other sheets cannot open until it loads again.
 - A template that fails to load, or is still loading, does not keep the window from closing or the app from quitting:
@@ -459,8 +461,8 @@ load again when the provider becomes available or reports a change (see [Photos 
 Pictures that are not files (Apple Photos, Lightroom Classic) are read through their providers and travel to the editor
 as files, never as bytes on the protocol.
 
-With `--swift-document` the app reads the libraries itself, one set for all its windows: see
-[Pictures in Swift](#pictures-in-swift). What follows about previews and changes is the app without that flag.
+Without `--document-service` the app reads the libraries itself, one set for all its windows: see
+[Pictures in Swift](#pictures-in-swift). What follows about previews and changes is the app with that flag.
 
 - **PhotoKit runs in the app.** The service is a plain Node process without a bundle, so the addon reports
   `unsupported-build` there. The app answers the service's `photos*` requests instead (`Sources/Photos/`: `PhotosBridge`
@@ -496,20 +498,20 @@ With `--swift-document` the app reads the libraries itself, one set for all its 
 
 ## Pictures in Swift
 
-`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does without `--swift-document` for the pictures of a book, and makes the editor's renditions, of which the app uses the thumbnails. It knows neither AppKit nor the canvas,
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does with `--document-service` for the pictures of a book, and makes the editor's renditions, of which the app uses the thumbnails. It knows neither AppKit nor the canvas,
 so it builds for iOS too. Tests:
 `swift test --package-path mac --filter PicturesTests`.
 
-**In the app**, with `--swift-document`: `PictureLibraries` is made at launch and shared by all books. It writes `lightroom-bridge.json`, which the
+**In the app**, without `--document-service`: `PictureLibraries` is made at launch and shared by all books. It writes `lightroom-bridge.json`, which the
 plugin looks for, and removes it at the end. Each open book has a `DocumentPictures` (`Sources/App/`): it follows the photos of the book, writes what
-is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `ServiceFollower` hands the pictures on to the
-document service (see [Following a book](#following-a-book-the-app-edits)), one message at a time, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
+is learned through `BookSession.record(pictureFacts:)`, and holds changes back while the user edits in the page. `LocalDrawings` has the
+sheets drawn again that show a picture which arrived, and while previews come after 1.5 s, 5 s and then every 10 s. The previews of open books are never evicted; the limit of 1 GB is for the others, and is kept
 once a book is open. Opening Lightroom Classic and installing its plugin is `LightroomApp`; the app offers it where Import Selected from Lightroom Classic… finds no plugin.
 `checks/picture-facts.mjs` drives all of it with a simulated plugin and a fake Photos library.
 
 **Two apps at once.** The flag is of a whole run, so windows of both kinds are two processes. The one started last writes the bridge file. The plugin stays
 with the app it is connected to until that ends, and then reads the file again. An app removes only a file of its own. If the one that wrote it last
-ends first, the other keeps its connection, but Lightroom, once restarted, does not find it. A service without the flag, and
+ends first, the other keeps its connection, but Lightroom, once restarted, does not find it. A service, and
 Electron, evict previews at their start without knowing which books are open here.
 
 | Part | Replaces |
@@ -542,7 +544,7 @@ place's time zone has 15 s, in the background, and arrives as a change; a connec
 
 ### Import from Lightroom and Photos
 
-With `--swift-document` *Import Selected from Lightroom Classic…* and *Import from Photos…* are the app's own (`BookWindowController+LibraryImport.swift`). `PictureLibraries` says which photos are meant
+Without `--document-service` *Import Selected from Lightroom Classic…* and *Import from Photos…* are the app's own (`BookWindowController+LibraryImport.swift`). `PictureLibraries` says which photos are meant
 (`selectedInLightroom()` asks the plugin, `named(picked:)` gives the picker's choice its cloud identifiers), and `BookEditing.add` puts them on the list with the command `add_sources`, one step of Undo called "Import assets".
 A photo that the book has is not added again. Everything else follows from the changed book: `DocumentPictures` fetches the previews and facts, and the strip shows them. The service is told of the book as after any edit; it reads the
 folder again for a new photo, but no sheet is drawn again, since none shows it. `checks/import-library.mjs` drives it with the stand-ins. It cannot open the system's picker, and hands over what that would.
@@ -550,7 +552,7 @@ folder again for a new photo, but no sheet is drawn again, since none shows it. 
 
 ### Files, and originals that were moved
 
-With `--swift-document` files come into a book by the app (`BookEditing+Sources.swift`), from *Import…*, a drop, or a drag out of Photos.
+Without `--document-service` files come into a book by the app (`BookEditing+Sources.swift`), from *Import…*, a drop, or a drag out of Photos.
 
 - **Looking comes first** (`FileImport`, after `importIntoProject` of `desktop/project.ts`): photos, Markdown texts and the types the template's file parameters accept; folders with all that is in them, in Finder's
   order. A photo with the bytes of one that the book has is the same; a text or parameter file only as the book's own copy of a file of that name. Every file is read whole before the book changes.
@@ -580,7 +582,7 @@ With `--swift-document` files come into a book by the app (`BookEditing+Sources.
 
 ### The asset strip
 
-With `--swift-document` the strip is made in the app, and the service is asked nothing for it: `StripAssets` (`Sources/App/`) puts together
+Without `--document-service` the strip is made in the app, and the service is asked nothing for it: `StripAssets` (`Sources/App/`) puts together
 
 - what the book says (`BookSources`, `Sources/BookCore/Live/`): its photos, texts and parameter files, where each is used or set aside, and the types of file its template takes;
 - how each picture is (`OpenBookPictures.details()`): state, thumbnail, size, date, rating and the rest of its fact;
@@ -665,17 +667,11 @@ ImageIO halves the colour resolution (4:2:0) below 1.0 and has no option for it.
 `OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library into a folder of the
 export. A photo that cannot be had is printed from its preview and its page marked.
 
-### What is left
-
-With `--swift-document` the service still does, until the app shows its own pages
-([Pages without the document service](#pages-without-the-document-service)): serving pictures to the page and scaling them for it, and reading and
-scaling the originals for an export (`desktop/materialized-photos.ts`). It also reads the template for the panels, in a page of its own. Take `sameContent` into sync first.
-
 ## Compiling templates in Swift
 
 `Sources/TemplateCompiler/` (target `ImageFlowTemplateCompiler`) makes of a book's template what `bundleTemplate` in `desktop/project.ts`
 makes of it in the document service, byte for byte: the script and its source map, the styles, the pictures and fonts, the URLs of `assets/`, the
-picture scopes, the warning about outdated packages, and the template hash. **The app uses it only with `--swift-document`** (see [The template of an open book](#the-template-of-an-open-book)).
+picture scopes, the warning about outdated packages, and the template hash. **The app uses it except with `--document-service`** (see [The template of an open book](#the-template-of-an-open-book)).
 
 - **`TemplateCompiler`** is what a session depends on: `compile(template)` answers a `TemplateBundle`, or throws a `TemplateCompileError` (the template's
   fault: the message and the problems with file, line and column that the Book check shows today) or a `TemplateCompilerFailure` (the compiler gave no
@@ -730,7 +726,7 @@ Differences from the service, all in what a template hardly does:
 ### Rebuilding packages
 
 A template's npm packages are a bundle in the book, `template/vendor/` ([ADR 0006](../docs/decisions/0006-template-capabilities.md)); a `node_modules` is never read. **Book → Template → Rebuild Template Dependencies** (windows with
-`--swift-document`; the native app had no such command before, and its document service never ran npm) makes it anew. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
+the app's own windows; the native app had no such command before, and its document service never ran npm) makes it anew. `TemplatePackages` (`build(for: template)` answers a `PackageBuild`, or throws a `TemplatePackagesFailure`) is as free of processes as
 the other two interfaces; a platform without packages passes none. `NpmTemplatePackages` (macOS) does what `rebuildTemplateDependencies` in `desktop/dependency-install.ts` does, and its files are the same bytes:
 
 - **npm** is the user's own: the first `npm` on the app's `PATH`, else on the one the user's shell has (`$SHELL -ilc`, 8 s), else in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.volta/bin`, `~/.local/bin` or `/usr/bin`.
@@ -752,8 +748,7 @@ Left out: Electron's rebuild also refreshes `.imageflow-sdk` and the agent skill
 a newer change ends the compile before, and an edit of the book does nothing here. `current()` waits for the template as it is now and answers with a file that holds the bundle, or
 with what is wrong. It knows the `TemplateCompiler` protocol only. The session, the edit queue and the rules know of neither.
 
-**Who draws from it.** `ServiceFollower` hands the path of the file to the document service, with the book when it opens and with every `reload` (`templateBundle`, see [Following a book](#following-a-book-the-app-edits)).
-The service reads it in place of bundling, and serves it to the page, to the previews and to the hidden pages of the Book check and the export. It bundles nothing itself then.
+**Who draws from it.** `SwiftPages` serves the file to the page, to the previews and to the hidden pages of the Book check and the export.
 
 **The cache** (`TemplateBundleCache`) is `~/Library/Caches/<bundle id>/templates`, one per user, for all books; in checks `$IMAGEFLOW_PREVIEW_CACHE/templates`.
 
@@ -764,17 +759,17 @@ The service reads it in place of bundling, and serves it to the page, to the pre
 - An entry is written beside its place and moved there. It starts with its own SHA-256, so one that is not whole is removed and compiled again.
 
 **Types.** `types()` checks them when the Book check asks, once for each state of the template, also between launches: the report is in the same cache, under the template hash and the checker's `fingerprint` (version,
-options and a hash of all declarations). `ServiceFollower.templateTypes()` hands the findings to the service with `checkBook`, which puts them first in its report as `checkProject` does with those of
+options and a hash of all declarations). `SwiftPages.check()` puts the findings first in the report as `checkProject` does with those of
 the Node type check: `typescript-error`, with file, line and column; `typescript-timeout`, `typescript-out-of-memory` and `typescript-unavailable` for a check without a result, which is not kept.
-A window without `--swift-document` has no type check in its Book check (nor has the Electron app's window: only its agent tool asks for one). Without the helper there is none either, and the log says
+A window with `--document-service` has no type check in its Book check (nor has the Electron app's window: only its agent tool asks for one). Without the helper there is none either, and the log says
 `The Book check leaves out the template's types:` and why. A template that cannot be compiled is reported as that alone.
 
 **Errors.** A `TemplateCompileError` is said in the status bar as the service says it, the sheets of before stay, and the Book check lists its problems as `template-compile-error`. It is kept until the template
 changes. A `TemplateCompilerFailure` has words of its own (`template-compiler-failed` in the check), and is tried again at the next question. Without the helper in the app bundle, or when the cache cannot be
-written, the service bundles the template as in a window without the flag, and the log says `The document service bundles the template:` and why.
+written, the book cannot be shown, and the window says why.
 
 `swift test --package-path mac --filter BookTemplateTests` tests the cache and when it compiles. `node mac/checks/swift-document.mjs --only template` (`checks/swift-template.mjs`) has the app
-open, edit, check and export a book while the service's own esbuild is out of order.
+open, edit, check and export a book after changes of its template.
 
 **What it declares.** `TemplatePages` (`Sources/App/`) is the `TemplateDeclarationsSource` of the rules. It opens a hidden page (`view=declarations` of `src/render.tsx`) with the compiled bundle, and needs no
 document service. `DeclarationsPage` (`Sources/BookTemplate/`) answers each request of that page and refuses all others: the page has no network.
@@ -786,12 +781,18 @@ document service. `DeclarationsPage` (`Sources/BookTemplate/`) answers each requ
 - The editor app comes from `Contents/Resources/editor`, where `build.sh` copies `dist/index.html` and `dist/assets`: run `npm run build` first. It is the same in development and in a packaged app.
 - What is wrong is said in the status bar. In the Book check it is `template-declaration-invalid` or `template-id-mismatch` for each problem of the declarations, `template-load-failed` for a template that throws or does not
   finish, and `template-page-failed` when the page itself failed, which is tried again at the next question.
-- Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: such a book is shown, but edits are refused with the reason.
+- Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: edits are refused with the reason.
 
 ## Pages without the document service
 
-`ImageFlowBookPages` answers what the pages of a book load, so that no Node process has to. So far it is made and compared, and the pages still come from
-the service.
+`ImageFlowBookPages` answers what the pages of a book load, so that no Node process has to: the editor (`https://editor/`), the live sheet, the previews, the Book
+check and the export (`https://render/`). `checks/no-node.mjs` holds that: the app, copied out of the checkout and with an environment that knows no Node, opens, edits,
+saves, previews, checks and exports a book, and nothing runs but the app and macOS.
+
+- `SwiftPages.editor` and `SwiftPages.host` (`Sources/App/SwiftPages*.swift`) answer the editor and the hidden pages. Only these two hosts are the app's own in a page; every
+  other address goes through the rules of [the sites](#sites-a-template-may-reach).
+- `LocalDrawings` decides which sheets are drawn again, by what each draws of the book, its pictures and its texts.
+- `BookJobs` has the Book check, the export and the changes that end them. An edit during an export stops it, new facts of a picture that was fetched for it do not.
 
 - `PageBook` is a book as its pages know it, made anew after each edit and then never changed: `data` is what `renderData` of `desktop/project.ts` gives, `summary` what
   `projectSummary` gives. Left out are the state `not-downloaded` and the apps a source opens in.
@@ -812,8 +813,7 @@ The Book check and the print come from the page that drew the book, in place of 
   missing one means.
 
 Tests: `BookPagesTests` compares a small book with what the TypeScript gives for it (`Fixtures/book.json`, made anew with `node mac/Tests/BookPagesTests/Generator/generate.mjs`).
-`node mac/checks/book-pages.mjs` opens the samples in the app and compares all of data and summary with the running service, value by value, before and after an edit; `--book PATH
---user-data PATH` does so with a copy of a real book and prints only sizes and counts. A book of 43 sheets and 1,193 photos has no differences and is made in about 0.2 s.
+A book of 43 sheets and 1,193 photos is made in about 0.2 s.
 
 ## When the document service stops
 
@@ -878,16 +878,17 @@ app with text typed and holds that the next run's editor offers it. It is not in
 
 ## Books as documents
 
-`node mac/run.mjs --swift-document` runs the app with an `NSDocument` for each book (`Sources/App/BookDocument*.swift`) in front of a
-`BookSession` of [the book store](#the-book-store). It is a stage of the move away from the document service (ADR 0018), off by default. The window shows the session's book and edits it
-(see [Editing in the window](#editing-in-the-window)); the document service still draws it and answers for the panels, but writes nothing.
+`node mac/run.mjs` runs the app with an `NSDocument` for each book (`Sources/App/BookDocument*.swift`) in front of a
+`BookSession` of [the book store](#the-book-store). The window shows the session's book and edits it
+(see [Editing in the window](#editing-in-the-window)), and the app answers its pages (ADR 0018). Started without any argument, as by the Finder, the app keeps its state in ImageFlow's
+folder in Application Support.
 
 ```sh
-node mac/run.mjs --swift-document [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
-node mac/run.mjs --swift-document --edit PATH [--state DIR]  # PATH itself
+node mac/run.mjs [--as-app] [--book PATH]   # a copy, of the starter or of PATH; its state goes with it
+node mac/run.mjs --edit PATH [--state DIR]  # PATH itself
 ```
 
-It needs the CEF build: the WebKit editor has no hidden pages to read a template in. The WebKit build refuses to start with `--swift-document`, and says so.
+It needs the CEF build: the WebKit editor has no hidden pages to read a template in.
 
 The app opens each `--book PATH` where it is; copying is the caller's matter. What it keeps outside a book (approvals, the history of saves, the record of a save that is
 under way; not unsaved edits, which are only in memory until they are saved) is in one folder per book:
@@ -921,13 +922,14 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | --- | --- |
 | `BookEditing` | One per document: takes the edits of the controls and the page to the [edit queue](#the-edit-queue), tells the page and the window what each change of the book changed, and is the document's Undo history. |
 | `BookPanels` | What the window asks for the panels, by spread: the sheets with the facts of the book (`ShownSheets`), layouts, Inspector. `onDrawing` brings the previews (`ShownDrawing`), later and by spread. `onNews` says that a panel must be asked for again although the book did not change. |
-| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews still from `ServiceFollower`. |
+| `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews and the drawings of the layout tiles from `LocalDrawings`. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
-| `ServiceFollower` | Has the previews and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `LocalDrawings` | Has the sheets and layout tiles drawn, and decides which are drawn again: those that draw something else of the book, its pictures, its texts or its template than before. |
+| `SwiftPages` | [Answers the pages](#pages-without-the-document-service) of the book, makes its check and its copy for print. |
 | `BookSites` | Decides [which sites the template reaches](#the-sites-of-a-book-as-a-document), asks the user and keeps the answer. It knows nothing of the service. |
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
-What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
+What the window does different from one with `--document-service`: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the
 sidebar, the layout picker and the Inspector are made again at once, and the previews of the changed sheets are drawn again once the edits pause for 0.3 s (`BookWindowController+Editing.swift`).
 The asset strip is made again only after an edit that may change which sources there are or where they are used (`BookDifference.concernsSources`):
 not after a parameter that names no source, nor after a crop.
@@ -937,10 +939,10 @@ not after a parameter that names no source, nor after a crop.
   and then always asks the page to finish, which ends an open crop or text and tells the edits that still wait there. If one is refused or cannot be entered, that step stops and says why; ⌘S then
   answers its completion handler with `NSUserCancelledError`, so that nobody takes the book for saved and no second alert comes up (`SavingBook`). A page that has told
   of no editor and no waiting edit (`editing`, `editBar`, `pending`) gets 3 s to answer, and is then not waited for. Before an edit of a native control only a page that has told of something is asked.
-- **An export or a check** is refused, with the reason, while the service does not show the newest book: it would print an older one.
+- **An export or a check** takes the book as it is then. An edit during an export stops it, with the reason.
 - **Every edit of the book goes this way**, imports and relinking too. Which text a box holds is an edit like any other.
   The contents of a Markdown text (a file under `texts/`) have an edit of their own (`EditRequest.Edit.text`, `BookEditing.write`), as `src/project-commands.ts` has no command for them: one step of Undo, saved with the
-  rest, and drawn after the service has read the folder. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
+  rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
 - **What a layout set aside** is listed in the Inspector (`InspectorKept`, `KeptContentView`), in the sections "Set aside" and "Replaced" as in Electron. The list comes from the book (`EditQueue.keptContent`), not from the
@@ -949,55 +951,55 @@ not after a parameter that names no source, nor after a crop.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
   one of the layouts that can start a book (`EditQueue.firstSpreads`; New Spread takes the first). The page shows no such choice of its own here, and no sheet is open in it until there is one
   (`DocumentCoordinator.hasSheets`). The content export is off meanwhile.
-- **A service that ends** is replaced as before, and takes no edit and no Undo step along. **A book that moved** gets another service, since one that runs cannot be told.
+- **A book that moved** is served from its new place, and the open sheet loads again.
 
 ### The sidebar
 
-With `--swift-document` the rows, their labels, what may be done to each, the choices of *Change Layout*, the format, the cover and the counts come from the newest book (`EditQueue.sheets()`: `LiveBook.sheetList` and
-`LiveBook.facts`) as soon as an edit is in it. Windows without the flag still get all of that from the service. With a template that cannot be read the sidebar shows what the book and the last valid declarations give.
+Without `--document-service` the rows, their labels, what may be done to each, the choices of *Change Layout*, the format, the cover and the counts come from the newest book (`EditQueue.sheets()`: `LiveBook.sheetList` and
+`LiveBook.facts`) as soon as an edit is in it. With a template that cannot be read the sidebar shows what the book and the last valid declarations give.
 
-- **Drawings come later, by spread.** A sheet that is new shows a placeholder until the service has drawn it, one that is gone goes at once, one that moved takes its picture along, and one that did not change keeps it.
-  A sheet that the service does not know yet can be selected; it opens once the service has the book (`DocumentCoordinator.undrawn`).
+- **Drawings come later, by spread.** A sheet that is new shows a placeholder until it is drawn, one that is gone goes at once, one that moved takes its picture along, and one that did not change keeps it.
+  A sheet that the pages do not know yet can be selected; it opens once they have the book (`DocumentCoordinator.undrawn`).
 - **Names.** What a template calls a sheet by its `title` function is known only to a page that runs the template. The editor's page is one: the frame of the live sheet works out the names of all sheets with every book it is given
   (`applySheet` in `src/render.tsx`, `pageTitles`), whoever made the edit, and sends them on before it draws. The page tells the app (event `names` of `src/page-protocol.ts`) with the revision of the book they are of. `SheetNames`
   (tested without the app) takes only those of the very book that is listed. It keeps the last name of a sheet as long as its layout is the same, also when its text changes, and otherwise shows the label of the layout until the page has named it.
   - It costs no page and no evaluation of its own, and nothing while a text is typed: that is no edit until it is entered. Of edits in quick succession the frame leaves out those that a newer one has overtaken.
   - A sheet whose `title` throws keeps the name it had; the others get theirs. The page itself then shows the error of the template, as in Electron. One that never returns holds up the frame, and with it all names.
-  - A copy or a new sheet is named like the others, by what it holds itself and where it is, without the document service: until that has the book, the sheet that was open before stays in the page, and its frame names the whole book, also after Undo.
-    Only when the page has to load another frame do the names wait for the service, which still serves it: when the open sheet itself is deleted (also by Undo, once a copy is open), or when the book comes whole, as with a new picture
+  - A copy or a new sheet is named like the others, by what it holds itself and where it is: until its own page is there, the sheet that was open before stays in the page, and its frame names the whole book, also after Undo.
+    Only when the page has to load another frame do the names wait for it: when the open sheet itself is deleted (also by Undo, once a copy is open), or when the book comes whole, as with a new picture
     or template. Until then the sheets keep the names they had.
-- **The service answers `getSidebar` of a followed book out of turn**, like `followBook`: the sheet that is opening holds the turn until its page has drawn it, and that page may wait for the very next book, which the app sends after this answer.
+- **A sheet that is gone while it opens** (Duplicate and at once Undo) is given up by the page (`gone`), and the one that is then selected opens (`DocumentCoordinator.openOvertaken`).
 
-`node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo with the document service stopped, and compares the list with the one after the service has followed.
-`--only names` (`checks/swift-names.mjs`, also part of `panels`) compares the names in the three samples with those of a window without the flag, renames sheets with the service stopped, and prints how long a name takes.
+`node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo, and checks the list and what is on disk.
+`--only names` (`checks/swift-names.mjs`, also part of `panels`) compares the names in the three samples with those of a window with `--document-service`, renames sheets, and prints how long a name takes.
 
 ### The layout picker and the Inspector
 
-With `--swift-document` both are worked out in the app (`Sources/App/SwiftPanels.swift`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
-`LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit is in the book and when another sheet or photo is selected, and do not wait for the document service.
-Windows without the flag still get both from the service (`service/inspector-parts.ts`). `InspectorForm` is what the views draw in either case; the settings are drawn by `SettingsBox` (`Sources/Inspector/SettingControls.swift`).
+Without `--document-service` both are worked out in the app (`Sources/App/SwiftPanels.swift`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
+`LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit is in the book and when another sheet or photo is selected.
+Windows with `--document-service` get both from the service (`service/inspector-parts.ts`). `InspectorForm` is what the views draw in either case; the settings are drawn by `SettingsBox` (`Sources/Inspector/SettingControls.swift`).
 
 - **The page says what is marked on it** (event `marks` of `src/page-protocol.ts`), since only a drawn layout knows. The Inspector leaves out the settings that are edited on the page, and lists the marked texts.
   `PageMarkMemory` keeps the answer for each layout. After a switch to a layout that the page has not drawn yet, the old settings stay, disabled, until it has, for 3 s at most.
-- **The pictures of the layout tiles come from the service**, by an address with the service's own ID of the drawing. Until the service has the book there is no address, and the tiles keep
+- **The pictures of the layout tiles** are drawn in a hidden page, a batch at a time. Until they are there the tiles keep
   the pictures they have. The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
 - **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
 
-`node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app, with the document service stopped while an edit must show.
+`node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app.
 
 ### The automatic Book check
 
 It draws the whole book, so it waits until 4 s after the last edit (1 s after any other change), and until the user is done editing in the page: it would end the typing. `CheckOrder` (tested without the app) decides when a check begins, which one a change
-makes useless and which need not run; `BookJobs` carries that out. The service only runs a check: `checkBook` is a request that stays in flight, answers with the report, and is cancelled like
-an export, which stops its load or closes its hidden page.
+makes useless and which need not run; `BookJobs` carries that out. `SwiftPages.check()` runs a check in a hidden page and is cancelled like
+an export, which closes the page.
 
-- **A change of the book ends the check that runs by itself**, at once, not only when the service has the new book. The badge keeps the last report. One by hand runs to its end, and is
+- **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is
   never answered from an earlier one.
-- **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`ServiceFollower.checkedState`): the contents of the
-  book's documents, the stamps of its other files, and how often the service has read again what is outside the book (pictures and previews, linked files, the sites the template
+- **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`SwiftPages`): the contents of the
+  book's documents, the stamps of its other files, and how often what is outside the book was read again (pictures and previews, linked files, the sites the template
   may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
 - **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
-- A window of the document service has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
+- A window with `--document-service` has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
 `checks/book-check.mjs` runs this in both windows, and cancels checks at every moment of their start (`--only cancel`, without the app); with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
@@ -1011,14 +1013,14 @@ carried out only if everything it changes is still as the page showed it (`ifSta
 ### Menus of the page
 
 The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
-`--swift-document` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
+`--document-service` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
 passes them on (`spreadCommand`), and the window does what the sidebar does for them. Commands that the app cannot carry out for the page are left out (`missing`): choosing a file for a box, Edit Text…, Quick Look,
 Show in Assets, Show in Lightroom Classic and in Photos, Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### Edits from the native controls
 
 A control sends with its edit what it showed when the user began: the revision of the book, the spread, the page, the layout and, for a photo, its box and file (`ControlBasis`).
-The service names the revision (`followed`) and the layout in its answers for the panels. What may be done to a newer book is said by each sender, and a refused edit puts the book's value back into the control:
+The panels name the revision and the layout they are of. What may be done to a newer book is said by each sender, and a refused edit puts the book's value back into the control:
 
 | Sender | On a newer book |
 | --- | --- |
@@ -1037,15 +1039,14 @@ The service names the revision (`followed`) and the layout in its answers for th
 
 Every change of the book, whoever made it, reaches the page as `applyChange`: a `LiveChange` with the new data of the changed sheets, from one revision to the next. The page puts it into its project
 and draws the sheet in a second frame behind the one on show, as after its own edits in Electron. If it cannot (it shows another revision, or the change brings a picture, a text file or a template), it answers
-`taken: false` and takes the whole book from the service, whose `projectChanged` follows each edit anyway. The service is sent a book only when the page has been told of it: a whole book
-that came first would load the page again, and close what is open there. A frame that the page opens in between, for a sheet that is new, waits until the service has that book (`handedOver` in `backend.ts`). `order` counts the books in both, and what is not newer is left out.
+`taken: false` and takes the whole book, which `projectChanged` offers it. A frame that the page opens in between, for a sheet that is new, waits until the pages have that book (`BookPageServer`).
 
 `checks/swift-document.mjs [--book PATH] [--only edits|panels|names|template|documents] [--step WORDS]` runs all this on copies (`--step 'crop|layout'`: only the steps of an edit whose names have one of these); `swift test --package-path mac --filter BookDocumentTests` is the part without AppKit.
 
 ## The book store
 
 `Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
-notices changes from outside (#612). **The app uses it only with `--swift-document`** (see [Books as documents](#books-as-documents)); otherwise the
+notices changes from outside (#612). **The app uses it except with `--document-service`** (see [Books as documents](#books-as-documents)); otherwise the
 document service still owns the book. What a
 command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
 whole files as bytes. Rules that keep the book in memory return their state with a change (`BookChange.rulesState`) and get it back
@@ -1470,7 +1471,7 @@ decided. **The app links it but does not use it yet.** It imports Foundation and
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
-| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), and the Inspector (`LiveBook.inspector`). The app uses it only with `--swift-document`. |
+| `Panels` | What the window's panels show, from the book and its template alone: the layout picker (`LiveBook.layoutPicker`) and the key that names the drawing of its tiles (`layoutTileKey`), and the Inspector (`LiveBook.inspector`). The app uses it except with `--document-service`. |
 | `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Panels` | What the window's panels show, worked out from a `LiveBook` alone: the list of sheets (`LiveBook.sheetList`) and the book as a whole (`LiveBook.facts`). Nothing uses it yet. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
@@ -1888,7 +1889,7 @@ returns it without reading or merging anything again; the ID names all it was ma
 ## When books sync
 
 `Sources/SyncSchedule` (`ImageFlowSyncSchedule`) is `desktop/sync-auto.ts` and the parts of `sync-service.ts` and `sync-closed.ts` around it. The app has one `SyncScheduler`, an actor, for as long as it runs. It decides when a book syncs, carries out what the user asks for, and says how everything stands, as values. It draws nothing and decides nothing in the user's place,
-and imports neither AppKit nor CloudKit nor Network. [The app](#sync-in-the-app) creates it with `--swift-document`.
+and imports neither AppKit nor CloudKit nor Network. [The app](#sync-in-the-app) creates it without `--document-service`.
 
 | | |
 | --- | --- |
@@ -1947,7 +1948,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 
 ### Sync in the app
 
-With `--swift-document`. `AppSync` is there once and owns the scheduler; each window has a `DocumentSync`. What needs no AppKit is in `Sources/SyncSetup`:
+Without `--document-service`. `AppSync` is there once and owns the scheduler; each window has a `DocumentSync`. What needs no AppKit is in `Sources/SyncSetup`:
 
 | | |
 | --- | --- |
@@ -1999,7 +2000,7 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 ## The edit queue
 
 `Sources/Editing` (`ImageFlowEditing`) stands before the `BookSession` of an open book: `EditQueue.submit` takes an `EditRequest` from a panel, a menu or
-the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app uses it only with `--swift-document`.** It needs neither AppKit nor the browser.
+the page, and answers `applied`, `unchanged` or `refused` with a message for the user. **The app uses it except with `--document-service`.** It needs neither AppKit nor the browser.
 
 - *Order.* One edit at a time, Undo and Redo among them, in the order of the calls of `submit`.
 - *Repeats.* A request has an `OperationID`. The same request sent again gets the first answer and changes nothing. A different one with that id is refused as `OPERATION_ID_REUSED`, so
@@ -2067,8 +2068,8 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
-`import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+Without `--document-service`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
+`import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. With `--document-service` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess

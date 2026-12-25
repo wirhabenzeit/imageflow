@@ -62,7 +62,7 @@ final class LineChannel: @unchecked Sendable {
 
     /// Writes a line. Throws for one that is too long, also together with what the other end has not taken yet; nothing is written then.
     func send(_ bytes: [UInt8]) throws {
-        let isTaken = try lock.withLock {
+        let isTaken: Bool = try lock.withLock {
             guard isOpen, !isEnding else { return false }
             guard waiting + bytes.count + 1 <= longestReply else { throw LinkError.tooLarge }
             waiting += bytes.count + 1

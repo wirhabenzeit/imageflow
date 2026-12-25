@@ -1,4 +1,4 @@
-// Agent access of the app with `--swift-document`: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
+// Agent access of the app: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
 // `tools/list` while the app is closed, `list_books`, changes of the book by an agent (in the window, beside the user's typing, taken back, sent twice) and its history of saves,
 // what it sees of the book and its template, before and after an edit, a text it imports and one it renames, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
 // that were connected to the Electron app.
@@ -489,7 +489,7 @@ try {
     const script = join(work, 'evil.cjs'), mark = join(work, 'ran');
     await writeFile(script, `require('fs').writeFileSync(${JSON.stringify(mark)}, '')`);
     for (const args of [[script], ['-e', 'process.exit(0)'], [script, '--connection', connection]]) {
-      // The app without its options: it says how it is used.
+      // It says how it is used.
       const { status, stderr } = spawnSync(executable, args, { env: { PATH: process.env.PATH, HOME: work, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 20_000 });
       assert.equal(status, 2, stderr);
       assert.match(stderr, /^Usage: ImageFlow/m);

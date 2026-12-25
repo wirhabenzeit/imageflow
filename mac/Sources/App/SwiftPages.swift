@@ -24,6 +24,8 @@ final class SwiftPages {
     var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
     private var changes = 0
+    /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.
+    private var pictureChanges = 0
 
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
     private let own = OwnFiles()
@@ -55,7 +57,10 @@ final class SwiftPages {
     func passed(_ number: Int, _ revision: String) { passed.append((number, revision)) }
 
     /// Another picture, linked file or template is there.
-    func changed() { changes += 1 }
+    func changed(picturesOnly: Bool = false) {
+        changes += 1
+        if picturesOnly { pictureChanges += 1 }
+    }
 
     /// Why there are no pages: the template cannot be compiled, in words for the user.
     struct NoTemplate: LocalizedError { let errorDescription: String? }
@@ -107,7 +112,7 @@ final class SwiftPages {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-print-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
-            let changes = changes
+            let changes = changes - pictureChanges
             var content = try await content()
             let named = Self.photos(named: content.book.project, of: Set(content.pictures.keys))
             content.originals = await pictures?.printOriginals(of: named, into: folder, progress: progress)
@@ -146,7 +151,7 @@ final class SwiftPages {
         }
         /// Throws when the book was changed since: the PDF would show another one than the window.
         func checkIsCurrent() async throws {
-            guard await pages.queue.current().number == number, pages.changes == changes else {
+            guard await pages.queue.current().number == number, pages.changes - pages.pictureChanges == changes else {
                 throw Changed()
             }
         }

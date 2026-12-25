@@ -398,7 +398,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         reportEditing(false)
     }
 
-    /// Tells the service whether the user is editing in the page (an open editor, typing, a drag): it holds back the
+    /// Tells what draws the book whether the user is editing in the page (an open editor, typing, a drag): it holds back the
     /// reloads that arriving previews cause meanwhile, and makes one when the editing ends (`editing`).
     func reportEditing(_ active: Bool) {
         let id = service.map { ObjectIdentifier($0) }
@@ -1620,7 +1620,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// For checks: what the service told of the book by itself, each time "load" or the sheets it draws again.
-    private(set) var changesHeard: [Any] = []
+    var changesHeard: [Any] = []
 
     func receive(_ event: ServiceEvent) {
         switch event {

@@ -42,7 +42,11 @@ final class LocalDrawings {
         (self.session, self.queue, self.declarations, self.sites, self.template, self.pictures, self.pages) = (session, queue, declarations, sites, template, pictures, pages)
         sites.onChange = { [weak self] in self?.look() }
         pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
-        pictures?.onLinkedChange = { [weak self] keys in self?.picturesChanged(Set(keys.map { String($0.split(separator: ":", maxSplits: 1).last ?? "") })) }
+        pictures?.onLinkedChange = { [weak self] keys in
+            let ids = Set(keys.map { String($0.split(separator: ":", maxSplits: 1).last ?? "") })
+            self?.changedPictures.linked.formUnion(ids)
+            self?.picturesChanged(ids)
+        }
     }
 
     // MARK: Opening
@@ -136,9 +140,10 @@ final class LocalDrawings {
         guard isOpen, let before = book, next !== before else { return }
         let isOther = !next.hasTemplate(of: before) || next.network != before.network
         var redraw: Set<String>? = isOther ? nil : []
-        let shown = changedPictures.shown
+        // A source that is reached again, or cannot be reached now, mostly looks as before.
+        let shown = changedPictures.shown.filter { isOther || !next.draws(photo: $0, as: before) || changedPictures.linked.contains($0) }
         if !isOther, !shown.isEmpty { redraw = await Self.sheets(of: next, naming: shown) }
-        changedPictures.shown = []
+        (changedPictures.shown, changedPictures.linked) = ([], [])
         if isOther { loads += 1 }
         guard isOpen else { return }
         take(next, isEdit: next.number > before.number && shown.isEmpty, redraw: redraw)
@@ -262,7 +267,8 @@ final class LocalDrawings {
     // MARK: Pictures
 
     /// The pictures and linked files that are others now: those that the pages made next show, and those that wait.
-    private var changedPictures: (waiting: Set<String>, shown: Set<String>) = ([], [])
+    /// `linked`: those among them that are no photos.
+    private var changedPictures: (waiting: Set<String>, shown: Set<String>, linked: Set<String>) = ([], [], [])
     /// One telling at a time. While previews come, soon for the first ones, then less often: each telling draws the sheets again that show them. The last
     /// ones do not wait.
     private var tellings = 0
@@ -280,7 +286,8 @@ final class LocalDrawings {
                 changedPictures.shown.formUnion(changedPictures.waiting)
                 changedPictures.waiting = []
                 loads += 1
-                templateChanged()
+                pages.changed(picturesOnly: changedPictures.linked.isEmpty)
+                look()
             }
             isTold = false
         }

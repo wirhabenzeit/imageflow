@@ -111,7 +111,9 @@ do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
 }
 #endif
 // The WebKit editor has no hidden pages to read a book's template in, so it always needs the document service.
-guard let options = LaunchOptions(CommandLine.arguments.filter { !DocumentLaunch.flags.contains($0) }, needsService: documentLaunch == nil) else {
+// Whoever takes this for the Node that the Electron app can be is told that it is not.
+guard ProcessInfo.processInfo.environment["ELECTRON_RUN_AS_NODE"] == nil,
+      let options = LaunchOptions(CommandLine.arguments.filter { !DocumentLaunch.flags.contains($0) }, needsService: documentLaunch == nil) else {
     fputs("Usage: ImageFlow [--work DIR] [--user-data DIR] [--state DIR] [--copies DIR] [--book PATH]… or ImageFlow --document-service --work DIR --node PATH --service PATH (see mac/run.mjs)\n", stderr)
     exit(2)
 }

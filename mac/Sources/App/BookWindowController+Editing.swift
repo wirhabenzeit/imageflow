@@ -167,6 +167,7 @@ extension BookWindowController {
     /// The document service has drawn the book, with everything up to the changes it knows of.
     func show(_ drawing: ShownDrawing) {
         guard !coordinator.isClosing, let ids = sidebar.state?.ids else { return }
+        if BookJobs.automated { changesHeard.append(drawing.redraw.map { $0.sorted() as Any } ?? "all") }
         var dirty = drawing.redraw
         for change in changesToShow where change.number <= drawing.number { dirty = change.sheets.flatMap { dirty?.union($0) } }
         changesToShow.removeAll { $0.number <= drawing.number }

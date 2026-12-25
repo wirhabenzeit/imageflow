@@ -229,7 +229,7 @@ async function documents() {
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();
-    await until('no document service is left', () => !execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).includes(app.arguments[1]));
+    await until('none of its processes is left', () => !execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).includes(app.arguments[1]));
   });
 
   const link = join(work, 'link');

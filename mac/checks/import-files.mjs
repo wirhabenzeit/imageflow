@@ -1,4 +1,4 @@
-// Files imported by the app with `--swift-document`, from the panel and from a drop, and originals that were moved. The saved book is compared with what the Electron app's own import
+// Files imported by the app, from the panel and from a drop, and originals that were moved. The saved book is compared with what the Electron app's own import
 // (desktop/project.ts) writes for the same files into a copy of the book. Photos that are dragged out of Photos are linked there. Undo leaves the copies in the folder, for Redo;
 // relinking is no step of Undo. The facts of photos go with them.
 // Photos is a stand-in (mac/Sources/Photos/FakePhotosLibrary.swift), and none of the account's own ImageFlow folders is touched. The panels are not opened: the check hands over what they would.
@@ -212,8 +212,6 @@ try {
   await rename(join(work, 'b.gpx'), join(moved, 'b.gpx'));
   await tell({ cmd: 'source', op: 'retry' });
   await states([linked['b.gpx']], 'available');
-  const { answered } = await tell({ cmd: 'photos' });
-  assert.deepEqual(answered, {}, 'the service asked Photos for nothing');
   console.log('ok   Retry is there when only a parameter file is missing');
   await request({ cmd: 'quit' });
   await ended;

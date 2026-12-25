@@ -1,4 +1,4 @@
-// The Book check that runs by itself, in a window of the document service and in one with `--swift-document`: an edit while it runs ends it, and one of
+// The Book check that runs by itself, in a window of the document service and in one whose book the app edits: an edit while it runs ends it, and one of
 // the new state follows; where the app edits the book, Undo and Redo to a state that was checked show its report without a check; one by hand runs all the same. Checks cancelled while they start never end the service.
 // A check is seen by its hidden page, so this is of the CEF build.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs [--only cancel|document|service]    (opens windows; a locked screen is enough)

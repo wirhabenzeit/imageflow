@@ -305,8 +305,9 @@ final class TestControl {
 
     /// `{"cmd":"photos", …}`: see the list above (mac/checks/photos.mjs).
     private func photos(_ command: [String: Any], _ book: BookWindowController) {
-        guard let bridge = book.service?.photos else { return reply(["error": "the app reads no Photos library for the service"]) }
-        let fake = bridge.library as? FakePhotosLibrary
+        let bridge = book.service?.photos
+        guard let library = book.photosLibrary else { return reply(["error": "the app reads no Photos library"]) }
+        let fake = library as? FakePhotosLibrary
         switch command["op"] as? String {
         case "status":
             guard let fake, let status = command["status"] as? String else { return reply(["error": "status needs the fake library and a status"]) }
@@ -319,12 +320,11 @@ final class TestControl {
             fake.imageDelay = .milliseconds(command["ms"] as? Int ?? 0)
         default: break
         }
-        let activity = bridge.activity
-        var value: [String: Any] = [
-            "status": bridge.status, "fake": fake != nil, "answered": activity.answered, "cancelled": activity.cancelled,
-            "tracked": activity.tracked, "generation": activity.generation, "statusesSent": activity.statusesSent,
-            "changesSent": activity.changesSent, "editingReported": book.reportedEditing?.active ?? false,
-        ]
+        var value: [String: Any] = ["status": bridge?.status ?? library.status, "fake": fake != nil, "editingReported": book.reportedEditing?.active ?? false]
+        if let activity = bridge?.activity {
+            value.merge(["answered": activity.answered, "cancelled": activity.cancelled, "tracked": activity.tracked, "generation": activity.generation,
+                         "statusesSent": activity.statusesSent, "changesSent": activity.changesSent]) { $1 }
+        }
         if let fake {
             value["requestAccessCalls"] = fake.requestAccessCalls
             value["imageRequests"] = fake.imageRequests

@@ -148,7 +148,7 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
         return try await run(operation) { finish in
             operation.fetchRecordZoneChangesResultBlock = { result in
                 finish(Result {
-                    let page = page.withLock { $0 }
+                    let page: Page = page.withLock { $0 }
                     if let failure = page.failure { throw failure }
                     try result.get()
                     return CloudKitChanges(changed: page.changed, deleted: page.deleted, token: page.token, hasMore: page.hasMore)
@@ -166,7 +166,7 @@ public final class SystemCloudKitDatabase: CloudKitDatabase {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let finish: (Result<Answer, any Error>) -> Void = { result in
-                    let isFirst = isFinished.withLock { isFinished in
+                    let isFirst: Bool = isFinished.withLock { isFinished in
                         defer { isFinished = true }
                         return !isFinished
                     }

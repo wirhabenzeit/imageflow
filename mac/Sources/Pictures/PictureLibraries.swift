@@ -117,7 +117,7 @@ public final class PictureLibraries: @unchecked Sendable {
     /// again in a moment, go by their last use alone.
     public func prune(maximumBytes: Int? = nil) {
         store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
-            let open = lock.withLock { books.values.compactMap(\.book) }
+            let open: [OpenBookPictures] = lock.withLock { books.values.compactMap(\.book) }
             return open.contains { $0.shows(digest) }
         }
         renditions.prune()

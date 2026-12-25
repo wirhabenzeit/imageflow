@@ -188,7 +188,7 @@ public final class EditQueue: @unchecked Sendable {
     }
 
     private func editsSubmitted() async {
-        let before = lock.withLock { last }
+        let before: Task<EditOutcome, Never>? = lock.withLock { last }
         _ = await before?.value
     }
 

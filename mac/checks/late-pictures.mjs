@@ -247,7 +247,7 @@ try {
 {
   const page = globalThis as any;
   const query = new URLSearchParams(page.location?.search);
-  if (page.location?.host === 'render' && query.get('view') === 'sheet' && query.get('spread') === 'late') {
+  if (page.document && page.top === page && query.get('view') === 'sheet' && query.get('spread') === 'late') {
     const until = page.performance.now() + 4000;
     while (page.performance.now() < until);
   }
