@@ -1,0 +1,104 @@
+version: 2.1
+
+# Fallback macOS CI for when GitHub-hosted Apple Silicon capacity is unavailable.
+# Parameters default to false so normal pushes/PRs consume 0 CircleCI credits;
+# jobs only run when triggered via the CircleCI API by .github/workflows/circleci-fallback.yml.
+
+parameters:
+  run_swift:
+    type: boolean
+    default: false
+  run_desktop:
+    type: boolean
+    default: false
+  target_sha:
+    type: string
+    default: ""
+
+commands:
+  verify_revision:
+    steps:
+      - run:
+          name: Verify requested revision
+          command: |
+            expected="<< pipeline.parameters.target_sha >>"
+            actual="$(git rev-parse HEAD)"
+            echo "Checked out $actual"
+            if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+              echo "Branch moved past requested SHA ($expected); fetching exact revision."
+              git fetch --no-tags --depth=1 origin "$expected"
+              git checkout --detach "$expected"
+            fi
+  ensure_node_22:
+    steps:
+      - run:
+          name: Ensure Node.js 22
+          command: |
+            if command -v node >/dev/null 2>&1 && node -e "process.exit(Number(process.versions.node.split('.')[0]) === 22 ? 0 : 1)"; then
+              echo "Using preinstalled $(node -v)"
+              exit 0
+            fi
+            if [ -s "$HOME/.nvm/nvm.sh" ]; then
+              . "$HOME/.nvm/nvm.sh"
+              nvm install 22
+              echo "export PATH=\"$(dirname "$(which node)"):\$PATH\"" >> "$BASH_ENV"
+              exit 0
+            fi
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install node@22
+            echo 'export PATH="/opt/homebrew/opt/node@22/bin:$PATH"' >> "$BASH_ENV"
+
+jobs:
+  swift:
+    macos:
+      xcode: "27.3.0"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - verify_revision
+      - ensure_node_22
+      - run:
+          name: Install JS dependencies for template compiler tests
+          command: npm ci --ignore-scripts
+      - run:
+          name: Record Swift toolchain
+          command: swift --version && xcrun --show-sdk-version
+      - run:
+          name: Run Swift package tests
+          command: |
+            swift test --package-path mac
+            swift test --package-path mac/AgentHelper
+
+  desktop:
+    macos:
+      xcode: "27.3.0"
+    resource_class: m4pro.medium
+    environment:
+      IMAGEFLOW_HIDE_WINDOW: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - checkout
+      - verify_revision
+      - ensure_node_22
+      - run:
+          name: Check Apple Silicon runner
+          command: node -e "if (process.arch !== 'arm64') throw new Error('Desktop CI requires an arm64 runner')"
+      - run:
+          name: Install dependencies
+          command: npm ci
+      - run:
+          name: Install Poppler
+          command: brew install poppler
+      - run:
+          name: Run desktop smoke suite
+          command: npm run test:desktop:smoke -- --visible
+
+workflows:
+  swift-fallback:
+    when: << pipeline.parameters.run_swift >>
+    jobs:
+      - swift
+  desktop-fallback:
+    when: << pipeline.parameters.run_desktop >>
+    jobs:
+      - desktop
