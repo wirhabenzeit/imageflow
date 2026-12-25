@@ -11,9 +11,11 @@ import ImageIO
 final class LayoutPreviewCache {
     static let shared = LayoutPreviewCache()
 
-    /// Spreads whose decoded tiles are kept. The picker shows one spread at a time; eight recent ones
-    /// cover rapid switching back and forth without holding the whole book.
+    /// Spreads whose tiles are kept. The picker shows one spread at a time; these cover going back and forth in a part
+    /// of the book. A tile stays compressed, some tens of kilobytes, so this is a few megabytes.
     private let capacity: Int
+    /// The batches that lack a picture their template draws, such as a map: shown, but drawn once more.
+    private var owed: Set<String> = []
     private var batches: [String: [String: CGImage]] = [:]
     /// Least-recently-used order of the cached `previewKey`s.
     private var order: [String] = []
@@ -23,7 +25,7 @@ final class LayoutPreviewCache {
         attributes: .concurrent
     )
 
-    init(capacity: Int = 8) {
+    init(capacity: Int = 32) {
         self.capacity = max(1, capacity)
     }
 
@@ -34,10 +36,12 @@ final class LayoutPreviewCache {
         return images
     }
 
+    func isOwed(_ previewKey: String) -> Bool { owed.contains(previewKey) }
+
     /// Decodes the captured PNGs off the main thread, stores the batch under `previewKey`, and returns
     /// the decoded tiles keyed like the PNGs. Tiles that fail to decode are dropped; a batch in which
     /// nothing decoded is not stored, so it is rendered again rather than cached as empty.
-    func decodeAndStore(_ pngs: [String: Data], for previewKey: String) async -> [String: CGImage] {
+    func decodeAndStore(_ pngs: [String: Data], for previewKey: String, isOwed: Bool = false) async -> [String: CGImage] {
         let images: [String: CGImage] = await withCheckedContinuation { continuation in
             decodeQueue.async {
                 continuation.resume(returning: pngs.compactMapValues { Self.decode($0) })
@@ -45,6 +49,7 @@ final class LayoutPreviewCache {
         }
         if !images.isEmpty, !previewKey.isEmpty {
             store(images, for: previewKey)
+            if isOwed { owed.insert(previewKey) } else { owed.remove(previewKey) }
         }
         return images
     }
@@ -55,6 +60,7 @@ final class LayoutPreviewCache {
         while order.count > capacity {
             let victim = order.removeFirst()
             batches.removeValue(forKey: victim)
+            owed.remove(victim)
         }
     }
 

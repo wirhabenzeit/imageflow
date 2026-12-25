@@ -64,8 +64,9 @@ protocol PreviewRenderer: AnyObject {
     func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview
     /// Captures multiple layout preview tiles from one batch render URL, keyed by each tile's choice
     /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off, together
-    /// with the marked text targets the layouts draw.
-    func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult
+    /// with the marked text targets the layouts draw. Without `waitForPictures`, a picture the template draws (a map) that is not kept
+    /// from before is left out, and the result says so (`isOwed`), where the engine can do that. A batch whose task is cancelled ends soon.
+    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult
     func close() async
 }
 
@@ -90,8 +91,13 @@ enum PreviewImage {
         guard let source = NSBitmapImageRep(data: data), let image = source.cgImage else {
             throw EditorError("The snapshot was not a PNG image.")
         }
+        if image.width == pixelWidth { return data }
+        return try png(image, pixelWidth: pixelWidth)
+    }
+
+    /// An image as a PNG `pixelWidth` wide, keeping its aspect ratio.
+    static func png(_ image: CGImage, pixelWidth: Int) throws -> Data {
         let height = max(1, Int((Double(pixelWidth) * Double(image.height) / Double(image.width)).rounded()))
-        if image.width == pixelWidth && image.height == height { return data }
         // Some image color spaces (for example HDR/HLG) are not valid for a plain 8-bit RGBA
         // context; fall back to sRGB if creation fails with the image's own space.
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -148,6 +154,51 @@ struct LayoutPreviewTarget: Equatable {
 struct PreviewBatchResult {
     let pngs: [String: Data]
     let targets: [LayoutPreviewTarget]
+    /// Some tiles lack a picture that their template draws.
+    var isOwed = false
+    /// What the page spent its time on, for the log.
+    var times = ""
+}
+
+/// What a batch page says of itself: its size, and whether pictures are missing.
+struct PreviewBatchPage {
+    let size: CGSize, isOwed: Bool, times: String
+}
+
+/// The strip of colours that a batch page paints just below its tiles (src/capture-sentinel.ts). A picture of the page with the strip of
+/// this very batch was painted after its tiles were placed: on a page that is used again, one without it may show the tiles of another sheet.
+struct PreviewSentinel {
+    static let cell = 8.0, cells = 3, height = 4.0
+    private let first: [Int]
+
+    init() { first = (0..<3).map { _ in Bool.random() ? Int.random(in: 40...99) : 255 - Int.random(in: 40...99) } }
+    private var second: [Int] { first.map { 255 - $0 } }
+
+    /// `url` with this strip.
+    func address(_ url: String, restoredOnly: Bool) -> String {
+        guard var parts = URLComponents(string: url) else { return url }
+        func hex(_ color: [Int]) -> String { color.map { String(format: "%02x", $0) }.joined() }
+        var items = (parts.queryItems ?? []).filter { $0.name != "sentinel" && $0.name != "pictures" }
+        items.append(URLQueryItem(name: "sentinel", value: hex(first) + "-" + hex(second)))
+        if restoredOnly { items.append(URLQueryItem(name: "pictures", value: "restored")) }
+        parts.queryItems = items
+        return parts.string ?? url
+    }
+
+    /// Whether the strip is at `place` of the image, in pixels (`sentinelMatches`).
+    func isIn(_ image: CGImage, at place: CGRect) -> Bool {
+        guard let strip = image.cropping(to: place), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: strip.width, height: strip.height, bitsPerComponent: 8, bytesPerRow: strip.width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: strip.width, height: strip.height))
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        let colors = (0..<Self.cells).map { cell -> [Int] in
+            let x = min(strip.width - 1, strip.width * (2 * cell + 1) / (2 * Self.cells)), at = (strip.height / 2 * strip.width + x) * 4
+            return (0..<3).map { Int(bytes[at + $0]) }
+        }
+        func near(_ a: [Int], _ b: [Int], _ tolerance: Int) -> Bool { zip(a, b).allSatisfy { abs($0 - $1) <= tolerance } }
+        return near(colors[0], colors[2], 24) && near(colors[0], first, 64) && near(colors[1], second, 64)
+    }
 }
 
 /// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`), shared by the CEF
@@ -163,7 +214,7 @@ enum PreviewBatch {
     enum Answer {
         /// Every tile rendered with fonts and images settled, at the measured rectangles, with the layouts'
         /// standalone marked text targets.
-        case ready([PreviewTile], [LayoutPreviewTarget])
+        case ready([PreviewTile], [LayoutPreviewTarget], PreviewBatchPage)
         /// The page reported a render failure.
         case failed(String)
         /// Still rendering, or still navigating to the asked URL; poll again.
@@ -208,7 +259,8 @@ enum PreviewBatch {
                                                    occurrence: occurrence, x: x, y: y))
             }
         }
-        return .ready(tiles, targets)
+        let size = CGSize(width: (object["width"] as? NSNumber)?.doubleValue ?? 0, height: (object["height"] as? NSNumber)?.doubleValue ?? 0)
+        return .ready(tiles, targets, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
     }
 
     /// The viewport width a batch starts at. The layout page lays its previews out in a four-column grid
@@ -229,10 +281,32 @@ enum PreviewBatch {
     /// the choice whose tile the sheet is. A poll that outlives `timeoutMs` answers
     /// `{ state: 'pending' }` — still rendering, not a failure — so the caller's own deadline decides
     /// when a slow batch gives up; `timeoutMs` only bounds one evaluation.
-    static func readyScript(url: String, timeoutMs: Int) -> String {
+    ///
+    /// `reusing`: the page shows another batch, and draws this one without being loaded again (`imageflowRunPanelBatch` of src/render.tsx, which
+    /// the Electron app's captures use), unless the book's template is another one. `isPainted`: the page's strip of colours tells whether
+    /// it is painted, so the script does not wait for that.
+    static func readyScript(url: String, timeoutMs: Int, reusing: Bool = false, isPainted: Bool = false) -> String {
         """
         (async () => {
           const expected = new URL(\(PreviewImage.jsonLiteral(url)));
+          if (\(reusing)) {
+            performance.clearMarks();
+            performance.mark('tiles.start');
+            const run = window.imageflowRunPanelBatch;
+            if (!run || location.origin !== expected.origin) return JSON.stringify({ state: 'navigate', href: location.href });
+            let book, revision;
+            if (location.pathname !== expected.pathname) {
+              const response = await fetch(expected.pathname + '/data');
+              if (!response.ok) return JSON.stringify({ state: 'navigate', href: location.href });
+              book = await response.json();
+              if (new URL('./', book.template.script).href !== document.baseURI) return JSON.stringify({ state: 'navigate', href: location.href });
+              revision = expected.pathname.split('/').pop();
+              performance.mark('tiles.data');
+            }
+            const { status } = await run(expected.search, book, revision);
+            // Stopped, or another batch came.
+            if (!window.imageflowRenderStatus) return JSON.stringify({ state: 'stopped', message: status.message });
+          }
           const here = new URL(location.href);
           if (here.origin !== expected.origin || here.pathname !== expected.pathname ||
               here.searchParams.get('view') !== expected.searchParams.get('view') ||
@@ -259,17 +333,17 @@ enum PreviewBatch {
               if (status.state === 'error') return JSON.stringify({ state: 'error', message: String(status.message ?? 'unknown render error') });
               if (status.state === 'ready' && sheetsDrawn()) { ready = true; break; }
             }
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            await new Promise((resolve) => setTimeout(resolve, 10));
           }
           if (!ready) return JSON.stringify({ state: 'pending' });
           await document.fonts.ready;
-          const images = [...document.images];
+          const images = \(isPainted) ? [] : [...document.images];
           await Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
             image.addEventListener('load', resolve, { once: true });
             image.addEventListener('error', resolve, { once: true });
           })));
           await Promise.all(images.map((image) => typeof image.decode === 'function' ? image.decode().catch(() => {}) : Promise.resolve()));
-          await new Promise((resolve) => {
+          if (!\(isPainted)) await new Promise((resolve) => {
             let settled = false;
             const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
             const timer = setTimeout(finish, 250);
@@ -298,7 +372,11 @@ enum PreviewBatch {
               x: Number(target.x) || 0, y: Number(target.y) || 0,
             }))
             .filter((target) => target.spread && target.edits.length);
-          return JSON.stringify({ state: 'ready', tiles: found, targets });
+          const marks = performance.getEntriesByType('mark').filter(({ name }) => name.startsWith('tiles.'));
+          const start = marks.find(({ name }) => name === 'tiles.start')?.startTime ?? 0;
+          const times = marks.map(({ name, startTime }) => name.slice(6) + ' ' + Math.round(startTime - start)).join(', ');
+          return JSON.stringify({ state: 'ready', tiles: found, targets, times, width: page.width, height: page.height,
+            owed: !!document.querySelector('.if-rendered-image[data-rendered="pending"]') });
         })()
         """
     }

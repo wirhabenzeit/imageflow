@@ -174,7 +174,7 @@ try {
   // It needs the starter's chapter opener and its family of photo pages.
   if ((!only || only === 'panels') && source === resolve('sample/starter')) {
     const app = launched(new App());
-    await checkPanels({ app, copyOf, check, until });
+    await checkPanels({ app, launch: () => launched(new App()), copyOf, check, until });
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();

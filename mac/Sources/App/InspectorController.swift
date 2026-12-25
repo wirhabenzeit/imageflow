@@ -330,15 +330,16 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         layoutsRevision = revision
         let cached = LayoutPreviewCache.shared.cached(for: state.previewKey)
         layoutPicker.apply(state, images: cached)
+        if cached != nil { book.tileClock?.finish(cached: true) }
         refreshContents()
         tilesAreDue = false
-        if cached == nil, state.previewKey != book.renderingLayoutKey,
+        if cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.renderingLayoutKey,
            !state.previewKey.isEmpty, !state.batchRenderURL.isEmpty, !state.choices.isEmpty {
             if needsTiles { book.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
         }
     }
-    /// Whether anything in view comes from the batch: the tiles, or the texts it finds for On this spread. Drawing it takes a second or two of work,
-    /// after every edit.
+    /// Whether anything in view comes from the batch: the tiles, or the texts it finds for On this spread. Drawing it takes some tenths of a
+    /// second of work, after every edit.
     private var needsTiles: Bool { mode == .compact || mode == .expanded && !(layoutPicker.collapsed && contentsView.collapsed) }
     /// The sheet's tiles were not drawn because nobody would have seen them.
     private var tilesAreDue = false
