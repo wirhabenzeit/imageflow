@@ -44,6 +44,9 @@ final class BookEditing: DocumentHistory {
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
     var settlePage: (() async -> String?)?
 
+    /// The live page is told of this book: so is what else shows it.
+    var onBook: ((AppBookChanged) -> Void)?
+
     private weak var page: PageChannel?
     private var latest: FollowerBook?
     private var following: Task<Void, Never>?
@@ -82,7 +85,10 @@ final class BookEditing: DocumentHistory {
         self.isCopy = isCopy
         drawings.pageHas = { [weak self] in await self?.pageHas($0) }
         // A page that shows an edit already draws only what else is new (editor-bridge.js).
-        drawings.onBook = { [weak self] in self?.page?.post(AppEventBookChanged.self, $0) }
+        drawings.onBook = { [weak self] in
+            self?.page?.post(AppEventBookChanged.self, $0)
+            self?.onBook?($0)
+        }
         following = Task { [weak self, books = queue.follow()] in
             for await book in books { await self?.follow(book) }
             self?.settle(all: true)

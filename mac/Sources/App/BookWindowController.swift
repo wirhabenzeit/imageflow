@@ -60,6 +60,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private(set) var isDraggingInList = false { didSet { sync?.lookAtWork() } }
     /// Of a book that the app edits: its sync.
     weak var sync: DocumentSync?
+    /// The book on the whole screen, while it is shown there.
+    var bookPresentation: BookPresentation?
     func syncChanged() { chromeChanged() }
     var pageHasEditor: Bool { pageEditing != nil || editBarState.kind != .none }
     /// The bar follows the page: the editor is live on a sheet.
@@ -331,6 +333,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self, let browser = self.browser else { return PageMenuChoice() }
             return PageMenuChoice(id: await self.pageMenu.show(ask, in: browser))
         }
+        next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.present(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
         next.observe(PageEventSaved.self) { [weak self] _ in self?.pageSaved() }
         var connectedBefore = false
@@ -1263,6 +1266,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     @objc func resetZoomToFit() {
+        if zoomsPresentation(.zoomFit) { return }
         canvas.resetZoomToFit()
         settleEditorZoom()
         placeBrowser()
@@ -1925,6 +1929,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
             #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset),
         ].contains(action) { return false }
+        if let offered = offersPresentation(menuItem) { return offered }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }
@@ -2350,6 +2355,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func close() {
+        bookPresentation?.end()
         trustQuestion.dismiss()
         restartTask?.cancel()
         previewTask?.cancel()
@@ -2365,6 +2371,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func closeWithDocument() {
         _ = coordinator.beginClosing(sidebarBusy: false)
         opening?.cancel()
+        bookPresentation?.end()
         jobs.end()
         editing?.end()
         previewsDue?.cancel()

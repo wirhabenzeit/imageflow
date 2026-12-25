@@ -4,6 +4,12 @@ import Foundation
 /// book as it is now. What editor-server.mjs is to a book of the document service, but nothing listens anywhere, and nobody else can ask.
 public final class EditorPage: Sendable {
     public static let url = BookPageServer.editorOrigin + "/"
+    /// The page that presents the book, from this spread on.
+    public static func presentation(from spread: String) -> String {
+        var url = URLComponents(string: url + "presentation")!
+        url.queryItems = [URLQueryItem(name: "spread", value: spread)]
+        return url.string!
+    }
     /// `{ info }`: what the template declares, in the format of the book, as `TemplateInfo` of src/desktop.ts.
     public typealias Template = @Sendable () async throws -> Data
 
@@ -18,9 +24,11 @@ public final class EditorPage: Sendable {
         guard upload == nil else { return BookPageServer.nothing(405) }
         let steps = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         switch steps {
-        case [""]: return page()
+        case [""]: return page(Self.scripts)
+        case ["presentation"]: return page(Self.presentationScripts)
         case ["__imageflow", "channel.js"]: return server.file(server.app.appendingPathComponent("page-host.js"), "text/javascript")
         case ["__imageflow", "bridge.js"]: return server.file(server.app.appendingPathComponent("editor-bridge.js"), "text/javascript")
+        case ["__imageflow", "presentation-bridge.js"]: return server.file(server.app.appendingPathComponent("presentation-bridge.js"), "text/javascript")
         case ["__imageflow", "live-editor.mjs"]: return server.file(server.app.appendingPathComponent("live-editor.mjs"), "text/javascript")
         case ["__imageflow", "project"]:
             guard let book = await server.waiting(for: { server.newest(of: scope) }) else { return Self.failure("The editor has no open book.") }
@@ -50,9 +58,15 @@ public final class EditorPage: Sendable {
             <script>window.__imageflowHost={embedded:true};</script>
 
         """
-    private func page() -> BookPageServer.Answer {
+    /// Of the page that only shows the book (src/PresentationWindow.tsx).
+    private static let presentationScripts = """
+        <script src="/__imageflow/channel.js"></script>
+            <script src="/__imageflow/presentation-bridge.js"></script>
+
+        """
+    private func page(_ scripts: String) -> BookPageServer.Answer {
         guard var text = try? String(contentsOf: server.app.appendingPathComponent("index.html"), encoding: .utf8), let first = text.range(of: "<script") else { return BookPageServer.nothing(404) }
-        text.insert(contentsOf: Self.scripts, at: first.lowerBound)
+        text.insert(contentsOf: scripts, at: first.lowerBound)
         return BookPageServer.answer(Data(text.utf8), "text/html; charset=utf-8", ["cache-control": "no-store", "content-security-policy": Self.policy])
     }
 }

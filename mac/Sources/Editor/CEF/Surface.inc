@@ -44,6 +44,8 @@ enum class IFPaint { marked, clearing, steady };
 @property(nonatomic, strong) NSMutableArray<IOSurface *> *buffers;
 @property(nonatomic) NSSize lastRaster;
 @property(nonatomic) NSSize layoutSize;
+@property(nonatomic) BOOL fillsWindow;            // See IFSurfaceFillsWindow.
+@property(nonatomic) double pinched;              // What of a pinch is too little for a whole step of a wheel.
 @property(nonatomic, strong) NSTrackingArea *tracking;
 @end
 
@@ -258,6 +260,7 @@ void IFUpdateSurface(NSView *view, double scale) {
   if (size.width < 1 || size.height < 1) return;
   // The canvas preserves the sheet aspect ratio even across fit-to-window changes.
   NSSize layout = NSMakeSize(1200, floor(1200 * size.height / size.width + 1e-6));
+  if (surface.fillsWindow) layout = NSMakeSize(floor(size.width + 1e-6), floor(size.height + 1e-6));
   // A new frame size scales bounds that were set before.
   if (!NSEqualSizes(view.bounds.size, layout)) view.bounds = (NSRect){NSZeroPoint, layout};
   const double needed = scale * size.width / layout.width, before = surface.needed;
@@ -274,6 +277,8 @@ void IFUpdateSurface(NSView *view, double scale) {
   }
   IFSettleSurface(surface);
 }
+
+void IFSurfaceFillsWindow(NSView *view) { ((IFSurface *)view).fillsWindow = YES; }
 
 // A document begins, which knows of nothing the last one was asked for.
 static void IFSurfaceLoaded(NSView *view) {

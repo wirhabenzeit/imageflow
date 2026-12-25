@@ -179,6 +179,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
                                          keyEquivalent: "0")
         focusModeItem.keyEquivalentModifierMask = [.option, .command]
         focusModeItem.target = book
+        book.installPresentation(menu: view)
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = view
     }
 

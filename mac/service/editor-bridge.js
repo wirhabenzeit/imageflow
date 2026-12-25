@@ -171,7 +171,9 @@
     showTemplates: asyncNoop,
     templateAction: unavailable,
     templatePreview: unavailable,
-    startPresentation: unavailable,
+    // ⇧W (App.tsx). The app shows the book in a window of its own (mac/Sources/App/BookPresentation.swift).
+    startPresentation: config.app ? (spread) => window.__imageflowChannel.request('startPresentation', { spread })
+      .then(({ ok }) => ok ? { value: undefined } : { error: 'The book cannot be presented now.' }) : unavailable,
     presentationState: unavailable,
     setPresentationSpread: asyncNoop,
     closePresentation: asyncNoop,

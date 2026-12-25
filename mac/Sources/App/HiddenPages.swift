@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// An answer to a hidden page's request.
@@ -92,6 +93,15 @@ protocol HiddenView: AnyObject {
     /// A PNG of a rectangle of the page in CSS pixels, at `scale` times the device scale.
     func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data
     func close()
+}
+
+/// An editor engine that can present a book on the whole screen (BookPresentation.swift).
+@MainActor
+protocol PresentationProviding {
+    /// The page at `url` in a view that fills a window, sharp on its screen. The rest is as for `EditorEngine.makeEditorView`, and `closeEditorView` closes it.
+    func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView?
+    /// The view has another size or is on another screen.
+    func presentationMoved(_ view: NSView, scale: CGFloat)
 }
 
 /// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there, and books are not opened as documents.
