@@ -85,7 +85,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The latest asset state, as the strip shows it.
     private(set) var assets: AssetState?
     /// Drags from the strip, bridged into the editor's own drop targets (`dragMove`, `dragDrop`).
-    private lazy var dragBridge = AssetDragBridge(self)
+    private(set) lazy var dragBridge = AssetDragBridge(self)
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
     let statusBar = StatusBarView()
@@ -177,6 +177,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var pinchInEditor = false
     /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
     var queuedClick: CGPoint?
+    /// Dropped on a sheet that is not live yet (BookWindowController+Drops.swift).
+    var queuedDrop: QueuedDrop?
 
     var previewTask: Task<Void, Never>? { didSet { chromeChanged() } }
     /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
@@ -452,22 +454,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                                           "y": .number(Double(point.y))])
     }
 
-    /// The strip owns only its list; every drag it starts is bridged into the editor, and its close button
+    /// The strip owns only its list; the canvas takes the drags it starts, and its close button
     /// runs the same toggle as the toolbar and the View menu. Imports and repairs ask the document service
     /// through the queued book-change path (runBookChange), the dialogs — the Import… panel, the locate
     /// pickers, the Photos picker, the Lightroom questions — shown here.
     private func connectAssetStrip() {
-        assetStrip.onDragBegin = { [weak self] _, _ in
-            self?.isDraggingInList = true
-            self?.dragBridge.begin()
-        }
-        assetStrip.onDragMove = { [weak self] kind, id, point in
-            self?.dragBridge.moved(kind: kind, id: id, screen: point)
-        }
-        assetStrip.onDragEnd = { [weak self] kind, id, point in
+        canvas.document.dropTarget = self
+        assetStrip.onDragging = { [weak self] dragging in
             guard let self else { return }
+            guard !dragging else { return self.isDraggingInList = true }
+            // The page is still told of the drop.
             Task { @MainActor in
-                _ = await self.dragBridge.ended(kind: kind, id: id, screen: point)
+                await self.dragBridge.whenDone()
                 self.isDraggingInList = false
             }
         }
@@ -583,7 +581,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// Whether the live editor shows the selected sheet: it sits at 0.01 while it prepares one.
-    private var editorShowsSheet: Bool {
+    var editorShowsSheet: Bool {
         guard let browser else { return false }
         return browser.alphaValue >= 0.5 && active == requested
     }
@@ -729,7 +727,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         switch result {
         case .success(let value): reply = value
         case .failure(let failure):
-            queuedClick = nil
+            forgetQueued()
             report(failure.message)
             NSSound.beep()
             return
@@ -1282,7 +1280,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard !sidebar.busy else { return }
         settling?.cancel()
         let task = DispatchWorkItem { [weak self] in
-            guard let self, ProcessInfo.processInfo.systemUptime - self.lastSelection > 0.4 else { return }
+            guard let self, !self.canvas.document.isAnimatingScroll, ProcessInfo.processInfo.systemUptime - self.lastSelection > 0.4 else { return }
             let visible = self.canvas.documentVisibleRect
             let frames = self.canvas.document.sheetFrames
             if frames.indices.contains(self.requested), frames[self.requested].intersects(visible) { return }
@@ -1316,7 +1314,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         lastSelection = ProcessInfo.processInfo.systemUptime
         if sidebar.busy || inspector.busy { return }
         if index != coordinator.requested {
-            queuedClick = nil
+            forgetQueued()
             abandonLayoutPreviewBatch()
             tileClock = TileClock(sheet: index)
         }
@@ -1340,7 +1338,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func advance() {
         // Before the first preview there is no place to open a sheet in; that preview calls this again.
         if editing != nil, coordinator.hasSheets, canvas.document.sheets.isEmpty { return }
-        if sidebar.busy || inspector.busy { queuedClick = nil }
+        if sidebar.busy || inspector.busy { forgetQueued() }
         perform(coordinator.advance(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
     }
 
@@ -1363,7 +1361,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
                                                    renderURL: editing != nil ? BookPageServer.origin + "/" : previewURLs.first { !$0.isEmpty },
                                                    sites: editing?.sites.reachable, channel: channel, server: editing?.pages.editor) else {
-                queuedClick = nil
+                forgetQueued()
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
                 return
@@ -1456,15 +1454,19 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 // A new editor page holds the app's backups before it is shown, or a click replayed into it opens a
                 // field that does not offer them.
                 self.whenDraftsSeeded { [weak self] in
-                    guard let self, live() else { return }
-                    if let browser = self.browser { self.setEditorVisible(browser, true) }
-                    self.startEditBar()
-                    self.syncSelectionHint()
-                    self.deliverClickIfReady()
-                    // The sheet is live: its layout and parameter state read at the revision the book has now —
-                    // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
-                    self.refreshLayouts()
-                    self.refreshInspector()
+                    // The canvas scrolls to the sheet's preview, and the editor takes its place once it is there.
+                    self?.canvas.document.whenScrollEnds {
+                        guard let self, live() else { return }
+                        if let browser = self.browser { self.setEditorVisible(browser, true) }
+                        self.startEditBar()
+                        self.syncSelectionHint()
+                        self.deliverClickIfReady()
+                        self.deliverDropIfReady()
+                        // The sheet is live: its layout and parameter state read at the revision the book has now —
+                        // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
+                        self.refreshLayouts()
+                        self.refreshInspector()
+                    }
                 }
             }
         }
@@ -1551,7 +1553,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         switch result {
         case .success(let reply): return reply
         case .failure(let failure):
-            queuedClick = nil
+            forgetQueued()
             if command.action == .finish, let live = coordinator.active {
                 // A rejected save leaves the editor live on that sheet, so the highlights the user sees must
                 // go back to it, not stay on the sheet they asked for next.
@@ -1784,7 +1786,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let moved = ids != next.ids
         coordinator.hasSheets = !next.ids.isEmpty
         if moved {
-            queuedClick = nil
+            forgetQueued()
             captureTask?.cancel()
             // As the page does for a selected sheet that is gone: the sheet now in its place.
             coordinator.sheetsChanged(selected: place(requested) ?? max(0, min(requested, next.ids.count - 1)), place: place)
@@ -1978,13 +1980,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// document service holds catches up only once that save settles. The page says when it has (`saved`); an earlier save
     /// may come first, so the strip is read again after each until the asset's placement has changed. A drop that changed
     /// nothing saves nothing, and is forgotten after a while.
-    fileprivate func refreshAssetsAfterDrop(kind: AssetKind, id: String, since before: AssetState?) {
+    func refreshAssetsAfterDrop(kind: AssetKind, id: String, since before: AssetState?) {
         awaitedPlacement = AwaitedPlacement(kind: kind, id: id, before: Self.placement(kind: kind, id: id, in: before),
                                             until: ProcessInfo.processInfo.systemUptime + 30)
     }
 
     /// The page did not say whether it took a drop: it went, or hung. It may have, and may have saved it or be about to.
-    fileprivate func lookForLostDrop(kind: AssetKind, id: String, since before: AssetState?) {
+    func lookForLostDrop(kind: AssetKind, id: String, since before: AssetState?) {
         refreshAssetsAfterDrop(kind: kind, id: id, since: before)
         // Now too: the next page may have connected before this was known.
         readAssetsAgain()
@@ -2198,25 +2200,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The editor viewport's CSS point under a screen point, when the pointer is over the live editor: the
     /// browser must be at least half-opaque (it sits at 0.01 while it prepares a sheet) and the point inside
     /// it. CSS y grows from the top, so an unflipped view's AppKit y, measured from the bottom, flips.
-    func dragPointInEditor(at screenPoint: NSPoint) -> NSPoint? {
+    func pointInEditor(_ inWindow: NSPoint) -> NSPoint? {
         guard let browser, browser.alphaValue >= 0.5 else { return nil }
-        let inWindow = window.convertPoint(fromScreen: screenPoint)
         let inView = browser.convert(inWindow, from: nil)
         guard browser.bounds.contains(inView) else { return nil }
         return NSPoint(x: inView.x, y: browser.isFlipped ? inView.y : browser.bounds.height - inView.y)
-    }
-
-    // MARK: - Native → editor drag bridge
-
-    /// TestControl drives the same drag path a strip drag takes, without AppKit's dragging session.
-    func beginAssetDrag() { dragBridge.begin() }
-
-    func assetDragMoved(kind: AssetKind, id: String, screenPoint: NSPoint) {
-        dragBridge.moved(kind: kind, id: id, screen: screenPoint)
-    }
-
-    func assetDragEnded(kind: AssetKind, id: String, screenPoint: NSPoint) async -> Bool {
-        await dragBridge.ended(kind: kind, id: id, screen: screenPoint)
     }
 
     // MARK: - Shutdown
@@ -2264,7 +2252,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         drainDone = false
         settling?.cancel()
         settling = nil
-        queuedClick = nil
+        forgetQueued()
         let preview = previewTask
         preview?.cancel()
         captureTask?.cancel()
@@ -2381,66 +2369,57 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 // MARK: - Native → editor drag bridge
 
 /// Drags that start in the asset strip end in the React editor's own drop targets, driven through the page's
-/// `dragMove`, `dragDrop` and `dragCancel` (`window.__imageflowDrag`, mac/service/live-editor.mjs). The strip reports
-/// pointer moves at event rate, faster than the page need answer them, so requests go one at a time: only the newest
-/// move ever waits behind the one in flight, while the drag's end always runs, last and alone.
+/// `dragMove`, `dragDrop` and `dragCancel` (`window.__imageflowDrag`, mac/service/live-editor.mjs). The pointer
+/// moves faster than the page need answer, so requests go one at a time: only the newest move ever waits behind
+/// the one in flight, while a drop always runs.
 @MainActor
-private final class AssetDragBridge {
+final class AssetDragBridge {
     private weak var book: BookWindowController?
 
     private enum Call {
         case move(AssetKind, String, NSPoint)
-        case cancel(CheckedContinuation<Bool, Never>?)
-        case drop(AssetKind, String, NSPoint, AssetState?, CheckedContinuation<Bool, Never>)
+        case leave
+        case drop(AssetKind, String, NSPoint, AssetState?, @MainActor (Bool) -> Void)
     }
 
     private var queue: [Call] = []
-    private var running = false
-    /// Set once a drag's end is queued: later moves are stale and never dispatched after the drop.
-    private var ended = false
-    /// The pointer last reported outside the live editor; one cancel says so, not one per move.
-    private var toldOutside = false
+    private var running: Task<Void, Never>?
+    private var isOverPage = false
+    private var last: NSPoint?
+    /// The page's latest answer. Until its first one a drop is let through: it asks again then.
+    private var takes = true
 
     init(_ book: BookWindowController) { self.book = book }
 
-    /// A drag session began; its moves count again.
-    func begin() {
-        ended = false
-        toldOutside = false
+    /// Tells the page where the drag is, and returns whether it takes a drop there, as far as it has said.
+    func moved(kind: AssetKind, id: String, to point: NSPoint) -> Bool {
+        if !isOverPage { (isOverPage, takes, last) = (true, true, nil) }
+        if last != point {
+            last = point
+            dropQueuedMoves()
+            enqueue(.move(kind, id, point))
+        }
+        return takes
     }
 
-    func moved(kind: AssetKind, id: String, screen point: NSPoint) {
-        guard !ended, let book else { return }
-        if let css = book.dragPointInEditor(at: point) {
-            // Only the newest move is ever worth dispatching: drop the one still queued behind the call in
-            // flight, so a burst of them coalesces into the latest point.
-            dropQueuedMoves()
-            enqueue(.move(kind, id, css))
-            toldOutside = false
-        } else {
-            guard !toldOutside else { return }
-            dropQueuedMoves()
-            enqueue(.cancel(nil))
-            toldOutside = true
-        }
+    /// The drag is over the page no more.
+    func left() {
+        guard isOverPage else { return }
+        isOverPage = false
+        dropQueuedMoves()
+        enqueue(.leave)
     }
 
-    /// Ends the drag: a real drop where the pointer released over the live editor, a cancel outside it.
-    /// Returns whether the editor took the drop.
-    func ended(kind: AssetKind, id: String, screen point: NSPoint) async -> Bool {
-        guard let book else { return false }
-        ended = true
-        let before = book.assets
-        if let css = book.dragPointInEditor(at: point) {
-            return await withCheckedContinuation { continuation in
-                dropQueuedMoves()
-                enqueue(.drop(kind, id, css, before, continuation))
-            }
-        }
-        return await withCheckedContinuation { continuation in
-            dropQueuedMoves()
-            enqueue(.cancel(continuation))
-        }
+    /// `then` hears whether the page took the drop.
+    func drop(kind: AssetKind, id: String, at point: NSPoint, then: @escaping @MainActor (Bool) -> Void) {
+        // The page ends its drag with the drop.
+        isOverPage = false
+        dropQueuedMoves()
+        enqueue(.drop(kind, id, point, book?.assets, then))
+    }
+
+    func whenDone() async {
+        while let running { await running.value }
     }
 
     private func dropQueuedMoves() {
@@ -2449,37 +2428,25 @@ private final class AssetDragBridge {
 
     private func enqueue(_ call: Call) {
         queue.append(call)
-        pump()
-    }
-
-    private func pump() {
-        guard !running, let call = queue.first else { return }
-        queue.removeFirst()
-        running = true
-        Task { @MainActor [weak self] in
-            await self?.perform(call)
-            guard let self else { return }
-            self.running = false
-            self.pump()
+        guard running == nil else { return }
+        running = Task { @MainActor [weak self] in
+            while let self, !self.queue.isEmpty { await self.perform(self.queue.removeFirst()) }
+            self?.running = nil
         }
     }
 
     private func perform(_ call: Call) async {
         guard let book, let page = book.page else {
-            switch call {
-            case .drop(_, _, _, _, let continuation): continuation.resume(returning: false)
-            case .cancel(let continuation): continuation?.resume(returning: false)
-            case .move: break
-            }
+            if case .drop(_, _, _, _, let then) = call { then(false) }
             return
         }
         switch call {
         case .move(let kind, let id, let point):
-            _ = try? await page.request(PageAsksDragMove(kind: kind.rawValue, id: id, x: point.x, y: point.y))
-        case .cancel(let continuation):
+            let answer = try? await page.request(PageAsksDragMove(kind: kind.rawValue, id: id, x: point.x, y: point.y))
+            takes = answer?.hit ?? false
+        case .leave:
             _ = try? await page.request(PageAsksDragCancel())
-            continuation?.resume(returning: false)
-        case .drop(let kind, let id, let point, let before, let continuation):
+        case .drop(let kind, let id, let point, let before, let then):
             let drop = PageAsksDragDrop(kind: kind.rawValue, id: id, x: point.x, y: point.y)
             var dropped = false
             do {
@@ -2488,7 +2455,7 @@ private final class AssetDragBridge {
             } catch {
                 book.lookForLostDrop(kind: kind, id: id, since: before)
             }
-            continuation.resume(returning: dropped)
+            then(dropped)
         }
     }
 }

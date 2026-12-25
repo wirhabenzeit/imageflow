@@ -295,7 +295,8 @@ final class BookJobs {
         if isHeldBack { return }
         guard checks.isDue(at: now), book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
               !StatusBarView.workInProgress(book), let run = checks.beginDue(at: now) else { return }
-        Task { await check(run) }
+        // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
+        Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
     /// A check of a book that the app edits first ends what is being typed. One that nobody asked for waits until the user is done.
@@ -305,7 +306,8 @@ final class BookJobs {
     func runCheck() {
         guard let run = checks.beginByHand() else { return }
         stopUselessCheck()
-        Task { await check(run) }
+        // The window lives until the check has ended: it may be closed meanwhile, and the check still tells it.
+        Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
     private func check(_ run: CheckRun) async {

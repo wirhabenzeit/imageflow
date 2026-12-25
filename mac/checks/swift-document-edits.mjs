@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { painted } from './surface.mjs';
 
 /** Notes when the page shows which book, and whether it was ever loaded again. */
 const watch = `(() => {
@@ -761,6 +762,111 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.photo)));
     await until('the strip follows', async () => (await tell({ cmd: 'assets', op: 'state' })).photoPlaces[one.photo].includes(one.sheet), 15);
   });
+  // Of a drag from the strip only what AppKit does between its two ends is left out (PointerTestControl): the tile writes the pasteboard, and the view under each point answers.
+  const dragged = async (photo, { sheet, place }) => {
+    const [x, y, width, height] = (await tell({ cmd: 'pointer', op: 'rect', sheet })).rect, at = [x + place[0] * width, y + place[1] * height];
+    const drag = await tell({ cmd: 'pointer', op: 'dragAsset', asset: photo, path: [[at[0], at[1] + 30], at] });
+    assert.ok(drag.dropped, 'taken: ' + JSON.stringify(drag));
+  };
+  const picture = async sheet => (await window.sidebar('state')).items[sheet];
+  await check('edits: a photo dragged from the strip onto a box of the live sheet', async () => {
+    const one = await window.findDrop(), before = await project(), drawn = await picture(one.sheet);
+    const after = await edit('drag from the strip', () => dragged(one.photo, one));
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.photo)));
+    await until('its preview is drawn again', async () => await picture(one.sheet) !== drawn, 20);
+    await edit('undo of the drag', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: a photo dragged from the strip onto a sheet that is only a preview', async () => {
+    const one = await window.findDrop(), { ids } = await window.settled(), before = await project();
+    // Next to it, so that both are in view.
+    await window.select(one.sheet + 1 < ids.length ? one.sheet + 1 : one.sheet - 1);
+    await sleep(500);
+    const drawn = await picture(one.sheet);
+    const after = await edit('drag onto a preview', () => dragged(one.photo, one));
+    assert.equal((await window.settled()).selection, one.sheet, 'the sheet is selected');
+    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.photo)));
+    await until('its preview is drawn again', async () => await picture(one.sheet) !== drawn, 20);
+    await edit('undo of the drag onto a preview', () => menu('undoBook:'));
+    assert.deepEqual(await project(), before);
+  });
+  await check('edits: zoomed in, where only a part of the sheet is painted, a photo lands in the box under the pointer', async () => {
+    const { ids } = await window.settled(), sheet = ids.indexOf('frames'), surface = command => tell({ cmd: 'surface', ...command });
+    if (sheet < 0) return console.log('     (only for the starter)');
+    const start = await project(), was = boxesOf(sheetOf(start, 'frames'));
+    const photo = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).find(id => !Object.values(was).some(box => box.photo === id)) ?? was['left:ninth'].photo;
+    const changed = after => { const now = boxesOf(sheetOf(after.saved, 'frames')); return Object.keys(now).filter(id => JSON.stringify(now[id]) !== JSON.stringify(was[id])).sort(); };
+    await window.select(sheet);
+    // The boxes of the page of nine, by what the page outlines under a drag: the parts of the sheet they take.
+    const rects = await window.evaluate(`(async () => {
+      const drag = window.__imageflowDrag, found = {};
+      for (let x = 1; x < 24; x++) for (let y = 1; y < 24; y++) {
+        drag.move('photo', ${JSON.stringify(photo)}, innerWidth * x / 48, innerHeight * y / 24);
+        await new Promise(done => setTimeout(done, 5));
+        const at = document.querySelector('.box-highlight')?.getBoundingClientRect();
+        if (at) found[[at.x, at.y].map(Math.round)] = [at.x / innerWidth, at.y / innerHeight, at.width / innerWidth, at.height / innerHeight];
+      }
+      drag.cancel();
+      return JSON.stringify(Object.values(found));
+    })()`);
+    assert.equal(rects.length, 9, 'nine boxes: ' + JSON.stringify(rects));
+    rects.sort((a, b) => Math.abs(a[1] - b[1]) > 0.02 ? a[1] - b[1] : a[0] - b[0]);
+    // On both sides of the gap between two boxes, which is in view at every zoom: a point that is mapped wrongly is in another one.
+    const [middle, next] = [rects[4], rects[5]];
+    const inMiddle = [middle[0] + middle[2] * 0.9, middle[1] + middle[3] / 2], inNext = [next[0] + next[2] * 0.1, next[1] + next[3] / 2];
+    const taken = [];
+    try {
+      for (const zoom of [1, 3.6]) {
+        if (zoom > 1) {
+          await surface({ backing: 2, zoom, x: middle[0] + middle[2], y: middle[1] + middle[3] / 2 });
+          const paint = await painted(surface), [width] = await window.evaluate('JSON.stringify([visualViewport.width])');
+          assert.ok(paint.needed > 3 && width < 1100, 'a part is painted: ' + width + ' ' + JSON.stringify(paint));
+        }
+        const drop = await edit('drag at zoom ' + zoom, () => dragged(photo, { sheet, place: inMiddle }));
+        const [box, ...more] = changed(drop);
+        assert.deepEqual([more, boxesOf(sheetOf(drop.saved, 'frames'))[box]?.photo], [[], photo]);
+        taken.push(box);
+        await edit('undo at zoom ' + zoom, () => menu('undoBook:'));
+        const [from, to] = [inMiddle, inNext].map(([x, y]) => ({ x, y }));
+        const swap = await edit('swap at zoom ' + zoom, () => window.drag(from, to)), both = changed(swap);
+        assert.ok(both.length === 2 && both.includes(box) && / swapped$/.test(swap.undo), both + ' ' + swap.undo);
+        taken.push(both.join());
+        await edit('undo of the swap at zoom ' + zoom, () => menu('undoBook:'));
+        if (await window.bar() === 'crop') await window.act('done');
+      }
+    } finally {
+      await surface({ backing: 0 });
+      await tell({ cmd: 'zoom', op: 'fit' });
+    }
+    assert.deepEqual(taken.slice(2), taken.slice(0, 2), 'the same boxes as at fit zoom');
+    assert.deepEqual(await project(), start);
+  });
+  await check('edits: a sheet chosen in the sidebar is scrolled to, near and far', async () => {
+    const { ids } = await window.settled(), last = ids.length - 1;
+    await until('the previews', async () => !(await window.sidebar('state')).placeholders.length, 60);
+    // From the top, wherever the canvas was: a sheet that is partly in view is not scrolled to.
+    for (const sheet of [last, 0, 1]) {
+      await window.select(sheet);
+      await sleep(500);
+    }
+    // The second is out of view after the first; from there to the end, and back.
+    for (const sheet of [3, last, 1]) {
+      await tell({ cmd: 'pointer', op: 'record' });
+      await window.select(sheet);
+      await sleep(300);
+      const { samples, viewport } = await tell({ cmd: 'pointer', op: 'recorded' });
+      const ys = samples.map(one => one[1]), way = ys.at(-1) - ys[0], moving = samples.filter(one => Math.abs(one[1] - ys[0]) > 1 && Math.abs(one[1] - ys.at(-1)) > 1);
+      const steps = ys.slice(1).map((y, at) => (y - ys[at]) * Math.sign(way));
+      assert.ok(Math.abs(way) > viewport / 4, 'it moved: ' + way);
+      assert.ok(moving.length >= 8, 'positions on the way: ' + moving.length);
+      const took = moving.at(-1)[0] - moving[0][0];
+      assert.ok(took > 180 && took < 700, 'it took ' + took + ' ms');
+      assert.ok(Math.min(...steps) >= -1, 'one direction');
+      if (Math.abs(way) < viewport * 2) assert.ok(Math.max(...steps) < Math.abs(way) / 2, 'no jump: ' + Math.max(...steps));
+      assert.ok(moving.every(one => one[2] !== sheet), 'the editor waits for the end');
+      assert.equal(samples.at(-1)[3], samples[0][3], 'no sheet was drawn without a picture');
+    }
+  });
   await check('edits: a text still being typed in the Inspector is saved too', async () => {
     const one = await window.typeInInspector();
     assert.equal((await menu('saveDocument:')).done, true);
@@ -857,8 +963,8 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     [folder, book] = [elsewhere, 'Edits elsewhere'];
     await window.settled();
     await agreed('moved');
-    const shown = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`);
-    assert.equal(shown[0], 'Edits elsewhere.imageflow');
+    // The sheets are drawn again of the new place, which the page hears of after that.
+    const shown = await until('the page has the new place', async () => { const now = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`); return now[0] === 'Edits elsewhere.imageflow' && now; }, 15);
     assert.ok(!shown[1].includes('missing'), JSON.stringify(shown));
     const one = await window.findParameter();
     await edit('parameter after the move', () => window.inspector('set', { key: one.key, value: one.value }));

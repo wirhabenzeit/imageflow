@@ -38,6 +38,7 @@ import ScreenCaptureKit
 ///                                       answered, the photos tracked, the statuses and changes reported to the service) and,
 ///                                       with the fake library (IMAGEFLOW_FAKE_PHOTOS), its status and requests; `status` sets
 ///                                       the fake's, `change` reports ids as changed, `delay` makes pictures take `ms`
+///   {"cmd":"pointer",…}  drags and the motion of the canvas (PointerTestControl)
 ///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
@@ -72,6 +73,8 @@ final class TestControl {
 
     /// For a check of the app with books as documents, which names the window (DocumentTestControl).
     init() {}
+    /// One for all windows: a recording outlasts the command that began it.
+    private static let pointer = PointerTestControl()
     private var answered: [String: Any]?
     private var isAsked = false
     func answer(_ command: [String: Any], _ book: BookWindowController) async -> [String: Any] {
@@ -157,6 +160,7 @@ final class TestControl {
             chrome(command, book)
         case "page": await page(command, book)
         case "pageMenu": pageMenu(command, book)
+        case "pointer": reply(await Self.pointer.run(command, book))
         case "writeText":
             // Nothing in the window writes a text yet. `stale`: against a book before the last edit.
             guard let editing = book.editing, let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
@@ -388,7 +392,7 @@ final class TestControl {
         let x = (command["x"] as? Double ?? 0.5) * view.bounds.width
         let y = (command["y"] as? Double ?? 0.5) * view.bounds.height
         let center = view.convert(NSPoint(x: x, y: y), to: nil)
-        if let backing = command["backing"] as? Double { Self.backingScale = backing }
+        if let backing = command["backing"] as? Double { Self.backingScale = backing > 0 ? backing : nil }
         if let zoom = command["zoom"] as? Double {
             book.canvas.magnify(by: zoom / book.canvas.magnification - 1, atWindowPoint: center)
         }
@@ -821,9 +825,8 @@ final class TestControl {
                "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
     }
 
-    /// `{"cmd":"assets", …}`: the strip's state for checks, plus the actions that drive it. A drop runs the
-    /// real native drag path — the screen point over the embedded editor, through the drag bridge — with x
-    /// and y as fractions of the editor view, so no window geometry is baked into the check.
+    /// `{"cmd":"assets", …}`: the strip's state for checks, plus the actions that drive it. A drop goes to the page as one
+    /// on the live editor does, with x and y as fractions of the editor view; `pointer` has the drag before it.
     /// Whether a frame sits within a point of the expected one.
     private static func matches(_ frame: NSRect?, _ expected: NSRect) -> Bool {
         guard let frame else { return false }
@@ -912,10 +915,8 @@ final class TestControl {
             let fx = min(max(command["x"] as? Double ?? 0.5, 0), 1)
             let fy = min(max(command["y"] as? Double ?? 0.5, 0), 1)
             let inView = NSPoint(x: fx * size.width, y: browser.isFlipped ? fy * size.height : (1 - fy) * size.height)
-            let onScreen = book.window.convertPoint(toScreen: browser.convert(inView, to: nil))
-            book.beginAssetDrag()
-            book.assetDragMoved(kind: kind, id: id, screenPoint: onScreen)
-            dropped = await book.assetDragEnded(kind: kind, id: id, screenPoint: onScreen)
+            let place = book.pointInEditor(browser.convert(inView, to: nil)) ?? .zero
+            dropped = await withCheckedContinuation { answer in book.dragBridge.drop(kind: kind, id: id, at: place) { answer.resume(returning: $0) } }
         case "peek":
             // The strip as the app keeps it: nothing is read anew.
             break

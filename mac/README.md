@@ -598,6 +598,9 @@ Without `--document-service` the strip is made in the app, and the service is as
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
 Lightroom Classic, and a file Locate… and Locate Folder….
 
+A tile that is dragged has a pasteboard type of its own (`AssetKind.pasteboardType`), and the canvas takes it (`CanvasDrops.swift`), as the view of the live editor registers for no drag. On the sheet that is edited the page says what is under the
+pointer and places it (`AssetDragBridge`); on another sheet the drop waits until that sheet is in the editor (`BookWindowController+Drops.swift`).
+
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 
 ### What a digest means (#587)

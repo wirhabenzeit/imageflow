@@ -51,6 +51,9 @@ extension BookWindowController {
     func settle() async -> String? {
         guard let editing else { return nil }
         let refused = editing.refusals.count
+        // What was dropped on a sheet that is just becoming live.
+        for _ in 0..<250 where queuedDrop != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        await dragBridge.whenDone()
         // While the window has no service its fields take no edit: what is typed there stays, and its banner offers the text.
         if acceptsEdits {
             if let problem = await inspector.enterPending() { return problem }

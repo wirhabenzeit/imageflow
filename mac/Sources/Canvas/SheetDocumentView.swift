@@ -25,6 +25,11 @@ final class SheetDocumentView: NSView {
     /// A smaller decoded image for jumps beyond the canvas cache. Match the exact
     /// item ID so an edited or reordered sheet never borrows another revision.
     var fallbackImage: ((UUID) -> CGImage?)?
+    /// Who takes the drags of the strip (CanvasDrops.swift).
+    weak var dropTarget: CanvasDropTarget? { didSet { registerForDraggedTypes(dropTarget == nil ? [] : [AssetKind.pasteboardType]) } }
+    /// A sheet that would get what is dragged over it.
+    var dropSheet: Int? { didSet { needsDisplay = true } }
+    var edgeScroll: (direction: CGFloat, entered: TimeInterval, last: TimeInterval)?
     private var clickStart: (index: Int, point: CGPoint)?
 
     private(set) var sheetFrames: [CGRect] = []
@@ -102,18 +107,68 @@ final class SheetDocumentView: NSView {
         }
     }
 
-    /// Decodes every sheet the animation will show first. A distance over ¾ of a viewport jumps to within that
-    /// distance of the target, then animates the rest.
-    private func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
+    /// A scroll on its way. Of a long distance it shows the beginning and the end: what is between is left out at half time, where it is fastest.
+    private struct Motion {
+        let start: CGPoint, target: CGPoint
+        /// How much of the distance is shown, at most.
+        let shown: CGFloat
+        /// It takes over from another scroll, so it is fast from the start: with a key held down in the sidebar the canvas would hardly move otherwise.
+        let isFollowing: Bool
+
+        func origin(at time: Double) -> CGPoint {
+            let t = min(1, max(0, time)), part = CGFloat(isFollowing ? 1 - pow(1 - t, 3) : (1 - cos(.pi * t)) / 2)
+            let way = target.y - start.y, length = min(abs(way), shown), sign: CGFloat = way < 0 ? -1 : 1
+            let gone = length * part
+            return CGPoint(x: start.x + (target.x - start.x) * part,
+                           y: abs(way) <= shown || gone < length / 2 ? start.y + sign * gone : target.y - sign * (length - gone))
+        }
+
+        /// What the viewport passes over.
+        func shows(_ frame: CGRect, viewport: CGSize) -> Bool {
+            let way = target.y - start.y, half = min(abs(way), shown) / 2 * (way < 0 ? -1 : 1)
+            let ends = abs(way) <= shown ? [(start.y, target.y)] : [(start.y, start.y + half), (target.y - half, target.y)]
+            return ends.contains { frame.maxY > min($0.0, $0.1) && frame.minY < max($0.0, $0.1) + viewport.height }
+        }
+    }
+    private var scrollTimer: Timer?
+    private var stoppedAt: TimeInterval = -1
+    private var afterScroll: [() -> Void] = []
+
+    /// Runs `body` once no scroll is on its way: at once, or when the canvas has come to rest.
+    func whenScrollEnds(_ body: @escaping () -> Void) {
+        if isAnimatingScroll { afterScroll.append(body) } else { body() }
+    }
+
+    /// The canvas stays where it is, whatever scroll is on its way.
+    func stopScroll() {
+        guard isAnimatingScroll else { return }
+        if scrollTimer != nil { stoppedAt = ProcessInfo.processInfo.systemUptime }
+        scrollGeneration += 1
+        endScroll()
+    }
+
+    private func endScroll() {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
+        prefetchedItemIDs = []
+        for pins in heldScrollPins.values { SheetImageCache.shared.removePins(pins) }
+        heldScrollPins = [:]
+        isAnimatingScroll = false
+        let waiting = afterScroll
+        afterScroll = []
+        waiting.forEach { $0() }
+    }
+
+    /// Decodes every sheet the animation will show first, then scrolls.
+    func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
         scrollGeneration += 1
         let generation = scrollGeneration
-        let reach = visible.height * 0.75
-        var start = visible.origin
-        if abs(target.y - start.y) > reach { start.y = target.y + (start.y < target.y ? -reach : reach) }
-        if abs(target.x - start.x) > visible.width * 0.75 { start.x = target.x }
-        let path = CGRect(origin: start, size: visible.size).union(CGRect(origin: target, size: visible.size))
+        let motion = Motion(start: visible.origin, target: target, shown: visible.height * 3,
+                            isFollowing: ProcessInfo.processInfo.systemUptime - stoppedAt < 0.1)
         let scale = (window?.backingScaleFactor ?? 2) * scrollView.magnification
-        let needed = sheetFrames.indices.filter { $0 < sheets.count && sheetFrames[$0].intersects(path) }
+        let needed = sheetFrames.indices.filter { $0 < sheets.count && motion.shows(sheetFrames[$0], viewport: visible.size) }
         let cache = SheetImageCache.shared
         let work = needed.compactMap { index -> (SheetItem, Int)? in
             let bucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * scale)
@@ -127,35 +182,25 @@ final class SheetDocumentView: NSView {
         heldScrollPins[generation] = pins
         cache.addPins(pins)
         isAnimatingScroll = true
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, weak clipView, weak scrollView] in
             await Self.decodeForScroll(work, cache: cache)
-            if let self, generation == self.scrollGeneration {
-                if start != clipView.bounds.origin {
-                    clipView.scroll(to: start)
+            guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return }
+            let started = CACurrentMediaTime()
+            var last = clipView.bounds.origin
+            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self, weak clipView, weak scrollView] timer in
+                MainActor.assumeIsolated {
+                    guard let self, let clipView, let scrollView, generation == self.scrollGeneration else { return timer.invalidate() }
+                    // The user scrolls or zooms, or the canvas was laid out again: it is where that put it.
+                    guard clipView.bounds.origin == last else { return self.endScroll() }
+                    let time = (CACurrentMediaTime() - started) / Self.motionDuration
+                    clipView.scroll(to: motion.origin(at: time))
                     scrollView.reflectScrolledClipView(clipView)
+                    last = clipView.bounds.origin
+                    if time >= 1 { self.endScroll() }
                 }
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = Self.motionDuration
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    clipView.animator().setBoundsOrigin(target)
-                }, completionHandler: { [weak self] in
-                    MainActor.assumeIsolated {
-                        if let self, generation == self.scrollGeneration {
-                            scrollView.reflectScrolledClipView(clipView)
-                            self.prefetchedItemIDs = []
-                            self.isAnimatingScroll = false
-                        }
-                        if let self { self.heldScrollPins[generation] = nil }
-                        // Give the pins back even if the view is gone or a newer scroll superseded this one:
-                        // they live in the shared cache, and nobody else would unpin them.
-                        cache.removePins(pins)
-                    }
-                })
-            } else {
-                // No view left to run the animation, or a newer scroll superseded it: unpin right away.
-                if let self { self.heldScrollPins[generation] = nil }
-                cache.removePins(pins)
             }
+            RunLoop.main.add(timer, forMode: .common)
+            self.scrollTimer = timer
         }
     }
 
@@ -350,7 +395,7 @@ final class SheetDocumentView: NSView {
             let sheet = sheets[index]
             let frame = displayFrame(index)
             let highlight = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
-            guard (index == selection ? highlight : frame).intersects(dirty) else { continue }
+            guard (index == selection || index == dropSheet ? highlight : frame).intersects(dirty) else { continue }
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
             if let image = cache.image(for: key)
@@ -363,7 +408,7 @@ final class SheetDocumentView: NSView {
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }
-            if index == selection {
+            if index == selection || index == dropSheet {
                 let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
                 path.lineWidth = 3
                 NSColor.controlAccentColor.setStroke()

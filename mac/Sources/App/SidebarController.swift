@@ -63,7 +63,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         split.setPosition(split.bounds.width - split.dividerThickness - InspectorController.defaultWidth,
                           ofDividerAt: 1)
 
-        list.onSelect = { [weak self] index in self?.navigate(index) }
+        list.onSelect = { [weak self] index in self?.navigate(index, animated: true) }
         list.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
         list.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
         list.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
