@@ -8,6 +8,8 @@ final class SettingsWindow: NSWindowController {
     private let sync: AppSync
     private let choices = SyncChoice.allCases.map { NSButton(radioButtonWithTitle: $0.title, target: nil, action: nil) }
     private let place = NSTextField(labelWithString: ""), change = NSButton(title: "Change…", target: nil, action: nil), syncStatus = NSTextField(wrappingLabelWithString: "")
+    private let automatically = NSButton(checkboxWithTitle: "Sync automatically", target: nil, action: nil), originals = NSButton(checkboxWithTitle: "Keep originals on this Mac", target: nil, action: nil)
+    private let manage = NSButton(title: "Manage Synced Books…", target: nil, action: #selector(DocumentAppDelegate.showSyncedBooks(_:)))
     /// Checks choose the folder without the panel.
     static var folder: URL?
     private enum SyncChoice: CaseIterable {
@@ -27,7 +29,7 @@ final class SettingsWindow: NSWindowController {
         window.contentView = content()
         window.center()
         access.onChange = { [weak self] in self?.refresh() }
-        sync.onChange = { [weak self] in self?.refresh() }
+        sync.onChange { [weak self] in self?.refresh() }
         refresh()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -79,9 +81,19 @@ final class SettingsWindow: NSWindowController {
         place.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
         let through = NSStackView(views: [NSTextField(labelWithString: "Sync through:")] + choices + [place, change])
         through.spacing = 10
-        let section = NSStackView(views: [title, words, through, syncStatus])
+        for button in [automatically, originals] { (button.target, button.action) = (self, #selector(changeOption(_:))) }
+        automatically.toolTip = "Books take changes from your other Macs when they open or come to the front, and send their own after you stop editing and when they close. A book changed on two Macs waits for File → Sync → Sync Now."
+        originals.toolTip = "Synced books download their originals in the background. Off: only previews, until File → Sync → Download Originals."
+        let section = NSStackView(views: [title, words, through, syncStatus, automatically, originals, manage])
+        section.setCustomSpacing(12, after: syncStatus)
+        section.setCustomSpacing(12, after: originals)
         (section.orientation, section.alignment, section.spacing) = (.vertical, .leading, 6)
         return section
+    }
+    @objc private func changeOption(_ sender: NSButton) {
+        let isOn = sender.state == .on
+        do { if sender === automatically { try sync.set(automatically: isOn) } else { try sync.set(originals: isOn) } } catch { show(error) }
+        refresh()
     }
     @objc private func chooseSync(_ sender: NSButton) {
         guard let index = choices.firstIndex(of: sender) else { return }
@@ -120,6 +132,8 @@ final class SettingsWindow: NSWindowController {
         choices[SyncChoice.allCases.firstIndex(of: .iCloud)!].isEnabled = SyncConnection.hasICloud || chosen == .iCloud
         (place.isHidden, change.isHidden) = (chosen != .folder, chosen != .folder)
         if case .folder(let folder)? = sync.setting { (place.stringValue, place.toolTip) = (folder.lastPathComponent, folder.path) }
+        (automatically.state, originals.state) = (sync.settings.syncAutomatically ? .on : .off, sync.settings.keepOriginals ? .on : .off)
+        for button in [automatically, originals, manage] { button.isEnabled = sync.setting != nil }
         syncStatus.stringValue = syncWords
         syncStatus.textColor = sync.problem == nil ? .secondaryLabelColor : .systemRed
     }

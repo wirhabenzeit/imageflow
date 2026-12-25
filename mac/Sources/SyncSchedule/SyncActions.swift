@@ -59,6 +59,8 @@ extension SyncScheduler {
             } catch {
                 // Its storage or its window has gone meanwhile, and nobody is to be told of what that broke.
                 guard book.engine === engine, !book.isClosing else { throw CancellationError() }
+                // One that was made before the sync failed is there, and nothing else would tell of it.
+                book.status.take(copies: await engine.conflictCopies)
                 book.plan.wasCutOff()
                 throw error
             }
@@ -89,6 +91,31 @@ extension SyncScheduler {
         do { return try await sync(id, cuttingOff: true) { try await $0.start() } } catch {
             // Whether it has begun is in the book's record. Where it has, it goes on by itself.
             if let book, let engine, books[id] === book, book.engine === engine, !book.isClosing { await connect(book) }
+            throw error
+        }
+    }
+    /// `SyncEngine.startAnew`: for one that is `off(.otherRemote)`, `off(.otherAccount)` or `deleted`, once the user has said so. After a deletion it becomes another book.
+    @discardableResult
+    public func startAnew(_ id: OpenBookID) async throws -> SyncOutcome {
+        guard let book = books[id] else { throw SyncScheduleError.notOpen }
+        var wasDeleted = false
+        if case .deleted = book.status.state { wasDeleted = true }
+        let engine = book.engine, before = book.status.state
+        // Whose it was before no longer counts.
+        if let known = await book.book.session.bookID?.lowercased() { accounts[known] = nil }
+        if engine != nil, !book.isClosing { book.status.state = .notYetKnown }
+        do {
+            return try await sync(id, cuttingOff: true) { [wasDeleted] in try await $0.startAnew(asAnotherBook: wasDeleted) }
+        } catch {
+            if books[id] === book, book.engine === engine, !book.isClosing {
+                // Whether it has begun is in the book's record.
+                let record = try? await book.book.session.syncRecord()
+                if record?.lastSynced == nil, record?.isEnabled == true { await connect(book) } else {
+                    book.plan.stop()
+                    book.status.state = before
+                    change(book)
+                }
+            }
             throw error
         }
     }
@@ -161,6 +188,27 @@ extension SyncScheduler {
         }
     }
 
+    // MARK: - Books without a window
+
+    /// `turnOff`, `deletionWarning` and `deleteFromRemote` for a book of this Mac that is not open. `BookError.alreadyOpen` for one that is.
+    public func turnOff(closed folder: URL) async throws {
+        try await withClosed(folder) { try await $0.stop() }
+        forgetClosed(folder)
+    }
+    public func deletionWarning(closed folder: URL) async throws -> SyncDeletionWarning {
+        var versions: [SyncDivergence.Version] = []
+        if case .diverged(let divergence)? = overview.closed[Self.plain(folder)]?.state { versions = divergence.versions }
+        // How it stood was forgotten as it was opened, and is found again.
+        defer { syncClosed([folder]) }
+        return SyncDeletionWarning(originalsNotHere: try await withClosed(folder) { try await $0.originalsNotHere() }, versionsNotHere: versions)
+    }
+    public func deleteFromRemote(closed folder: URL) async throws {
+        _ = try await withClosed(folder) { try await $0.deleteFromRemote() }
+        forgetClosed(folder)
+    }
+    /// A book that this Mac does not have.
+    public func deleteFromRemote(_ bookID: String) async throws { _ = try await remote().deleteBook(bookID, now: clock.date()) }
+
     // MARK: - What is on the remote
 
     private func remote() throws -> SyncRemote {
@@ -184,7 +232,24 @@ extension SyncScheduler {
         try await SyncEngine.fetchLostFiles(of: folder, locations: own ?? locations, from: remote())
     }
 
-    /// Deletes nothing.
-    public func planCleanUp() async throws -> CleanUpPlan { try await remote().planCleanUp() }
+    /// What a book takes up on the remote.
+    public func usage(_ bookID: String) async throws -> SyncRemote.Usage { try await remote().usage(bookID) }
+
+    /// Deletes nothing. A book of this Mac is left alone while the remote does not have all of it: that it is about to name something again nobody else can know.
+    public func planCleanUp() async throws -> CleanUpPlan {
+        let remote = try remote()
+        var unsent: Set<String> = []
+        func isSent(_ status: BookSyncStatus) -> Bool {
+            if case .inSync = status.state { return !status.hasEdits && !status.isSyncing && status.originalsLeft == 0 }
+            return false
+        }
+        for book in books.values {
+            guard let id = await book.book.session.bookID?.lowercased(), !isSent(book.status) else { continue }
+            unsent.insert(id)
+        }
+        let closed = closedFolders.union(overview.closed.filter { !isSent($0.value) }.keys)
+        for folder in closed { if let id = await BookSession.names(in: folder)?.id { unsent.insert(id.lowercased()) } }
+        return try await remote.planCleanUp().leaving(unsent)
+    }
     public func cleanUp(_ plan: CleanUpPlan) async throws -> (bytes: Int, objects: Int) { try await remote().cleanUp(plan) }
 }

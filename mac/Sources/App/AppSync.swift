@@ -19,7 +19,10 @@ final class AppSync {
     private(set) var setting: SyncSetting?, connection: SyncConnection?
     private(set) var overview = SyncOverview()
     /// The setting, its storage or the state of any book is another one.
-    var onChange: () -> Void = {}
+    private var listeners: [() -> Void] = []
+    func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
+    private func changed() { for body in listeners { body() } }
+    private let userData: URL, pictures: PictureLibraries?
 
     private var connecting: Task<Void, Never>?, listening: [Task<Void, Never>] = [], account: Task<Void, Never>?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -37,6 +40,7 @@ final class AppSync {
 
     init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?) {
         (settings, self.locations, signals) = (NativeSettings(userData: userData), locations, Signals())
+        (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
         var timing = SyncTiming()
         // Checks need not wait a minute each time.
@@ -101,7 +105,7 @@ final class AppSync {
         try settings.set(sync: next)
         (setting, connection) = (next, nil)
         connect()
-        onChange()
+        changed()
     }
 
     /// One after the other. The books go on with what there is by then.
@@ -116,10 +120,21 @@ final class AppSync {
             connection = next
             if isNew, let cloud = next.cloud { listen(to: cloud) } else if next.cloud == nil { account?.cancel() }
             tellNetwork()
+            await tellOptions()
             await scheduler.use(next.storage)
             if case .ready = next.storage, let cloud = next.cloud { await subscribe(cloud) }
-            onChange()
+            changed()
         }
+    }
+    /// Sync automatically, and Keep originals on this Mac.
+    func set(automatically: Bool? = nil, originals: Bool? = nil) throws {
+        if let automatically { try settings.set(syncAutomatically: automatically) }
+        if let originals { try settings.set(keepOriginals: originals) }
+        Task { await tellOptions() }
+    }
+    private func tellOptions() async {
+        await scheduler.syncsAutomatically(settings.syncAutomatically)
+        await scheduler.keepsOriginals(settings.keepOriginals)
     }
     private func listen(to cloud: CloudKitSyncStore) {
         account?.cancel()
@@ -163,13 +178,23 @@ final class AppSync {
         if next.isWorking, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing books")
         } else if !next.isWorking { end(activity) }
-        onChange()
+        changed()
     }
     private func end(_ old: NSObjectProtocol?) {
         if let old { ProcessInfo.processInfo.endActivity(old) }
         activity = nil
     }
     var keepsAwake: Bool { activity != nil }
+
+    // MARK: Books that are not open
+
+    /// Where this Mac has a book, and how it syncs here.
+    func known(_ bookID: String) async -> (folder: URL, record: SyncRecord)? { try? await BookSession.known(bookID, locations: locations(userData)) }
+    /// Makes a book of one that only the storage has, which syncs from then on. What a download has brought that was cut off, the next one uses.
+    func download(_ bookID: String, to folder: URL, progress: @escaping @Sendable (SyncProgress) async -> Void) async throws {
+        try await scheduler.download(bookID, to: folder, staging: userData.appendingPathComponent("sync-downloads", isDirectory: true), previews: pictures.map { AppPreviews($0.previews) }, progress: progress)
+        try settings.note(BookPlace.canonical(folder), syncs: true)
+    }
 
     // MARK: Opening
 

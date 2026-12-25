@@ -39,6 +39,8 @@ public actor SyncEngine {
     private var snapshots: [(digest: String, blob: StateBlob)] = []
     /// Copies of this Mac's version, checked, by its state revision.
     var copies: [String: URL] = [:]
+    /// The versions that this engine has kept beside the book, also in a sync that failed after that.
+    public var conflictCopies: [URL] { copies.values.sorted { $0.path < $1.path } }
     /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
     var originalsDue: (local: LocalBook, blob: StateBlob, tip: CommitHeader)?
     var isMovingOriginals = false, fetching = 0
@@ -79,6 +81,24 @@ public actor SyncEngine {
         let record = try await session.syncRecord(), identity = try await remote.identity()
         guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
         try await session.change(syncRecord: .start(remoteID: identity, account: options.account))
+        return try await run(.sync)
+    }
+    /// The same for a book whose history is elsewhere, or was deleted: what it synced before is forgotten here, stays where it is, and this Mac's version is the first of a new
+    /// history. `asAnotherBook`: with a new `bookId`, as this remote takes nothing more for one that was deleted.
+    ///
+    /// The record comes first. After a crash in between the book finds that it was deleted, as before, and the user is asked again.
+    @discardableResult
+    public func startAnew(asAnotherBook: Bool) async throws -> SyncOutcome {
+        let identity = try await remote.identity()
+        try await turns.wait(for: "")
+        do {
+            defer { turns.end("") }
+            do { try await session.change(syncRecord: .startAnew(remoteID: identity, account: options.account)) } catch BookError.unfinishedSync { throw SyncEngineError.halfUpdated }
+            if asAnotherBook { try await session.becomeAnotherBook() }
+            (lastDivergence, originalsDue, hasSentOriginals) = (nil, nil, false)
+            (lostPreviews, lostCover, previewsCheckedAt, rightPreviews, checkedPreviews) = ([:], nil, nil, [], [:])
+            (unnoted, namedOriginals, searched) = ([:], [], [])
+        }
         return try await run(.sync)
     }
     /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.

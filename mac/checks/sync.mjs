@@ -1,13 +1,14 @@
 // Sync of the app with `--swift-document`: two app processes as two Macs, each with its own state, a copy of one book and one folder as the remote. Sync is set up in Settings and
 // started from File → Sync; edits then arrive on the other Mac without anybody asking, are held back while the user is typing there, and are joined with those made there. A book that is
 // closed is sent what was edited last, opened with what came meanwhile, and synced without a window at a launch. Then the remote's disk goes away and comes back, and sync is stopped.
+// Conflicts are decided in each of the ways the sheet has; the book is deleted from the storage, kept, synced anew and downloaded in Synced Books; one that a sync left unfinished is opened.
 // Everything is in a temporary folder. The labels of the status bar are written down as they pass.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/sync.mjs [--pictures DIR]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -103,6 +104,46 @@ class Mac {
     await this.answer('Trust and Sync');
     await this.shows('In sync');
   }
+  /** Some seconds after a change the book is checked, which enters what a field has. After that it stays open. */
+  async types(text) {
+    await until('a field stays open', async () => {
+      await this.request({ cmd: 'type', book: 'Coast', text: '' });
+      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if (!(await this.sync()).holds) return false;
+      return true;
+    }, 40);
+    await this.request({ cmd: 'type', book: 'Coast', text });
+  }
+  /** Changes something and sends it at once. */
+  async sends(...headings) {
+    const before = await versions();
+    for (const [spread, value] of headings) await this.heading(spread, value);
+    await this.sync(true);
+    await until(this.name + ' has sent it', async () => (await this.sync()).label === 'In sync' && await versions() > before);
+  }
+  /** Changes what the other Mac has changed, too, and opens the sheet that asks about it. */
+  async conflict(count, ...headings) {
+    for (const [spread, value] of headings) await this.heading(spread, value);
+    await this.sync(true);
+    await this.shows('Changed on two Macs');
+    await until('the sheet for conflicts', async () => {
+      if ((await this.document()).sheets.length) return true;
+      await this.sync(true);
+      return false;
+    }, 40);
+    const sheet = await this.sheet();
+    assert.equal(sheet.texts[0], count === 1 ? 'Resolve sync conflict' : 'Resolve ' + count + ' sync conflicts');
+    return sheet;
+  }
+  sheet(path) { return this.request({ cmd: 'sheet', book: 'Coast', ...(path ? { path } : {}) }); }
+  books(more = {}) { return this.request({ cmd: 'syncedBooks', ...more }); }
+  /** The row that fits, once Synced Books lists it. */
+  listed(what, fits, limit = 60) { return until(this.name + ' lists ' + what, async () => (await this.books({ look: true })).rows.find(fits), limit); }
+  /** Answers a sheet of Synced Books. */
+  async answerInList(text, title) {
+    const sheet = await until('the question', async () => (await this.books()).sheets[0], 40);
+    assert.match(sheet.join(' '), text);
+    await this.request({ cmd: 'press', title });
+  }
   heading(spread, value) { return this.request({ cmd: 'edit', book: 'Coast', operations: [{ op: 'set_parameter', scope: 'spread', spread, key: 'heading', value }] }); }
   async project() { return JSON.parse(await readFile(join(this.book, 'project.json'), 'utf8')); }
   /** The headings in the book folder. */
@@ -143,7 +184,10 @@ try {
   await until('the book is open', async () => (await studio.document())?.page, 90);
 
   await check('off until it is set up: nothing in the window, and the menu offers nothing', async () => {
-    assert.deepEqual((await studio.settings()).chosen, ['Off']);
+    const { chosen, enabled } = await studio.settings();
+    // Both options are on, and wait for a storage.
+    assert.deepEqual(chosen, ['Off', 'Sync automatically', 'Keep originals on this Mac']);
+    assert.ok(!enabled.includes('Sync automatically') && !enabled.includes('Manage Synced Books…'), enabled.join('|'));
     assert.equal((await studio.sync()).label, null);
     assert.deepEqual(await studio.offers('syncNow:', 'startSyncing:', 'stopSyncing:', 'downloadOriginals:'), [false, false, false, false]);
     assert.equal(await exists(join(studio.userData, 'native-settings.json')), false);
@@ -156,7 +200,7 @@ try {
     for (const mac of [studio, laptop]) {
       await mac.settings({ choose: 'Folder', folder: remote });
       const now = await until('the folder is the storage', async () => { const now = await mac.settings(); return now.place === 'Shared' && now; }, 20);
-      assert.deepEqual(now.chosen, ['Folder']);
+      assert.deepEqual(now.chosen, ['Folder', 'Sync automatically', 'Keep originals on this Mac']);
       assert.ok(!now.enabled.includes('iCloud'), 'this build is not entitled to iCloud');
       const { sync, ...others } = JSON.parse(await readFile(join(mac.userData, 'native-settings.json'), 'utf8'));
       // The system has two names for its temporary folder.
@@ -190,13 +234,7 @@ try {
     assert.equal((await laptop.request({ cmd: 'editing', book: 'Coast' })).undo, null);
   });
   await check('what arrives while the user is typing waits, and is joined with edits of another spread', async () => {
-    // Some seconds after a change the book is checked, which enters what a field has. After that it stays open.
-    await until('a field stays open', async () => {
-      await laptop.request({ cmd: 'type', book: 'Coast', text: '' });
-      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if (!(await laptop.sync()).holds) return false;
-      return true;
-    }, 40);
-    await laptop.request({ cmd: 'type', book: 'Coast', text: 'a word' });
+    await laptop.types('a word');
     await studio.heading('coast', 'Changed in the studio');
     // By itself, it looks at the folder, gets the version, and waits with it. That is said after some seconds, and the user can ask again.
     await laptop.shows('Changes waiting');
@@ -253,6 +291,128 @@ try {
     assert.equal((await laptop.headings()).coast, 'While it was not running');
   });
 
+  await check('with Sync automatically off a book syncs only when asked', async () => {
+    await laptop.settings({ choose: 'Sync automatically' });
+    assert.ok(!(await laptop.settings()).chosen.includes('Sync automatically'));
+    await studio.sends(['coast', 'One of the studio'], ['title', 'Two of the studio']);
+    // The laptop would have looked by now.
+    await sleep(14_000);
+    assert.equal((await laptop.headings()).coast, 'While it was not running');
+  });
+  await check('a conflict is decided one by one', async () => {
+    const { texts, buttons } = await laptop.conflict(2, ['coast', 'One of the laptop'], ['title', 'Two of the laptop']);
+    assert.ok(texts.some(text => text.includes('Non-conflicting edits from both Macs merge automatically.')), texts.join('|'));
+    if (pictures) await laptop.sheet(join(pictures, 'conflicts.png'));
+    const side = (whose, value) => buttons.find(title => title.startsWith(whose + ': ') && title.includes(value));
+    await laptop.request({ cmd: 'press', title: side('This Mac', 'One of the laptop') });
+    await laptop.request({ cmd: 'press', title: side('Other Mac', 'Two of the studio') });
+    const { chosen } = await laptop.sheet();
+    assert.ok(chosen.includes(side('This Mac', 'One of the laptop')) && chosen.includes(side('Other Mac', 'Two of the studio')) && !chosen.some(title => title.includes('Everywhere')), chosen.join('|'));
+    await laptop.request({ cmd: 'press', title: 'Merge & Sync' });
+    await laptop.shows('In sync');
+    for (const mac of [laptop, studio]) { await mac.has('coast', 'One of the laptop'); await mac.has('title', 'Two of the studio'); }
+    await studio.draws('coast', 'One of the laptop');
+  });
+  await check('one side is taken for all, once what is being typed is finished', async () => {
+    await studio.sends(['coast', 'Three of the studio'], ['title', 'Four of the studio']);
+    await laptop.conflict(2, ['coast', 'Three of the laptop'], ['title', 'Four of the laptop']);
+    await laptop.types('a word');
+    await laptop.request({ cmd: 'press', title: 'Use Other Mac Everywhere' });
+    assert.ok((await laptop.sheet()).chosen.includes('Use Other Mac Everywhere'));
+    await laptop.request({ cmd: 'press', title: 'Merge & Sync' });
+    const said = [];
+    await until('it waits', async () => {
+      const { status } = await laptop.request({ cmd: 'editing', book: 'Coast' }), { label, holds } = await laptop.sync(), now = [status, label, holds].join(' | ');
+      if (said.at(-1) !== now) said.push(now);
+      return status.includes('once you have finished');
+    }, 40).catch(error => { throw new Error(error.message + '\n     ' + said.join('\n     ')); });
+    assert.equal((await laptop.headings()).coast, 'Three of the laptop');
+    await laptop.request({ cmd: 'endTyping', book: 'Coast' });
+    await laptop.has('coast', 'Three of the studio');
+    await laptop.has('title', 'Four of the studio');
+    await laptop.shows('In sync');
+    assert.equal((await laptop.document()).sheets.length, 0, 'the user is not asked again');
+  });
+  await check('both versions are kept, this Mac’s as a book of its own', async () => {
+    await studio.sends(['coast', 'Five of the studio']);
+    await laptop.conflict(1, ['coast', 'Five of the laptop']);
+    await laptop.request({ cmd: 'press', title: 'Keep Both' });
+    await laptop.has('coast', 'Five of the studio');
+    await laptop.shows('In sync');
+    const copies = (await readdir(join(laptop.copies, 'books'))).filter(name => name.includes('(Conflict'));
+    assert.equal(copies.length, 1);
+    const copy = JSON.parse(await readFile(join(laptop.copies, 'books', copies[0], 'project.json'), 'utf8'));
+    assert.equal(copy.spreads.find(one => one.id === 'coast').params.heading, 'Five of the laptop');
+    assert.notEqual(copy.bookId, (await laptop.project()).bookId);
+    assert.ok((await laptop.sync()).detail.includes(copies[0]));
+    await laptop.settings({ choose: 'Sync automatically' });
+  });
+
+  const bookId = (await studio.project()).bookId;
+  await check('Synced Books lists the book, and deletes it from the storage after a warning', async () => {
+    const row = await studio.listed('the book', one => one.id === bookId);
+    assert.deepEqual([row.place, row.status, row.isOn], ['On this Mac', 'Up to date', true]);
+    await until('the sizes', async () => /in “Shared”/.test((await studio.books()).storage), 30);
+    if (pictures) await studio.books({ path: join(pictures, 'synced-books.png') });
+    await studio.books({ action: 'Delete from Sync…', row: bookId });
+    await studio.answerInList(/every Mac stops syncing it\. The copy on this Mac stays where it is\. This Mac has all its originals\./, 'Cancel');
+    await until('the question is gone', async () => !(await studio.books()).sheets.length, 20);
+    assert.ok(await versions() > 0);
+    await studio.books({ action: 'Delete from Sync…', row: bookId });
+    await studio.answerInList(/Delete “.*” from sync\?/, 'Delete from Sync');
+    await until('it is gone from the storage', async () => await versions() === 0, 40);
+    await until('nothing is shown', async () => (await studio.sync()).label === null, 30);
+    assert.ok(await exists(join(studio.book, 'project.json')));
+  });
+  await check('there is nothing to clean up in what was just written', async () => {
+    await studio.books({ cleanUp: true });
+    await until('the answer', async () => /^There is nothing to clean up\./.test((await studio.books()).storage), 60);
+  });
+  await check('the other Mac keeps the book, and then syncs it again as another one', async () => {
+    await laptop.shows('Removed from sync');
+    await laptop.sync(true);
+    await laptop.answer('Keep Here Only');
+    await until('nothing is shown', async () => (await laptop.sync()).label === null, 30);
+    assert.equal((await laptop.project()).bookId, bookId);
+    await laptop.menu('startSyncing:');
+    await laptop.answer('Trust and Sync');
+    await laptop.shows('Removed from sync');
+    await laptop.sync(true);
+    await laptop.answer('Sync Again');
+    await laptop.answer('Trust and Sync');
+    await laptop.shows('In sync');
+    assert.notEqual((await laptop.project()).bookId, bookId);
+    assert.equal(await versions(), 1);
+  });
+  await check('a book that only the storage has is downloaded from the list', async () => {
+    // Not among the copies, whose state the app keeps apart from that of all other books. The name is the one that the commands know the book by.
+    const id = (await laptop.project()).bookId, place = join(studio.place, 'Downloads/Coast.imageflow');
+    await mkdir(dirname(place));
+    const row = await studio.listed('the new book', one => one.id === id);
+    assert.deepEqual([row.place, row.isOn, row.actions], ['Only in “Shared”', null, ['Download…', 'Delete from Sync…']]);
+    if (pictures) await studio.books({ path: join(pictures, 'only-in-storage.png') });
+    await studio.books({ action: 'Download…', row: id, place });
+    await until('the book is there', async () => await exists(join(place, 'project.json')), 60);
+    const made = JSON.parse(await readFile(join(place, 'project.json'), 'utf8'));
+    assert.deepEqual([made.bookId, made.spreads.map(one => [one.id, one.params.heading])], [id, (await laptop.project()).spreads.map(one => [one.id, one.params.heading])]);
+    assert.equal((await studio.listed('it here', one => one.id === id && one.place === 'On this Mac')).isOn, true);
+    // The Studio goes on with its own copy, as a book of its own again.
+    await studio.books({ action: 'Stop Syncing on This Mac…', row: id });
+    await studio.answerInList(/Stop syncing/, 'Stop Syncing');
+    await studio.listed('it as stopped', one => one.id === id && one.isOn === false);
+  });
+  await check('both sync one book again', async () => {
+    // The Studio opens what it has downloaded; what it had is another book by now.
+    await studio.close();
+    studio.book = join(studio.place, 'Downloads/Coast.imageflow');
+    await studio.open();
+    await until('Start Syncing is offered', async () => (await studio.offers('startSyncing:'))[0], 30);
+    await studio.menu('startSyncing:');
+    await studio.shows('In sync');
+    await studio.sends(['coast', 'While it was not running']);
+    await laptop.has('coast', 'While it was not running');
+  });
+
   await check('a folder that is away is said, not made anew, and found again', async () => {
     await rename(remote, remote + ' away');
     await studio.sync(true);
@@ -294,6 +454,27 @@ try {
     const covers = (await readdir(remote, { recursive: true })).filter(name => /\/covers\/[^/]+\.jpg$/.test(name));
     assert.ok(covers.length > 0, 'a cover was sent');
     if (pictures) await cp(join(remote, covers[0]), join(pictures, 'cover.jpg'));
+  });
+  await check('a book that a sync left unfinished asks what to do, and opens as a copy or once it is whole', async () => {
+    const half = join(laptop.copies, 'books/Half.imageflow'), copy = join(laptop.copies, 'books/Rescued.imageflow'), sign = join(half, '.imageflow-sync-unfinished.json');
+    const alert = () => until('the question', async () => (await laptop.request({ cmd: 'state' })).alert, 40);
+    const opened = path => until(path + ' is open', async () => (await laptop.request({ cmd: 'state' })).documents.find(one => one.path === path), 60);
+    await cp('sample/starter', half, { recursive: true });
+    // What a Mac leaves in a folder while it puts a version in place; this one was cut off, and that Mac is not this one.
+    await writeFile(sign, '{}');
+    await laptop.request({ cmd: 'open', paths: [half], wait: false });
+    const { texts, buttons } = await alert();
+    assert.ok(texts.some(text => text.includes('“Half” cannot be opened: a sync of it was not finished.')), texts.join('|'));
+    assert.deepEqual(buttons.toSorted(), ['Cancel', 'Open a Copy…', 'Try Again']);
+    await laptop.request({ cmd: 'copyPlace', path: copy });
+    await laptop.request({ cmd: 'press', title: 'Open a Copy…' });
+    await opened(copy);
+    assert.ok(await exists(sign), 'the book itself stays as it is');
+    await laptop.request({ cmd: 'open', paths: [half], wait: false });
+    await alert();
+    await rm(sign);
+    await laptop.request({ cmd: 'press', title: 'Try Again' });
+    await opened(half);
   });
   await check('both quit', () => Promise.all([studio.quit(), laptop.quit()]));
 } catch (error) {

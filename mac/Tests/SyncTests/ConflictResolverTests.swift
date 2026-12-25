@@ -1,0 +1,200 @@
+import XCTest
+@testable import ImageFlowBook
+@testable import ImageFlowBookCore
+@testable import ImageFlowSync
+@testable import ImageFlowSyncSchedule
+@testable import ImageFlowSyncSetup
+
+/// Decisions about conflicts, from what the user chose to what both Macs have.
+final class ConflictResolverTests: ScheduleTestCase {
+    private var app: App!, other: Mac!, resolver: ConflictResolver!
+
+    /// Two Macs whose books differ, of which one has the app.
+    private func diverge(_ timing: SyncTiming = SyncTiming(), mine: (App) async throws -> Void = { try await $0.mac.title("Mine") },
+                         theirs: (Mac) async throws -> Void = { try await $0.title("Theirs") }) async throws -> SyncDivergence {
+        let (one, other) = try await pair()
+        (app, self.other) = (app(one, nil, timing), other)
+        try await app.open()
+        await app.rest()
+        resolver = ConflictResolver(app.scheduler, app.id)
+        try await theirs(other)
+        try await inSync(other.engine.sync())
+        clock.wait(1)
+        try await mine(app)
+        try await app.save()
+        await pass(8, app)
+        let divergence = await app.divergence
+        return try XCTUnwrap(divergence)
+    }
+    private func assertBothHave(_ title: String, line: UInt = #line) async throws {
+        try await inSync(other.engine.sync())
+        XCTAssertEqual(try app.mac.title(), title, line: line)
+        try await assertSame(app.mac, other, line: line)
+    }
+
+    // MARK: Choosing
+
+    func testEachConflictIsChosenBySide() async throws {
+        let divergence = try await diverge(mine: { try await $0.mac.title("Mine"); try await $0.mac.caption("segla", "Mine") },
+                                           theirs: { try await $0.title("Theirs"); try await $0.caption("segla", "Theirs") })
+        var choices = ConflictChoices(divergence)
+        XCTAssertEqual(choices.sides, Dictionary(uniqueKeysWithValues: divergence.conflicts.map { ($0.id, $0.winner) }))
+        choices.choose(.local)
+        XCTAssertEqual(choices.everywhere, .local)
+        let caption = try XCTUnwrap(divergence.conflicts.first { $0.kind == .photo })
+        XCTAssertEqual(caption.badge, "Photo")
+        choices.choose(.remote, for: caption.id)
+        XCTAssertNil(choices.everywhere)
+        guard case .inSync(let copies) = await resolver.answer(.merge(choices), to: divergence) else { return XCTFail("not in sync") }
+        XCTAssertEqual(copies, [])
+        XCTAssertEqual(try app.mac.caption("segla"), "Theirs")
+        try await assertBothHave("Mine")
+        let isPending = await resolver.isPending
+        XCTAssertFalse(isPending)
+    }
+
+    /// A default alone would keep the spread, whichever side it names.
+    func testOneSideForAllDeletesWhatThatSideDeleted() async throws {
+        for side in [MergeSide.local, .remote] {
+            try await begin()
+            let divergence = try await diverge(mine: { try await $0.mac.changeSpread(1) { $0["params"] = ["heading": "Mine"] } }, theirs: { try await $0.removeLastSpread() })
+            XCTAssertTrue(divergence.conflicts.contains { $0.kind == .spreadDeleteEdit })
+            guard case .inSync = await resolver.answer(.merge(ConflictChoices(divergence, everywhere: side)), to: divergence) else { return XCTFail("not in sync") }
+            XCTAssertEqual(try app.mac.spreads().count, side == .remote ? 1 : 2, side.rawValue)
+            try await inSync(other.engine.sync())
+            try await assertSame(app.mac, other)
+        }
+    }
+
+    // MARK: What waits
+
+    private var impatient: SyncTiming {
+        var timing = SyncTiming()
+        timing.heldBack = 0
+        return timing
+    }
+
+    func testADecisionOutlivesASyncThatIsHeldBack() async throws {
+        let divergence = try await diverge(impatient), typing = try app.mac.session.beginEdit()
+        guard case .waitsForUser = await resolver.answer(.merge(ConflictChoices(divergence, everywhere: .remote)), to: divergence) else { return XCTFail("not held back") }
+        await app.rest()
+        var isPending = await resolver.isPending, end = await resolver.goOn(userIsDone: false)
+        XCTAssertTrue(isPending)
+        XCTAssertNil(end)
+        XCTAssertEqual(try app.mac.title(), "Mine")
+        // What is edited beside it takes nothing from the decision.
+        try await app.mac.caption("segla", "Written meanwhile")
+        try await app.save()
+        await pass(8, app)
+        let now = await app.divergence
+        XCTAssertNotEqual(now?.id, divergence.id)
+        typing.end()
+        end = await resolver.goOn(userIsDone: true)
+        guard case .inSync? = end else { return XCTFail("\(String(describing: end))") }
+        isPending = await resolver.isPending
+        XCTAssertFalse(isPending)
+        XCTAssertEqual(try app.mac.caption("segla"), "Written meanwhile")
+        try await assertBothHave("Theirs")
+    }
+
+    /// The user edited just what the decision is about: they are asked again, with their other choices.
+    func testADecisionIsNotAppliedToSomethingElse() async throws {
+        let divergence = try await diverge(impatient), typing = try app.mac.session.beginEdit(), choices = ConflictChoices(divergence, everywhere: .remote)
+        guard case .waitsForUser = await resolver.answer(.merge(choices), to: divergence) else { return XCTFail("not held back") }
+        await app.rest()
+        try await app.title("Mine, again")
+        await pass(8, app)
+        typing.end()
+        guard case .asks(let now, _)? = await resolver.goOn(userIsDone: true) else { return XCTFail("not asked") }
+        XCTAssertFalse(choices.decides(now))
+        XCTAssertEqual(try app.mac.title(), "Mine, again")
+        let carried = choices.carried(to: now)
+        XCTAssertEqual(carried.sides, ConflictChoices(now).sides, "nothing of it was seen")
+        XCTAssertTrue(ConflictWords(now, isNew: true).explanation.hasPrefix("The book has changed meanwhile"))
+        guard case .inSync = await resolver.answer(.merge(ConflictChoices(now, everywhere: .local)), to: now) else { return XCTFail("not in sync") }
+        try await assertBothHave("Mine, again")
+    }
+
+    func testADecisionWaitsForTheStorage() async throws {
+        let divergence = try await diverge()
+        app.mac.store.step = { _, _ in throw SyncStoreError(.offline) }
+        guard case .waitsForStorage = await resolver.answer(.merge(ConflictChoices(divergence, everywhere: .local)), to: divergence) else { return XCTFail("no failure") }
+        await app.rest()
+        // The state is what it was, or that there is no network: neither is a reason to try again.
+        var end = await resolver.goOn(userIsDone: true)
+        XCTAssertNil(end)
+        app.mac.store.step = { _, _ in }
+        await app.scheduler.syncNow(app.id)
+        await eventually("found again") { await self.app.divergence != nil }
+        await app.rest()
+        end = await resolver.goOn(userIsDone: true)
+        guard case .inSync? = end else { return XCTFail("\(String(describing: end))") }
+        try await assertBothHave("Mine")
+    }
+
+    // MARK: Keeping both
+
+    func testKeepingBoth() async throws {
+        let divergence = try await diverge()
+        guard case .inSync(let copies) = await resolver.answer(.keepBoth(goingOnWith: nil), to: divergence) else { return XCTFail("not in sync") }
+        XCTAssertEqual(copies, try self.copies(app.mac))
+        XCTAssertEqual(try app.mac.title(in: copies[0]), "Mine")
+        try await assertBothHave("Theirs")
+    }
+
+    /// The copy is made before the version waits: it is told of, and is not made twice.
+    func testKeepingBothOutlivesASyncThatIsHeldBack() async throws {
+        let divergence = try await diverge(impatient), typing = try app.mac.session.beginEdit()
+        guard case .waitsForUser = await resolver.answer(.keepBoth(goingOnWith: nil), to: divergence) else { return XCTFail("not held back") }
+        await app.rest()
+        let made = try copies(app.mac), status = await app.status
+        XCTAssertEqual(made.count, 1)
+        XCTAssertEqual(status.conflictCopies, made)
+        XCTAssertTrue(try XCTUnwrap(SyncWords(status, syncs: true, place: "Shared")).detail.contains(made[0].lastPathComponent))
+        XCTAssertEqual(try app.mac.title(), "Mine")
+        typing.end()
+        let end = await resolver.goOn(userIsDone: true)
+        guard case .inSync(let copies)? = end else { return XCTFail("\(String(describing: end))") }
+        XCTAssertEqual(copies, made)
+        XCTAssertEqual(try self.copies(app.mac), made)
+        try await assertBothHave("Theirs")
+    }
+
+    /// With two versions of other Macs this one's makes room for the one that is chosen, and what that and the other differ in is the next question.
+    func testKeepingBothLeavesTheOtherVersionsToDecide() async throws {
+        let (one, other) = try await pair(), third = try await second("Third", of: one)
+        clock.wait(1)
+        try await other.title("Theirs")
+        try await third.title("Third")
+        try await fork(third, other)
+        (app, self.other) = (app(one), other)
+        try await one.title("Mine")
+        try await one.session.save()
+        try await app.open()
+        await app.rest()
+        resolver = ConflictResolver(app.scheduler, app.id)
+        let found = await app.divergence, divergence = try XCTUnwrap(found), words = ConflictWords(divergence)
+        XCTAssertEqual(words.versions.map(\.id), divergence.versions.reversed().map(\.id))
+        XCTAssertTrue(words.versions.allSatisfy { $0.text.contains("synced") })
+
+        guard case .asks(let same, _) = await resolver.answer(.keepBoth(goingOnWith: "gone"), to: divergence) else { return XCTFail("a version that is not there") }
+        XCTAssertEqual(same.id, divergence.id)
+        let chosen = try XCTUnwrap(divergence.versions.first { $0.title == "Theirs" })
+        guard case .asks(let next, let copies) = await resolver.answer(.keepBoth(goingOnWith: chosen.id), to: divergence) else { return XCTFail("nothing left to decide") }
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertEqual(try one.title(in: copies[0]), "Mine")
+        XCTAssertEqual(try one.title(), "Theirs")
+        XCTAssertNotEqual(next.id, divergence.id)
+        guard case .inSync = await resolver.answer(.merge(ConflictChoices(next, everywhere: .local)), to: next) else { return XCTFail("not in sync") }
+        try await assertBothHave("Theirs")
+    }
+
+    func testAClosedBookIsNotDecided() async throws {
+        let divergence = try await diverge()
+        await app.close()
+        guard case .over = await resolver.answer(.keepBoth(goingOnWith: nil), to: divergence) else { return XCTFail("decided") }
+        let isPending = await resolver.isPending
+        XCTAssertFalse(isPending)
+        XCTAssertEqual(try app.mac.title(), "Mine")
+    }
+}

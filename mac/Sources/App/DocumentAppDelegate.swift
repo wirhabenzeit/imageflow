@@ -16,6 +16,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
     private(set) lazy var settings = SettingsWindow(agents, sync)
+    private(set) lazy var syncedBooks = SyncedBooksWindow(SyncedBooks(sync, controller))
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -52,6 +53,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         settings.showWindow(sender)
         settings.window?.makeKeyAndOrderFront(sender)
     }
+
+    @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
 

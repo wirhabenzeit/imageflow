@@ -1,6 +1,8 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowSyncSetup
+import UniformTypeIdentifiers
 
 /// Opens books as documents. It has to be made before the app has finished launching: the first one made is the shared one, and a book that the app is
 /// launched with (`open -a`) is asked for right after.
@@ -55,7 +57,7 @@ final class BookDocumentController: NSDocumentController {
         guard isFirst else { return }
         Task {
             let result: Result<BookDocument, Error>
-            do { result = .success(try await open(folder, setup)) } catch { result = .failure(error) }
+            do { result = .success(try await openOrRepair(folder, setup)) } catch { result = .failure(error) }
             onRunLoop { self.opens.finish(folder, result) }
         }
     }
@@ -65,8 +67,27 @@ final class BookDocumentController: NSDocumentController {
         document.showWindows()
     }
 
-    private func open(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
-        let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup) }
+    /// A book that a sync has left partly updated does not open. The user says what is to be done about it, as often as it takes.
+    private func openOrRepair(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
+        var next = SyncRepairChoice.tryAgain
+        while true {
+            do {
+                guard next == .copy else { return try await open(folder, setup, finishingSyncHere: next == .finishHere) }
+                guard let place = await SyncRepairAlert.place(for: folder) else { throw CocoaError(.userCancelled) }
+                let asides = try await BookSession.copyUnfinished(folder, to: place, locations: setup.locations(folder))
+                if let news = SyncQuestion.copied(place, asides: asides) { _ = await SyncRepairAlert.ask(news) }
+                return try await open(place, setup)
+            } catch {
+                guard !isQuitting, let (question, choices) = SyncQuestion.repair(folder.deletingPathExtension().lastPathComponent, error) else { throw error }
+                let answer = await SyncRepairAlert.ask(question)
+                guard choices.indices.contains(answer) else { throw CocoaError(.userCancelled) }
+                next = choices[answer]
+            }
+        }
+    }
+
+    private func open(_ folder: URL, _ setup: DocumentSetup, finishingSyncHere: Bool = false) async throws -> BookDocument {
+        let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup, finishingSyncHere) }
         // The same folder by another way (a second mount of its disk, say).
         if let open = books.first(where: { $0.session === session }) {
             await setup.sync.scheduler.failedToOpen(opening, CancellationError())
@@ -77,11 +98,11 @@ final class BookDocumentController: NSDocumentController {
         return document
     }
 
-    private func session(_ folder: URL, _ setup: DocumentSetup) async throws -> (BookSession, BookParts) {
+    private func session(_ folder: URL, _ setup: DocumentSetup, _ finishingSyncHere: Bool) async throws -> (BookSession, BookParts) {
         opened.removeAll { $0.session == nil }
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
-        let parts = BookParts(setup.engine), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules)
+        let parts = BookParts(setup.engine), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules, finishingSyncHere: finishingSyncHere)
         opened.append(Opened(session: session, parts: parts))
         return (session, parts)
     }
@@ -192,6 +213,47 @@ final class BookDocumentController: NSDocumentController {
         })
         if !quits { await goOn() }
         return quits
+    }
+}
+
+/// Asks about a book that has no window, as it did not open.
+@MainActor
+enum SyncRepairAlert {
+    /// The number of the button.
+    static func ask(_ question: SyncQuestion) async -> Int {
+        let alert = question.alert
+        let response = await withCheckedContinuation { answer in onRunLoop { answer.resume(returning: alert.runModal()) } }
+        return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    }
+    /// Where the copy goes, which is a book of its own.
+    static func place(for folder: URL) async -> URL? {
+        if BookJobs.automated { return UnsavedSheet.place }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = folder.deletingPathExtension().lastPathComponent + " copy"
+        if let type = UTType(BookDocument.type) { panel.allowedContentTypes = [type] }
+        let response = await withCheckedContinuation { answer in onRunLoop { answer.resume(returning: panel.runModal()) } }
+        return response == .OK ? panel.url : nil
+    }
+}
+extension SyncQuestion {
+    @MainActor var alert: NSAlert {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (message, detail)
+        for title in buttons { alert.addButton(withTitle: title) }
+        if buttons.count > 1 { alert.buttons.last?.keyEquivalent = "\u{1b}" }
+        if let destructive {
+            alert.buttons[destructive].hasDestructiveAction = true
+            alert.buttons[destructive].keyEquivalent = ""
+        }
+        return alert
+    }
+    /// The number of the button. The last one for a sheet that was taken down, and where the window is gone.
+    @MainActor func ask(on window: NSWindow?) async -> Int {
+        guard let window else { return buttons.count - 1 }
+        let alert = alert
+        let response = await withCheckedContinuation { answer in alert.beginSheetModal(for: window) { answer.resume(returning: $0) } }
+        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return buttons.indices.contains(index) ? index : buttons.count - 1
     }
 }
 

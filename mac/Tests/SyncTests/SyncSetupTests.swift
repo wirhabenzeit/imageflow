@@ -147,9 +147,9 @@ final class SyncSetupTests: XCTestCase {
         let failed = try XCTUnwrap(words(.failed("The disk is away.")) { $0.retriesAt = Date() })
         XCTAssertEqual(failed.detail, "The disk is away.\nImageFlow tries again at 12:30.\nClick to sync with Shared.")
         let needing: [(BookSyncState, String, SyncWords.Click)] = [
-            (.deleted(at: nil), "Removed from sync", .sync), (.needsUpdate, "Update to sync", .sync), (.signInNeeded, "Sign-in needed", .settings), (.storageFull, "Sync storage full", .sync),
-            (.templateMissing, "Sync stopped", .sync), (.question(BookQuestion(kind: .unseen, id: "a")), "Which book is this?", .question),
-            (.off(.otherRemote), "Synced elsewhere", .settings), (.off(.otherAccount), "Another account", .settings),
+            (.deleted(at: nil), "Removed from sync", .deleted), (.needsUpdate, "Update to sync", .sync), (.signInNeeded, "Sign-in needed", .settings), (.storageFull, "Sync storage full", .sync),
+            (.templateMissing, "Sync stopped", .template), (.question(BookQuestion(kind: .unseen, id: "a")), "Which book is this?", .question),
+            (.off(.otherRemote), "Synced elsewhere", .elsewhere), (.off(.otherAccount), "Another account", .elsewhere),
         ]
         for (state, label, click) in needing {
             let words = try XCTUnwrap(words(state))
@@ -179,8 +179,9 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertEqual(offers(.off(.stopped)), [false, false, true, false])
         XCTAssertEqual(offers(.inSync), [true, true, false, true])
         XCTAssertEqual(offers(.inSync, isSyncing: true), [false, false, false, true])
-        for state in [BookSyncState.unavailable(reason: ""), .off(.otherRemote), .off(.otherAccount)] { XCTAssertEqual(offers(state), [false, false, false, false]) }
-        XCTAssertEqual(SyncOffers(nil), SyncOffers(BookSyncStatus(.off(.otherRemote))))
+        for state in [BookSyncState.deleted(at: nil), .off(.otherRemote), .off(.otherAccount)] { XCTAssertEqual(offers(state), [false, false, true, false], "with a question") }
+        XCTAssertEqual(offers(.unavailable(reason: "")), [false, false, false, false])
+        XCTAssertEqual(SyncOffers(nil), SyncOffers(BookSyncStatus(.unavailable(reason: ""))))
     }
 
     // MARK: The cover

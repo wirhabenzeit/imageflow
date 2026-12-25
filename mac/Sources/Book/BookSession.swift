@@ -1425,6 +1425,27 @@ public actor BookSession {
         }
     }
 
+    /// Makes this the first version of another book: the folder and its state stay, with a new `bookId`, which `project.json` gets with the next save. For one whose old id was
+    /// deleted from sync, where no version of it is taken any more. Edits and Undo stay.
+    public func becomeAnotherBook() async throws {
+        guard access == .edit else { throw BookError.readOnly }
+        try await withFiles {
+            guard question == nil, let state, let home else { throw BookError.nothingToAnswer }
+            guard interrupted == nil else { throw BookError.saveInterrupted("Save the book first.") }
+            if let pull { throw pull.problem }
+            let (locations, folder) = (self.locations, try await locate().path)
+            let renamed = try await offMain {
+                if try PendingSave.find(state: state) != nil { throw BookError.saveInterrupted("Save the book first.") }
+                return try BookClaim(folder, locations).renamed(state, home)
+            }
+            await edits.enter(self)
+            defer { edits.leave() }
+            (self.state, self.home, bookID) = (renamed.state, renamed.home, renamed.state.name)
+            renewID()
+            changed()
+        }
+    }
+
     // MARK: - Changes from outside
 
     /// Looks at the folder now. The session does so by itself when the system reports a change, and when a save meets one;

@@ -3,18 +3,21 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowEditing
+import ImageFlowSyncSetup
 
 /// Checks drive the app with `--swift-document` through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does without: JSON lines on stdin, each
 /// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
 ///
 ///   {"cmd":"state"}                              every document, and what AppKit was refused
-///   {"cmd":"open","paths":[…]}                   asks for all of them at once, and answers when all are answered
+///   {"cmd":"open","paths":[…]}                   asks for all of them at once, and answers when all are answered, or at once with "wait": false
 ///   {"cmd":"edit","book":…,"append":…}           an edit of the book: adds to its title, or makes these "operations"
 ///   {"cmd":"window","book":…,"command":{…}}      a command of `TestControl` for the window of the book
 ///   {"cmd":"editing","book":…}                   what the window shows, and when the page last took a change
 ///   {"cmd":"save","book":…}                      ⌘S, answered with what the document tells AppKit: "saved", "cancelled" or the error
 ///   {"cmd":"close","book":…}                     the close button
-///   {"cmd":"press","title":…}                    a button of a sheet
+///   {"cmd":"press","title":…}                    a button of a sheet, or of an alert before all windows
+///   {"cmd":"sheet","book":…}                     the sheet on the window of the book: its texts, its buttons, and those that are on. "path" saves a picture
+///   {"cmd":"syncedBooks"}                        opens Synced Books and says what it lists. "look", "cleanUp", "action" on a "row"; "place" is where a download goes; "path" saves a picture
 ///   {"cmd":"copyPlace","path":…}                 what the panel of Save a Copy… answers
 ///   {"cmd":"action","book":…,"action":"undo:"}   sends a menu command to the window, if its menu item would be enabled
 ///   {"cmd":"front","book":…}                    makes the window the key one, if the app is active, as a click on it does; "was" is the title of the one before
@@ -63,6 +66,11 @@ final class DocumentTestControl {
         case "state": return await state()
         case "open":
             let paths = command["paths"] as? [String] ?? []
+            // One that asks something before it opens: the next command answers.
+            if command["wait"] as? Bool == false {
+                for path in paths { controller.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { [controller] _, _, error in if let error { controller.presentError(error) } } }
+                return [:]
+            }
             var answers: [[String: Any]] = Array(repeating: [:], count: paths.count), left = paths.count
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 for (index, path) in paths.enumerated() {
@@ -95,8 +103,25 @@ final class DocumentTestControl {
         case "close": try document(command).book?.window.performClose(nil)
         case "press":
             let sheets = NSApp.windows.flatMap(\.sheets)
-            guard let button = sheets.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == text("title") }) else { throw EditorError("No button " + text("title")) }
+            // An alert that belongs to no window stands before all of them.
+            let alerts = NSApp.modalWindow.map { [$0] } ?? sheets
+            guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == text("title") }) else { throw EditorError("No button " + text("title")) }
             button.performClick(nil)
+        case "sheet":
+            // The one on the book's window, drawn.
+            guard let content = try document(command).book?.window.attachedSheet?.contentView else { throw EditorError("No sheet") }
+            if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
+            return ["texts": Self.texts(content), "buttons": Self.buttons(content).map(\.title), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title)]
+        case "syncedBooks":
+            guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
+            let window = app.syncedBooks
+            if window.window?.isVisible != true { app.showSyncedBooks(nil) }
+            if command["look"] as? Bool == true { window.books.look() }
+            if !text("place").isEmpty { SyncedBooks.place = URL(fileURLWithPath: text("place"), isDirectory: true) }
+            if command["cleanUp"] as? Bool == true { window.clickCleanUp() }
+            if let action = SyncedBookRow.Action(rawValue: text("action")), !window.perform(action, text("row")) { throw EditorError("Not offered: " + action.rawValue) }
+            if !text("path").isEmpty, let content = window.window?.contentView { try Self.draw(content, to: text("path")) }
+            return window.words.merging(["sheets": (window.window?.sheets ?? []).map { Self.texts($0.contentView) }]) { $1 }
         case "copyPlace": UnsavedSheet.place = URL(fileURLWithPath: text("path"))
         case "front":
             let window = try document(command).book!.window, before = NSApp.keyWindow?.title
@@ -238,7 +263,8 @@ final class DocumentTestControl {
                 "sheets": (window?.sheets ?? []).map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] },
             ])
         }
-        return ["documents": documents, "refusals": AppKitRefusals.all, "sessions": BookSession.live.count, "quitting": controller.isQuitting, "prints": DocumentAppDelegate.printRequests,
+        let alert = NSApp.modalWindow.map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] }
+        return ["alert": alert ?? NSNull(), "documents": documents, "refusals": AppKitRefusals.all, "sessions": BookSession.live.count, "quitting": controller.isQuitting, "prints": DocumentAppDelegate.printRequests,
                 "recents": controller.recentDocumentURLs.count, "windows": NSApp.windows.filter { $0 is BookDocumentWindow && $0.isVisible }.count, "active": NSApp.isActive,
                 "menus": NSApp.mainMenu?.items.compactMap(\.submenu?.title) ?? []]
     }

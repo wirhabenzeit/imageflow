@@ -64,6 +64,8 @@ public struct SyncRecord: Equatable, Sendable {
     public enum Change: Sendable {
         /// The book syncs with this remote from now on, which is this account's.
         case start(remoteID: String, account: String? = nil)
+        /// The same as `start`, and the record forgets what the book synced before: it has a history of its own from here on.
+        case startAnew(remoteID: String, account: String? = nil)
         /// It does not sync on this Mac. What it last synced stays known.
         case stop
         /// The book, as it is or was, is this version on the remote.
@@ -102,6 +104,13 @@ public struct SyncRecord: Equatable, Sendable {
             record = try PullPlan.changing(record, setting: ("remoteId", JSONObject.quoted(remoteID)), removing: [])
             if let account { record = try PullPlan.changing(record, setting: ("account", JSONObject.quoted(account)), removing: []) }
             try PullPlan.store(record, marks: PullPlan.marks(of: file, in: state), in: state)
+        case .startAnew(let remoteID, let account):
+            // A pull that is not finished is not forgotten: the folder is half of one version and half of another until it is.
+            if let file, let record = JSONObject(file), record.has("pull") || record.has("abandoned") { throw BookError.unfinishedSync }
+            var record = try PullPlan.changing(file, setting: ("enabled", Data("true".utf8)), removing: ["startWith", "account", "lastSynced"])
+            record = try PullPlan.changing(record, setting: ("remoteId", JSONObject.quoted(remoteID)), removing: [])
+            if let account { record = try PullPlan.changing(record, setting: ("account", JSONObject.quoted(account)), removing: []) }
+            try PullPlan.store(record, marks: [:], in: state)
         case .stop:
             try PullPlan.store(PullPlan.changing(file, setting: ("enabled", Data("false".utf8)), removing: ["startWith"]), marks: PullPlan.marks(of: file, in: state), in: state)
         case .synced(let record):
@@ -157,6 +166,22 @@ extension BookSession {
     public func write(sentNote: Data?) async throws {
         try await withState { state in
             if let sentNote { try PullPlan.replaceDurably(state, Self.sentName, with: sentNote) } else { BookFiles.remove(state.path + "/" + Self.sentName) }
+        }
+    }
+
+    /// Where this Mac has the book with this `bookId`, and how it syncs here, without opening it; nil for a book it does not have, or whose disk is not connected.
+    public static func known(_ bookID: String, locations: BookLocations) async throws -> (folder: URL, record: SyncRecord)? {
+        try await offMain {
+            guard UUID(uuidString: bookID) != nil, let state = try StateFolder(existing: BookClaim.url(bookID, locations)), let home = try BookHome.read(state), home.creating == nil,
+                  case .at(let path) = try home.folder.place(lastSeen: home.path) else { return nil }
+            return (URL(fileURLWithPath: path, isDirectory: true), try SyncRecord.read(state) ?? SyncRecord())
+        }
+    }
+    /// The `bookId` and the title in a folder, as they were saved last; nil where there is no book.
+    public static func names(in folder: URL) async -> (id: String?, title: String)? {
+        try? await offMain {
+            guard let project = try BookDisk.manifest(BookPath.project, in: folder.path), let object = JSONObject(project) else { return nil }
+            return (BookFormat.id(of: project), object.string("title") ?? "")
         }
     }
 

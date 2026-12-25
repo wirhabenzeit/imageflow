@@ -99,6 +99,8 @@ public struct BookSyncStatus: Sendable {
     public internal(set) var lastSynced: Date?
     /// Something was saved since the last sync began.
     public internal(set) var hasEdits = false
+    /// How many syncs of the book have ended since it was opened: a state that one has found anew is told from one that is only still there.
+    public internal(set) var syncs = 0
     /// When what failed is tried again.
     public internal(set) var retriesAt: Date?
 
@@ -121,10 +123,12 @@ public struct BookSyncStatus: Sendable {
         state = BookSyncState(outcome.result)
         if case .inSync = outcome.result { lastSynced = date }
         previewsLeft = outcome.previewsLeft
-        for copy in outcome.conflictCopies where !conflictCopies.contains(copy) { conflictCopies.append(copy) }
+        take(copies: outcome.conflictCopies)
         missingInCopies.merge(outcome.missingInCopies) { $1 }
+        syncs += 1
         if previewsLeft > 0 { leftBecause = outcome.leftBecause }
     }
+    mutating func take(copies: [URL]) { for copy in copies where !conflictCopies.contains(copy) { conflictCopies.append(copy) } }
     mutating func takeOriginals(_ outcome: SyncOutcome) {
         originalsLeft = outcome.originalsLeft
         leftBecause = outcome.leftBecause

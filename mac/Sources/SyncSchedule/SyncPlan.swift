@@ -34,6 +34,8 @@ public struct SyncTiming: Sendable {
     public var closing: TimeInterval = 5, quitting: TimeInterval = 5
     /// How long a version of another Mac waits for what the user has open, before the sync ends without it.
     public var heldBack: TimeInterval = 10
+    /// How soon after a download of originals the ones are looked for again that had not arrived.
+    public var originals: TimeInterval = 5 * 60
     /// How long to wait after so many failures in a row.
     public var backOff: @Sendable (_ failures: Int) -> TimeInterval = { min(15 * 60, 30 * pow(2, Double(max(0, $0 - 1)))) }
     public init() {}
@@ -53,6 +55,8 @@ struct SyncPlan {
     var isActive = false, isOnline = true
     /// There is nothing to do for the user or this book just now that would be worth looking more often for.
     var isSlow = false
+    /// Whether anything happens that the user has not asked for.
+    var isAutomatic = true
     private(set) var isStopped = false
     private var isWanted = false, isAsked = false
     private var saves: (first: TimeInterval, last: TimeInterval, isAgent: Bool)?
@@ -68,7 +72,7 @@ struct SyncPlan {
     /// The save that waits to be sent.
     var lastSave: TimeInterval? { saves?.last }
     /// Until when nothing is tried, after a failure.
-    var retriesAt: TimeInterval? { isStopped ? nil : waitsUntil }
+    var retriesAt: TimeInterval? { isStopped || !isAutomatic ? nil : waitsUntil }
 
     // MARK: What happens
 
@@ -105,7 +109,7 @@ struct SyncPlan {
 
     /// nil while there is nothing to wait for.
     var next: Next? {
-        guard !isStopped, isOnline || isAsked else { return nil }
+        guard !isStopped, isOnline || isAsked, isAutomatic || isAsked else { return nil }
         // A save that waits for the book to rest puts off the poll, too, which would send each few words.
         let poll = saves == nil ? syncedAt.map { $0 + (isActive && !isSlow ? timing.activePoll : timing.poll) } : nil
         let look = [isWanted ? -TimeInterval.infinity : nil, notifiedAt, originalsAt, poll].compactMap { $0 }.min()
