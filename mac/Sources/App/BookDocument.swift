@@ -319,7 +319,8 @@ final class BookDocument: NSDocument {
     /// The answer to a request to close, while the session saves and the user is asked. Quitting waits for it.
     private(set) var closing: Task<Bool, Never>?
     lazy var questions = UnsavedSheet(self)
-    /// False from the moment when what the user does would come too late: its window then takes no keys and no clicks. Sheets on it do.
+    /// False while what the user does would come too late: from when its text is entered for the last time until its session has closed, or did not. Its window then takes no keys and
+    /// no clicks. Sheets on it do. Always true for a book whose closing waited for nothing.
     var takesInput = true
     func closeWasCancelled() async {
         takesInput = true
@@ -338,10 +339,12 @@ final class BookDocument: NSDocument {
         let (session, limit) = (session!, setup.patience)
         let task = Task {
             // Before the session refuses edits: the page may have one to make.
-            var may = await ClosingBooks.prepare(settle: { await self.settle() }) {
+            var may = await ClosingBooks.prepare(settle: { isLast in
+                if isLast { self.takesInput = false }
+                return await self.settle()
+            }) {
                 // What was edited last is sent, if that does not take long.
-                await self.sync?.willClose()
-                self.takesInput = false
+                await self.sync?.willClose() ?? false
             }
             if may { may = await ClosingBooks.close(session, within: limit, asking: self.questions) }
             if !may { await self.closeWasCancelled() }

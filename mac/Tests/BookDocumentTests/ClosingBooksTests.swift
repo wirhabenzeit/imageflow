@@ -61,16 +61,48 @@ final class ClosingBooksTests: XCTestCase {
             typed = []
             return entered.last != "refused"
         }
-        var isReady = await ClosingBooks.prepare(settle: { settle() }) {
+        var isReady = await ClosingBooks.prepare(settle: { _ in settle() }) {
             XCTAssertEqual(entered, ["before"])
             typed = ["meanwhile"]
+            return true
         }
         XCTAssertTrue(isReady)
         XCTAssertEqual(entered, ["before", "meanwhile"])
-        isReady = await ClosingBooks.prepare(settle: { settle() }) { typed = ["refused"] }
+        isReady = await ClosingBooks.prepare(settle: { _ in settle() }) {
+            typed = ["refused"]
+            return true
+        }
         XCTAssertFalse(isReady, "the book stays open")
-        isReady = await ClosingBooks.prepare(settle: { settle() }) { XCTFail("nothing is sent of a book that stays open") }
+        isReady = await ClosingBooks.prepare(settle: { _ in settle() }) {
+            XCTFail("nothing is sent of a book that stays open")
+            return false
+        }
         XCTAssertFalse(isReady)
+    }
+
+    /// Without sync nothing is waited for: the text is entered once, and the window goes on taking input until it is gone.
+    func testNothingIsEnteredTwiceWithoutAWait() async {
+        var asked: [Bool] = []
+        let isReady = await ClosingBooks.prepare(settle: { isLast in asked.append(isLast); return true }) { false }
+        XCTAssertTrue(isReady)
+        XCTAssertEqual(asked, [false])
+    }
+
+    /// A book that was closing when the user quit, and whose closing is cancelled while the others still send, is open again and takes text: it is not closed after that.
+    func testAClosingThatIsCancelledWhileTheOthersSendCancelsQuitting() async {
+        var mayClose = true, asked: [Bool] = []
+        func quits() async -> Bool {
+            await ClosingBooks.prepare(after: [{ mayClose }], settle: { isLast in asked.append(isLast); return true }) {
+                mayClose.toggle()
+                return false
+            }
+        }
+        var isReady = await quits()
+        XCTAssertFalse(isReady)
+        XCTAssertEqual(asked, [false], "the others take input for as long as that book asks")
+        isReady = await quits()
+        XCTAssertTrue(isReady)
+        XCTAssertEqual(asked, [false, false, true], "waiting for it took its time")
     }
 
     private func assertLog(_ book: Book, _ expected: [String], line: UInt = #line) async {
@@ -137,13 +169,13 @@ final class ClosingBooksTests: XCTestCase {
 
     // MARK: Quitting
 
-    private func quit(_ books: [Book], _ users: [String: User], after closings: [() async -> Bool] = []) async -> Bool {
-        await ClosingBooks.closeAll(after: closings, within: 1, closeAll: {
+    private func quit(_ books: [Book], _ users: [String: User], settle: ([Book]) async -> Bool = { _ in true }) async -> Bool {
+        await ClosingBooks.closeAll(within: 1, closeAll: {
             var unsaved: [ClosingBooks.Unsaved<Book>] = []
             for book in books where await book.isOpen { if let reason = await book.save() { unsaved.append(.init(book, reason)) } }
             if unsaved.isEmpty { for book in books { await book.finish() } }
             return unsaved
-        }, asking: { users[$0.name]! })
+        }, settle: settle, asking: { users[$0.name]! })
     }
 
     func testQuittingAsksForEachBookThatFails() async {
@@ -173,14 +205,26 @@ final class ClosingBooksTests: XCTestCase {
         await assertLog(b, [])
     }
 
-    func testQuittingWaitsForAClosingThatIsUnderWay() async {
-        let book = Book()
-        let refused = await quit([book], [:], after: [{ false }])
-        XCTAssertFalse(refused)
-        await assertLog(book, [])
-        let quits = await quit([book], [:], after: [{ true }])
+    /// The other windows are usable while the user is asked about one book.
+    func testWhatIsTypedWhileAnotherBookAsksIsEntered() async {
+        let fine = Book("Fine"), a = Book("A", failures: 9), b = Book("B", failures: 1)
+        var skipped: [[String]] = []
+        let quits = await quit([fine, a, b], ["A": User(.dontSave), "B": User(.tryAgain)]) { givenUp in
+            await self.assertLog(fine, [])
+            skipped.append(givenUp.map(\.name))
+            return true
+        }
         XCTAssertTrue(quits)
-        await assertLog(book, ["closed"])
+        XCTAssertEqual(skipped, [["A"], ["A"]], "before each attempt after a question, though not in a book that is given up")
+        await assertLog(fine, ["closed"])
+    }
+
+    func testTextThatIsRefusedAfterAQuestionCancelsQuittingAndDropsNothing() async {
+        let fine = Book("Fine"), a = Book("A", failures: 9)
+        let quits = await quit([fine, a], ["A": User(.dontSave)]) { _ in false }
+        XCTAssertFalse(quits)
+        await assertLog(a, [])
+        await assertLog(fine, [])
     }
 
     // MARK: With a real session

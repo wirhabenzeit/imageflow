@@ -42,6 +42,8 @@ public actor SyncEngine {
     /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
     var originalsDue: (local: LocalBook, blob: StateBlob, tip: CommitHeader)?
     var isMovingOriginals = false, fetching = 0
+    /// Whether a sync of this engine got as far as the originals, and none of the version last synced were left. Until then nobody knows: some may be left from an earlier launch.
+    public private(set) var hasSentOriginals = false
     /// What the latest version names and the remote lacks, while this Mac has others in their place: previews, by the digest of the picture, and the cover. The next sync names those.
     var lostPreviews: [String: String] = [:], lostCover: String?
     /// The commit after which previews that are stored may be others than the version names (`checkPreviews`): the one last synced when that was looked at last. Previews that this Mac
@@ -152,6 +154,7 @@ public actor SyncEngine {
         guard options.movesOriginals, let due else { return outcome }
         originalsDue = nil
         await moveOriginals(due.local, due.blob, due.tip, &outcome)
+        noteOriginals(outcome)
         status.outcome = outcome
         tell()
         return outcome
@@ -163,6 +166,7 @@ public actor SyncEngine {
         originalsDue = nil
         var moved = SyncOutcome()
         await moveOriginals(due.local, due.blob, due.tip, &moved)
+        noteOriginals(moved)
         if var outcome = status.outcome {
             (outcome.originalsLeft, outcome.replacedOriginals) = (moved.originalsLeft, moved.replacedOriginals)
             if let error = moved.leftError { outcome.leftError = error }
@@ -170,6 +174,10 @@ public actor SyncEngine {
         }
         tell()
         return moved
+    }
+    private func noteOriginals(_ moved: SyncOutcome) {
+        // A later version may have come meanwhile.
+        hasSentOriginals = originalsDue == nil && moved.originalsLeft == 0 && moved.leftError == nil && !Task.isCancelled
     }
     /// Whether the book has changed on this Mac since its last sync, or never synced: asks nothing of the remote.
     public func hasEdits() async throws -> Bool {
@@ -194,6 +202,7 @@ public actor SyncEngine {
             let outcome = try await steps(request)
             (status.outcome, status.error) = (outcome, nil)
             if case .diverged(let divergence) = outcome.result { lastDivergence = divergence } else { lastDivergence = nil }
+            if originalsDue != nil { hasSentOriginals = false }
             return (outcome, originalsDue)
         } catch {
             if !(error is CancellationError) { status.error = error }

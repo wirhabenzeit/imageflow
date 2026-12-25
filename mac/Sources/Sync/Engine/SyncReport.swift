@@ -90,7 +90,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
     case copyDiffers(URL)
     /// Asked for originals of a book that never synced on this Mac, or syncs with another remote.
     case notSynced
-    /// The user had something open in the book for longer than `SyncEngine.Options.patience`. Nothing was changed; trying again when it is closed helps.
+    /// The user had something open in the book for longer than `SyncEngine.Options.patience`. Nothing was changed in the book, though its own edits may be on the remote by then; trying again when it is closed helps.
     case heldBack
 
     public var errorDescription: String? {

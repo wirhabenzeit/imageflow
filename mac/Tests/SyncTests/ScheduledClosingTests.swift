@@ -95,6 +95,42 @@ final class ScheduledClosingTests: ScheduleTestCase {
         await eventually("it is sent without a window", within: 10) { (try? await self.title()) == "Not sent" }
     }
 
+    /// Originals that an earlier launch left. Nothing is known of them until a sync gets that far, so a book that is closed before goes on without a window.
+    func testOriginalsLeftFromEarlierAreSentAfterAClosingWithoutEdits() async throws {
+        let (one, other) = try await pair(), digest = try await one.export("segla", "a large original")
+        _ = cut(one, .before, "/originals/")
+        try await inSync(one.engine.sync())
+        one.store.step = { _, _ in }
+        try await inSync(other.engine.sync())
+        try await other.title("Theirs")
+        try await inSync(other.engine.sync())
+        clock.wait(1)
+        var timing = SyncTiming()
+        timing.heldBack = 0
+        let app = app(one, nil, timing), opening = await app.scheduler.willOpen(one.folder)
+        try await one.open()
+        // The first sync ends before the originals: a version waits for the user.
+        let typing = try one.session.beginEdit()
+        let id = await app.scheduler.opened(opening, SyncableBook(session: one.session, pictures: one.pictures))
+        await eventually("it waits for the user", within: 10) { if case .waitingForUser? = await app.scheduler.status(of: id)?.state { return true }; return false }
+        typing.end()
+        let waits = await app.scheduler.willClose(id), key = "books/\(Self.bookID)/originals/\(digest).jpg"
+        XCTAssertTrue(waits)
+        let result = await one.session.close()
+        XCTAssertEqual(result, .closed)
+        var isThere = try await store.head(key) != nil
+        XCTAssertFalse(isThere)
+        await app.scheduler.closed(id)
+        await eventually("it goes up without a window", within: 10) { (try? await self.store.head(key)) != nil }
+        isThere = try await store.head(key) != nil
+        XCTAssertTrue(isThere)
+    }
+    func testABookThatDoesNotSyncIsNotWaitedFor() async throws {
+        let one = try await first(), app = try await running(one)
+        let waits = await app.scheduler.willClose(app.id)
+        XCTAssertFalse(waits)
+    }
+
     /// Start Syncing, and what the user is told of its end.
     private func start(_ id: OpenBookID, _ scheduler: SyncScheduler) -> Locked<String?> {
         let ended = Locked<String?>(nil)

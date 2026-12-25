@@ -237,7 +237,8 @@ final class DocumentSync {
 
     // MARK: Closing
 
-    func willClose() async { await app.scheduler.willClose(id) }
+    /// True when that took its time.
+    func willClose() async -> Bool { await app.scheduler.willClose(id) }
     func closeWasCancelled() async { await app.scheduler.closeWasCancelled(id) }
     /// The session is closed.
     func closed() async {

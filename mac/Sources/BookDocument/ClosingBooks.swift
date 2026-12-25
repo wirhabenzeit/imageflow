@@ -45,11 +45,16 @@ public enum ClosingBooks {
     enum Decision { case again, drop, cancel }
 
     /// Before books are closed. `settle` enters what is being typed in their windows, and is false when that did not go, as the user has been told. `send` hands what was edited last to the
-    /// sync, which may take some seconds. The windows are still there meanwhile, so what the user does in that time is entered, too, right before the sessions close.
-    public static func prepare(settle: () async -> Bool, send: () async -> Void) async -> Bool {
-        guard await settle() else { return false }
-        await send()
-        return await settle()
+    /// sync, which may take some seconds, and is false when there was nothing to wait for. The windows are still there meanwhile, so what the user does in that time is entered, too, right
+    /// before the sessions close: `settle(true)`, from which on the windows take nothing more.
+    ///
+    /// `closings` are, for quitting, the closings of single books that had begun by then: the user may still be answering for one of those. They end first. One that is cancelled or
+    /// refused is a Cancel here, as that book is open again and has not been settled.
+    public static func prepare(after closings: [() async -> Bool] = [], settle: (_ isLast: Bool) async -> Bool, send: () async -> Bool) async -> Bool {
+        guard await settle(false) else { return false }
+        let hasWaited = await send()
+        for closing in closings where await !closing() { return false }
+        return hasWaited || !closings.isEmpty ? await settle(true) : true
     }
 
     /// Closes one book, and asks for as long as it cannot be saved. False when the user cancels: the book is then open as before.
@@ -74,12 +79,11 @@ public enum ClosingBooks {
 
     /// Closes every book, for quitting. False when the user cancels.
     ///
-    /// `closings` are the closings of single books that have begun: the user may still be answering for one of those. They end first, and a
-    /// Cancel there is one here. `closeAll` is `BookSession.closeAll`. What the user gives up is dropped only when there is nothing left to ask,
-    /// so that a Cancel loses nothing, also one after a Try Again that failed. Books that `closeAll` has closed before stay closed.
-    public static func closeAll<Book: ClosableBook>(after closings: [() async -> Bool] = [], within limit: TimeInterval,
-                                                    closeAll: () async -> [Unsaved<Book>], asking questions: (Book) -> UnsavedQuestions) async -> Bool {
-        for closing in closings where await !closing() { return false }
+    /// `closeAll` is `BookSession.closeAll`. While the user is asked about one book the windows of the others are usable. So `settle` enters what was
+    /// typed there before the next attempt, except in the books that the user gives up; false cancels. What is given up is dropped only when there is
+    /// nothing left to ask, so that a Cancel loses nothing, also one after a Try Again that failed. Books that `closeAll` has closed before stay closed.
+    public static func closeAll<Book: ClosableBook>(within limit: TimeInterval, closeAll: () async -> [Unsaved<Book>], settle: (_ givenUp: [Book]) async -> Bool,
+                                                    asking questions: (Book) -> UnsavedQuestions) async -> Bool {
         var givenUp: [Book] = []
         while true {
             let unsaved = await closeAll()
@@ -92,6 +96,7 @@ public enum ClosingBooks {
                 case .cancel: return false
                 }
             }
+            guard await settle(givenUp) else { return false }
             if isAsking { continue }
             for book in givenUp { await book.abandon(within: limit) }
             givenUp = []

@@ -192,14 +192,18 @@ public actor SyncScheduler {
     }
 
     /// Before the app closes a book: sends what was edited last, if that takes no longer than `SyncTiming.closing`, and ends the book's syncs. What is left goes on after `closed`.
-    public func willClose(_ id: OpenBookID) async {
-        guard let book = books[id], !book.isClosing else { return }
+    /// True when there was something to wait for, during which the user may have gone on. False at once for a book that does not sync.
+    @discardableResult public func willClose(_ id: OpenBookID) async -> Bool {
+        guard let book = books[id], !book.isClosing else { return false }
         book.isClosing = true
         book.timer?.cancel()
         let (run, asked, engine, before, session) = (book.run, Array(book.asked.values), book.engine, book.before, book.book.session), canSend: Bool
         // What the user has just asked for, such as the first upload, says itself how it ends.
         if !asked.isEmpty { canSend = true } else if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell }
-        guard let engine, canSend else { return book.cutOff() }
+        guard let engine, canSend else {
+            book.cutOff()
+            return false
+        }
         let sent = Shared<BookRevision?>(nil), last = Task {
             await before?.value
             await run?.value
@@ -212,16 +216,17 @@ public actor SyncScheduler {
                 revision = await session.current.snapshot.revision
                 guard (try? await engine.hasEdits()) == false else { return }
             }
-            if let moved = await engine.moveOriginals(), moved.originalsLeft > 0 || moved.leftError != nil { return }
-            sent.set(revision)
+            _ = await engine.moveOriginals()
+            if await engine.hasSentOriginals { sent.set(revision) }
         }
         let isInTime = await clock.within(timing.closing) { await last.value }
         if !isInTime { last.cancel() }
-        book.sent = book.originals == nil && book.status.originalsLeft == 0 ? sent.value : nil
+        book.sent = sent.value
         book.cutOff()
         let ending = book.before
         book.before = Task { await ending?.value; await last.value }
         change(book)
+        return true
     }
     /// The book was not closed after all: the user cancelled, or it could not be saved.
     public func closeWasCancelled(_ id: OpenBookID) {
