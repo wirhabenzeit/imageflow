@@ -115,10 +115,11 @@ final class SidebarThumbnailStore {
 
         inFlight.insert(id)
         waiters[id] = [completion]
-        let url = item.url
+        let url = item.url, isExchanged = item.isExchanged
         let maxPixelSize = sidebarThumbnailMaxPixelSize
         decodeQueue.async { [weak self] in
-            let image = sidebarDecodeThumbnail(url: url, maxPixelSize: maxPixelSize)
+            let decoded = sidebarDecodeThumbnail(url: url, maxPixelSize: maxPixelSize)
+            let image = isExchanged ? decoded.flatMap(exchangingHalves) : decoded
             Task { @MainActor [weak self] in
                 self?.finish(id: id, image: image)
             }
@@ -138,6 +139,11 @@ final class SidebarThumbnailStore {
         for callback in callbacks {
             callback(image)
         }
+    }
+
+    /// Has the tile of a sheet whose pages are swapped at once, from that of the sheet it stands in for.
+    func exchange(_ item: SheetItem, for standIn: SheetItem) {
+        if let image = cachedImage(for: item.id).flatMap(exchangingHalves) { store(image, for: standIn.id) }
     }
 
     private func store(_ image: CGImage, for id: UUID) {
@@ -2025,14 +2031,8 @@ private final class SidebarTileCell: NSTableCellView {
         setAccessibilityLabel(accessibilityLabel)
         setAccessibilityHelp(accessibilityHelp)
         setAccessibilityIdentifier("sidebar.sheet.\(index)")
-        if compact {
-            // The rail has no labels: the tooltip names the sheet.
-            toolTip = title
-        } else if let subtitle, !subtitle.isEmpty {
-            toolTip = "\(title), \(subtitle)\n\(item.url.path)"
-        } else {
-            toolTip = "\(title)\n\(item.url.path)"
-        }
+        // The rail has no labels: there the tooltip names the sheet.
+        toolTip = compact ? title : nil
 
         let failureState: SidebarThumbnailView.LoadState = item.isReadable ? .failed : .loading
         if let cached = SidebarThumbnailStore.shared.cachedImage(for: item.id) {

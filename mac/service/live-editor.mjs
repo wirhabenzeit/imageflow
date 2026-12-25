@@ -29,11 +29,14 @@ const ISOLATION_CSS = `
 /* For full-bleed photos allow the image to extend over the gutter, without
    darkening the entire facing page during a drag. */
 html.${HTML_CLASS} .crop-editor.active .crop-window { box-shadow: none !important; }
-/* The crop and text bars are drawn natively at the bottom of the canvas (window.__imageflowEditBar), so they neither
+/* The edit bars are drawn natively at the bottom of the canvas (window.__imageflowEditBar), so they neither
    float inside the spread nor scale with zoom. They stay laid out, only invisible, so the flyouts anchored to them
-   (discard prompt, save errors, restored drafts) still show. The element editor's bar has no native counterpart. */
-html.${HTML_CLASS} :is(.crop-toolbar, .inline-text-bar) { visibility: hidden !important; pointer-events: none !important; }
-html.${HTML_CLASS} :is(.crop-toolbar, .inline-text-bar) .bar-flyout { visibility: visible !important; pointer-events: auto !important; }
+   (discard prompt, save errors, restored drafts) still show. A popover's own bar keeps the focus, for its keys, and so
+   is there, without a look of its own. */
+html.${HTML_CLASS} :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *) { visibility: hidden !important; pointer-events: none !important; }
+html.${HTML_CLASS} .edit-popover-compact { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: none !important;
+  backdrop-filter: none !important; pointer-events: none !important; }
+html.${HTML_CLASS} :is(.crop-toolbar, .inline-editor-bar, .edit-popover-compact) .bar-flyout { visibility: visible !important; pointer-events: auto !important; }
 html.${HTML_CLASS} .crop-editor[data-imageflow-clip="left"] { clip-path: inset(0 50% 0 0) !important; }
 html.${HTML_CLASS} .crop-editor[data-imageflow-clip="right"] { clip-path: inset(0 0 0 50%) !important; }
 html.${HTML_CLASS}, html.${HTML_CLASS} body {
@@ -626,7 +629,7 @@ function installEditBar() {
   if (window.__imageflowEditBar) return;
   let version = 0;
   const sources = new Map();
-  const current = () => sources.get('text') ?? sources.get('crop');
+  const current = () => ['text', 'crop', 'element', 'popover'].map((kind) => sources.get(kind)).find(Boolean);
   const getState = () => {
     const source = current();
     return { version, ...(source ? source.state : { kind: 'none' }) };

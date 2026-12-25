@@ -1,5 +1,6 @@
 // The edited sheet while the canvas zooms: sharp at every zoom, also the last, and never presented laid out for another scale than its texture has.
 // The sheet's frame is made slow at every new scale or size, as a full page of a real book is: that is when a frame of the wrong scale has time to show.
+// The bar of what is edited stands at the foot of the canvas, at the same place and of the same height at every zoom, whatever is edited.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/zoom.mjs    (opens a window; a locked screen is enough)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -17,6 +18,10 @@ const copy = { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlin
 await mkdir(home);
 await cp(resolve('sample/starter'), book, { ...copy, filter: path => basename(path) !== 'node_modules' });
 await cp(resolve('sample/shared/photos'), join(book, 'photos'), copy);
+// A map in place of the first panorama.
+const project = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
+project.spreads.splice(project.spreads.findIndex(one => one.definition === 'panorama'), 1, { id: 'where', definition: 'map', params: {}, boxes: {} });
+await writeFile(join(book, 'project.json'), JSON.stringify(project, null, 2));
 // A green patch in the sheet's lower right corner, and the wait.
 const index = join(book, 'template/index.tsx');
 await writeFile(index, await readFile(index, 'utf8') + `
@@ -160,6 +165,34 @@ try {
   await evaluate(`(() => { document.querySelector('#zoom-far').remove(); return true; })()`);
   assert.equal((await debug()).paint.colors.at(-1).split(' ')[10], '10c030');
   console.log('ok   pointer, text, caret and dropdown in the part');
+  // A text, a photo, the settings of a story and a map: one bar, at one place, however large the sheet is.
+  const feet = new Set(), inspector = command => tell({ cmd: 'inspector', ...command });
+  for (const [kind, sheet, id] of [['text', 1, 'field:heading'], ['crop', 1, 'hero'], ['popover', 8, 'body'], ['element', 5, 'map']]) {
+    const { ids } = await tell({ cmd: 'sidebar', op: 'state' });
+    await surface({ zoom: 1 });
+    await tell({ cmd: 'sidebar', op: 'select', sheet });
+    await until('what is on sheet ' + sheet, async () => {
+      const [side, now] = [await tell({ cmd: 'sidebar', op: 'state' }), await inspector({ op: 'state' })];
+      return side.ready && side.aligned && now.spreadId === ids[sheet] && now.contents;
+    });
+    if (kind === 'element') await tell({ cmd: 'eval', script: `window.__imageflowOpenEditor({ element: 'map' }).then(() => 'true')` });
+    else await inspector({ op: 'selectContent', id });
+    const bar = await until('the bar of the ' + kind, async () => { const now = await tell({ cmd: 'editBar' }); return now.kind === kind && !now.hidden && now; }, 20);
+    for (const zoom of [1, 2.5, 3.6]) {
+      await surface({ zoom });
+      await painted(surface);
+      const { frame: [x, y, width, height], canvas, hidden } = await tell({ cmd: 'editBar' });
+      assert.ok(!hidden && width === bar.frame[2], `${kind} at ${zoom}: ${width} wide, not ${bar.frame[2]}`);
+      assert.ok(Math.abs(x + width / 2 - canvas[0] - canvas[2] / 2) < 1.5 && x >= canvas[0], `${kind} at ${zoom}: in the middle of the canvas`);
+      feet.add([y - canvas[1], height].join());
+      // Nothing of the page's own bars shows, which grow with the sheet.
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('.crop-toolbar, .inline-editor-bar, .edit-popover-compact > *')].filter(one => getComputedStyle(one).visibility !== 'hidden' && getComputedStyle(one).display !== 'none').map(one => one.className)`), [], kind);
+    }
+    await tell({ cmd: 'editBar', op: 'done' });
+    await until('the bar goes', async () => (await tell({ cmd: 'editBar' })).hidden, 10);
+  }
+  assert.equal(feet.size, 1, 'one place and height above the panel: ' + [...feet].join(' | '));
+  console.log('ok   the bar of a text, a photo, a story and a map at one place at every zoom');
   await request({ cmd: 'quit' });
   await Promise.race([exited, sleep(10_000)]);
 } catch (error) {

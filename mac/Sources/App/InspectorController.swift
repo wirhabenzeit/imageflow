@@ -142,6 +142,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private static let parametersCollapsedKey = "inspector.parametersCollapsed"
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
     private(set) var stateSheet: Int?
+    /// The files of the book, for a setting that names one.
+    private(set) var files: [InspectorForm.File] = []
     /// Of which book the picker's state is, where the app edits it.
     private var layoutsRevision: BookRevision?
     /// The sheet the parameter inspector's state describes — the sheet a family choice or a parameter changes.
@@ -363,6 +365,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// rebuild only when the schema changed. The same reply carries the spread's contents, which fill the
     /// On-this-spread section.
     func applyInspector(_ state: InspectorForm, for sheet: Int, revision: String? = nil) {
+        files = state.files ?? files
         // Controls that go enter what they hold back first, as a change of what they showed.
         if book.editing != nil, !parameterInspector.keepsControls(for: state) { parameterInspector.commitPending() }
         inspectorSheet = sheet

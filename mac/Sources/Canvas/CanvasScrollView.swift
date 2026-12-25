@@ -101,6 +101,12 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        // A scroll view keeps the color it had for the other appearance until it is given one that is not equal.
+        effectiveAppearance.performAsCurrentDrawingAppearance { backgroundColor = Self.surface.usingColorSpace(.sRGB) ?? Self.surface }
+    }
+
     override func magnify(with event: NSEvent) {
         magnify(by: event.magnification, atWindowPoint: event.locationInWindow)
     }

@@ -8,7 +8,7 @@ import type { EditTarget, SourceUsage } from './editing';
 import type { EditOperation, EditOperations } from './desktop';
 import { resolveEditBarAction, textBar } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
-import { EditBar, useBarRevision } from './EditBar';
+import { EditBar, editBarHost, useBarRevision } from './EditBar';
 import { DiscardPrompt } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
@@ -20,9 +20,6 @@ import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
 import type { EmbeddedFinishRef } from './embedded-editor';
-
-// The native shell's edit bar (installed on `window` by mac/service/live-editor.mjs; absent in the standalone app).
-type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
 
 // The field as the operation `set_parameter` of src/project-commands.ts names it.
 function fieldAddress(spread: string, { scope, page, owner }: EditTarget) {
@@ -306,7 +303,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   };
   const barKey = JSON.stringify(barState);
   useEffect(() => {
-    const bar = (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
+    const bar = editBarHost();
     if (!bar) return;
     const run = (name: string, payload: Record<string, unknown>) => barRun.current(name, payload);
     bar.publish('text', barState, run);

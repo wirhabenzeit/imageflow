@@ -461,7 +461,16 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     if (sheet < 0) return console.log('     (this book has no pages to swap)');
     await window.select(sheet);
     const was = sheetOf(start, ids[sheet]).pages ?? {};
-    const after = await edit('swap', () => window.sidebar('swap', { sheet }));
+    // At once the pictures there are, the other way round, in the sidebar, on the canvas and over the live sheet; then what is drawn takes their place.
+    let first;
+    const blanks = await window.sidebar('state');
+    const after = await edit('swap', async () => { first = await window.sidebar('swap', { sheet }); });
+    assert.deepEqual(first.swapped, [ids[sheet]], 'the halves are exchanged before anything is drawn');
+    assert.notEqual(first.items[sheet], blanks.items[sheet]);
+    assert.ok(first.coversLiveSheet, 'the live sheet too');
+    const drawn = await until('what is drawn takes its place', async () => { const now = await window.sidebar('state'); return !now.swapped.length && !now.coversLiveSheet && now; }, 15);
+    assert.notEqual(drawn.items[sheet], first.items[sheet]);
+    assert.deepEqual([drawn.placeholderDraws, drawn.blankedTiles], [blanks.placeholderDraws, blanks.blankedTiles], 'without a blank in between');
     const now = sheetOf(after.saved, ids[sheet]).pages ?? {};
     assert.deepEqual([now.left, now.right], [was.right, was.left]);
     assert.equal(after.undo, 'Pages swapped');

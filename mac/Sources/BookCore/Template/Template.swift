@@ -52,7 +52,8 @@ public struct Parameter: Equatable, Sendable {
         self.placeholder = placeholder; self.step = step; self.unit = unit; self.optionLabels = optionLabels; self.precision = precision
         showsCaption = false
     }
-    init(_ json: JSON) throws {
+    /// As a template declares it, which is also how the page's edit bar names it.
+    public init(_ json: JSON) throws {
         guard let declared = json.object, let type = declared.string("type") else { throw TemplateError(problem: "a parameter has no type") }
         label = declared.string("label") ?? ""
         description = declared.string("description")

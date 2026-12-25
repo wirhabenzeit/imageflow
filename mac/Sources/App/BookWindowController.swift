@@ -160,6 +160,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Hosts the editor over the selected sheet. While the editor is nearly transparent the container reports
     /// no hit-test target, so clicks, scrolls and gestures fall through to the sheet preview beneath.
     var editorContainer: EditorContainerView?
+    /// Over the editor while it has yet to draw a swap of the sheet's pages (BookWindowController+Swap.swift).
+    var swappedLiveSheet: SwappedSheetView? { didSet { if oldValue !== swappedLiveSheet { oldValue?.removeFromSuperview() } } }
     let presentation = EditorPresentation()
     /// The editor URL from the document service.
     var base: URL?
@@ -291,7 +293,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             assetStripEdge.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             assetStripEdge.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
             assetStripEdge.centerYAnchor.constraint(equalTo: assetStrip.topAnchor),
-            assetStripEdge.heightAnchor.constraint(equalToConstant: 6),
+            assetStripEdge.heightAnchor.constraint(equalToConstant: 8),
 
             editBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             editBar.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
@@ -302,6 +304,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private func connectEditBar() {
         editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
+        editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
+        editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
         presentation.onRevealed = { [weak self] in self?.applyEditBar() }
     }
 
@@ -408,10 +412,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if editBarState != .none {
             editBarState = .none
             editBarAppliedAt = Date()
-            editBar.apply(.none)
+            applyToEditBar(.none)
             inspector?.updateEditBarState(.none)
         }
         reportEditing(false)
+    }
+
+    /// The page gets the keys back from a field of the bar that goes.
+    private func applyToEditBar(_ state: EditBarState) {
+        let hadKeys = (window.firstResponder as? NSView)?.isDescendant(of: editBar) == true
+        editBar.apply(state)
+        if hadKeys, state.kind == .none, let browser { window.makeFirstResponder(browser) }
     }
 
     /// Tells what draws the book whether the user is editing in the page (an open editor, typing, a drag): it holds back the
@@ -443,18 +454,26 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let wasText = editBarState.kind == .text
         editBarState = next
         editBarAppliedAt = Date()
-        editBar.apply(next)
+        editBar.availableWidth = canvas.frame.width - 24
+        applyToEditBar(next)
         inspector?.updateEditBarState(next)
         syncSelectionHint()
         // Typing, saving and closing a text editor change the page's backups: the app's copy follows.
         if next.kind == .text || wasText { mirrorDrafts() }
     }
 
+    /// Whether a place in the window shows the live sheet. The browser's view is as large as the sheet: it goes on behind the asset
+    /// panel, the sidebar and the Inspector, where a scroll is theirs.
+    private func isOverEditor(_ windowPoint: NSPoint) -> Bool {
+        guard let browser, browser.bounds.contains(browser.convert(windowPoint, from: nil)),
+              canvas.bounds.contains(canvas.convert(windowPoint, from: nil)) else { return false }
+        return !assetStripEdge.frame.contains(canvasColumn.convert(windowPoint, from: nil))
+    }
+
     /// True when the Crop editor is open and `windowPoint` lies over the photo box being cropped.
     private func cropPhotoPoint(for windowPoint: NSPoint) -> CGPoint? {
-        guard editBarState.kind == .crop, let browser, browser.alphaValue >= 0.5 else { return nil }
+        guard editBarState.kind == .crop, let browser, browser.alphaValue >= 0.5, isOverEditor(windowPoint) else { return nil }
         let local = browser.convert(windowPoint, from: nil)
-        guard browser.bounds.contains(local) else { return nil }
         let y = browser.isFlipped ? local.y : browser.bounds.height - local.y
         let point = CGPoint(x: local.x, y: y)
         guard let frame = editBarState.frame else { return point }
@@ -1198,7 +1217,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, event.window === self.window, let browser = self.browser else { return event }
             if self.presentation.handlePopupWheel(browser, event) { return nil }
-            guard browser.bounds.contains(browser.convert(event.locationInWindow, from: nil)) else { return event }
+            guard self.isOverEditor(event.locationInWindow) else { return event }
             if event.modifierFlags.contains(.control), let point = self.cropPhotoPoint(for: event.locationInWindow) {
                 let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.008 : 0.08
                 let delta = min(max(event.scrollingDeltaY * scale, -0.35), 0.35)
@@ -1221,7 +1240,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 }
                 return nil
             }
-            let overEditor = browser.bounds.contains(browser.convert(event.locationInWindow, from: nil))
+            let overEditor = self.isOverEditor(event.locationInWindow)
             if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
                 self.pinchInEditor = overEditor
             }
@@ -1292,6 +1311,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// right after a click (focusing a sheet moves the viewport too).
     private func viewportChanged() {
         placeBrowser()
+        editBar.availableWidth = canvas.frame.width - 24
         // Not with every step of a scroll: setting the toolbar's items lays it out again, which costs more than the scroll.
         let shown = ViewportChrome(canvas)
         if shown != viewportChrome {
@@ -1371,6 +1391,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                                           sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
             return
         }
+        swappedLiveSheet = nil
         sessionRevision = currentRevision
         clearZoomTransform()
         if page?.hasEnded == true { dropEditor() }
@@ -1894,6 +1915,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func hideEditor() {
+        swappedLiveSheet = nil
         guard let browser else { return }
         setEditorVisible(browser, false)
         applyEditBar()

@@ -9,6 +9,8 @@ final class EditorPresentation {
     }
     func dismissPopup(_ view: NSView) { IFDismissPopup(view) }
     let usesDocumentSurface = true
+    /// Whether AppKit can draw what the editor shows into a bitmap.
+    static let isDrawnHere = true
     let isRevealing = false
     var onRevealed: (() -> Void)?
 }

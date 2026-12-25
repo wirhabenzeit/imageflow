@@ -4,7 +4,7 @@
 // the surfaces the description does not hold: `panels` by the id of the item or menu option that opens one, `surfaces`
 // by the id of the group they are drawn before.
 
-import { Fragment, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { ComponentPropsWithRef, MouseEvent, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
 import { ActionMenu, Submenu } from './ActionMenu';
 import { editBarSignature } from './edit-bar';
@@ -26,6 +26,37 @@ export function useBarRevision(bar: Bar): Bar {
   const signature = editBarSignature(bar);
   if (signature !== last.current.signature) last.current = { signature, revision: ++revisions };
   return { ...bar, revision: last.current.revision };
+}
+
+/** What the native Mac app installs to draw the bars itself (mac/service/live-editor.mjs). `run` does one of a bar's actions. */
+export type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
+export const editBarHost = () => (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
+
+/**
+ * Hands an element's or a popover's bar to the native app, which draws it from its description. In the standalone app nothing listens. The app
+ * sends `item` with the action's item, revision and value as JSON; `done` is of whatever the bar is by then, after what was entered just before
+ * it. `cancel` is Escape in one of the app's own fields.
+ */
+export function useNativeBar(bar: Bar | undefined, onAction: (action: EditBarAction) => void, cancel: () => void) {
+  const latest = useRef({ bar, onAction, cancel });
+  latest.current = { bar, onAction, cancel };
+  const described = bar && JSON.stringify(bar), kind = bar?.owner.kind, label = bar?.label;
+  useEffect(() => {
+    const host = editBarHost();
+    if (!host || !described || !kind) return;
+    const run = (name: string, payload: Record<string, unknown>) => {
+      const { bar, onAction, cancel } = latest.current;
+      if (!bar) return false;
+      if (name === 'item') onAction({ owner: bar.owner, revision: Number(payload.revision), itemId: String(payload.itemId),
+        ...(typeof payload.value === 'string' ? { value: JSON.parse(payload.value) as unknown } : {}) });
+      else if (name === 'done') onAction({ owner: bar.owner, revision: bar.revision, itemId: 'done' });
+      else if (name === 'cancel') cancel();
+      else return false;
+      return true;
+    };
+    host.publish(kind, { kind, label, bar: described }, run);
+    return () => host.retract(kind, run);
+  }, [described, kind, label]);
 }
 
 // The letters of the text marks' buttons, by their icon.

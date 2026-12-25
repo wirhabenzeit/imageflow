@@ -111,10 +111,11 @@ final class SheetImageCache {
             return nil
         }
         pending.insert(key)
-        let url = item.url
+        let url = item.url, isExchanged = item.isExchanged
         let size = Self.decodeSize(item, bucket: bucket)
         decodeQueue.async { [weak self] in
-            let decoded = Self.decode(url: url, maxPixelSize: size)
+            var decoded = Self.decode(url: url, maxPixelSize: size)
+            if isExchanged { decoded = decoded.flatMap(exchangingHalves) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else {
@@ -143,6 +144,12 @@ final class SheetImageCache {
             decodeQueue.async { continuation.resume(returning: Self.decode(url: url, maxPixelSize: size)) }
         }
         if let image { store(image, for: Key(itemID: item.id, bucket: bucket)) }
+    }
+
+    /// Has the picture of a sheet whose pages are swapped at once, from what is there of the sheet it stands in for.
+    func exchange(_ item: SheetItem, for standIn: SheetItem) {
+        guard let key = images.keys.filter({ $0.itemID == item.id }).max(by: { $0.bucket < $1.bucket }), let image = images[key].flatMap(exchangingHalves) else { return }
+        store(image, for: Key(itemID: standIn.id, bucket: key.bucket))
     }
 
     func store(_ image: CGImage, for key: Key) {
