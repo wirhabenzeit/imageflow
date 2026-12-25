@@ -58,6 +58,11 @@ void IFSetBrowserProxy(NSView *view, NSDictionary<NSString *, NSString *> *proxy
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
 
+/// Has the page painted whole, however far the canvas is zoomed in, and nothing presented until the matching
+/// IFSurfaceReleaseWhole: for a picture of the sheet. `ready` is called on the main thread, after 3 s at the latest.
+void IFSurfaceHoldWhole(NSView *view, void (^ready)(void));
+void IFSurfaceReleaseWhole(NSView *view);
+
 /// Closes an open <select> dropdown (or any other popup widget) of an off-screen editor. Safe when none is open.
 /// The surface already does this itself on a click elsewhere, a resolution change and window deactivation; call it
 /// for anything else that moves the page away from its dropdown, such as a pinch zoom of the canvas.
@@ -71,6 +76,9 @@ bool IFSurfaceHandleWheel(NSView *view, NSEvent *event);
 /// IMAGEFLOW_TEST_CONTROL is set). Pass command -1 to cancel the menu. Return nil / false when there is nothing.
 NSString * _Nullable IFSurfaceDebugState(NSView *view);
 bool IFSurfaceChooseMenuItem(NSView *view, int command);
+/// Notes from now on the colors every presented frame has at a point of the layout and in the 8 pixels on either side of it,
+/// for IFSurfaceDebugState.
+void IFSurfaceWatch(NSView *view, double x, double y);
 
 /// Same as IFSurfaceHandleWheel with a synthetic delta at `point` in the view's own (layout) coordinates.
 bool IFSurfaceWheelAt(NSView *view, NSPoint point, double dx, double dy, bool precise, uint32_t modifiers);

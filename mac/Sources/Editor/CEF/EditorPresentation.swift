@@ -18,7 +18,7 @@ extension BookWindowController {
         if container.superview == nil { canvas.document.addSubview(container) }
         if container.frame != rect { container.frame = rect }
         if view.frame != container.bounds { view.frame = container.bounds }
-        IFUpdateSurface(view, canvas.magnification * window.backingScaleFactor)
+        IFUpdateSurface(view, canvas.magnification * (TestControl.backingScale ?? window.backingScaleFactor))
     }
 
     func setEditorVisible(_ view: NSView, _ visible: Bool) {

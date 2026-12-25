@@ -829,7 +829,13 @@ static void IFSurfaceCompositionChanged(IFSurface *surface, const cef_range_t *r
                                         const cef_rect_t *bounds) {
   if (!range || range->from == UINT32_MAX) return;
   std::vector<NSRect> rects;
-  for (size_t i = 0; i < count; ++i) rects.push_back(NSMakeRect(bounds[i].x, bounds[i].y, bounds[i].width, bounds[i].height));
+  const bool ownProcess = [surface focusedFrameHasOwnProcess];
+  for (size_t i = 0; i < count; ++i) {
+    NSRect rect = IFLayoutRect(surface, NSMakeRect(bounds[i].x, bounds[i].y, bounds[i].width, bounds[i].height));
+    // The sizes in a frame of another process are the frame's own, see -compositionChanged:bounds:.
+    if (ownProcess) rect.size = NSMakeSize(bounds[i].width, bounds[i].height);
+    rects.push_back(rect);
+  }
   uint32_t from = std::min(range->from, range->to), to = std::max(range->from, range->to);
   [surface compositionChanged:NSMakeRange(from, to - from) bounds:std::move(rects)];
 }
