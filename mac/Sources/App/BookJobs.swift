@@ -179,6 +179,9 @@ final class BookJobs {
             defer { copy.end() }
             exportProgress(ServiceProgress(text: cover ? "Rendering cover…" : "Rendering spreads…"))
             let (pdf, found) = try await editing.pages.printed(copy, cover: cover)
+            // How often each kind of finding, which the notice only counts.
+            let kinds = [("error", found.errors), ("warning", found.warnings)].flatMap { name, all in Dictionary(grouping: all) { $0.code ?? "PDF" }.map { "\($0.value.count) × \(name) \($0.key)" } }.sorted()
+            if !kinds.isEmpty { fputs("Export: " + kinds.joined(separator: ", ") + "\n", stderr) }
             try await copy.checkIsCurrent()
             try Task.checkCancellation()
             if !found.errors.isEmpty, !Self.automated, !(await mayExport(found.errors.map(\.message))) { return finish("Export cancelled.") }
