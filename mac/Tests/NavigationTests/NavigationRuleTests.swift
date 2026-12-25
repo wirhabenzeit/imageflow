@@ -49,6 +49,18 @@ final class NavigationRuleTests: XCTestCase {
         }
     }
 
+    /// The app answers `https://editor/` and `https://render/` in its own process.
+    func testThePagesThatTheAppAnswersItself() {
+        let own = NavigationRule(page: "https://editor/", frames: "https://render/")
+        XCTAssertTrue(own.allows("https://editor/", isMainFrame: true))
+        XCTAssertTrue(own.allows("https://render/render/abc-1?view=sheet", isMainFrame: false))
+        for url in ["https://render/render/abc-1/data", "https://render:8443/render/abc-1", "https://example.com/render/abc-1", "http://render/render/abc-1"] {
+            XCTAssertFalse(own.allows(url, isMainFrame: false), url)
+        }
+        XCTAssertFalse(own.allows("https://example.com/", isMainFrame: true))
+        XCTAssertFalse(NavigationRule(page: "https://example.com/").allows("https://example.com/", isMainFrame: true))
+    }
+
     func testAPreviewPageEmbedsOnlyItsOwnDocuments() {
         let preview = NavigationRule(page: frames)
         XCTAssertTrue(preview.allows("about:blank", isMainFrame: false))

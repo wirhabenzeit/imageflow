@@ -5,19 +5,19 @@ import ImageFlowEditing
 import ImageFlowPictures
 
 /// The panels of a book that the app edits itself, from the book and the declarations of its template: they show an edit as soon as the book has it. What a
-/// template calls its sheets comes from the page a moment later. Only the pictures of the sheets and of the layout picker's tiles come from the document service still, which
-/// `ServiceFollower` has the addresses of.
+/// template calls its sheets comes from the page a moment later. The pictures of the sheets and of the layout picker's tiles are drawn by hidden
+/// pages, whose addresses `LocalDrawings` has.
 @MainActor
 final class SwiftPanels: BookPanels {
     var onDrawing: ((ShownDrawing) -> Void)?
-    var drawing: ShownDrawing? { follower.drawing }
+    var drawing: ShownDrawing? { drawings.drawing }
     var onNews: ((PanelNews) -> Void)?
 
     private let queue: EditQueue
     private let pictures: DocumentPictures?
     private let declarations: TemplatePages
     private let sites: BookSites
-    private let follower: ServiceFollower
+    private let drawings: LocalDrawings
     /// Tells the tiles of this open book from those of another: what the sites give may be another thing by then.
     private let id = UUID().uuidString
 
@@ -30,10 +30,10 @@ final class SwiftPanels: BookPanels {
     /// A page that is not on show, or has no such layout, never says what is marked there.
     private static let patience = Duration.seconds(3)
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ follower: ServiceFollower) {
-        (self.queue, self.pictures, self.declarations, self.sites, self.follower) = (queue, pictures, declarations, sites, follower)
-        follower.onTiles = { [weak self] in self?.onNews?(.tiles) }
-        follower.onDrawing = { [weak self] in self?.onDrawing?($0) }
+    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
+        (self.queue, self.pictures, self.declarations, self.sites, self.drawings) = (queue, pictures, declarations, sites, drawings)
+        drawings.onTiles = { [weak self] in self?.onNews?(.tiles) }
+        drawings.onDrawing = { [weak self] in self?.onDrawing?($0) }
     }
 
     private var template: String { declarations.bundle?.lastPathComponent ?? "" }
@@ -57,11 +57,11 @@ final class SwiftPanels: BookPanels {
     func layouts(of sheet: String) async throws -> PanelAnswer<LayoutsState>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:], template = template
-        // The service has read again what the sites give when it says so.
-        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), book, snapshot, details, linked, template, network: sites.isAllowed ? sites.allowed + ["\(id) \(follower.loads)"] : []) else { return nil }
+        // What the sites give is loaded again with every loading of the book.
+        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), book, snapshot, details, linked, template, network: sites.isAllowed ? sites.allowed + ["\(id) \(drawings.loads)"] : []) else { return nil }
         let page = picker.page?.rawValue
         return PanelAnswer(state: LayoutsState(spreadId: sheet, page: page, current: picker.current, previewKey: key + (page.map { ":" + $0 } ?? ""),
-                                               batchRenderURL: follower.tiles(of: sheet, page: page, in: snapshot.revision) ?? "", choices: picker.choices.map { choice in
+                                               batchRenderURL: drawings.tiles(of: sheet, page: page, in: snapshot.revision) ?? "", choices: picker.choices.map { choice in
             LayoutChoice(id: choice.id, label: choice.label, allowed: choice.isAllowed, span: choice.span.rawValue, consequence: choice.consequence, aspectRatio: choice.aspectRatio)
         }), revision: snapshot.revision)
     }

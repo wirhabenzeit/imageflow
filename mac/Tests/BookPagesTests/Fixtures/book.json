@@ -1,0 +1,907 @@
+{
+ "given": {
+  "id": "11111111-2222-3333-4444-555555555555",
+  "scope": "99999999-2222-3333-4444-555555555555",
+  "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "font": "inter-latin-400-normal.woff2",
+  "sites": [
+   "https://tiles.example.org"
+  ],
+  "project": "{\"schemaVersion\":7,\"title\":\"Tränen – \\\"Quoted\\\" \\\\ </script>\",\"bookId\":\"01234567-0123-4123-8123-0123456789ab\",\"template\":{\"id\":\"test\",\"version\":\"1\"},\"params\":{},\"spreads\":[],\"texts\":{\"tx-own\":\"texts/tx-0123456789ab-story.md\",\"tx-lost\":\"texts/lost.md\"},\"files\":{\"fl-own\":\"files/fl-0123456789ab-Track.GPX\",\"fl-away\":{\"path\":\"/elsewhere/data.csv\",\"linked\":true}}}",
+  "photos": "{\"7\":{\"photos\":{\"cloud\":\"ABCDEFGH:007:xyz\"}},\"ph-file\":{\"path\":\"photos/ph-0123456789ab-harbour.jpg\",\"title\":\"\",\"caption\":\"The harbour\"},\"ph-loading\":{\"photos\":{\"cloud\":\"ABCDEFGH:001:xyz\",\"name\":\"IMG_1.HEIC\"}},\"ph-offline\":{\"lightroom\":{\"catalog\":\"CATALOG-0001\",\"uuid\":\"UUID-0000-0001\",\"name\":\"DSC_1.NEF\"},\"title\":\"Mine\"},\"ph-elsewhere\":{\"path\":\"/imageflow-unlocated/ph-elsewhere/a.jpg\",\"linked\":true},\"ph-gone\":{\"path\":\"photos/gone.jpg\"}}",
+  "reports": {
+   "7": {
+    "state": "available",
+    "outOfDate": true,
+    "drawn": true,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 4000,
+     "height": 3000,
+     "verified": "2026-12-01T10:00:00.000Z",
+     "captured": {
+      "dateTime": "2023-01-02T03:04:05",
+      "offset": null
+     },
+     "provided": {
+      "credit": "Someone"
+     },
+     "extra": {
+      "favorite": true
+     }
+    }
+   },
+   "ph-file": {
+    "state": "available",
+    "modified": "2026-05-04T03:02:01.234Z",
+    "drawn": true,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 4000,
+     "height": 3000,
+     "verified": "2026-12-01T10:00:00.000Z"
+    }
+   },
+   "ph-loading": {
+    "state": "pending",
+    "drawn": false,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 30,
+     "height": 20,
+     "verified": "2026-12-01T10:00:00.000Z"
+    }
+   },
+   "ph-offline": {
+    "state": "offline",
+    "problem": "Lightroom Classic is not connected.",
+    "drawn": true,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 4000,
+     "height": 3000,
+     "verified": "2026-12-01T10:00:00.000Z",
+     "captured": {
+      "dateTime": "2024-05-06T07:08:09",
+      "offset": "+02:00"
+     },
+     "location": {
+      "latitude": 47.1,
+      "longitude": 8.5
+     },
+     "camera": {
+      "make": "Nikon",
+      "model": "Z 6"
+     },
+     "provided": {
+      "title": "Theirs",
+      "caption": "Their caption"
+     },
+     "extra": {
+      "rating": 4,
+      "flag": "pick",
+      "keywords": [
+       "sea"
+      ]
+     }
+    }
+   },
+   "ph-elsewhere": {
+    "state": "unapproved",
+    "problem": "Not approved on this Mac.",
+    "drawn": true,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 4000,
+     "height": 3000,
+     "verified": "2026-12-01T10:00:00.000Z"
+    }
+   },
+   "ph-gone": {
+    "state": "missing",
+    "problem": "Missing book file: photos/gone.jpg",
+    "drawn": false,
+    "fact": {
+     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "width": 4000,
+     "height": 3000,
+     "verified": "2026-12-01T10:00:00.000Z"
+    }
+   }
+  },
+  "contents": {
+   "texts/tx-0123456789ab-story.md": "# Über\n\nA line.\n"
+  }
+ },
+ "summary": {
+  "id": "11111111-2222-3333-4444-555555555555",
+  "folder": "Small.imageflow",
+  "viewKey": "view",
+  "project": {
+   "schemaVersion": 4,
+   "title": "Tränen – \"Quoted\" \\ </script>",
+   "bookId": "01234567-0123-4123-8123-0123456789ab",
+   "template": {
+    "id": "test",
+    "version": "1"
+   },
+   "params": {},
+   "texts": {
+    "tx-own": "texts/tx-0123456789ab-story.md",
+    "tx-lost": "texts/lost.md"
+   },
+   "files": {
+    "fl-own": "files/fl-0123456789ab-Track.GPX",
+    "fl-away": {
+     "path": "/elsewhere/data.csv",
+     "linked": true
+    }
+   },
+   "spreads": []
+  },
+  "photoIndex": {
+   "7": {
+    "photos": {
+     "cloud": "ABCDEFGH:007:xyz"
+    }
+   },
+   "ph-file": {
+    "path": "photos/ph-0123456789ab-harbour.jpg",
+    "caption": "The harbour",
+    "title": ""
+   },
+   "ph-loading": {
+    "photos": {
+     "cloud": "ABCDEFGH:001:xyz",
+     "name": "IMG_1.HEIC"
+    }
+   },
+   "ph-offline": {
+    "title": "Mine",
+    "lightroom": {
+     "catalog": "CATALOG-0001",
+     "uuid": "UUID-0000-0001",
+     "name": "DSC_1.NEF"
+    }
+   },
+   "ph-elsewhere": {
+    "path": "/imageflow-unlocated/ph-elsewhere/a.jpg",
+    "linked": true
+   },
+   "ph-gone": {
+    "path": "photos/gone.jpg"
+   }
+  },
+  "photos": {
+   "7": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/thumb/7",
+   "ph-file": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/thumb/ph-file",
+   "ph-offline": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/thumb/ph-offline",
+   "ph-elsewhere": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/thumb/ph-elsewhere"
+  },
+  "photoRevisions": {
+   "7": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "ph-file": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "ph-offline": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "ph-elsewhere": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "photoDates": {
+   "7": {
+    "captured": "2023-01-02T03:04:05"
+   },
+   "ph-file": {
+    "captured": "2026-05-04T03:02:01.234Z",
+    "capturedEstimated": true
+   },
+   "ph-offline": {
+    "captured": "2024-05-06T07:08:09+02:00"
+   }
+  },
+  "photoSizes": {
+   "7": {
+    "width": 4000,
+    "height": 3000
+   },
+   "ph-loading": {
+    "width": 30,
+    "height": 20
+   },
+   "ph-gone": {
+    "width": 4000,
+    "height": 3000
+   },
+   "ph-file": {
+    "width": 4000,
+    "height": 3000
+   },
+   "ph-offline": {
+    "width": 4000,
+    "height": 3000
+   },
+   "ph-elsewhere": {
+    "width": 4000,
+    "height": 3000
+   }
+  },
+  "photoProvided": {
+   "7": {
+    "credit": "Someone"
+   },
+   "ph-offline": {
+    "title": "Theirs",
+    "caption": "Their caption"
+   }
+  },
+  "photoExtra": {
+   "7": {
+    "favorite": true
+   },
+   "ph-offline": {
+    "rating": 4,
+    "flag": "pick"
+   }
+  },
+  "texts": {
+   "tx-own": "# Über\n\nA line.\n"
+  },
+  "sources": {
+   "photo:7": {
+    "key": "photo:7",
+    "kind": "photo",
+    "id": "7",
+    "locator": {
+     "provider": "photos",
+     "cloud": "ABCDEFGH:007:xyz"
+    },
+    "name": "7",
+    "state": "available",
+    "outOfDate": true,
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "photo:ph-file": {
+    "key": "photo:ph-file",
+    "kind": "photo",
+    "id": "ph-file",
+    "locator": {
+     "provider": "package",
+     "path": "photos/ph-0123456789ab-harbour.jpg"
+    },
+    "name": "harbour.jpg",
+    "state": "available",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "photo:ph-loading": {
+    "key": "photo:ph-loading",
+    "kind": "photo",
+    "id": "ph-loading",
+    "locator": {
+     "provider": "photos",
+     "cloud": "ABCDEFGH:001:xyz",
+     "name": "IMG_1.HEIC"
+    },
+    "name": "IMG_1.HEIC",
+    "state": "unreadable",
+    "pending": true,
+    "problem": "The preview is still loading.",
+    "repairs": []
+   },
+   "photo:ph-offline": {
+    "key": "photo:ph-offline",
+    "kind": "photo",
+    "id": "ph-offline",
+    "locator": {
+     "provider": "lightroom",
+     "catalog": "CATALOG-0001",
+     "uuid": "UUID-0000-0001",
+     "name": "DSC_1.NEF"
+    },
+    "name": "DSC_1.NEF",
+    "state": "offline",
+    "problem": "Lightroom Classic is not connected.",
+    "cached": true,
+    "repairs": [
+     "launch"
+    ],
+    "away": "catalog"
+   },
+   "photo:ph-elsewhere": {
+    "key": "photo:ph-elsewhere",
+    "kind": "photo",
+    "id": "ph-elsewhere",
+    "locator": {
+     "provider": "linked",
+     "path": "/imageflow-unlocated/ph-elsewhere/a.jpg"
+    },
+    "name": "a.jpg",
+    "state": "unapproved",
+    "problem": "Original on another Mac",
+    "cached": true,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ],
+    "away": "other-mac"
+   },
+   "photo:ph-gone": {
+    "key": "photo:ph-gone",
+    "kind": "photo",
+    "id": "ph-gone",
+    "locator": {
+     "provider": "package",
+     "path": "photos/gone.jpg"
+    },
+    "name": "gone.jpg",
+    "state": "missing",
+    "problem": "Missing book file: photos/gone.jpg",
+    "cached": false,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ]
+   },
+   "markdown:tx-own": {
+    "key": "markdown:tx-own",
+    "kind": "markdown",
+    "id": "tx-own",
+    "path": "texts/tx-0123456789ab-story.md",
+    "linked": false,
+    "name": "story.md",
+    "state": "available",
+    "digest": "121bac80647e5ac4ea81352dd3965ef0197458c74d3d28528ebba7a7b00c6941"
+   },
+   "markdown:tx-lost": {
+    "key": "markdown:tx-lost",
+    "kind": "markdown",
+    "id": "tx-lost",
+    "path": "texts/lost.md",
+    "linked": false,
+    "name": "lost.md",
+    "state": "missing",
+    "problem": "Missing book file: texts/lost.md",
+    "cached": false,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ]
+   },
+   "file:fl-own": {
+    "key": "file:fl-own",
+    "kind": "file",
+    "id": "fl-own",
+    "path": "files/fl-0123456789ab-Track.GPX",
+    "linked": false,
+    "name": "Track.GPX",
+    "state": "available",
+    "digest": "b53b9a7e7640220fe6efaa08ad97e8d5db0deef003a7335b8b44666137b08906"
+   },
+   "file:fl-away": {
+    "key": "file:fl-away",
+    "kind": "file",
+    "id": "fl-away",
+    "path": "/elsewhere/data.csv",
+    "linked": true,
+    "name": "data.csv",
+    "state": "missing",
+    "problem": "Original missing: /elsewhere/data.csv",
+    "cached": true,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ],
+    "away": "mirror",
+    "mirrored": "2026-12-02T08:00:00.000Z"
+   }
+  },
+  "templateHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+ },
+ "data": {
+  "project": {
+   "schemaVersion": 4,
+   "title": "Tränen – \"Quoted\" \\ </script>",
+   "bookId": "01234567-0123-4123-8123-0123456789ab",
+   "template": {
+    "id": "test",
+    "version": "1"
+   },
+   "params": {},
+   "texts": {
+    "tx-own": "texts/tx-0123456789ab-story.md",
+    "tx-lost": "texts/lost.md"
+   },
+   "files": {
+    "fl-own": "files/fl-0123456789ab-Track.GPX",
+    "fl-away": {
+     "path": "/elsewhere/data.csv",
+     "linked": true
+    }
+   },
+   "spreads": []
+  },
+  "mode": "edit",
+  "network": [
+   "https://tiles.example.org"
+  ],
+  "photos": {
+   "7": {
+    "width": 4000,
+    "height": 3000,
+    "credit": "Someone",
+    "captured": {
+     "dateTime": "2023-01-02T03:04:05",
+     "offset": null
+    },
+    "src": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/photo/7"
+   },
+   "ph-file": {
+    "width": 4000,
+    "height": 3000,
+    "caption": "The harbour",
+    "title": "",
+    "src": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/photo/ph-file"
+   },
+   "ph-offline": {
+    "width": 4000,
+    "height": 3000,
+    "caption": "Their caption",
+    "title": "Mine",
+    "captured": {
+     "dateTime": "2024-05-06T07:08:09",
+     "offset": "+02:00"
+    },
+    "location": {
+     "latitude": 47.1,
+     "longitude": 8.5
+    },
+    "camera": {
+     "make": "Nikon",
+     "model": "Z 6"
+    },
+    "src": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/photo/ph-offline"
+   },
+   "ph-elsewhere": {
+    "width": 4000,
+    "height": 3000,
+    "src": "https://render/render/photos/99999999-2222-3333-4444-555555555555/0-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/photo/ph-elsewhere"
+   }
+  },
+  "texts": {
+   "tx-own": "# Über\n\nA line.\n"
+  },
+  "files": {
+   "fl-own": {
+    "name": "Track.GPX",
+    "extension": ".gpx",
+    "text": "<gpx/>"
+   },
+   "fl-away": {
+    "name": "data.csv",
+    "extension": ".csv",
+    "text": "a,b\n"
+   }
+  },
+  "sources": {
+   "photo:7": {
+    "key": "photo:7",
+    "kind": "photo",
+    "id": "7",
+    "locator": {
+     "provider": "photos",
+     "cloud": "ABCDEFGH:007:xyz"
+    },
+    "name": "7",
+    "state": "available",
+    "outOfDate": true,
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "photo:ph-file": {
+    "key": "photo:ph-file",
+    "kind": "photo",
+    "id": "ph-file",
+    "locator": {
+     "provider": "package",
+     "path": "photos/ph-0123456789ab-harbour.jpg"
+    },
+    "name": "harbour.jpg",
+    "state": "available",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "photo:ph-loading": {
+    "key": "photo:ph-loading",
+    "kind": "photo",
+    "id": "ph-loading",
+    "locator": {
+     "provider": "photos",
+     "cloud": "ABCDEFGH:001:xyz",
+     "name": "IMG_1.HEIC"
+    },
+    "name": "IMG_1.HEIC",
+    "state": "unreadable",
+    "pending": true,
+    "problem": "The preview is still loading.",
+    "repairs": []
+   },
+   "photo:ph-offline": {
+    "key": "photo:ph-offline",
+    "kind": "photo",
+    "id": "ph-offline",
+    "locator": {
+     "provider": "lightroom",
+     "catalog": "CATALOG-0001",
+     "uuid": "UUID-0000-0001",
+     "name": "DSC_1.NEF"
+    },
+    "name": "DSC_1.NEF",
+    "state": "offline",
+    "problem": "Lightroom Classic is not connected.",
+    "cached": true,
+    "repairs": [
+     "launch"
+    ],
+    "away": "catalog"
+   },
+   "photo:ph-elsewhere": {
+    "key": "photo:ph-elsewhere",
+    "kind": "photo",
+    "id": "ph-elsewhere",
+    "locator": {
+     "provider": "linked",
+     "path": "/imageflow-unlocated/ph-elsewhere/a.jpg"
+    },
+    "name": "a.jpg",
+    "state": "unapproved",
+    "problem": "Original on another Mac",
+    "cached": true,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ],
+    "away": "other-mac"
+   },
+   "photo:ph-gone": {
+    "key": "photo:ph-gone",
+    "kind": "photo",
+    "id": "ph-gone",
+    "locator": {
+     "provider": "package",
+     "path": "photos/gone.jpg"
+    },
+    "name": "gone.jpg",
+    "state": "missing",
+    "problem": "Missing book file: photos/gone.jpg",
+    "cached": false,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ]
+   },
+   "markdown:tx-own": {
+    "key": "markdown:tx-own",
+    "kind": "markdown",
+    "id": "tx-own",
+    "path": "texts/tx-0123456789ab-story.md",
+    "linked": false,
+    "name": "story.md",
+    "state": "available",
+    "digest": "121bac80647e5ac4ea81352dd3965ef0197458c74d3d28528ebba7a7b00c6941"
+   },
+   "markdown:tx-lost": {
+    "key": "markdown:tx-lost",
+    "kind": "markdown",
+    "id": "tx-lost",
+    "path": "texts/lost.md",
+    "linked": false,
+    "name": "lost.md",
+    "state": "missing",
+    "problem": "Missing book file: texts/lost.md",
+    "cached": false,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ]
+   },
+   "file:fl-own": {
+    "key": "file:fl-own",
+    "kind": "file",
+    "id": "fl-own",
+    "path": "files/fl-0123456789ab-Track.GPX",
+    "linked": false,
+    "name": "Track.GPX",
+    "state": "available",
+    "digest": "b53b9a7e7640220fe6efaa08ad97e8d5db0deef003a7335b8b44666137b08906"
+   },
+   "file:fl-away": {
+    "key": "file:fl-away",
+    "kind": "file",
+    "id": "fl-away",
+    "path": "/elsewhere/data.csv",
+    "linked": true,
+    "name": "data.csv",
+    "state": "missing",
+    "problem": "Original missing: /elsewhere/data.csv",
+    "cached": true,
+    "repairs": [
+     "locate",
+     "locate-folder"
+    ],
+    "away": "mirror",
+    "mirrored": "2026-12-02T08:00:00.000Z"
+   }
+  },
+  "template": {
+   "script": "https://render/render/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/template/template.js",
+   "css": "https://render/render/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/template/template.css",
+   "assets": {
+    "assets/a b.png": "https://render/render/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/template/a-1.png"
+   },
+   "warnings": [
+    "A warning"
+   ],
+   "fonts": {
+    "inter-latin-400-normal.woff2": [
+     [
+      0,
+      0
+     ],
+     [
+      32,
+      126
+     ],
+     [
+      160,
+      172
+     ],
+     [
+      174,
+      255
+     ],
+     [
+      305,
+      305
+     ],
+     [
+      338,
+      339
+     ],
+     [
+      699,
+      700
+     ],
+     [
+      710,
+      710
+     ],
+     [
+      730,
+      730
+     ],
+     [
+      732,
+      732
+     ],
+     [
+      768,
+      769
+     ],
+     [
+      771,
+      772
+     ],
+     [
+      776,
+      777
+     ],
+     [
+      803,
+      803
+     ],
+     [
+      8194,
+      8194
+     ],
+     [
+      8201,
+      8201
+     ],
+     [
+      8203,
+      8203
+     ],
+     [
+      8211,
+      8212
+     ],
+     [
+      8216,
+      8218
+     ],
+     [
+      8220,
+      8222
+     ],
+     [
+      8226,
+      8226
+     ],
+     [
+      8230,
+      8230
+     ],
+     [
+      8242,
+      8243
+     ],
+     [
+      8249,
+      8250
+     ],
+     [
+      8260,
+      8260
+     ],
+     [
+      8364,
+      8364
+     ],
+     [
+      8482,
+      8482
+     ],
+     [
+      8593,
+      8593
+     ],
+     [
+      8595,
+      8595
+     ],
+     [
+      8722,
+      8722
+     ],
+     [
+      65279,
+      65279
+     ]
+    ]
+   },
+   "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "pictureScopes": {
+    "template/index.tsx": "x"
+   }
+  },
+  "without": [
+   "picker-components"
+  ]
+ },
+ "fonts": {
+  "coverage": [
+   [
+    0,
+    0
+   ],
+   [
+    32,
+    126
+   ],
+   [
+    160,
+    172
+   ],
+   [
+    174,
+    255
+   ],
+   [
+    305,
+    305
+   ],
+   [
+    338,
+    339
+   ],
+   [
+    699,
+    700
+   ],
+   [
+    710,
+    710
+   ],
+   [
+    730,
+    730
+   ],
+   [
+    732,
+    732
+   ],
+   [
+    768,
+    769
+   ],
+   [
+    771,
+    772
+   ],
+   [
+    776,
+    777
+   ],
+   [
+    803,
+    803
+   ],
+   [
+    8194,
+    8194
+   ],
+   [
+    8201,
+    8201
+   ],
+   [
+    8203,
+    8203
+   ],
+   [
+    8211,
+    8212
+   ],
+   [
+    8216,
+    8218
+   ],
+   [
+    8220,
+    8222
+   ],
+   [
+    8226,
+    8226
+   ],
+   [
+    8230,
+    8230
+   ],
+   [
+    8242,
+    8243
+   ],
+   [
+    8249,
+    8250
+   ],
+   [
+    8260,
+    8260
+   ],
+   [
+    8364,
+    8364
+   ],
+   [
+    8482,
+    8482
+   ],
+   [
+    8593,
+    8593
+   ],
+   [
+    8595,
+    8595
+   ],
+   [
+    8722,
+    8722
+   ],
+   [
+    65279,
+    65279
+   ]
+  ],
+  "names": [
+   "Inter-Regular"
+  ]
+ }
+}

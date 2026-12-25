@@ -26,6 +26,9 @@ import { waitForLayoutWidth } from './laid-out';
 import type { BookGeometry, BookView, Issue, Rect, RenderStatus, SheetMetadata, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
+import { checkReport } from './check-report';
+import { printPlan, unavailableMark } from './print-plan';
+import type { PrintPlan } from './print-plan';
 import { coverLayoutsFor, resolveCover } from './cover';
 import type { CoverResolution, ResolvedCover } from './cover';
 import { animateReorder, reorderOffsets } from './reorder-motion';
@@ -1311,6 +1314,36 @@ function proofLayoutFor(format: ResolvedFormat, perPage: number) {
   const unit = { width: format.trim.width * (format.facingPages ? 2 : 1), height: format.trim.height };
   return { unit, layout: proofLayout(unit, perPage) };
 }
+/** Marks the printed pages whose originals could not be read. The mark is a picture without transparency: it brings the
+ *  PDF no font and nothing a print format may forbid. */
+async function markUnavailable(plan: PrintPlan, surface?: 'cover') {
+  if (!plan.pages.some((page) => page.unavailable)) return;
+  const scale = 4, height = 22;
+  const mark = document.createElement('canvas');
+  const draw = mark.getContext('2d')!;
+  const font = 8 * scale + 'px Helvetica, Arial, sans-serif';
+  draw.font = font;
+  mark.width = Math.ceil(draw.measureText(unavailableMark).width) + 16 * scale;
+  mark.height = height * scale;
+  draw.fillStyle = 'rgb(255 232 219)';
+  draw.fillRect(0, 0, mark.width, mark.height);
+  draw.font = font;
+  draw.fillStyle = 'rgb(166 20 13)';
+  draw.fillText(unavailableMark, 8 * scale, (height - 7) * scale);
+  const src = mark.toDataURL('image/jpeg', .95);
+  const pages = document.querySelectorAll<HTMLElement>(surface === 'cover' ? '.if-cover-sheet' : '.if-print-page');
+  await Promise.all(plan.pages.map(async ({ unavailable }, index) => {
+    if (!unavailable || !pages[index]) return;
+    const strip = document.createElement('div');
+    strip.className = 'if-unavailable-mark';
+    const image = new Image();
+    image.src = src;
+    strip.append(image);
+    pages[index].append(strip);
+    await image.decode();
+  }));
+}
+
 // Photos load once laid out, each as wide as it shows on the proof sheet, in the presentation's rendition sizes.
 function loadProofPhotos(root: HTMLElement, scale: number) {
   for (const image of root.querySelectorAll<HTMLImageElement>('img[data-src]')) {
@@ -2873,6 +2906,21 @@ export async function startRender(root: HTMLElement) {
     const response = await fetch(location.pathname + '/data');
     if (!response.ok) throw new Error('Could not load the book. Reload and try again.');
     let book: RenderProject = await response.json();
+    // For the native app, whose Book check is this page alone; the Electron app makes the report itself (desktop/check.ts).
+    if (new URLSearchParams(location.search).get('view') === 'check') {
+      window.imageflowCheckReport = () => window.imageflowRenderStatus && checkReport(window.imageflowRenderStatus, book);
+    }
+    // Likewise for its export: called once before the page is printed.
+    if (book.mode === 'export') {
+      window.imageflowPreparePrint = async () => {
+        const status = window.imageflowRenderStatus;
+        if (status?.state !== 'ready') throw new Error(status?.message ?? 'The book is not drawn yet.');
+        const surface = new URLSearchParams(location.search).get('view') === 'cover' ? 'cover' : undefined;
+        const plan = printPlan(status, surface);
+        await markUnavailable(plan, surface);
+        return plan;
+      };
+    }
     step('data');
     document.title = book.project.title;
     const base = document.createElement('base');

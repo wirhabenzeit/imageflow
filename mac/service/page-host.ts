@@ -23,6 +23,8 @@ type Host = {
   __imageflowSourceCommand?: (command: unknown) => boolean;
   __imageflowDrag?: Drag;
   __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }> };
+  /** Of a page the app itself serves (editor-bridge.js). */
+  __imageflowOpenSheet?: (spread: string) => Promise<Result<'openSheet'>>;
   // For editor-bridge.js, where the app edits the book itself.
   __imageflowHostEdits?: (service: Parameters<typeof createHostEdits>[1]) => ReturnType<typeof createHostEdits>;
   /** For editor-bridge.js: the menus of the page, and the commands in them that the window carries out. */
@@ -60,6 +62,11 @@ host.__imageflowHostEdits = (service) => createHostEdits(channel, service);
 channel.answer('finishEditing', async () => {
   const finished = await host.__imageflowEmbedded?.finishEditing();
   return finished ? { revision: finished.revision, ...(finished.spreadId ? { spread: finished.spreadId } : {}) } : {};
+});
+
+channel.answer('openSheet', ({ spread }) => {
+  if (!host.__imageflowOpenSheet) throw new Error('The editor cannot open a sheet yet.');
+  return host.__imageflowOpenSheet(spread);
 });
 
 // A frame other than the sheet's is one of the template's editors, whose fields are not seen from here.

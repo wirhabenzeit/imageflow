@@ -65,9 +65,70 @@ extension BookEditing {
         return (found.count == 1 ? "1 asset located." : "\(found.count) assets located.") + (ambiguous.isEmpty ? "" : " Multiple matches need Locate… for: " + ambiguous.joined(separator: ", "))
     }
 
+    /// Takes sources with these keys, all of one kind, out of the book.
+    func remove(_ keys: [String]) async throws -> String {
+        try await settle()
+        let named = keys.compactMap { Self.source($0) }
+        guard let kind = named.first?.kind, named.allSatisfy({ $0.kind == kind }) else { throw SourceFailure(errorDescription: "Choose assets of one kind.") }
+        return try await say(.removeSources(kind.list, named.map(\.id)), label: named.count == 1 ? "Remove asset" : "Remove \(named.count) assets")
+    }
+    /// Gives the text or file with this key, which is stored in the book, another name. No step of Undo.
+    func rename(_ key: String, to name: String) async throws -> String {
+        try await settle()
+        guard let (kind, id) = Self.source(key) else { throw SourceFailure(errorDescription: "Unknown asset.") }
+        let book = await session.current.snapshot
+        guard let file = FileSource.document(id, in: book.project), file.kind == kind else { throw SourceFailure(errorDescription: "The book has no such asset any more.") }
+        guard let rename = try FileRename(file, to: name, in: book.folder.path) else { return "The asset has this name already." }
+        let operation = EditOperation.relocate([(kind.list, id, rename.path)]), said = "Renamed to " + name + "."
+        // The session saves a text with the book, so it has its new name when the book says so.
+        guard kind == .file else {
+            _ = try await say(operation, label: "Rename source")
+            return said
+        }
+        // Any other file has both names until the book is saved.
+        let copy = try await session.duplicate(resource: rename.from, as: rename.path)
+        do { _ = try await say(operation, label: "Rename source") } catch {
+            if let copy { await session.drop(.new, of: copy) } else { _ = try? await session.duplicate(resource: rename.path, as: rename.from) }
+            throw error
+        }
+        if let copy, (try? await queue.saveNow(within: 10)) != nil { await session.drop(.old, of: copy) }
+        return said
+    }
+    /// Adds an empty text and says where it is.
+    func newText(_ file: String) async throws -> (words: String, file: URL) {
+        let name = file.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\.md$", with: "", options: [.regularExpression, .caseInsensitive])
+        guard (1...100).contains(name.count), name != ".", name != "..", !name.unicodeScalars.contains(where: { "/\\".unicodeScalars.contains($0) || $0.value < 32 }) else {
+            throw SourceFailure(errorDescription: "Choose a text name of 1–100 characters without slashes.")
+        }
+        try await settle()
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-text-" + UUID().uuidString + ".md")
+        try Data().write(to: empty)
+        defer { try? FileManager.default.removeItem(at: empty) }
+        let id = "tx-" + UUID().uuidString.lowercased().prefix(12), path = "texts/" + id + "-" + name + ".md", copies = [FileToCopy(original: empty.path, path: path)]
+        try await session.copyIn(copies)
+        do { _ = try await say(.add([ImportedFile(.text, id: id, path: path, isLinked: false)]), label: "New text") } catch {
+            await session.takeOut(copies)
+            throw error
+        }
+        return ("Added " + name + ".", await session.current.snapshot.url(of: path))
+    }
+    /// Selects photos of the book in Lightroom Classic.
+    func showInLightroom(_ ids: [String]) async throws -> String? {
+        guard let libraries = pictures?.libraries else { throw SourceFailure(errorDescription: Self.unsupported) }
+        struct Photo: Decodable { struct Place: Decodable { let catalog: String, uuid: String }; let lightroom: Place? }
+        let photos = (try? JSONDecoder().decode([String: Photo].self, from: await session.current.snapshot.photos)) ?? [:]
+        return try await libraries.showInLightroom(ids.compactMap { photos[$0]?.lightroom.map { ($0.catalog, $0.uuid) } })
+    }
+
     private func relocate(_ found: [FoundOriginal]) async throws {
         try await session.approve(found.map { SourceGrant(key: $0.key, path: $0.path, accept: $0.accept) })
         _ = try await say(.relocate(found.map { ($0.kind.list, $0.id, $0.path) }), label: "Locate source")
+    }
+    /// Reads `photo:<id>`, `markdown:<id>` or `file:<id>`.
+    private static func source(_ key: String) -> (kind: FileSource.Kind, id: String)? {
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = FileSource.Kind(rawValue: parts[0]) else { return nil }
+        return (kind, parts[1])
     }
     private func settle() async throws { if let problem = await settlePage?() { throw SourceFailure(errorDescription: problem) } }
     private func say(_ operation: EditOperation, label: String) async throws -> String {

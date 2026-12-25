@@ -44,6 +44,8 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 /// which is only a page that stores pictures; nil otherwise. Called on the main thread.
 @property(nonatomic, copy) void (^load)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
                                         IFHiddenPageRespond respond);
+/// Whether `load` may be called on any thread, which it then is: an editor's many pictures do not wait for the main thread.
+@property(nonatomic) BOOL loadsAnywhere;
 /// Something was refused: "request", "navigation", "popup", "download", "dialog". Called on any thread.
 @property(nonatomic, copy) void (^refused)(NSString *kind, NSString *url);
 /// A request carried a Cookie header, which none of a hidden page's should. Called on CEF's IO thread.

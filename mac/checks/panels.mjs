@@ -16,7 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-panels-'));
 const webkit = process.argv.includes('--webkit');
 const child = spawn(resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app/Contents/MacOS/ImageFlow'),
-  ['--work', dir, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
+  ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
   { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
     stdio: ['pipe', 'ignore', 'pipe'], detached: true });
 const output = createInterface({ input: child.stderr });

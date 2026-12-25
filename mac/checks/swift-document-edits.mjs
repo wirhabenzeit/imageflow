@@ -245,7 +245,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const saved = await project();
     const shown = await window.watched();
     assert.ok(shown.length);
-    assert.deepEqual(await page(), saved, 'the service has the book that is on disk');
+    assert.deepEqual(await page(), saved, 'the page has the book that is on disk');
     return { ...last, saved };
   };
   const timings = {};
@@ -851,24 +851,10 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.equal(await window.evaluate('JSON.stringify(window.__loaded ?? null)'), loaded);
     console.log('     ' + Object.entries(timings).map(([what, ms]) => `${what} ${ms} ms`).join(', '));
   });
-  await check('edits: the document service ends while the book is edited, and nothing is lost', async () => {
-    const one = await window.findParameter(), before = await state();
-    const service = await tell({ cmd: 'service', op: 'state' });
-    process.kill(service.pid, 'SIGKILL');
-    await until('noticed', async () => (await tell({ cmd: 'service', op: 'state' })).pid !== service.pid, 20);
-    await until('open again', async () => (await tell({ cmd: 'service', op: 'state' })).phase === 'running', 40);
-    await window.settled();
-    assert.equal((await state()).undo, before.undo, 'Undo is still there');
-    await window.select(one.sheet);
-    const after = await edit('parameter with another service', () => window.inspector('set', { key: one.key, value: one.value }));
-    assert.ok(JSON.stringify(sheetOf(after.saved, one.id)).includes(JSON.stringify(one.value)));
-  });
   await check('edits: the book is renamed, and its photos are read at the new place', async () => {
-    const elsewhere = join(folder, '..', 'Edits elsewhere.imageflow'), service = await tell({ cmd: 'service', op: 'state' });
+    const elsewhere = join(folder, '..', 'Edits elsewhere.imageflow');
     await app.request({ cmd: 'move', book, path: elsewhere });
     [folder, book] = [elsewhere, 'Edits elsewhere'];
-    await until('another service', async () => (await tell({ cmd: 'service', op: 'state' })).pid !== service.pid, 20);
-    await until('open again', async () => (await tell({ cmd: 'service', op: 'state' })).phase === 'running', 40);
     await window.settled();
     await agreed('moved');
     const shown = await window.evaluate(`window.imageflow.currentProject().then(({ value }) => JSON.stringify([value.folder, Object.values(value.sources).map(one => one.state)]))`);

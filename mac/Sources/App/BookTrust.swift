@@ -38,8 +38,9 @@ final class BookTrustQuestion {
         alert.alertStyle = .informational
         alert.messageText = Self.message
         alert.informativeText = Self.detail(origins)
-        alert.addButton(withTitle: Self.trustButton)
-        alert.addButton(withTitle: Self.declineButton).keyEquivalent = "\u{1b}"
+        // A Return that was meant for the book must not trust it.
+        alert.addButton(withTitle: Self.trustButton).keyEquivalent = ""
+        alert.addButton(withTitle: Self.declineButton).keyEquivalent = "\r"
         let question = Pending(alert: alert, origins: origins)
         pending = question
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in

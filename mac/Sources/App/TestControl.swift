@@ -264,7 +264,7 @@ final class TestControl {
             // Ends this window's own service by the pid the window holds. The other ops first start an edit, which waits
             // behind the live editor's save (the request that is out when the service ends), so what the window does with
             // an edit it holds back is reached in the same turn, whatever the machine's speed.
-            let pid = book.service.processID
+            let pid = book.service?.processID ?? 0
             guard pid > 0 else { return reply(["error": "no service process"]) }
             switch command["op"] as? String {
             case "setAndKill":
@@ -290,7 +290,7 @@ final class TestControl {
         case .stopped: phase = "stopped"
         }
         var value: [String: Any] = [
-            "phase": phase, "restarts": book.supervisor.restarts, "pid": Int(book.service.processID),
+            "phase": phase, "restarts": book.supervisor.restarts, "pid": Int(book.service?.processID ?? 0),
             "acceptsEdits": book.acceptsEdits, "ready": book.coordinator.ready, "failed": book.coordinator.isFailed,
             "reconnecting": book.coordinator.reconnecting, "banner": book.banner.text,
             "buttons": book.banner.buttonTitles, "editor": book.browser != nil,
@@ -305,8 +305,9 @@ final class TestControl {
 
     /// `{"cmd":"photos", …}`: see the list above (mac/checks/photos.mjs).
     private func photos(_ command: [String: Any], _ book: BookWindowController) {
-        guard let bridge = book.service.photos else { return reply(["error": "the app reads no Photos library for the service"]) }
-        let fake = bridge.library as? FakePhotosLibrary
+        let bridge = book.service?.photos
+        guard let library = book.photosLibrary else { return reply(["error": "the app reads no Photos library"]) }
+        let fake = library as? FakePhotosLibrary
         switch command["op"] as? String {
         case "status":
             guard let fake, let status = command["status"] as? String else { return reply(["error": "status needs the fake library and a status"]) }
@@ -319,12 +320,11 @@ final class TestControl {
             fake.imageDelay = .milliseconds(command["ms"] as? Int ?? 0)
         default: break
         }
-        let activity = bridge.activity
-        var value: [String: Any] = [
-            "status": bridge.status, "fake": fake != nil, "answered": activity.answered, "cancelled": activity.cancelled,
-            "tracked": activity.tracked, "generation": activity.generation, "statusesSent": activity.statusesSent,
-            "changesSent": activity.changesSent, "editingReported": book.reportedEditing?.active ?? false,
-        ]
+        var value: [String: Any] = ["status": bridge?.status ?? library.status, "fake": fake != nil, "editingReported": book.reportedEditing?.active ?? false]
+        if let activity = bridge?.activity {
+            value.merge(["answered": activity.answered, "cancelled": activity.cancelled, "tracked": activity.tracked, "generation": activity.generation,
+                         "statusesSent": activity.statusesSent, "changesSent": activity.changesSent]) { $1 }
+        }
         if let fake {
             value["requestAccessCalls"] = fake.requestAccessCalls
             value["imageRequests"] = fake.imageRequests
@@ -338,12 +338,12 @@ final class TestControl {
         if command["op"] as? String == "brief" {
             // Closed in the turn that made it, so before Chromium was asked for its browser, or `after` some milliseconds: while Chromium creates it.
             guard let view = book.engine.makeEditorView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), url: "about:blank", renderURL: nil, sites: nil,
-                                                        channel: PageChannel()) else { return reply(["error": "no browser was made"]) }
+                                                        channel: PageChannel(), server: nil) else { return reply(["error": "no browser was made"]) }
             if let after = command["after"] as? Int { try? await Task.sleep(for: .milliseconds(after)) }
             book.engine.closeEditorView(view)
             return reply(["closed": true])
         }
-        guard let pages = book.service.pages else { return reply(["error": "this engine has no hidden pages"]) }
+        guard let pages = book.editing?.pages.host ?? book.service?.pages else { return reply(["error": "this engine has no hidden pages"]) }
         guard command["op"] as? String == "probe" else { return reply(await pages.record()) }
         let files = command["files"] as? [String: [String: Any]] ?? [:]
         let request = OpenHiddenPageRequest(page: "probe-" + UUID().uuidString, script: command["script"] as? String ?? "",
@@ -1090,12 +1090,15 @@ final class TestControl {
         case "remove":
             // Remove from Book, Rename… and New Text without their prompts (their keys and names as the panels chose).
             let keys = command["keys"] as? [String] ?? []
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.removeSources(keys) }) }
             reply(await Self.changeOutcome(book, .source) { RemoveSourcesRequest(sheet: $0, keys: keys) })
         case "rename":
             let key = command["key"] as? String ?? "", name = command["name"] as? String ?? ""
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.renameSource(key, to: name) }) }
             reply(await Self.changeOutcome(book, .source) { RenameSourceRequest(sheet: $0, key: key, name: name) })
         case "new-text":
             let name = command["name"] as? String ?? ""
+            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.addText(name + ".md") }) }
             reply(await Self.changeOutcome(book, .source) { CreateTextRequest(sheet: $0, name: name) })
         case "locate-folder":
             guard let folder = command["folder"] as? String, !folder.isEmpty else {

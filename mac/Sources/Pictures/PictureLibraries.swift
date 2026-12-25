@@ -73,6 +73,17 @@ public final class PictureLibraries: @unchecked Sendable {
 
     /// The photos selected in Lightroom now. Fails with `LightroomError`.
     public func selectedInLightroom() async throws -> LightroomSent { try await lightroom.selection() }
+    /// Selects photos in Lightroom, which name their catalog. Says how many are shown, what to tell the user when that is not all, and throws why none is.
+    public func showInLightroom(_ photos: [(catalog: String, uuid: String)]) async throws -> String? {
+        guard !photos.isEmpty else { throw LightroomError.failed("Choose photos from Lightroom Classic.") }
+        guard let plugin else { throw LightroomError.notConnected }
+        let uuids = photos.filter { $0.catalog == plugin.catalog }.map(\.uuid)
+        guard !uuids.isEmpty else { throw LightroomError.failed("Another Lightroom catalog is open (\(plugin.catalogName)).") }
+        let (shown, missing) = try await lightroom.show(uuids)
+        if missing.count >= uuids.count { throw LightroomError.failed(uuids.count == 1 ? "The photo is no longer in the Lightroom catalog." : "The photos are no longer in the Lightroom catalog.") }
+        if shown == 0 { throw LightroomError.failed("Lightroom Classic could not select the photos. A filter or a collapsed stack in Lightroom may hide them.") }
+        return shown == photos.count ? nil : "Showing \(shown) of \(photos.count) photos in Lightroom Classic. The others are hidden by a filter or a stack, no longer in the catalog, or in another one."
+    }
 
     // MARK: Apple Photos
 
@@ -106,7 +117,7 @@ public final class PictureLibraries: @unchecked Sendable {
     /// again in a moment, go by their last use alone.
     public func prune(maximumBytes: Int? = nil) {
         store.prune(maximumBytes: maximumBytes ?? PicturePreviewStore.maximumStoreBytes) { digest in
-            let open = lock.withLock { books.values.compactMap(\.book) }
+            let open: [OpenBookPictures] = lock.withLock { books.values.compactMap(\.book) }
             return open.contains { $0.shows(digest) }
         }
         renditions.prune()

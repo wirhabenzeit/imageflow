@@ -1,16 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { awayDiagnostics, takeAway } from '../src/away-originals';
 import { authoringCheckSchema } from '../src/authoring-check';
 import type { AuthoringCheckResult, AuthoringDraftSummary } from '../src/authoring-check';
-import type { AuthoringDiagnostic } from '../src/authoring';
-import type { Issue, RenderStatus } from '../src/desktop';
+import { declarationDiagnostics, layoutFailureDiagnostics, renderDiagnostics } from '../src/check-report';
+import type { RenderStatus } from '../src/desktop';
 import type { PreviewRequest } from '../src/preview';
 import { PreviewError, spreadByPrefix } from '../src/preview';
 import { captureProjectInputs, ProjectRevisionError, sameBook } from './revisions';
 import type { ProjectInputIndex } from './revisions';
 import type { CheckRenditionCache } from './check-cache';
-import { placedPhotos } from './materialized-photos';
 import { loadProject, TemplateCompileError } from './project';
 import type { OpenProject } from './project';
 import type { BookPreview } from './preview';
@@ -33,44 +31,6 @@ export type CheckDraft = (book: OpenProject) => {
   // A command draft reports its planned changes. A synthetic fixture book has none and marks its image instead.
   summary?: AuthoringDraftSummary; fixture?: true;
 };
-
-function diagnostic(issue: Issue, severity: 'error' | 'warning'): AuthoringDiagnostic {
-  const { message, code, spread, cover, where, box, element, page, source, parameter, details, suggestion } = issue;
-  const location = Object.fromEntries(Object.entries({ spread, cover, box, element, page, source, parameter, where })
-    .filter(([, value]) => value !== undefined && value !== ''));
-  return {
-    code: code ?? (severity === 'error' ? 'layout-error' : 'layout-warning'), stage: 'render', severity, message,
-    ...(Object.keys(location).length ? { location } : {}),
-    ...(details && Object.keys(details).length ? { details } : {}),
-    ...(suggestion ? { suggestion } : {}),
-  };
-}
-
-/**
- * Empty photo boxes as one finding with their places, where there are several: a new book has dozens, and each alone
- * repeated the same message and suggestion. The first stays where the others were.
- */
-export function emptyBoxes(diagnostics: AuthoringDiagnostic[]): AuthoringDiagnostic[] {
-  const empty = diagnostics.filter(({ code }) => code === 'photo-box-empty');
-  if (empty.length < 2) return diagnostics;
-  const occurrences = empty.map(({ location }) => Object.fromEntries(Object.entries(location ?? {})
-    .filter(([key]) => ['spread', 'page', 'box', 'where'].includes(key))) as NonNullable<AuthoringDiagnostic['occurrences']>[number]);
-  const merged: AuthoringDiagnostic = { code: 'photo-box-empty', stage: 'render', severity: 'warning',
-    message: empty.length + ' photo boxes are empty, so they print nothing.', occurrences,
-    suggestion: 'Place photos in them, or choose layouts without those boxes.' };
-  const first = diagnostics.indexOf(empty[0]);
-  return diagnostics.flatMap((item, index) => index === first ? [merged] : item.code === 'photo-box-empty' ? [] : [item]);
-}
-
-/** Placed photos drawn as empty frames because their previews are still being fetched: one finding for all of them. */
-function loadingPreviews(book: OpenProject): AuthoringDiagnostic[] {
-  const photos = [...placedPhotos(book)].filter((id) => book.sources?.['photo:' + id]?.pending);
-  if (!photos.length) return [];
-  return [{ code: 'photo-preview-loading', stage: 'render', severity: 'warning',
-    message: photos.length === 1 ? 'The preview of a placed photo is still loading. It is drawn as an empty frame of its size.'
-      : 'The previews of ' + photos.length + ' placed photos are still loading. They are drawn as empty frames of their size.',
-    details: { photos: photos.length }, suggestion: 'The layout is checked, the resolution of these photos is not. Check again once ImageFlow has loaded them.' }];
-}
 
 /** Read-only authoring check. The app supplies a private, temporary render session.
  * A check never adopts its disk reload into the editor or changes its Undo history.
@@ -190,15 +150,7 @@ export async function checkProject(
     result.render = checked.status;
     result.checks.declarations = 'passed';
     result.checks.layout = 'completed';
-    const found = takeAway(checked.status);
-    result.diagnostics = [
-      ...types?.diagnostics ?? [],
-      // Originals that are elsewhere are one finding with its places, not one per photo and box (#308); `render` keeps each.
-      ...found.errors.map((issue) => diagnostic(issue, 'error')),
-      ...emptyBoxes(found.warnings.map((issue) => diagnostic(issue, 'warning'))),
-      ...awayDiagnostics(found.notes),
-      ...loadingPreviews(rendered),
-    ];
+    result.diagnostics = [...types?.diagnostics ?? [], ...renderDiagnostics(checked.status, rendered)];
     if (checked.preview) {
       const { bytes, mimeType, status: _status, ...metadata } = checked.preview;
       result.image = { ...metadata, mimeType, data: Buffer.from(bytes).toString('base64'), ...(fixture ? { fixture: true as const } : draft ? { draft: true as const } : {}) };
@@ -226,23 +178,11 @@ export async function checkProject(
       }
       const failure = error instanceof PreviewError ? error.failure : undefined;
       if (failure?.layoutFailures) {
-        // Each layout that failed is named with its spread and, when the source map has it, the template line that threw.
-        // A fixture book uses this to render its other fixtures without the failing ones.
-        result.diagnostics = failure.layoutFailures.map(({ spread, page, message, stack }) => {
-          const at = templateLocation(stack, loaded);
-          return { code: 'layout-render-failed', stage: 'render' as const, severity: 'error' as const, message,
-            location: { spread, ...(page ? { page } : {}), ...at },
-            suggestion: 'Fix the layout code' + (at ? ' at ' + at.path + ':' + at.line : '') + ' so it renders one <Spread> for this content; ' +
-              'guard empty, long or malformed inputs, or change the spread\'s parameters or layout.' };
-        });
+        // A fixture book uses these to render its other fixtures without the failing ones.
+        result.diagnostics = layoutFailureDiagnostics(failure.layoutFailures, (stack) => templateLocation(stack, loaded));
       } else if (failure?.declarationIssues) {
         result.checks.declarations = 'failed';
-        result.diagnostics = failure.declarationIssues.map(({ path, message }) => ({
-          code: path === 'id' ? 'template-id-mismatch' : 'template-declaration-invalid', stage: 'template' as const, severity: 'error' as const,
-          message: (path ? path + ': ' : '') + message, location: { path: 'template/index.tsx', ...(path ? { declaration: path } : {}) },
-          suggestion: path === 'id' ? 'Use the template ID that project.json names, or, for a fork with an ID of its own, name that template as basedOn: { id, version }.'
-            : 'Change the declaration at ' + (path || 'the template root') + ' in the default export of template/index.tsx so it satisfies the template API.',
-        }));
+        result.diagnostics = declarationDiagnostics(failure.declarationIssues);
       } else {
         const at = templateLocation(failure?.stack, loaded);
         result.diagnostics = [{

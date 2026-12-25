@@ -424,6 +424,16 @@ actor BookPictures {
         return result.wanted.isEmpty ? next : state
     }
 
+    /// Full-resolution originals, made by each picture's library into `staging`. Nothing is kept of them here.
+    nonisolated func originals(of all: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (kind, own) in Dictionary(grouping: all, by: \.locator.provider) {
+                guard let provider = providers[kind] else { continue }
+                group.addTask { await provider.originals(of: own, staging: staging, deliver: deliver) }
+            }
+        }
+    }
+
     // MARK: Changes
 
     private func watch() {

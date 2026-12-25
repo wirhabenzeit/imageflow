@@ -31,7 +31,7 @@ delete env.IMAGEFLOW_EDIT;
 const bundle = resolve('.build/mac/ImageFlow.app');
 const startedAt = Date.now();
 const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'),
-  ['--work', dir, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
+  ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
     '--use-mock-keychain', '--disable-background-networking'],
   { env, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
 const exited = new Promise((done) => child.once('exit', done));

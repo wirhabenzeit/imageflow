@@ -2988,8 +2988,11 @@ export function App() {
       if (!now) return false;
       const selected = embeddedSelectedSpread();
       const ready = liveReadyRef.current;
-      return selected === spreadId && !!ready && ready.spread === spreadId && ready.project === now.id &&
-        embeddedSheetIndex(shownProject(now.project), spreadId, coverIsSheet(now.project)) !== undefined;
+      // Undo may take a new sheet away before it is drawn.
+      if (embeddedSheetIndex(shownProject(now.project), spreadId, coverIsSheet(now.project)) === undefined) {
+        throw new EmbeddedEditorError('Spread ' + JSON.stringify(spreadId) + ' is no longer in the open book.', 'gone', now.id);
+      }
+      return selected === spreadId && !!ready && ready.spread === spreadId && ready.project === now.id;
     }, 60000, 'the spread ' + JSON.stringify(spreadId) + ' to become ready');
     book = current.current!;
     return { spreadId, sheet: embeddedSheetIndex(shownProject(book.project), spreadId, coverIsSheet(book.project)) ?? null, revision: book.id, geometry: null };

@@ -726,6 +726,16 @@ final class EditQueueTests: EditingTestCase {
         await gate.letGo()
     }
 
+    /// It is shown all the same: its sheets are those of `project.json`.
+    func testTheSheetsOfABookWhoseTemplateDoesNotLoad() async throws {
+        let made = try await open(EditGolden("everything")), before = try await made.queue.sheets().list.rows.map(\.id).filter { $0 != coverID }
+        await made.session.close()
+        let book = try await open(made.folder, SwiftBookRules(template: Broken())), shown = try await book.queue.sheets()
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertEqual(shown.list.rows.map(\.id), before)
+        await book.session.abandon()
+    }
+
     // MARK: Ids and commands
 
     func testRenderIDs() {

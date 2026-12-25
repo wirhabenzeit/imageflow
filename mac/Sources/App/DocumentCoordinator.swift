@@ -184,6 +184,13 @@ struct DocumentCoordinator {
         return []
     }
 
+    /// The sheet that was to open is no longer in the book, which is no problem: what is selected now opens.
+    mutating func openOvertaken(_ command: Command, sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
+        if pending?.id == command.id { pending = nil }
+        (active, reopen) = (nil, false)
+        return advance(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy)
+    }
+
     /// A failed command (service error, rejected save or a failed write) reports the problem, fails a waiting
     /// edit (sidebar or layout switch), and drops the failed session so the next navigation can recover instead
     /// of retrying forever.

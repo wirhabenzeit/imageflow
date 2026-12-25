@@ -23,6 +23,13 @@ bool IFRestrictContext(cef_request_context_t *context, NSDictionary *proxy) {
          (!proxy || IFHPPrefer(context, @"proxy", proxy));
 }
 
+bool IFIsServed(NSString *url) {
+  return [url hasPrefix:@"https://editor/"] || [url hasPrefix:@"https://render/"];
+}
+cef_resource_handler_t *IFMakeServedResponse(IFHiddenPageDelegate *server) {
+  return &(new IFHPResponse(server))->cef;
+}
+
 struct IFEditorContext : IFHPObject<IFEditorContext, cef_request_context_handler_t> {
   __weak IFCefBrowserBox *box;
   NSString *url;

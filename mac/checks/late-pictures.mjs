@@ -82,9 +82,9 @@ async function launch(name, { documents = false } = {}) {
   delete env.IMAGEFLOW_BOOK;
   if (documents) { delete env.IMAGEFLOW_EDIT; delete env.IMAGEFLOW_EDIT_LAUNCH; await mkdir(work, { recursive: true }); }
   const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
-    ['--work', work, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking',
+    ['--work', work, '--use-mock-keychain', '--disable-background-networking',
       '--ignore-certificate-errors',
-      ...(documents ? ['--swift-document', '--user-data', join(dir, 'user'), '--copies', join(dir, 'copies'), '--book', book, '-ApplePersistenceIgnoreState', 'YES'] : [])],
+      ...(documents ? ['--user-data', join(dir, 'user'), '--copies', join(dir, 'copies'), '--book', book, '-ApplePersistenceIgnoreState', 'YES'] : ['--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs')])],
     { env, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
   const exited = new Promise((done) => child.once('exit', done));
   let log = '', pending;
@@ -247,7 +247,7 @@ try {
 {
   const page = globalThis as any;
   const query = new URLSearchParams(page.location?.search);
-  if (page.location?.host === 'render' && query.get('view') === 'sheet' && query.get('spread') === 'late') {
+  if (page.document && page.top === page && query.get('view') === 'sheet' && query.get('spread') === 'late') {
     const until = page.performance.now() + 4000;
     while (page.performance.now() < until);
   }

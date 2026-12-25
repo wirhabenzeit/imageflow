@@ -1,6 +1,5 @@
 // The part of swift-document.mjs about the template: Swift compiles it, once for each state of it, and everything that draws a sheet draws from that.
-// The document service's own esbuild is a script that only notes that it was started. So what the window, the previews, the Book check and the export show here
-// can only come from the bundle that Swift made. The types are checked by the TypeScript in the app; the service has no checker.
+// The types are checked by the TypeScript in the app.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -49,15 +48,11 @@ async function colourOf(file) {
 }
 
 export async function checkTemplate({ launch, copyOf, check, until, work, helper }) {
-  const started = join(work, 'service-esbuild-started'), fake = join(work, 'service-esbuild');
-  await writeFile(fake, `#!/bin/sh\necho "$@" >> '${started}'\nexit 1\n`);
-  await chmod(fake, 0o755);
-  const serviceCompiled = () => readFile(started, 'utf8').catch(() => '');
   const cache = join(work, 'template-cache');
   const entries = async () => (await readdir(join(cache, 'templates')).catch(() => [])).filter(name => name.endsWith('.templatebundle'));
 
   const npm = await fakeNpm(join(work, 'npm'), 'sample/starter/template');
-  const app = launch({ ESBUILD_BINARY_PATH: fake, IMAGEFLOW_PREVIEW_CACHE: cache, PATH: npm.bin + ':/usr/bin:/bin' });
+  const app = launch({ IMAGEFLOW_PREVIEW_CACHE: cache, PATH: npm.bin + ':/usr/bin:/bin' });
   const [folder, twin] = [await copyOf('Templates'), await copyOf('Twin')];
   const styles = join(folder, 'template/styles.css'), index = join(folder, 'template/index.tsx');
   const [style, code] = [await readFile(styles, 'utf8'), await readFile(index, 'utf8')];
@@ -104,7 +99,6 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await until('the previews', async () => /^Preview pass finished: \d+ sheets, (0 failures|all cached)/m.test(app.log), 90);
     assert.deepEqual(await window.counts(), [1, 0]);
     assert.equal((await entries()).length, 1);
-    assert.equal(await serviceCompiled(), '');
   });
   await check('template: an edit of the book compiles nothing', async () => {
     const one = await window.findParameter();
@@ -159,7 +153,7 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await until('the template is compiled', async () => (await window.counts())[0] === 4, 30);
     await window.settled();
     const { state, findings } = await report();
-    // Without the flag no Book check asks for types. This is what the Electron app's agent tool answers of the same book.
+    // This is what the Electron app's agent tool answers of the same book.
     execFileSync(process.execPath, ['mac/Tests/TemplateCompilerTests/service-types.mjs', join(work, 'types'), folder]);
     const { diagnostics } = JSON.parse(await readFile(join(work, 'types/0.json'), 'utf8'));
     assert.equal(diagnostics.length, 1);
@@ -174,7 +168,6 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.deepEqual((await report()).findings.filter(isOfTypes), []);
     const [checked, reused] = await window.types();
     assert.deepEqual([checked, reused > 0], [before + 1, true], 'a template checked before is not checked again');
-    assert.doesNotMatch(await readFile('mac/service/backend.generated.mjs', 'utf8'), /typecheck-worker/, 'the service has no type checker');
   });
   const rebuild = 'rebuildTemplateDependencies:';
   const offered = async () => (await app.request({ cmd: 'validate', book: 'Templates', actions: [rebuild] })).offers[rebuild].enabled;
@@ -230,8 +223,8 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await writeFile(index, now.replace(parameters, probe));
     await until('the new parameter is accepted', async () => (await window.edit('probe', 'x')).outcome === 'applied', 30);
     assert.equal((await window.edit('probe', 'y')).outcome, 'applied');
-    // The parameter is there before the service has read the template, which waits for what it declares.
-    await until('the template read by the service', async () => await loads() > loaded, 30);
+    // The parameter is there before the book is drawn with the template, which waits for what it declares.
+    await until('the book drawn with the template', async () => await loads() > loaded, 30);
     let sheet, since;
     await until('the live sheet drawn from it', async () => {
       const drawn = await window.drawn();
@@ -266,8 +259,6 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await app.page('Twin');
     await of('Twin').settled();
     assert.deepEqual(await of('Twin').counts(), [0, 1]);
-    assert.equal(await serviceCompiled(), '', 'the service bundled no template');
-    assert.doesNotMatch(app.log, /The document service bundles the template/);
   });
   await check('template: one that never ends loading holds up neither an edit nor quitting', async () => {
     const file = join(twin, 'template/index.tsx'), other = of('Twin'), before = await other.declared();
@@ -282,22 +273,30 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await writeFile(file, code);
   });
 
-  await check('template: without its helper the document service bundles the template, says so, and has the same words for an error', async () => {
+  await check('template: a book whose template throws opens with its sheets, takes no edit, and recovers', async () => {
+    const file = join(twin, 'template/index.tsx'), again = launch({ IMAGEFLOW_PREVIEW_CACHE: cache }), tell = command => again.request({ cmd: 'window', book: 'Twin', command });
+    const { spreads } = JSON.parse(await readFile(join(twin, 'project.json'), 'utf8')), ids = async () => (await tell({ cmd: 'sidebar', op: 'state' }).catch(() => undefined))?.ids ?? [];
+    await writeFile(file, code.replace(parameters, "throw new Error('no such map');\n" + parameters));
+    await again.start(twin);
+    assert.deepEqual(await until('the sheets', async () => { const now = await ids(); return now.length && now; }, 60), spreads.map(one => one.id));
+    await until('why', async () => /no such map/.test((await tell({ cmd: 'chrome' })).status), 30);
+    await writeFile(file, code);
+    await until('the sheets with the cover', async () => (await ids()).length === spreads.length + 1, 60);
+    const window = windowOf(tell, until);
+    await window.settled();
+    await window.findParameter();
+    await again.request({ cmd: 'quit' });
+    await again.exited();
+  });
+
+  await check('template: an app without its helpers says why it cannot draw a book', async () => {
     const checker = join(dirname(helper), 'tsc'), away = helper + '.away', other = launch({ IMAGEFLOW_PREVIEW_CACHE: join(work, 'no-helper-cache') });
     await rename(helper, away);
     await rename(checker, checker + '.away');
     try {
       await other.start(twin);
-      await other.page('Twin');
-      const window = windowOf(command => other.request({ cmd: 'window', book: 'Twin', command }), until);
-      await window.settled();
-      assert.match(other.log, /The document service bundles the template: /);
-      const { findings } = await until('the Book check', async () => { const now = await window.tell({ cmd: 'check', op: 'state' }); return now.ready && !now.checking && now; }, 120);
-      assert.deepEqual(findings.filter(one => one.code.startsWith('typescript-')), []);
-      assert.match(other.log, /The Book check leaves out the template's types: /);
-      await writeFile(join(twin, 'template/index.tsx'), code + broken);
-      const said = await until('the error', async () => { const { status } = await window.tell({ cmd: 'chrome' }); return /index\.tsx/.test(status) && status; }, 60);
-      assert.equal(message, said);
+      const said = await until('why', async () => (await other.request({ cmd: 'window', book: 'Twin', command: { cmd: 'chrome' } }).catch(() => undefined))?.status.match(/.*esbuild.*|.*compiler.*/i)?.[0], 30);
+      console.log('     ' + said);
       await other.request({ cmd: 'quit' });
       await other.exited();
     } finally { await rename(away, helper); await rename(checker + '.away', checker); }

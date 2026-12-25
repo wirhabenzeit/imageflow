@@ -40,8 +40,10 @@ extension TemplateBundle {
     }
 
     /// The hash of the template that the bundle in this file was made from; nil for one with links.
-    public static func templateHash(of file: URL) -> String? {
-        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count > digestLength else { return nil }
+    public static func templateHash(of file: URL) -> String? { (try? Data(contentsOf: file, options: .mappedIfSafe)).flatMap(templateHash(encoded:)) }
+    /// Of the template that this file was made from; nil for one with links.
+    public static func templateHash(encoded data: Data) -> String? {
+        guard data.count > digestLength else { return nil }
         let body = data.dropFirst(digestLength + 1)
         guard let end = body.firstIndex(of: newline) else { return nil }
         return (try? JSONDecoder().decode(Contents.self, from: Data(body[..<end])))?.templateHash

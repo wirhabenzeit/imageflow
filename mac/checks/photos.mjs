@@ -63,7 +63,7 @@ async function launch(name, library) {
   const fakePath = join(dir, 'fake-photos.json');
   await writeFile(fakePath, JSON.stringify(library));
   const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
-    ['--work', dir, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
+    ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
     { env: {
         ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_FAKE_PHOTOS: fakePath, IMAGEFLOW_SERVICE_USER_DATA: userData,
         IMAGEFLOW_BOOK: book, IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache'),

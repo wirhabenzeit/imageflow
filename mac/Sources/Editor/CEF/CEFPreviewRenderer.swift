@@ -4,12 +4,11 @@ import AppKit
 private struct RenderFailure: Error { let message: String }
 
 /// Previews, pictured in a hidden page of their own (HiddenPage.inc) that loads one render after another: template code
-/// runs there without the editor's cookie or storage, and is answered by the document service alone
-/// (`preparePreview`, `pageResource`). The image is the app's and stays in its memory.
+/// runs there without the editor's cookie or storage, and is answered by `PreviewSource` alone. The image is the app's and stays in its memory.
 @MainActor
 final class CEFPreviewRenderer: PreviewRenderer {
     private let pages: HiddenPageHost
-    private let service: DocumentService
+    private let source: PreviewSource
     /// Its backing scale is the page's, so a preview's text and hairlines are drawn for the display it is shown on.
     private let window: NSWindow
     /// The page in use, with what it was opened with: another origin list or display needs another page.
@@ -29,9 +28,9 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// How long beyond a script's own limit the app waits for the page to answer before it gives the page up.
     private static let grace = 5000
 
-    init(pages: HiddenPageHost, service: DocumentService, window: NSWindow) {
+    init(pages: HiddenPageHost, source: PreviewSource, window: NSWindow) {
         self.pages = pages
-        self.service = service
+        self.source = source
         self.window = window
     }
 
@@ -201,11 +200,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// document. Returns the page with the address it has there.
     private func show(_ url: String, side: CGFloat, scale: Double) async throws -> (view: HiddenView, url: String) {
         if let current = page, !current.view.isGone, current.scale == scale {
-            let preview = try await service.ask(PreparePreviewRequest(page: current.id, url: url))
+            let preview = try await source.prepare(current.id, url)
             try requireOpen()
             _ = Self.grow(current.view, toFitWidth: side, height: side)
-            let network = reachable(preview.network)
-            if network == current.network, current.view.navigate(to: preview.url) {
+            if preview.network == current.network, current.view.navigate(to: preview.url) {
                 try await current.view.loaded(timeout: .seconds(Self.budget))
                 return (current.view, preview.url)
             }
@@ -213,16 +211,16 @@ final class CEFPreviewRenderer: PreviewRenderer {
         discard()
         let id = "preview-" + UUID().uuidString
         var opened = false
-        // Nobody else would tell the service that this page will never be.
-        defer { if !opened { service.send(ReleasePreviewRequest(page: id)) { _ in } } }
-        let preview = try await service.ask(PreparePreviewRequest(page: id, url: url))
+        // Nobody else would tell that this page will never be.
+        defer { if !opened { source.release(id) } }
+        let preview = try await source.prepare(id, url)
         try requireOpen()
-        let service = service, network = reachable(preview.network)
+        let source = source, network = preview.network
         guard let view = pages.openView(id, url: preview.url, network: network,
                                         viewport: CGSize(width: side, height: side), scale: scale, load: {
-            [weak service] resource, upload in
-            guard let service else { throw CancellationError() }
-            return try await service.resource(page: id, url: resource, upload: upload)
+            [weak source] resource, upload in
+            guard let source else { throw CancellationError() }
+            return try await source.load(id, resource, upload)
         }) else { throw EditorError("Cannot create the preview page.") }
         opened = true
         page = (id, view, network, scale)
@@ -230,13 +228,11 @@ final class CEFPreviewRenderer: PreviewRenderer {
         return (view, preview.url)
     }
 
-    private func reachable(_ network: [String]) -> [String] { service.sites?.among(network) ?? network }
-
     private func discard() {
         guard let page else { return }
         self.page = nil
         page.view.close()
-        service.send(ReleasePreviewRequest(page: page.id)) { _ in }
+        source.release(page.id)
     }
 
     /// Grows the page's viewport so it covers `width` × `height` points. Returns whether it changed. Only ever grows.

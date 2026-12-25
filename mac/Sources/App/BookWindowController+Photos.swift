@@ -11,11 +11,14 @@ extension BookWindowController {
     /// Whether the app has asked, since it started, for a book that holds photos it could not read.
     @MainActor private static var askedForPhotos = false
 
+    /// The library this window's book is shown from.
+    var photosLibrary: (any PhotosLibraryPort)? { editing != nil ? PhotosLibraries.shared : service?.photos?.library }
+
     /// A book that holds Photos pictures, opened while the system has not been asked yet, asks (once per run): its
     /// pictures show as unreadable until it is answered, and a book window is where the user can answer. A library that
     /// was asked already, or an app that cannot read it, is not asked again.
     func askForPhotosAccessIfNeeded(_ state: AssetState) {
-        guard !Self.askedForPhotos, let library = service.photos?.library, library.status == "notDetermined",
+        guard !Self.askedForPhotos, let library = photosLibrary, library.status == "notDetermined",
               state.photos.contains(where: { $0.provider == "photos" && $0.sourceState == "denied" }) else { return }
         Self.askedForPhotos = true
         Task { @MainActor in _ = await library.requestAccess() }
@@ -25,7 +28,7 @@ extension BookWindowController {
     /// system while it has not been asked, else says where access is given. Once it is, the book reads its photos again.
     @MainActor
     func allowPhotosAccess() {
-        guard let library = service.photos?.library else { return }
+        guard let library = photosLibrary else { return }
         Task { @MainActor [weak self] in
             var access = library.status
             if access == "notDetermined" { access = await library.requestAccess() }

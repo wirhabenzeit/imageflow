@@ -142,12 +142,15 @@ export const pageAsks = {
   /** What an accepted edit changed in a book the app edits itself, from one revision to the next, whoever made it: the JSON
    * of a `LiveChange` (mac/Sources/BookCore). `order` counts the states of the book. It is a request, not an event: an
    * event may be replaced by a newer one, and no change may be left out. `taken`: the page shows it, or something newer.
-   * If not, the page gets the whole book from the document service. `undo` and `redo` are what the menu offers now. */
+   * If not, the page gets the whole book (`bookChanged`). `undo` and `redo` are what the menu offers now. */
   applyChange: asks({ from: string, to: string, order: int, change: string, undo: string.optional(), redo: string.optional() },
     named('PageTookChange', z.object({ taken: boolean }))),
   /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
    * fails if one was refused meanwhile, and the editor is then still open. */
   finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
+  /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. Only of a page that the app itself
+   * serves: the document service opens the sheets of its own. */
+  openSheet: asks({ spread: string }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
 } satisfies Asks;
 
 /** What the page tells the app unasked. Each is the present state of its kind; a newer one replaces one on its way. */
@@ -174,14 +177,17 @@ export const pageEvents = {
 export const appEvents = {
   /** For tests: nothing in the product sends it. */
   note: pageEvents.note,
+  /** The whole book is another one than the changes before it say: a new picture, text or template came, or the page could not take a change. The page
+   * reads it at `/__imageflow/project`. `order` counts the states of the book as in `applyChange`. */
+  bookChanged: named('AppBookChanged', z.object({ id: string, order: int })),
 };
 
 /**
  * A name kept for the edit path of docs/decisions/0018 (decision 2). Neither side implements it: a request of this kind is
  * answered with `unknown-kind`. When it is built it moves into the tables above, with its shape:
  *
- * - `readBook` (page to app): the whole book at a revision, for a page that could not take a change. Until then the document
- *   service brings it. It can be larger than one message may be, so the reply is to say where to read it (an address the
+ * - `readBook` (page to app): the whole book at a revision, for a page that could not take a change. Until then
+ *   `bookChanged` tells it to read one. It can be larger than one message may be, so the reply is to say where to read it (an address the
  *   app serves), not carry it.
  */
 export const reservedKinds = { app: ['readBook'], page: [] } as const;

@@ -27,7 +27,7 @@ enum PanelNews {
 }
 
 /// What the panels of a window show of a book that the app edits itself, but for the asset strip (`StripAssets`). The sheets, the layout picker and the Inspector are of the book
-/// as it is now (`SwiftPanels`), so the window asks for them with every edit. Where the pictures of the sheets are follows with the document service: `onDrawing` tells of it.
+/// as it is now (`SwiftPanels`), so the window asks for them with every edit. Where the pictures of the sheets are follows once the book is drawn (`LocalDrawings`): `onDrawing` tells of it.
 ///
 /// An answer is nil when the book has no such sheet.
 @MainActor

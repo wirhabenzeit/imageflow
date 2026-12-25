@@ -77,6 +77,13 @@ public actor SwiftBookRules: BookRules {
         try await prepare(for: snapshot)
         return try book(snapshot)
     }
+    /// The book of a state as it is shown. Waits for the declarations, as an edit does. With a template that cannot be read it is the book without one: its sheets are
+    /// there, with what `project.json` says of them, but no layouts and no cover.
+    public func shown(_ snapshot: BookSnapshot) async throws -> LiveBook {
+        do { return try await loaded(snapshot) } catch is TemplateDeclarationsError {
+            return try LiveBook.withoutTemplate(project: Array(snapshot.project), photos: Array(snapshot.photos))
+        }
+    }
     /// The photos, texts and files of a state and where they are used. Waits for the declarations, as an edit does. With a template that cannot be read it
     /// tells of the sources all the same, without layouts and page numbers.
     public func sources(_ snapshot: BookSnapshot) async throws -> BookSources {

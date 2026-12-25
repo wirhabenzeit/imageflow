@@ -125,6 +125,10 @@ public struct EditOperation: Equatable, Sendable {
         for (key, count) in [("existing", existing), ("skipped", skipped), ("failed", failed)] as [(ExactString, Int)] where count > 0 { counts.set(key, .number(Double(count))) }
         return EditOperation("add_sources", (photos.isEmpty ? [] : [("sources", .list(photos.map(\.entry)))]) + [("files", .list(files.map(\.entry))), ("passedOver", .record(counts))])
     }
+    /// Takes sources of one kind off the book's lists, and out of every place they are in. The files stay, for Undo.
+    public static func removeSources(_ kind: SourceListKind, _ ids: [String]) -> EditOperation {
+        EditOperation("remove_sources", [("kind", .text(ExactString(kind.rawValue))), ("sources", .list(ids.map { .text(ExactString($0)) }))])
+    }
     /// Says where the originals of sources are now. Undo leaves that as it is, so it is a batch by itself.
     public static func relocate(_ sources: [(kind: SourceListKind, id: String, path: String)]) -> EditOperation {
         EditOperation("relocate_sources", [("sources", .list(sources.map { source in

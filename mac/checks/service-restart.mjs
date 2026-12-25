@@ -50,7 +50,7 @@ async function launch(label, { again = false } = {}) {
     IMAGEFLOW_EDIT: book, IMAGEFLOW_EDIT_LAUNCH: '1' };
   delete env.IMAGEFLOW_BOOK;
   const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'),
-    ['--work', join(dir, label, 'work'), '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
+    ['--work', join(dir, label, 'work'), '--document-service', '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
       '--use-mock-keychain', '--disable-background-networking'],
     { env, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
   const exited = new Promise((done) => child.once('exit', done));

@@ -68,7 +68,7 @@ public struct FollowerBook: Equatable, Sendable {
     /// The two files are not enough: texts, sources or the template are others, which the service reads from the folder. So the app has the
     /// queue save first (`EditQueue.saveNow`). A photo is no reason, whichever file it is: whoever follows the photos says how they are.
     public let needsReload: Bool
-    let snapshot: BookSnapshot
+    public let snapshot: BookSnapshot
 
     public static func == (a: FollowerBook, b: FollowerBook) -> Bool {
         a.number == b.number && a.revision == b.revision && a.project == b.project && a.photos == b.photos && a.history == b.history && a.needsReload == b.needsReload

@@ -6,6 +6,9 @@ struct EditorError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Answers a request of the editor's page or its frames; nil refuses it.
+typealias EditorAnswer = @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?
+
 /// The embedded browser that runs the React editor over the selected sheet and renders sheet previews.
 /// build.sh compiles exactly one implementation: CEFEngine (default) or WebKitEngine (`--webkit`), and each
 /// defines `makeEditorEngine()`.
@@ -19,8 +22,9 @@ protocol EditorEngine: AnyObject {
     /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
     /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
     /// to its page and back; closing it when the view closes is the caller's. `sites`: its pages load nothing but what the app serves and these
-    /// (`EditorRequestRule`); nil leaves that to the pages' own security policies.
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView?
+    /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers https://editor and
+    /// https://render, off the main thread; nil where a service listens at `url`.
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView?
     /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
     func closeEditorView(_ view: NSView)
     /// A left click at a point in the view's top-left coordinates.
@@ -29,16 +33,27 @@ protocol EditorEngine: AnyObject {
     func evaluate(_ view: NSView, _ expression: String) async throws -> String?
     /// A PNG of the live sheet, whose iframe covers `rect` (CSS pixels) of the editor view.
     func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data
-    /// A renderer for full-resolution previews. It gets the editor session the render origin requires (the service's
-    /// cookie name and the secret it holds) for an engine that loads renders from there, and the service for one that
-    /// renders them in pages of its own.
-    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String, secret: String,
-                             service: DocumentService) async throws -> PreviewRenderer
+    /// A renderer for full-resolution previews, whose pages get what they load from `source`.
+    func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer
     /// Takes the session cookie of a book whose servers stop out of any store that outlives the book's views.
     func removeSessionCookie(base: URL, name: String)
     func stop()
     /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
     func exposeChannelToFrames(_ view: NSView)
+}
+
+/// Where the pages that draw previews get what they load.
+@MainActor
+protocol PreviewSource: AnyObject {
+    /// Where they are opened; nil without an engine that has hidden pages.
+    var pages: HiddenPageHost? { get }
+    /// The page is about to show the render at `url`: its address there, and the sites it may reach.
+    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String])
+    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
+    /// The page is closed, or never was.
+    func release(_ page: String)
+    /// For an engine that loads renders from where the editor's page is: the session the render origin requires.
+    var session: (base: URL, cookieName: String, secret: String)? { get }
 }
 
 @MainActor

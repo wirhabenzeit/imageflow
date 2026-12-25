@@ -244,6 +244,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, copy) IFNavigationRule rule;
 @property(nonatomic, copy) IFRequestRule access;
 @property(nonatomic, strong) IFPageNotices *notices;
+@property(nonatomic, strong) IFHiddenPageDelegate *server;
 // The browser's own request context (EditorContext.inc), whether it takes settings yet, and its proxy (nil: the system's).
 @property(nonatomic, assign) cef_request_context_t *context;
 @property(nonatomic, assign) BOOL contextReady;
@@ -738,7 +739,7 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString, cef_reque
   };
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
-  client->request = IFMakeRequestHandler(box.rule, box.access, box.notices);
+  client->request = IFMakeRequestHandler(box.rule, box.access, box.notices, box.server);
   client->client.get_request_handler = [](cef_client_t *self) {
     auto *request = reinterpret_cast<IFClient *>(self)->request;
     request->base.add_ref(&request->base);
@@ -1555,7 +1556,7 @@ NSString *IFStartCEF(void) {
 }
 
 NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFRequestRule access, NSDictionary<NSString *, NSString *> *proxy,
-                        IFPageNotices *notices) {
+                        IFPageNotices *notices, IFHiddenPageDelegate *server) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
@@ -1567,6 +1568,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IF
     box.access = access;
     box.proxy = proxy;
     box.notices = notices;
+    box.server = server;
 
     IFRegisterBox(box);
     objc_setAssociatedObject(container, &kIFBoxAssociationKey, box,

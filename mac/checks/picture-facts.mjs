@@ -1,17 +1,15 @@
-// A book with pictures of Lightroom Classic and Apple Photos in the app with `--swift-document`, where the app owns both libraries and hands the
-// document service what it knows of the pictures. Launched twice: the first launch fetches the pictures, and the app's own session writes what was
+// A book with pictures of Lightroom Classic and Apple Photos in the app, which owns both libraries.
+// Launched twice: the first launch fetches the pictures, and the app's own session writes what was
 // learned into `assets-meta.json`; the second fetches none, and Lightroom connecting changes nothing on the page. Then a picture
-// edited in Lightroom draws its sheet again and no other, without the book being loaded; access to Photos is taken and given; and the service ends
-// and starts over. The book has pictures that are files too, in its folder and one linked from outside: the app reads them, the service opens and watches
-// none of them (a preload in its Node writes down what it opens), one that changes draws its sheet alone, and one that is taken away and put back is
-// missing and then there in the strip. The service itself asks no library for anything. Lightroom and Photos are stand-ins (tests/lightroom-fake.ts,
+// edited in Lightroom draws its sheet again and no other, without the book being loaded; access to Photos is taken and given; and an export asks for the originals. The book has pictures that are files too, in its folder and one linked from outside: the app reads them, one that changes draws its sheet alone, and one that is taken away and put back is
+// missing and then there in the strip. Lightroom and Photos are stand-ins (tests/lightroom-fake.ts,
 // mac/Sources/Photos/FakePhotosLibrary.swift): no real one and none of the account's own ImageFlow folders is touched.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/picture-facts.mjs [--webkit]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/picture-facts.mjs
 // It opens a window; a locked screen is enough.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -21,8 +19,7 @@ import { build } from 'esbuild';
 import sharp from 'sharp';
 import { copySample } from '../../desktop/sample-book.mjs';
 
-const webkit = process.argv.includes('--webkit');
-const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
+const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-picture-facts-')));
 const folder = join(work, 'Pictures.imageflow'), user = join(work, 'user'), bridge = join(user, 'lightroom-bridge.json');
 const count = 6, inPhotos = { id: 'ph0', local: 'LOCAL-ID-0001/L0/001', cloud: 'CLOUD-ID-0001/L0/001' };
@@ -37,28 +34,7 @@ async function until(what, read, seconds = 30) {
 }
 const manifest = async name => JSON.parse(await readFile(join(folder, name), 'utf8'));
 
-// Every path the service opens or watches, by whichever function of Node.
-const node = join(work, 'node'), opened = join(work, 'opened.txt'), outside = join(work, 'outside'), linkedFile = join(outside, 'linked.jpg');
-await writeFile(join(work, 'spy.mjs'), `
-  import fs from 'node:fs';
-  import { syncBuiltinESMExports } from 'node:module';
-  const append = fs.appendFileSync;
-  let isWriting = false;
-  const note = line => { if (isWriting) return; isWriting = true; try { append(${JSON.stringify(opened)}, line); } finally { isWriting = false; } };
-  for (const owner of [fs, fs.promises]) for (const name of ['open', 'openSync', 'readFile', 'readFileSync', 'createReadStream', 'copyFile', 'copyFileSync', 'watch', 'watchFile', 'cp', 'cpSync']) {
-    const own = owner[name];
-    if (own) owner[name] = function (path, ...rest) { note(name + ' ' + path + '\\n'); return own.call(this, path, ...rest); };
-  }
-  syncBuiltinESMExports();
-`);
-await writeFile(node, `#!/bin/sh\nexec '${process.execPath}' --import '${pathToFileURL(join(work, 'spy.mjs'))}' "$@"\n`);
-await chmod(node, 0o755);
-/** The pictures among them. */
-const opens = async () => {
-  const all = (await readFile(opened, 'utf8')).split('\n');
-  assert.ok(all.some(line => line.endsWith('/project.json')), 'the service was listened to');
-  return all.filter(line => line.includes(outside) || line.includes(join(folder, 'photos') + '/'));
-};
+const outside = join(work, 'outside'), linkedFile = join(outside, 'linked.jpg');
 /** The previews and which file each is. */
 const previews = async () => {
   const store = join(user, 'Cache/proxies');
@@ -73,8 +49,8 @@ async function launch(name) {
   await mkdir(home, { recursive: true });
   // The plugin's file is of the run before.
   await rm(bridge, { force: true });
-  child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home, '--node', node, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
-    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
+  child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
+    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking',
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
   { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
   const ended = new Promise(done => child.on('exit', done));
@@ -97,7 +73,7 @@ async function launch(name) {
   return {
     evaluate: async script => JSON.parse((await tell({ cmd: 'eval', script })).result),
     tell, pid: child.pid,
-    /** What the service told of the book by itself: "load", or the sheets it draws again. */
+    /** What was drawn of the book that is no edit: "load", or the sheets it draws again. */
     changes: async () => (await request({ cmd: 'editing', book: 'Pictures' })).changes,
     document: async () => (await request({ cmd: 'state' })).documents.find(one => one.book === 'Pictures'),
     async quit() { await request({ cmd: 'quit' }); await ended; },
@@ -160,11 +136,11 @@ try {
   };
   const connect = async lightroom => { await until('the bridge file', () => access(bridge).then(() => true, () => false)); await lightroom.connect(); };
 
-  /** The app has the libraries, and the service asked for nothing of Photos. */
+  /** The app has the libraries. */
   const owned = async images => {
     assert.equal(JSON.parse(await readFile(bridge, 'utf8')).pid, app.pid, 'the plugin finds the app');
-    const { answered, imageRequests, trackedSets, requestAccessCalls } = await app.tell({ cmd: 'photos' });
-    assert.deepEqual([answered, imageRequests.length, trackedSets.at(-1), requestAccessCalls], [{}, images, [inPhotos.local], 0]);
+    const { imageRequests, trackedSets, requestAccessCalls } = await app.tell({ cmd: 'photos' });
+    assert.deepEqual([imageRequests.length, trackedSets.at(-1), requestAccessCalls], [images, [inPhotos.local], 0]);
   };
 
   let app = await launch('first'), lightroom = lightroomNow();
@@ -179,13 +155,12 @@ try {
   assert.deepEqual(await manifest('project.json'), project);
   assert.equal(fetched(lightroom), count);
   await owned(1);
-  console.log(`ok   first launch: ${count + 1} fetched by the app and none by the service, and their facts are in the book`);
+  console.log(`ok   first launch: ${count + 1} fetched, and their facts are in the book`);
   const strip = async () => await app.tell({ cmd: 'assets', op: 'state' }), stateOf = async id => (await strip()).sourceStates[id];
   assert.equal(facts.linked.digest, createHash('sha256').update(await readFile(linkedFile)).digest('hex'));
   assert.equal(facts.linked.revisions, undefined);
   await until('the strip to have every picture', async () => { const now = await strip(); return [...ids, inPhotos.id, ...inBook, 'linked'].every(id => now.sourceStates[id] === 'available' && now.thumbnails[id]); });
-  assert.deepEqual(await opens(), [], 'the service opened no picture');
-  console.log(`ok   the ${inBook.length + 1} pictures that are files: read by the app, and none opened or watched by the service; the strip has them all`);
+  console.log(`ok   the ${inBook.length + 1} pictures that are files: the strip has them all`);
   const stored = await previews();
   await app.quit();
   await lightroom.quit(true);
@@ -204,7 +179,6 @@ try {
   await owned(0);
   assert.deepEqual((await app.changes()).filter(one => one.length), [], 'no sheet was drawn again and the book was not loaded');
   assert.deepEqual(await previews(), stored, 'no preview was made');
-  assert.deepEqual(await opens(), []);
   console.log('ok   second launch: 0 fetched, no preview made, and Lightroom connecting changed nothing on the page');
 
   // Its sheet is in the editor.
@@ -241,7 +215,6 @@ try {
   await until('the strip to have the file again', async () => await stateOf(away) === 'available');
   await sleep(1000);
   assert.deepEqual((await since()).filter(one => one === 'load'), [], 'the book was not loaded');
-  assert.deepEqual(await opens(), [], 'the service opened no picture');
   console.log('ok   files: a changed one draws its sheet alone; one taken away is missing in the strip and there again once it is back; the book not loaded');
 
   // While the user edits in the page a change waits.
@@ -278,22 +251,14 @@ try {
   await owned(0);
   console.log('ok   access to Photos taken and given: the strip follows, and nothing is fetched');
 
-  const { pid } = await app.tell({ cmd: 'service', op: 'state' });
-  await app.tell({ cmd: 'service', op: 'kill' });
-  await until('the new service', async () => { const now = await app.tell({ cmd: 'service', op: 'state' }); return now.phase === 'running' && now.pid !== pid && now.ready; });
-  await until('the pictures after the restart', async () => { const { sourceStates } = await app.tell({ cmd: 'assets', op: 'state' }); return [...ids, inPhotos.id, ...inBook, 'linked'].every(id => sourceStates[id] === 'available'); });
-  assert.equal(fetched(lightroom), 2);
-  await owned(0);
-  console.log('ok   a service that starts over is handed the pictures, and nothing is fetched');
-
-  // The originals of an export are the service's to ask for, by way of the app. Two pictures of Lightroom are placed.
+  // Two pictures of Lightroom are placed.
   const pdf = join(work, 'Book.pdf'), jobs = lightroom.jobs.length;
   await app.tell({ cmd: 'export', op: 'run', path: pdf });
   const outcome = await until('the export to end', async () => (await app.tell({ cmd: 'export', op: 'state' })).outcome, 90);
   assert.equal(outcome, 'saved:' + pdf);
   const originals = lightroom.jobs.slice(jobs).filter(({ type }) => type === 'render');
   assert.deepEqual([originals.flatMap(job => job.uuids).sort(), originals.map(job => job.size === 'preview').some(Boolean)], [[uuid(0), uuid(1)], false]);
-  console.log('ok   an export: the service got the originals of the placed pictures through the app');
+  console.log('ok   an export: it got the originals of the placed pictures');
   await app.quit();
   await lightroom.quit(true);
 } catch (error) {

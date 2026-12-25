@@ -38,7 +38,7 @@ final class TemplatePages: TemplateDeclarationsSource {
         let bundle: URL
         /// The template that the book names, which the page compares.
         let templateID: String
-        let task: Task<DefaultFormatDeclarations, Error>
+        let task: Task<(declarations: DefaultFormatDeclarations, answer: Data), Error>
         var isToRepeat = false
     }
     private let host: HiddenPageHost
@@ -120,7 +120,9 @@ final class TemplatePages: TemplateDeclarationsSource {
     // MARK: Reading
 
     /// The declarations of the template as it is now, or what is wrong with it. Whoever asks for a state that was read before, or is being read, gets the result of that.
+    /// A page that failed is tried once more.
     private func read() async throws -> (bundle: URL, declarations: DefaultFormatDeclarations) {
+        var isAgain = false
         while true {
             guard let book else {
                 if isEnded { throw BookError.closed }
@@ -137,10 +139,14 @@ final class TemplatePages: TemplateDeclarationsSource {
             case .unavailable(let why): throw NoCompiler(why: why)
             }
             let reading = reading(bundle, templateID)
-            do { return (bundle, try await reading.task.value) } catch {
+            do { return (bundle, try await reading.task.value.declarations) } catch {
                 // The template changed meanwhile, or the window was closed.
                 guard self.reading?.id == reading.id else { continue }
                 if !(error is TemplateDeclarationFault) { self.reading?.isToRepeat = true }
+                if error is Failure, !isAgain {
+                    isAgain = true
+                    continue
+                }
                 throw error
             }
         }
@@ -151,7 +157,9 @@ final class TemplatePages: TemplateDeclarationsSource {
         opened += 1
         let page = UUID().uuidString.lowercased(), next = Reading(id: page, bundle: bundle, templateID: templateID, task: Task { [host] in
             defer { host.close(page) }
-            return try await Self.declarations(of: bundle, templateID, host, page)
+            let answer = try await Self.answer(of: bundle, templateID, nil, host, page)
+            // Not on the main thread: it can be large.
+            return (try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value, answer)
         })
         reading = next
         return next
@@ -163,11 +171,12 @@ final class TemplatePages: TemplateDeclarationsSource {
         host.close(reading.id)
     }
 
-    private static func declarations(of bundle: URL, _ templateID: String, _ host: HiddenPageHost, _ page: String) async throws -> DefaultFormatDeclarations {
+    /// What the page of this template says it declares, in this format or its default one.
+    private static func answer(of bundle: URL, _ templateID: String, _ format: String?, _ host: HiddenPageHost, _ page: String) async throws -> Data {
         guard FileManager.default.fileExists(atPath: editor.appendingPathComponent("index.html").path) else {
             throw Failure(message: "ImageFlow is not built completely: it lacks the editor app. Run `npm run build` and then `bash mac/build.sh`.")
         }
-        let read = Task.detached(priority: .userInitiated) { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID) }
+        let read = Task.detached(priority: .userInitiated) { [editor] in DeclarationsPage(bundle: bundle, app: editor, templateID: templateID, format: format) }
         guard let served = await read.value else { throw Failure(message: "The compiled template cannot be read.") }
         let reply = await host.open(OpenHiddenPageRequest(page: page, script: DeclarationsPage.script, timeoutMs: limitSeconds * 1000, maxLength: maximumLength, url: served.url)) { url, _ in
             guard let answer = served.answer(url) else { throw Failure(message: "The page has no such resource.") }
@@ -184,14 +193,30 @@ final class TemplatePages: TemplateDeclarationsSource {
         default: throw Failure(message: reply.message ?? "The template’s page gave no answer.")
         }
         guard let value = reply.value else { throw Failure(message: "The template’s page gave no answer.") }
-        // Not on the main thread: it can be large.
-        return try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(value.utf8)) }.value
+        return Data(value.utf8)
     }
 
-    nonisolated private static func templateID(of book: BookSnapshot) async -> String {
-        struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named }
-        return (try? JSONDecoder().decode(Project.self, from: book.project))?.template.id ?? ""
+    /// What the template declares in the format of the book, as `{ info, defaultFormatId }` for the page of the editor. Throws what is wrong with the template.
+    func answerForBook() async throws -> Data {
+        let (bundle, _) = try await read()
+        guard let book, let reading else { throw BookError.closed }
+        let answer = try await reading.task.value.answer, project = await Self.project(of: book.session.current.snapshot)
+        struct Default: Decodable { let defaultFormatId: String? }
+        guard let format = project?.format, format != (try? JSONDecoder().decode(Default.self, from: answer))?.defaultFormatId else { return answer }
+        if let inFormat, inFormat.bundle == bundle, inFormat.format == format { return inFormat.answer }
+        let page = UUID().uuidString.lowercased()
+        defer { host.close(page) }
+        opened += 1
+        let other = try await Self.answer(of: bundle, project?.template.id ?? "", format, host, page)
+        inFormat = (bundle, format, other)
+        return other
     }
+    /// The last one that was not the default.
+    private var inFormat: (bundle: URL, format: String, answer: Data)?
+
+    private struct Project: Decodable { struct Named: Decodable { let id: String }; let template: Named, format: String? }
+    nonisolated private static func project(of book: BookSnapshot) async -> Project? { try? JSONDecoder().decode(Project.self, from: book.project) }
+    nonisolated private static func templateID(of book: BookSnapshot) async -> String { await project(of: book)?.template.id ?? "" }
 
     // MARK: What is wrong
 

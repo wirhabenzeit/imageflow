@@ -1,4 +1,4 @@
-// Sync of the app with `--swift-document`: two app processes as two Macs, each with its own state, a copy of one book and one folder as the remote. Sync is set up in Settings and
+// Sync of the app: two app processes as two Macs, each with its own state, a copy of one book and one folder as the remote. Sync is set up in Settings and
 // started from File → Sync; edits then arrive on the other Mac without anybody asking, are held back while the user is typing there, and are joined with those made there. A book that is
 // closed is sent what was edited last, opened with what came meanwhile, and synced without a window at a launch. Then the remote's disk goes away and comes back, and sync is stopped.
 // Conflicts are decided in each of the ways the sheet has; the book is deleted from the storage, kept, synced anew and downloaded in Synced Books; one that a sync left unfinished is opened.
@@ -63,7 +63,7 @@ class Mac {
     await mkdir(place, { recursive: true });
     await mkdir(this.userData, { recursive: true });
     await mkdir(this.copies, { recursive: true });
-    this.child = spawn(executable, ['--work', place, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document', '--user-data', this.userData,
+    this.child = spawn(executable, ['--work', place, '--user-data', this.userData,
       '--copies', this.copies, '--use-mock-keychain', '--disable-background-networking', ...books.flatMap(one => ['--book', one]), '-ApplePersistenceIgnoreState', 'YES'],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_SYNC_POLL: '10', IMAGEFLOW_PREVIEW_CACHE: join(this.place, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(this.place, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
     running.add(this);
@@ -450,12 +450,11 @@ try {
     await laptop.answer('Keep Here Only');
     await until('nothing is shown', async () => (await laptop.sync()).label === null, 30);
     assert.equal((await laptop.project()).bookId, bookId);
+    // The user trusts its template already, and is not asked again.
     await laptop.menu('startSyncing:');
-    await laptop.answer('Trust and Sync');
     await laptop.shows('Removed from sync');
     await laptop.sync(true);
     await laptop.answer('Sync Again');
-    await laptop.answer('Trust and Sync');
     await laptop.shows('In sync');
     assert.notEqual((await laptop.project()).bookId, bookId);
     assert.equal(await versions(), 1);
@@ -519,7 +518,6 @@ try {
     await studio.settings({ choose: 'Folder', folder: remote });
     await until('it is sent', async () => (await studio.sync()).label === 'In sync' && await versions() > before, 60);
     await laptop.menu('startSyncing:');
-    await laptop.answer('Trust and Sync');
     await laptop.has('coast', 'Not sent', 60);
     await studio.has('title', 'Not sent either', 60);
   });

@@ -21,8 +21,6 @@ final class DocumentService {
     /// The pages the service has template code run in; nil where the editor engine has none, and the service uses a
     /// browser of its own.
     let pages: HiddenPageHost?
-    /// The sites that a page of the template may reach, whatever the service says of it. nil for a book of the service's own, for which the service decides.
-    let sites: ReachableSites?
     var hostsHiddenPages: Bool { pages != nil }
     /// What answers the service's questions about the Photos library, and tells it what changes there (nil without a
     /// library: the service then reads Photos itself, and says it cannot).
@@ -32,14 +30,13 @@ final class DocumentService {
     /// The service's process ID, for the window checks that end it.
     var processID: Int32 { process.processIdentifier }
 
-    /// `follows`: it is told which book to show (`ServiceFollower`), and the environment says nothing.
     /// `copyOf`: the book to show a disposable copy of, whatever the environment says. The service then never opens one in place.
-    init(node: URL, script: URL, directory: URL, copyOf: URL? = nil, follows: Bool = false, sites: ReachableSites? = nil, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
-        (self.pages, self.sites) = (pages, sites)
+    init(node: URL, script: URL, directory: URL, copyOf: URL? = nil, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
+        self.pages = pages
         var environment = ProcessInfo.processInfo.environment
-        if copyOf != nil || follows {
+        if copyOf != nil {
             for name in ["IMAGEFLOW_EDIT", "IMAGEFLOW_EDIT_LAUNCH", "IMAGEFLOW_BOOK"] { environment[name] = nil }
-            if let copyOf { environment["IMAGEFLOW_BOOK"] = copyOf.path }
+            environment["IMAGEFLOW_BOOK"] = copyOf?.path
         }
         // Node reads files and sharp scales pictures on the same threads, four by default: while the previews of a book's
         // Lightroom photos came in, each load of the book waited seconds for its files, and an opening sheet for the load.
@@ -50,7 +47,7 @@ final class DocumentService {
         let writer = input.fileHandleForWriting
         let channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
         self.channel = channel
-        self.photos = photos.map { PhotosBridge(library: $0, channel: channel, isWatched: !follows) }
+        self.photos = photos.map { PhotosBridge(library: $0, channel: channel, isWatched: true) }
         // Test only: of the direction from the service to the app.
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }
         channel.answer(ConfirmBookTrustRequest.self) { [weak self] request in
@@ -61,9 +58,7 @@ final class DocumentService {
 
     private func answerHiddenPages() {
         guard let pages else { return }
-        channel.answer(OpenHiddenPageRequest.self) { [weak self, sites] request in
-            var request = request
-            if let sites { request.network = sites.among(request.network ?? []) }
+        channel.answer(OpenHiddenPageRequest.self) { [weak self] request in
             let page = request.page
             return await pages.open(request) { url, _ in
                 guard let self else { throw CancellationError() }

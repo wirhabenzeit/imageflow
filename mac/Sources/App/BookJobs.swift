@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookPages
 import UniformTypeIdentifiers
 
 // MARK: - What the document service says about the book's long jobs
@@ -28,7 +29,7 @@ extension CheckFinding {
 
 // MARK: - The jobs
 
-/// The window's two background jobs, both run by the document service beside the editor: the print export
+/// The window's two background jobs, both run beside the editor, by the app itself (`SwiftPages+Jobs`) or its document service: the print export
 /// (render, then the user's save panel decides where the PDF lands) and the book check, whose findings drive
 /// the status bar's badge.
 @MainActor
@@ -53,6 +54,8 @@ final class BookJobs {
     private var cancelRequested = false
     /// The export request in flight, which cancelling names.
     private var exportRequest: Int?
+    /// The export of a book that the app edits.
+    private var exportTask: Task<Void, Never>?
     /// What the last export ended with, for checks: the saved path or the failure.
     private(set) var lastOutcome = ""
     var exporting: Bool { phase != .idle }
@@ -88,6 +91,10 @@ final class BookJobs {
         lastOutcome = ""
         phase = .rendering
         progress = ServiceProgress(text: cover ? "Rendering cover…" : "Preparing export…", cancel: true)
+        if let editing = book.editing {
+            exportTask = Task { [weak self] in await self?.export(editing, cover: cover, to: url) }
+            return book.refreshChrome()
+        }
         // The live editor saves first, as for any change of the book, so the PDF prints what the canvas shows.
         book.runExport(surface: cover ? "cover" : "content", sent: { [weak self] id in
             guard let self else { return }
@@ -102,6 +109,7 @@ final class BookJobs {
         guard phase == .rendering else { return }
         cancelRequested = true
         progress = ServiceProgress(text: "Cancelling…")
+        exportTask?.cancel()
         if let exportRequest { book.cancelRequest(exportRequest) }
         book.refreshChrome()
     }
@@ -132,27 +140,59 @@ final class BookJobs {
             commit(token: token, warnings: warnings.count, errors: errors.count)
             return
         }
+        Task { [weak self] in
+            guard let self else { return }
+            if await self.mayExport(errors.map(\.message)) { return self.commit(token: token, warnings: warnings.count, errors: errors.count) }
+            self.discard(token)
+            self.finish("Export cancelled.")
+        }
+    }
+
+    /// Asks the user whether to save a PDF with these errors.
+    private func mayExport(_ errors: [String]) async -> Bool {
         phase = .reviewing
         progress = nil
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Export PDF with errors?"
         var seen = Set<String>()
-        let lines = errors.map(\.message).filter { seen.insert($0).inserted }
+        let lines = errors.filter { seen.insert($0).inserted }
         alert.informativeText = lines.prefix(6).joined(separator: "\n") + (lines.count > 6 ? "\n… and \(lines.count - 6) more." : "")
             + "\n\nThe PDF may contain missing content or printing problems. Export anyway?"
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Export Anyway")
-        alert.beginSheetModal(for: book.window) { [weak self] response in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if response == .alertSecondButtonReturn {
-                    self.commit(token: token, warnings: warnings.count, errors: errors.count)
-                } else {
-                    self.discard(token)
-                    self.finish("Export cancelled.")
-                }
+        return await alert.beginSheetModal(for: book.window) == .alertSecondButtonReturn
+    }
+
+    /// The whole export of a book that the app edits, up to the saved PDF.
+    private func export(_ editing: BookEditing, cover: Bool, to place: URL) async {
+        defer {
+            exportTask = nil
+            book.refreshChrome()
+        }
+        do {
+            await book.sync?.holdBack()
+            if let problem = await book.settleForJob() { return finish("Export failed: \(problem)", alert: problem) }
+            let copy = try await editing.pages.forPrint { [weak self] done, total in
+                Task { @MainActor in self?.exportProgress(ServiceProgress(text: "Preparing originals", done: done, total: total)) }
             }
+            defer { copy.end() }
+            exportProgress(ServiceProgress(text: cover ? "Rendering cover…" : "Rendering spreads…"))
+            let (pdf, found) = try await editing.pages.printed(copy, cover: cover)
+            // How often each kind of finding, which the notice only counts.
+            let kinds = [("error", found.errors), ("warning", found.warnings)].flatMap { name, all in Dictionary(grouping: all) { $0.code ?? "PDF" }.map { "\($0.value.count) × \(name) \($0.key)" } }.sorted()
+            if !kinds.isEmpty { fputs("Export: " + kinds.joined(separator: ", ") + "\n", stderr) }
+            try await copy.checkIsCurrent()
+            try Task.checkCancellation()
+            if !found.errors.isEmpty, !Self.automated, !(await mayExport(found.errors.map(\.message))) { return finish("Export cancelled.") }
+            phase = .saving
+            progress = ServiceProgress(text: "Saving PDF…")
+            book.refreshChrome()
+            try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
+            saved(place.path, warnings: found.warnings.count, errors: found.errors.count)
+        } catch {
+            if cancelRequested || Task.isCancelled { return finish("Export cancelled.") }
+            finish("Export failed: \(error.localizedDescription)", alert: error.localizedDescription)
         }
     }
 
@@ -170,13 +210,16 @@ final class BookJobs {
             switch result {
             case .failure(let failure): self.finish("Export failed: \(failure.message)", alert: failure.message)
             case .success(let reply):
-                var notice = "PDF saved."
-                if errors > 0 { notice += " \(errors) error\(errors == 1 ? "" : "s")." }
-                if warnings > 0 { notice += " \(warnings) warning\(warnings == 1 ? "" : "s")." }
-                self.lastOutcome = "saved:" + reply.saved
-                self.finish(notice)
+                self.saved(reply.saved, warnings: warnings, errors: errors)
             }
         }
+    }
+    private func saved(_ path: String, warnings: Int, errors: Int) {
+        var notice = "PDF saved."
+        if errors > 0 { notice += " \(errors) error\(errors == 1 ? "" : "s")." }
+        if warnings > 0 { notice += " \(warnings) warning\(warnings == 1 ? "" : "s")." }
+        lastOutcome = "saved:" + path
+        finish(notice)
     }
 
     private func finish(_ notice: String, alert message: String? = nil) {
@@ -203,8 +246,8 @@ final class BookJobs {
     var report: CheckReport? { checks.report }
     var checking: Bool { checks.running != nil }
     private typealias CheckRun = CheckOrder<String, CheckReport>.Run
-    /// The last check the service was asked for, until it has answered or was told to stop.
-    private var checkRequest: (run: CheckRun, id: Int)?
+    /// The last check that was begun, until it has answered or was told to stop.
+    private var checkRequest: (run: CheckRun, stop: () -> Void)?
     private var latestRevision: String?
     var findings: [CheckFinding] { report?.issues ?? [] }
     var errorCount: Int { findings.filter { $0.severity == "error" }.reduce(0) { $0 + $1.count } }
@@ -269,21 +312,29 @@ final class BookJobs {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let editing = book.editing {
-            if let report = await editing.follower.templateReport() { return checkEnded(run, report) }
+            if let report = await editing.drawings.templateReport() { return checkEnded(run, report) }
             guard checks.isRunning(run) else { return }
             // The user has begun to edit since.
             if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
-            if await book.bringServiceUpToDate() != nil { return checkEnded(run, nil) }
+            if await book.settleForJob() != nil { return checkEnded(run, nil) }
             // What was still being typed is in the book now.
             if checks.isKnown(run, await checkedState()) { return }
+            guard checks.isRunning(run) else { return }
+            let task = Task { () -> CheckReport? in
+                let types = await editing.drawings.templateTypes()
+                guard !Task.isCancelled, let drawn = await editing.pages.check() else { return nil }
+                return CheckReport(state: drawn.state, issues: types + (drawn.issues ?? []))
+            }
+            checkRequest = (run, { task.cancel() })
+            return checkEnded(run, await task.value)
         }
-        let types = checks.isRunning(run) ? await book.editing?.follower.templateTypes() : nil
         guard checks.isRunning(run) else { return }
         guard book.serviceAvailable else { return checkEnded(run, nil) }
-        checkRequest = (run, book.ask(CheckBookRequest(types: types)) { [weak self] result in self?.checkEnded(run, try? result.get()) })
+        let id = book.ask(CheckBookRequest()) { [weak self] result in self?.checkEnded(run, try? result.get()) }
+        checkRequest = (run, { [weak book] in book?.cancelRequest(id) })
     }
     /// A book of the document service has a new revision with each change, and none twice.
-    private func checkedState() async -> String? { await book.editing?.follower.checkedState() ?? latestRevision }
+    private func checkedState() async -> String? { await book.editing?.drawings.checkedState() ?? latestRevision }
 
     /// `report`: nil if the check could not be made.
     private func checkEnded(_ run: CheckRun, _ report: CheckReport?) {
@@ -299,7 +350,7 @@ final class BookJobs {
     private func stopUselessCheck() {
         guard let checkRequest, !checks.isRunning(checkRequest.run) else { return }
         self.checkRequest = nil
-        book.cancelRequest(checkRequest.id)
+        checkRequest.stop()
     }
 
     /// Goes to the spread (or cover) a finding's place names.
@@ -326,6 +377,12 @@ final class BookJobs {
             previewsLoading = nil
         }
         book.refreshChrome()
+    }
+
+    /// The window is closed.
+    func end() {
+        exportTask?.cancel()
+        checkRequest?.stop()
     }
 
     /// The service stopped: nothing it was doing will report any more.

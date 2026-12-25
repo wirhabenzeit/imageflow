@@ -33,7 +33,7 @@ export type CommittedRevision = {
   sheet: number | null;
 };
 
-export type EmbeddedErrorCode = 'invalid' | 'save-failed' | 'reload-failed' | 'disposed' | 'timeout';
+export type EmbeddedErrorCode = 'invalid' | 'save-failed' | 'reload-failed' | 'disposed' | 'timeout' | 'gone';
 
 export class EmbeddedEditorError extends Error {
   readonly code: EmbeddedErrorCode;

@@ -28,7 +28,8 @@ final class PlaceZones: @unchecked Sendable {
     /// With the offset of its place where that is known. `isUnknown` where it has yet to be asked.
     func placed(_ facts: PictureFacts) -> (facts: PictureFacts, isUnknown: Bool) {
         guard let place = Self.place(facts) else { return (facts, false) }
-        guard let answer = lock.withLock({ zones[place.cell] }) else { return (facts, true) }
+        let known: Answer? = lock.withLock { zones[place.cell] }
+        guard let answer = known else { return (facts, true) }
         guard case .zone(let zone) = answer, let offset = Self.offset(of: zone, atWallTime: facts.captured!.dateTime) else { return (facts, false) }
         var placed = facts
         placed.captured?.offset = offset

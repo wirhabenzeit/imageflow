@@ -127,17 +127,36 @@ public final class OpenBookPictures: Sendable {
     }
 
     /// The linked texts and parameter files, by key.
-    public func linked() async -> [String: LinkedDocument] { await files.documents }
+    public func linked() async -> [String: LinkedDocument] { await files.linked() }
 
     /// Every picture, or of those asked for the ones the book still has.
     public func reports(_ ids: Set<String>? = nil) async -> [String: PictureReport] {
-        let states = await pictures.states, all = references.lock.withLock { references.all }
-        let photos = references.lock.withLock { references.files }.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
+        let states = await pictures.states
+        let all: [PictureReference] = references.lock.withLock { references.all }
+        let given: [FileSource] = references.lock.withLock { references.files }
+        let photos = given.filter { $0.kind == .photo && ids?.contains($0.id) ?? true }.map(\.id)
         return await all.reduce(into: fileReports(photos)) { reports, picture in
             guard ids?.contains(picture.id) ?? true else { return }
             reports[picture.id] = states[picture.id].map(PictureReport.init)
                 ?? facts.fact(picture.id).map { PictureReport(recorded: $0, isStored: store.path($0.digest) != nil) }
         }
+    }
+
+    /// The files of the photos that are files and were found, by ID.
+    func originals() async -> [String: URL] { await files.originals }
+    /// Those of these pictures that are in a library.
+    func library(_ ids: [String]) -> [PictureReference] {
+        let asked = Set(ids)
+        return references.lock.withLock { references.all }.filter { asked.contains($0.id) }
+    }
+    /// See `PictureProvider.originals`.
+    func makeOriginals(of all: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
+        await pictures.originals(of: all, staging: staging, deliver: deliver)
+    }
+    /// The library of each picture that is in one.
+    func providers() -> [String: PictureProviderKind] {
+        let all: [PictureReference] = references.lock.withLock { references.all }
+        return Dictionary(all.map { ($0.id, $0.locator.provider) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Every picture as a list shows it. The thumbnails that are not on disk yet are made, and told of (`OpenBookEvent.thumbnails`).

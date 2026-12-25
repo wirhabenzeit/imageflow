@@ -25,13 +25,28 @@ extension BookWindowController {
     /// summary POST, the 2400-pixel resize and the disk write run on a background task of their own, off the
     /// main actor, so they never block the sheet handoff that goes on without it.
     func storeInCache(_ png: Data, index: Int, previewURL: String) {
-        guard let base else { return }
         let cache = previewCache
+        guard let summary = summary(of: previewURL) else { return }
         Task.detached(priority: .utility) {
-            guard let identity = await cache.identity(base: base),
+            guard let identity = await cache.identity(summary),
                   let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
             cache.store(canonical, index: index, spread: ServiceURL.spread(previewURL), identity: identity)
         }
+    }
+
+    /// Reads what is known of the book that a preview is of; nil when nobody has it.
+    private func summary(of previewURL: String) -> (@Sendable () async throws -> [String: Any])? {
+        if let editing {
+            guard let book = ServiceURL.revision(previewURL).flatMap(editing.pages.server.book) else { return nil }
+            return { try JSONSerialization.jsonObject(with: book.summary) as? [String: Any] ?? [:] }
+        }
+        return base.map { base in { try await PreviewCache.summary(base: base) } }
+    }
+    /// Where the pages of the previews get what they load; nil without a book.
+    func previewSource() -> PreviewSource? {
+        if let editing { return editing.pages }
+        guard let service, let base, let cookieName, let secret = ServiceURL.secret(base) else { return nil }
+        return ServicePreviews(service, (base, cookieName, secret))
     }
 
     /// Starts a preview pass, cancelling and superseding any running one. The pass is numbered: when it ends
@@ -72,14 +87,17 @@ extension BookWindowController {
     func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         // A sidebar edit that finishes while the window is closing must not start another preview pass.
         guard !coordinator.isClosing else { throw CancellationError() }
-        guard urls.indices.contains(first), let base, let cookieName, let secret = ServiceURL.secret(base) else {
-            throw EditorError("The document service sent no previews.")
+        guard urls.indices.contains(first), let source = previewSource() else {
+            throw EditorError("The book has no previews.")
         }
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil)
         if let refreshing {
             pass.completed = Set(urls.indices).subtracting(refreshing)
         } else {
-            pass.identity = await previewCache.identity(base: base)
+            if let summary = summary(of: urls[first]) {
+                let cache = previewCache
+                pass.identity = await Task.detached(priority: .userInitiated) { await cache.identity(summary) }.value
+            }
             try Task.checkCancellation()
             // Nothing is drawn yet: from the start, with the book as it is now.
             if changedBeforeShown {
@@ -95,8 +113,8 @@ extension BookWindowController {
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let newRenderer = { [engine, window, service] in
-            try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName, secret: secret, service: service)
+        let newRenderer = { [engine, window] in
+            try await engine.makePreviewRenderer(window: window, source: source)
         }
         let renderer = try await newRenderer()
         do {

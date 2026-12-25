@@ -41,7 +41,7 @@ const ice = [{ urls: 'stun:127.0.0.1:' + udp.address().port },
 
 const launched = Date.now();
 const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
-  ['--work', dir, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
+  ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
   { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
     stdio: ['pipe', 'ignore', 'pipe'], detached: true });
 const output = createInterface({ input: child.stderr });

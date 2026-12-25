@@ -1,4 +1,4 @@
-// Runs the app with `--swift-document` on copies of the starter book: edits from the window's
+// Runs the app on copies of the starter book: edits from the window's
 // controls and the page (swift-document-edits.mjs), the layout picker and the Inspector (swift-panels.mjs), what the sheets are called (swift-names.mjs), the template (swift-template.mjs), opening (launch argument, `open -a`, the same book twice), the dot, saving, Undo, also in a text field, printing, books that 1.0 has open, menu commands, moving, other programs, closing with each answer when a save fails, and quitting with two books.
 // AppKit may never open, save, copy or revert a book itself: what it tries is refused and noted, and there must be no such note.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/swift-document.mjs [--book PATH] [--only edits|panels|names|template|documents] [--step WORDS]
@@ -65,7 +65,7 @@ class App {
   log = '';
   constructor(more = {}) {
     this.environment = { ...environment, ...more };
-    this.arguments = ['--work', join(work, 'app-' + ++apps), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
+    this.arguments = ['--work', join(work, 'app-' + ++apps),
       '--user-data', userData, '--copies', copies, '--use-mock-keychain', '--disable-background-networking'];
     // After a crash macOS would ask about reopening windows, and the app would wait for the answer.
     this.quiet = ['-ApplePersistenceIgnoreState', 'YES'];
@@ -98,9 +98,6 @@ class App {
     // A process of its own reads: node could not end while it waits for a pipe.
     this.reader = spawn('cat', [errors], { stdio: ['ignore', 'pipe', 'inherit'] });
     this.listen(this.reader.stdout);
-    // An app that LaunchServices starts asks the user before it reads a checkout on another disk, so this one gets a service that does nothing.
-    this.arguments[this.arguments.indexOf('--service') + 1] = join(this.arguments[1], 'service.mjs');
-    await writeFile(join(this.arguments[1], 'service.mjs'), 'process.stdin.resume();\n');
     this.input = createWriteStream(input);
     execFileSync('open', ['-n', '-a', bundle, book, '--stdin', input, '--stderr', errors,
       ...Object.entries(this.environment).filter(([name]) => name.startsWith('IMAGEFLOW_') || name === 'PATH').flatMap(([name, value]) => ['--env', `${name}=${value}`]),
@@ -139,7 +136,7 @@ class App {
   close(book) { return this.request({ cmd: 'close', book }); }
   sheet(book, seconds) { return this.when(book, 'a sheet', one => one?.sheets.length === 1, seconds).then(one => one.sheets[0]); }
   async press(book, title) { await this.sheet(book); await this.request({ cmd: 'press', title }); }
-  /** Its service has copied the book and shows it: what a check does to the folder does not reach that. */
+  /** It shows the book. */
   page(book) { return this.when(book, 'the page', one => one?.page, 60); }
   gone(book) { return this.when(book, 'closed', one => !one); }
   saved(book) { return this.when(book, 'saved', one => one && !one.unsaved && !one.dot); }
@@ -155,10 +152,10 @@ class App {
 }
 const running = [];
 const launched = app => { running.push(app); return app; };
-/** The app without the flag, which shows a copy of this book. */
+/** The app with the document service, which shows a copy of this book. */
 const serviceWindow = book => {
   const app = launched(new App({ IMAGEFLOW_BOOK: book }));
-  app.arguments = [...app.arguments.slice(0, 6), '--use-mock-keychain', '--disable-background-networking'];
+  app.arguments = ['--document-service', ...app.arguments.slice(0, 2), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'];
   return app;
 };
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');
@@ -232,7 +229,7 @@ async function documents() {
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();
-    await until('no document service is left', () => !execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).includes(app.arguments[1]));
+    await until('none of its processes is left', () => !execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).includes(app.arguments[1]));
   });
 
   const link = join(work, 'link');
