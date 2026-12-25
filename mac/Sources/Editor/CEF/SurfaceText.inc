@@ -130,6 +130,8 @@ static cef_key_event_t IFKeyEvent(NSEvent *event, cef_key_event_type_t type) {
 static NSMenuItem *IFMenuItemForKey(NSMenu *menu, NSEvent *event, BOOL requireEnabled) {
   const NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                     NSEventModifierFlagOption | NSEventModifierFlagControl;
+  // Only a key has characters: asking an event of a modifier alone (⌘ pressed by itself) for them raises an exception.
+  if (event.type != NSEventTypeKeyDown && event.type != NSEventTypeKeyUp) return nil;
   NSString *key = event.charactersIgnoringModifiers.lowercaseString;
   for (NSMenuItem *item in menu.itemArray) {
     if (item.submenu) {
