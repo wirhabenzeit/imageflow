@@ -9,6 +9,16 @@ public enum SyncStorage: Sendable {
     case none(reason: String)
     /// One remote for all books. `account` names whose it is, as the store does, and is only compared.
     case ready(SyncRemote, account: String?)
+    /// nil without a storage.
+    public var id: SyncStorageID? {
+        guard case .ready(let remote, let account) = self else { return nil }
+        return SyncStorageID(remote: remote, account: account)
+    }
+}
+/// Which storage the user was asked about: whatever they agreed to is only done there. The same place chosen anew is another one.
+public struct SyncStorageID: Equatable, Sendable {
+    let remote: SyncRemote, account: String?
+    public static func == (one: SyncStorageID, other: SyncStorageID) -> Bool { one.remote === other.remote && one.account == other.account }
 }
 
 /// What the scheduler hears of the Mac and of the app. The books' saves it hears from their sessions.
@@ -42,10 +52,13 @@ public struct SyncableBook: Sendable {
 public enum SyncScheduleError: Error, Equatable, LocalizedError {
     case unavailable(reason: String)
     case notOpen
+    /// The user was asked about something that is not so any more: another storage, or the book does not stand there as it did.
+    case changedMeanwhile
     public var errorDescription: String? {
         switch self {
         case .unavailable(let reason): return reason
         case .notOpen: return "The book is not open any more."
+        case .changedMeanwhile: return "The sync storage, or how this book stands there, has changed since you were asked. Nothing was done."
         }
     }
 }
@@ -61,14 +74,19 @@ public actor SyncScheduler {
     var books: [OpenBookID: Book] = [:]
     var overview = SyncOverview()
     var isOnline = true, isQuitting = false
+    /// Settings of the user's (`syncsAutomatically(_:)`, `keepsOriginals(_:)`).
+    var isAutomatic = true, keepsOriginals = false
     /// Whose remote each book synced with, by its ID, for as long as the app runs. `sync.json` says it of books that began to sync with an account (`SyncRecord.account`).
     var accounts: [String: String] = [:]
     private var overviewListeners: [UUID: AsyncStream<SyncOverview>.Continuation] = [:]
     private var listening: [Task<Void, Never>] = []
 
     private(set) var closedBooks: ClosedBookSyncs!
+    private let openClosed: @Sendable (URL) async throws -> SyncableBook
     /// Folders to sync without a window: once there is a storage and a network, and again after a failure.
     private(set) var closedFolders: Set<URL> = []
+    /// What the user has just asked for with a book that has no window (`withClosed`). It has the book open.
+    private var acting: [URL: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Ends when the syncs of the storage before have.
     private var closedBefore: Task<Void, Never>?
 
@@ -77,6 +95,7 @@ public actor SyncScheduler {
     public init(_ storage: SyncStorage, locations: BookLocations, mac: String?, signals: any SyncSignals, timing: SyncTiming = SyncTiming(), clock: SyncClock = .system,
                 open: @escaping @Sendable (URL) async throws -> SyncableBook) {
         (self.storage, self.locations, self.mac, self.timing, self.clock) = (storage, locations, mac, timing, clock)
+        openClosed = open
         if case .none(let reason) = storage { overview.unavailable = reason }
         let (changes, change) = AsyncStream<(URL, ClosedBookSyncs.State?)>.makeStream(), scheduler = Weak()
         closedBooks = ClosedBookSyncs(changed: { change.yield(($0, $1)) }) { folder in
@@ -133,6 +152,8 @@ public actor SyncScheduler {
         var begun = 0
         var following: Task<Void, Never>?, saves: Task<Void, Never>?
         var fetches: [UUID: Task<FetchedOriginals, any Error>] = [:]
+        /// With `keepsOriginals`: when the originals are next looked for, after a sync; nil once the user has cancelled that, or has no room.
+        var originalsDueAt: TimeInterval? = 0
         /// How many of the user's requests are under way, during which nothing begins by itself.
         var requests = 0
         /// Those that send or take in versions: they end with the storage and the window, as `run` does.
@@ -164,6 +185,7 @@ public actor SyncScheduler {
 
     /// Before the app opens a book: ends a sync that has it open without a window, and returns when the book is free.
     public func willOpen(_ folder: URL) async -> Opening {
+        await noAction(on: Self.plain(folder))
         let wasWaiting = closedFolders.remove(Self.plain(folder)) != nil
         return Opening(folder: folder, wasWaiting: wasWaiting, reservation: await closedBooks.stop(Self.plain(folder)))
     }
@@ -199,7 +221,7 @@ public actor SyncScheduler {
         book.timer?.cancel()
         let (run, asked, engine, before, session) = (book.run, Array(book.asked.values), book.engine, book.before, book.book.session), canSend: Bool
         // What the user has just asked for, such as the first upload, says itself how it ends.
-        if !asked.isEmpty { canSend = true } else if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell }
+        if !asked.isEmpty { canSend = true } else if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell && isAutomatic }
         guard let engine, canSend else {
             book.cutOff()
             return false
@@ -263,7 +285,7 @@ public actor SyncScheduler {
     public func use(_ storage: SyncStorage) {
         switch (self.storage, storage) {
         case (.none(let old), .none(let new)) where old == new: return
-        case (.ready(let old, let oldAccount), .ready(let new, let account)) where old === new && oldAccount == account: return
+        case (.ready, .ready) where self.storage.id == storage.id: return
         default: break
         }
         self.storage = storage
@@ -291,8 +313,8 @@ public actor SyncScheduler {
         book.engine = nil
         let state = book.status, fresh = SyncPlan(timing)
         (book.plan, book.status) = (fresh, BookSyncStatus(.notYetKnown))
-        (book.status.notice, book.status.conflictCopies, book.status.missingInCopies) = (state.notice, state.conflictCopies, state.missingInCopies)
-        book.plan.isOnline = isOnline
+        (book.status.notice, book.status.conflictCopies, book.status.missingInCopies, book.status.syncs) = (state.notice, state.conflictCopies, state.missingInCopies, state.syncs)
+        (book.plan.isOnline, book.plan.isAutomatic) = (isOnline, isAutomatic)
         book.plan.isActive = active == book.id
         switch (engineMaker, storage) {
         case (.success(let make), .ready(_, let account)):
@@ -359,7 +381,10 @@ public actor SyncScheduler {
         case .userFinished(let id):
             guard let book = books[id] else { return }
             // A sync that is under way may just be giving up.
-            if case .waitingForUser = book.status.state { book.plan.opened() } else if book.run != nil { book.plan.opened() }
+            if case .waitingForUser = book.status.state {
+                // Else nobody asks again for what the user asked for.
+                if isAutomatic { book.plan.opened() } else { book.plan.asked() }
+            } else if book.run != nil { book.plan.opened() }
         }
         for book in books.values { schedule(book) }
     }
@@ -377,11 +402,21 @@ public actor SyncScheduler {
     private func saved(_ id: OpenBookID) {
         guard let book = books[id] else { return }
         book.plan.saved(clock.now())
-        if case .off = book.status.state {} else if !book.status.hasEdits, !book.plan.isStopped, book.run == nil {
+        if !isAutomatic { Task { await lookForEdits(book) } } else if case .off = book.status.state {} else if !book.status.hasEdits, !book.plan.isStopped, book.run == nil {
             book.status.hasEdits = true
             change(book)
         }
         schedule(book)
+    }
+
+    /// Whether something waits to be sent. A version that was taken in is saved, too, and looks like an edit until the next sync finds nothing to send; without `isAutomatic` there is
+    /// none, so the book itself is asked.
+    func lookForEdits(_ book: Book) async {
+        guard let engine = book.engine, let hasEdits = try? await engine.hasEdits(), books[book.id] === book, book.engine === engine, !isAutomatic else { return }
+        if case .off = book.status.state { return }
+        guard book.status.hasEdits != hasEdits else { return }
+        book.status.hasEdits = hasEdits
+        change(book)
     }
 
     // MARK: - One sync of an open book
@@ -451,6 +486,10 @@ public actor SyncScheduler {
         switch outcome.result {
         case .inSync:
             book.plan.isSlow = false
+            if !isAutomatic { Task { await lookForEdits(book) } }
+            // Others may have come with the version.
+            if !outcome.pulled.isEmpty, book.originalsDueAt != nil { book.originalsDueAt = now }
+            getOriginals(book)
             if case .ready(_, let account?) = storage { Task { await self.note(account, of: book) } }
             moveOriginals(book)
         case .deleted, .off: book.plan.stop()
@@ -476,7 +515,51 @@ public actor SyncScheduler {
         default: book.plan.failed(now, retryAfter: retryAfter)
         }
         book.status.state = state
+        book.status.syncs += 1
         book.status.retriesAt = book.plan.retriesAt.map { clock.date().addingTimeInterval($0 - now) }
+    }
+
+    /// Whether books sync by themselves, or only when the user asks.
+    public func syncsAutomatically(_ isAutomatic: Bool) {
+        guard isAutomatic != self.isAutomatic else { return }
+        self.isAutomatic = isAutomatic
+        for book in books.values {
+            book.plan.isAutomatic = isAutomatic
+            if isAutomatic { book.plan.resumed() } else { book.status.retriesAt = nil }
+            change(book)
+            schedule(book)
+        }
+        if isAutomatic { syncClosedAgain() }
+    }
+    /// Whether the originals of open books are downloaded after a sync without being asked for.
+    public func keepsOriginals(_ keeps: Bool) {
+        guard keeps != keepsOriginals else { return }
+        keepsOriginals = keeps
+        for book in books.values {
+            book.originalsDueAt = 0
+            if case .inSync = book.status.state { getOriginals(book) }
+        }
+    }
+    /// Those that another Mac has not sent yet are looked for again later, with a sync.
+    private func getOriginals(_ book: Book) {
+        let now = clock.now()
+        guard keepsOriginals, !book.isClosing, book.fetches.isEmpty, let due = book.originalsDueAt, due <= now else { return }
+        let id = book.id
+        book.originalsDueAt = now + timing.originals
+        Task { [weak self] in
+            do { if try await self?.fetchOriginals(id).notArrived.isEmpty == true { await self?.haveOriginals(id) } } catch let error as SyncStoreError where error.kind == .full {
+                await self?.leaveOriginals(id)
+            } catch {}
+        }
+    }
+    /// All are here: the next version may bring others.
+    private func haveOriginals(_ id: OpenBookID) { if books[id]?.originalsDueAt != nil { books[id]?.originalsDueAt = .infinity } }
+    private func leaveOriginals(_ id: OpenBookID) { books[id]?.originalsDueAt = nil }
+    /// Ends the downloads of originals. None begins by itself until the user asks for them, or opens the book again.
+    public func cancelOriginals(_ id: OpenBookID) {
+        guard let book = books[id] else { return }
+        book.originalsDueAt = nil
+        for fetch in book.fetches.values { fetch.cancel() }
     }
 
     /// Beside the syncs, one at a time, and once more for a version that came meanwhile.
@@ -514,7 +597,7 @@ public actor SyncScheduler {
         guard !isQuitting else { return }
         let folder = Self.plain(folder)
         closedFolders.insert(folder)
-        guard overview.unavailable == nil, isOnline else { return }
+        guard overview.unavailable == nil, isOnline, isAutomatic else { return }
         let others = closedBefore
         Task { [closedBooks] in
             await before?.value
@@ -522,8 +605,46 @@ public actor SyncScheduler {
             await closedBooks!.sync(folder)
         }
     }
+    /// Does something with a book that has no window, as the user asks for it. Throws `alreadyOpen` for one that has. `endsSync`: it does not sync here any more once that is done. In
+    /// every other case it goes on as before, and what waited to be sent waits on.
+    func withClosed<Answer: Sendable>(_ folder: URL, on storage: SyncStorageID, endsSync: Bool, _ body: @escaping @Sendable (SyncEngine) async throws -> Answer) async throws -> Answer {
+        let folder = Self.plain(folder), own = UUID()
+        await noAction(on: folder)
+        try check(storage)
+        let make = try engineMaker.get()
+        let task = Task { [closedBooks, openClosed] in
+            let reservation = await closedBooks!.stop(folder, forgetting: false), answer: Result<Answer, any Error>
+            do {
+                let book = try await openClosed(folder)
+                do { answer = .success(try await body(make(book, true))) } catch { answer = .failure(error) }
+                // Nobody has edited it here.
+                if await book.session.close() != .closed { await book.session.abandon() }
+            } catch { answer = .failure(error) }
+            await closedBooks!.release(reservation)
+            return answer
+        }
+        acting[folder] = (own, Task { _ = await task.value })
+        let answer = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if acting[folder]?.id == own { acting[folder] = nil }
+        switch answer {
+        case .success where endsSync:
+            closedFolders.remove(folder)
+            overview.closed[folder] = nil
+            tell()
+        case .success: if closedFolders.contains(folder) { syncClosed(folder, after: nil) }
+        // How far it came, only a sync can say.
+        case .failure: if closedFolders.contains(folder) || (endsSync && overview.closed[folder] != nil) { syncClosed(folder, after: nil) }
+        }
+        return try answer.get()
+    }
+    private func noAction(on folder: URL) async { while let action = acting[folder] { await action.task.value; if acting[folder]?.id == action.id { acting[folder] = nil } } }
+    /// Nothing that was agreed to for one storage is done with another.
+    func check(_ asked: SyncStorageID) throws {
+        if case .none(let reason) = storage { throw SyncScheduleError.unavailable(reason: reason) }
+        guard storage.id == asked else { throw SyncScheduleError.changedMeanwhile }
+    }
     /// One URL for a folder, however it was written.
-    private static func plain(_ folder: URL) -> URL { URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true) }
+    public static func plain(_ folder: URL) -> URL { URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true) }
     private func syncClosedAgain() { for folder in closedFolders { syncClosed(folder, after: nil) } }
 
     private func closed(_ folder: URL, is state: ClosedBookSyncs.State?) {

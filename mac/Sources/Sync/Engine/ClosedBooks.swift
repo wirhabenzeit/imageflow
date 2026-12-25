@@ -70,13 +70,13 @@ public actor ClosedBookSyncs {
     public func finished(_ folder: URL) async { await tasks[Self.key(folder)]?.task.value }
 
     /// Ends the sync of a book, forgets what came of it, and returns when the book is let go of. A commit that is just being sent is waited for. No other begins until `release`; when
-    /// this was called several times for a book, each has to be released.
-    public func stop(_ folder: URL) async -> Reservation {
+    /// this was called several times for a book, each has to be released. Without `forgetting` it is still known what came of a sync that had ended.
+    public func stop(_ folder: URL, forgetting: Bool = true) async -> Reservation {
         let key = Self.key(folder), running = tasks[key]?.task, reservation = Reservation(key: key)
         reserved[key, default: []].insert(reservation.id)
         running?.cancel()
         await running?.value
-        set(nil, key, folder)
+        if forgetting { set(nil, key, folder) }
         return reservation
     }
     /// The app does not have the book any more. It may call `sync` next.

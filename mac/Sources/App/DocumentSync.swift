@@ -12,12 +12,15 @@ final class DocumentSync {
     private weak var document: BookDocument?
     private(set) var status: BookSyncStatus?
     /// Whether the book is one of those that sync on this Mac, as far as that was ever known.
-    private var syncs: Bool
+    private(set) var syncs: Bool
     private var noted: (folder: URL, syncs: Bool)?
     private var following: Task<Void, Never>?
     /// The question that was dealt with, or is being.
     private var question: BookQuestion?
     private var hasToldOfDivergence = false, isAsking = false
+    /// What the user decided about conflicts, until it is carried out; the sheet that asks; and what was chosen in it last.
+    private let resolver: ConflictResolver
+    private var conflicts: ConflictSheet?, choices: ConflictChoices?
     /// While there is one, no synced version is put in place.
     private var work: OpenEdit?
     private var field = FieldHold(), fieldTimer: Task<Void, Never>?, typing: NSObjectProtocol?
@@ -32,6 +35,7 @@ final class DocumentSync {
     }
     private init(_ app: AppSync, _ document: BookDocument, _ id: OpenBookID, _ folder: URL) {
         (self.app, session, self.document, self.id) = (app, document.session, document, id)
+        resolver = ConflictResolver(app.scheduler, id)
         syncs = app.settings.syncedBooks.contains { $0.path == folder.path }
         if syncs { noted = (folder, true) }
         typing = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -52,9 +56,10 @@ final class DocumentSync {
         if let syncs = SyncWords.syncs(next.state) { await note(syncs) }
         document?.book?.syncChanged()
         if case .diverged = next.state {
-            if !hasToldOfDivergence { document?.book?.report("Sync paused: this book changed on two Macs. Your edits are saved on this Mac.") }
+            if !hasToldOfDivergence { document?.book?.report("Sync paused: this book changed on two Macs. Edits are saved locally until you click “Changed on two Macs” to merge.") }
             hasToldOfDivergence = true
         } else { hasToldOfDivergence = false }
+        lookAtConflicts(next)
         if case .question(let asked) = next.state { settle(asked) }
         if let notice = next.notice { tell(notice) }
     }
@@ -71,8 +76,8 @@ final class DocumentSync {
         guard !isAsking, document?.book != nil else { return }
         isAsking = true
         Task {
-            _ = await ask("The last sync of this book could not be finished.", "It was given up when the book was opened, so the book may be partly updated. ImageFlow goes on with the version that is synced. "
-                + notice.error, ["OK"])
+            _ = await ask(SyncQuestion(message: "The last sync of this book could not be finished.", detail: "It was given up when the book was opened, so the book may be partly updated. "
+                + "ImageFlow goes on with the version that is synced. " + notice.error, buttons: ["OK"]))
             isAsking = false
             try? await app.scheduler.noticeWasShown(id)
         }
@@ -80,7 +85,11 @@ final class DocumentSync {
 
     // MARK: What the user asks for
 
-    func syncNow() { Task { await app.scheduler.syncNow(id) } }
+    /// What waits for a decision is decided first: a sync alone would find the same again.
+    func syncNow() {
+        if case .diverged(let divergence)? = status?.state { return decide(divergence) }
+        Task { await app.scheduler.syncNow(id) }
+    }
     /// The status in the status bar.
     func click() {
         switch words?.click {
@@ -89,42 +98,136 @@ final class DocumentSync {
         case .question?:
             question = nil
             if case .question(let asked)? = status?.state { settle(asked, isAsked: true) }
+        case .conflicts?: syncNow()
+        case .deleted?, .elsewhere?: start()
+        case .template?: tellOfTemplate()
         case Optional.none, SyncWords.Click.none?: break
         }
     }
     func showSettings() { (NSApp.delegate as? DocumentAppDelegate)?.showSettings(nil) }
 
     func start() {
-        guard let place = app.place else { return showSettings() }
+        guard app.place != nil else { return showSettings() }
         attempt { [self] in
+            let (place, storage) = try app.asked()
+            // One with a history begins a new one, or none.
+            var isAnew = true, wasDeleted = false
+            switch status?.state {
+            case .deleted?:
+                switch await ask(.deletedElsewhere(name)) {
+                case 0: return try await app.scheduler.turnOff(id, on: storage)
+                case 1: wasDeleted = true
+                default: return
+                }
+            case .off(.otherRemote)?, .off(.otherAccount)?: guard try await mayStartAnew(place, storage) else { return }
+            default: isAnew = false
+            }
             // Whoever gets a synced book trusts its template (docs/decisions/0012), so only one that the user trusts is sent.
-            if await !isTrusted() {
-                let detail = "Only books you trust sync. “\(name)” was not trusted on this Mac. Trust it only if you made it or got it from someone you trust: on your other Macs "
-                    + "its template may then load maps or data from the sites it declares without asking."
-                guard await ask("Trust this book and sync it?", detail, ["Trust and Sync", "Cancel"]) == 0 else { return }
-            }
+            if await !isTrusted() { guard await ask(.trust(name)) == 0 else { return } }
             // Should it not be sent before the app ends, the next launch goes on.
+            let syncedBefore = syncs
             await note(true)
-            if case .off(.otherRemote) = try await app.scheduler.turnOn(id).result {
-                _ = await ask("This book last synced somewhere else.", "It cannot start syncing with “\(place)” yet. What it synced before stays where it is.", ["OK"])
+            do {
+                if isAnew { try await app.scheduler.startAnew(id, asAnotherBook: wasDeleted, on: storage) } else if case .off(.otherRemote) = try await app.scheduler.turnOn(id, on: storage).result,
+                    try await mayStartAnew(place, storage) { try await app.scheduler.startAnew(id, asAnotherBook: false, on: storage) }
+            } catch SyncScheduleError.changedMeanwhile {
+                await note(syncedBefore)
+                throw SyncScheduleError.changedMeanwhile
             }
         }
     }
+    private func mayStartAnew(_ place: String, _ storage: SyncStorageID) async throws -> Bool {
+        var otherAccount = false
+        if case .off(.otherAccount)? = status?.state { otherAccount = true }
+        // What only the storage before has does not come along.
+        let missing = await SyncEngine.missingOriginals(of: session).count, former = missing > 0 ? await formerStorage() : nil
+        let question = SyncQuestion.elsewhere(name, place, otherAccount: otherAccount, missing: missing > 0 ? .some(missing, canFetch: former != nil) : .none)
+        switch question.buttons[await ask(question)] {
+        case SyncQuestion.startHere: return true
+        case SyncQuestion.dontSync: try await app.scheduler.turnOff(id, on: storage)
+        case SyncQuestion.originalsFirst: try await fetchOriginals(from: former)
+        default: break
+        }
+        return false
+    }
+    private func formerStorage() async -> SyncRemote? {
+        guard let remoteID = try? await session.syncRecord().remoteID else { return nil }
+        return await SyncConnection.remote(remoteID, among: app.settings.formerSync)
+    }
+    private func tellOfTemplate() {
+        attempt { [self] in
+            switch await ask(.templateMissing(name)) {
+            case 0: await app.scheduler.syncNow(id)
+            case 1: NSWorkspace.shared.activateFileViewerSelecting([await session.current.snapshot.folder])
+            default: break
+            }
+        }
+    }
+
+    // MARK: Conflicts
+
+    /// Asks what is to be kept. `isNew`: something else than what the user has decided already.
+    private func decide(_ divergence: SyncDivergence, isNew: Bool = false) {
+        guard conflicts == nil, !isAsking, let window = document?.book?.window, window.attachedSheet == nil else { return }
+        let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew)
+        conflicts = sheet
+        Task {
+            // A decision that still waits is made anew.
+            await resolver.forget()
+            let answer = await sheet.ask(on: window)
+            (conflicts, choices) = (nil, sheet.choices)
+            guard let answer else { return }
+            took(await resolver.answer(answer, to: sheet.choices.divergence))
+        }
+    }
+    private func lookAtConflicts(_ status: BookSyncStatus) {
+        switch status.state {
+        case .diverged(let divergence): conflicts?.show(divergence)
+        case .notYetKnown, .failed, .waitingForNetwork, .waitingForUser, .remoteBehind, .signInNeeded, .storageFull: break
+        // There is nothing to decide any more.
+        default: conflicts?.dismiss()
+        }
+        goOnWithDecision()
+    }
+    private func goOnWithDecision() {
+        Task { if let end = await resolver.goOn(userIsDone: !isHoldingBack) { took(end) } }
+    }
+    private func took(_ end: ConflictResolver.End) {
+        guard let book = document?.book else { return }
+        func kept(_ copies: [URL]) -> String { copies.isEmpty ? "" : " Kept beside the book: " + copies.map(\.lastPathComponent).joined(separator: ", ") + "." }
+        switch end {
+        case .inSync(let copies):
+            choices = nil
+            book.report("The versions are merged and synced." + kept(copies))
+        case .asks(let divergence, let copies):
+            if !copies.isEmpty { book.report(kept(copies).trimmingCharacters(in: .whitespaces)) }
+            decide(divergence, isNew: true)
+        case .waitsForUser: book.report("Your choice for the conflicts is carried out once you have finished what is open in this window.")
+        case .waitsForStorage(let why): book.report("Your choice for the conflicts is carried out once the book can sync again. " + why)
+        case .tookIn(let copies, let why):
+            choices = nil
+            book.report("Your choice is in the book. It is sent once the book can sync again. " + why + kept(copies))
+        case .failed(let error): document?.present(error)
+        case .over: break
+        }
+    }
+
     func stop() {
-        guard let place = app.place else { return }
+        guard app.place != nil else { return }
         attempt { [self] in
-            guard await ask("Stop syncing this book on this Mac?", "The book and its copy in “\(place)” stay as they are. Other Macs keep syncing.", ["Stop Syncing", "Cancel"]) == 0 else { return }
-            try await app.scheduler.turnOff(id)
+            let (place, storage) = try app.asked()
+            guard await ask(.stop(name, place)) == 0 else { return }
+            try await app.scheduler.turnOff(id, on: storage)
         }
     }
-    func downloadOriginals() {
-        attempt { [self] in
-            let fetched = try await app.scheduler.fetchOriginals(id)
-            let words = fetched.placed.isEmpty && fetched.notArrived.isEmpty ? "All originals are on this Mac." : "Originals downloaded: \(fetched.placed.count)"
+    func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
+    private func fetchOriginals(from other: SyncRemote? = nil) async throws {
+        let fetched = if let other { try await app.scheduler.fetchMissingOriginals(id, from: other) } else { try await app.scheduler.fetchOriginals(id) }
+        let words = fetched.placed.isEmpty && fetched.notArrived.isEmpty ? "All originals are on this Mac." : "Originals downloaded: \(fetched.placed.count)"
                 + (fetched.notArrived.isEmpty ? "." : ". Not in the sync storage yet: \(fetched.notArrived.count).")
-            document?.book?.report(words)
-        }
+        document?.book?.report(words)
     }
+    func cancelOriginals() { Task { await app.scheduler.cancelOriginals(id) } }
     private func attempt(_ body: @escaping () async throws -> Void) {
         Task {
             do { try await body() } catch is CancellationError {} catch {
@@ -140,16 +243,7 @@ final class DocumentSync {
     }
 
     /// The number of the button. The last one for a sheet that was taken down, and in a book whose window is gone.
-    private func ask(_ message: String, _ detail: String, _ buttons: [String]) async -> Int {
-        guard let window = document?.book?.window else { return buttons.count - 1 }
-        let alert = NSAlert()
-        (alert.messageText, alert.informativeText) = (message, detail)
-        for title in buttons { alert.addButton(withTitle: title) }
-        if buttons.count > 1 { alert.buttons.last?.keyEquivalent = "\u{1b}" }
-        let response = await withCheckedContinuation { answer in alert.beginSheetModal(for: window) { answer.resume(returning: $0) } }
-        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        return buttons.indices.contains(index) ? index : buttons.count - 1
-    }
+    private func ask(_ question: SyncQuestion) async -> Int { await question.ask(on: document?.book?.window) }
 
     // MARK: Which book this is
 
@@ -160,7 +254,7 @@ final class DocumentSync {
         Task {
             do {
                 if asked.kind == .unseen, try await !app.scheduler.isKnown(asked.id) { return try await answer(.same) }
-                switch await ask("Is “\(name)” the book that ImageFlow knows?", Self.explanation(asked.kind), ["Same Book", "Separate Copy", "Not Now"]) {
+                switch await ask(SyncQuestion(message: "Is “\(name)” the book that ImageFlow knows?", detail: Self.explanation(asked.kind), buttons: ["Same Book", "Separate Copy", "Not Now"])) {
                 case 0: try await answer(.same)
                 case 1: try await answer(.separate)
                 default: break
@@ -195,7 +289,8 @@ final class DocumentSync {
             guard work != nil else { return }
             work?.end()
             work = nil
-            return app.userFinished(id)
+            app.userFinished(id)
+            return goOnWithDecision()
         }
         // It throws while a version is just being put in place. What was begun then meets the new book, by its own stale rule, and the next look holds back the next one.
         if work == nil { work = try? session.beginEdit() }

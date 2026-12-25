@@ -131,6 +131,7 @@ enum DocumentMenu {
         menu.addItem(withTitle: "Start Syncing", action: #selector(BookDocument.startSyncing(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Set Up Sync…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: "")
         return menu
     }
@@ -141,6 +142,9 @@ enum DocumentMenu {
         let menu = makeMainMenu(), file = NSMenu(title: "File"), item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         addSettings(to: menu)
         fill(file, [open])
+        file.addItem(.separator())
+        // A book that is only in the storage is found without another one open.
+        file.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
         item.submenu = file
         menu.insertItem(item, at: 1)
         return menu

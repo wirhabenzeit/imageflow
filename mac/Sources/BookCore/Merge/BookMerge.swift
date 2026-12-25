@@ -34,11 +34,15 @@ public struct MergeConflict: Sendable {
     public let localSummary: String, remoteSummary: String
     /// The side the merged book has.
     public let winner: MergeSide
+    /// Names what both versions have there (`between`): the summaries of two conflicts may be the same though what they are about is not. Empty until it was asked for.
+    public internal(set) var content = ""
+    /// Whether a text or file of this Mac leaves the book if the other side is chosen (`between`).
+    public internal(set) var givesUpFile = false
     /// Whole files or overlapping texts, for which the app suggests keeping a copy.
     public var isFileConflict: Bool { kind == .templateFile || kind == .fileContent || kind == .textContent }
     /// The same under another ID: where several merges follow each other, each has conflicts of its own.
     public func named(_ id: String) -> MergeConflict {
-        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner)
+        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner, content: content, givesUpFile: givesUpFile)
     }
 }
 
@@ -47,6 +51,9 @@ public struct MergeChoices: Sendable {
     public var defaultSide: MergeSide?, byID: [ExactString: MergeSide]
     /// `defaultSide` wins every conflict without a choice of its own, also where it has removed what the other side edited or uses. Otherwise the side that still has it does.
     public var isStrict = false
+    /// For choices about other versions than those that are merged: what every conflict was about that has one, as `MergeConflict.content`, by its ID. A choice holds only if its conflict
+    /// comes up again and is about the same. nil when they are about just these versions. `mergeBooks` does not look at it, whoever calls that does.
+    public var seen: [ExactString: String]?
     public init(defaultSide: MergeSide? = nil, byID: [ExactString: MergeSide] = [:]) { self.defaultSide = defaultSide; self.byID = byID }
 }
 

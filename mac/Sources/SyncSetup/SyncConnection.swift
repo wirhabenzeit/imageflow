@@ -21,6 +21,14 @@ public struct SyncConnection: Sendable {
     /// Whether this build may use iCloud at all.
     public static var hasICloud: Bool { CloudKitEntitlements.ofThisProcess() != nil }
 
+    /// The one of these that a book synced with (`SyncRecord.remoteID`), if it can be reached now. Nothing is written there.
+    public static func remote(_ remoteID: String, among settings: [SyncSetting]) async -> SyncRemote? {
+        for setting in settings {
+            if case .ready(let remote, _) = await to(setting).storage, (try? await remote.identityIfAny()) == remoteID { return remote }
+        }
+        return nil
+    }
+
     /// `before`: the connection there was to the same setting. What it knew of the storage is kept if that is still the same. `open` makes the store of iCloud, and throws without entitlements.
     public static func to(_ setting: SyncSetting?, before: SyncConnection? = nil, open: () throws -> CloudKitSyncStore = { try .iCloud() }) async -> SyncConnection {
         switch setting {

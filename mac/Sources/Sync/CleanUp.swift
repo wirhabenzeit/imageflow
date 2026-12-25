@@ -23,6 +23,13 @@ public struct CleanUpPlan: Sendable {
     public internal(set) var books: [Book] = []
     /// Books that were left alone.
     public internal(set) var skipped: [String: Skipped] = [:]
+    /// The plan without what it would delete of these books: whoever has them open knows of versions the remote does not have.
+    public func leaving(_ inUse: Set<String>) -> CleanUpPlan {
+        var plan = self
+        for book in books where !book.isDeleted && inUse.contains(book.bookID) { plan.skipped[book.bookID] = .inUse }
+        plan.books.removeAll { !$0.isDeleted && inUse.contains($0.bookID) }
+        return plan
+    }
     public var bytes: Int { books.reduce(0) { $0 + $1.bytes } }
     public var objects: Int { books.reduce(0) { $0 + $1.objects.count } }
 }

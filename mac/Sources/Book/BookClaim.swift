@@ -408,16 +408,28 @@ struct BookClaim: Sendable {
             try home.write(current.path)
             return (current, nil, home, [])
         case (.separate, .unseen), (.separate, .restored):
-            let id = BookFiles.newName()
-            home.aliases.insert(current.name)
-            home.assigned = false
-            // The home first: under its old name it is still this folder's.
-            try home.write(current.path)
-            try Self.move(current.path, books + "/" + id, RENAME_EXCL, "Renaming")
-            try BookFiles.syncDirectory(books)
-            return (try state(id)!, nil, home, [])
+            let (state, home) = try rename(current, home)
+            return (state, nil, home, [])
         case (.same, .moved), (.same, .restored), (.same, .displaced), (.same, .otherID): return try adopt(question, current, home)
         }
+    }
+
+    /// Gives an open book another id, as one that is no longer the book it was.
+    func renamed(_ current: StateFolder, _ home: BookHome) throws -> (state: StateFolder, home: BookHome) {
+        let turn = try Self.turn(locations)
+        defer { withExtendedLifetime(turn) {} }
+        return try rename(current, home)
+    }
+    private func rename(_ current: StateFolder, _ home: BookHome) throws -> (state: StateFolder, home: BookHome) {
+        let id = BookFiles.newName()
+        var home = home
+        home.aliases.insert(current.name)
+        home.assigned = false
+        // The home first: under its old name it is still this folder's.
+        try home.write(current.path)
+        try Self.move(current.path, books + "/" + id, RENAME_EXCL, "Renaming")
+        try BookFiles.syncDirectory(books)
+        return (try state(id)!, home)
     }
 
     private mutating func adopt(_ question: BookQuestion, _ current: StateFolder, _ mine: BookHome) throws -> (state: StateFolder, lock: FileLock?, home: BookHome, notices: [BookNotice]) {

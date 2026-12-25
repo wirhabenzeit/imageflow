@@ -53,7 +53,7 @@ public actor SyncRemote {
         return identity
     }
     /// The identity if the remote has one, without writing it.
-    private func identityIfAny() async throws -> String? {
+    public func identityIfAny() async throws -> String? {
         if let knownIdentity { return knownIdentity }
         return try await readIdentity().map(know)
     }
@@ -150,9 +150,14 @@ public actor SyncRemote {
 
     /// Whether these are all commits that there are, by a listing of the store. `commits` leaves out what it cannot read, and a parent may not have arrived.
     static func isWhole(_ commits: [CommitHeader], _ entries: [StoreEntry], _ bookID: String) throws -> Bool {
-        let ids = Set(commits.map(\.commitID)), prefix = try RemoteKey.snapshots(bookID)
-        let areAllRead = entries.filter { StoreKey.has($0.key, prefix: prefix) }.allSatisfy { ids.contains(String($0.key.dropFirst(prefix.count).prefix(36))) }
-        return !commits.isEmpty && areAllRead && commits.allSatisfy { ids.isSuperset(of: $0.parents) }
+        let ids = Set(commits.map(\.commitID))
+        return try !commits.isEmpty && unread(commits, entries, bookID).isEmpty && commits.allSatisfy { ids.isSuperset(of: $0.parents) }
+    }
+
+    /// The IDs of commits that are listed and not among these.
+    static func unread(_ commits: [CommitHeader], _ entries: [StoreEntry], _ bookID: String) throws -> Set<String> {
+        let prefix = try RemoteKey.snapshots(bookID)
+        return Set(entries.filter { StoreKey.has($0.key, prefix: prefix) }.map { String($0.key.dropFirst(prefix.count).prefix(36)) }).subtracting(commits.map(\.commitID))
     }
 
     /// The commits of a book that no other names as a parent, oldest first.

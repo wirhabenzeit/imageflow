@@ -148,7 +148,7 @@ extension SyncEngine {
 
     /// Joins versions, one after the other, each from what it has in common with those before.
     private func joined(_ versions: [Version], _ past: Past, _ local: LocalBook, _ choices: MergeChoices?) async throws -> Joined {
-        var inBook = [versions[0].id], version = versions[0].book, conflicts: [MergeConflict] = [], isDecided = true
+        var inBook = [versions[0].id], version = versions[0].book, conflicts: [MergeConflict] = [], isDecided = true, found: Set<ExactString> = []
         for next in versions.dropFirst() {
             let base = try await base(past.common(inBook, and: next.id), past, local), texts = try await texts(base.content, version.content, next.book.content, local)
             // With several versions one place can be in question more than once.
@@ -160,13 +160,18 @@ extension SyncEngine {
                 let merged = try mergeBooks(base: base, local: version, remote: next.book, texts: texts, choices: given)
                 for conflict in merged.conflicts {
                     if given.defaultSide == nil && given.byID[ExactString(conflict.id)] == nil { isDecided = false }
-                    conflicts.append(prefix.isEmpty ? conflict : conflict.named(prefix + conflict.id))
+                    let whole = conflict.between(version, next.book, since: base), name = ExactString(prefix + conflict.id)
+                    if let seen = choices?.seen, seen[name] != whole.content { isDecided = false }
+                    found.insert(name)
+                    conflicts.append(prefix.isEmpty ? whole : whole.named(name.text))
                 }
                 version = try book(of: merged)
                 _ = try version.revision()
             } catch { throw NotMergeable(reason: error.localizedDescription) }
             inBook.append(next.id)
         }
+        // One that is not in question any more was answered for something else, too.
+        if let choices, choices.seen != nil, !conflicts.isEmpty, !found.isSuperset(of: choices.byID.keys) { isDecided = false }
         return Joined(version: version, conflicts: conflicts, isDecided: isDecided)
     }
     /// The merge of versions that nobody has to decide anything about, which is the same on every Mac; nil when there is none.
@@ -265,7 +270,7 @@ extension SyncEngine {
         }
         var divergence = SyncDivergence(id: id, title: local.title, reason: reason, versions: versions, mac: options.mac, savedAt: local.savedAt,
                                         commonVersionAt: common.flatMap { SyncTime.date($0.createdAt) }, suggestsCopy: true)
-        if case .conflicts(let conflicts) = reason { divergence.suggestsCopy = conflicts.contains(where: \.isFileConflict) }
+        if case .conflicts(let conflicts) = reason { divergence.suggestsCopy = conflicts.contains { $0.isFileConflict || $0.givesUpFile } }
         return divergence
     }
 

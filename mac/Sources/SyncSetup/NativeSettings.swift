@@ -23,7 +23,19 @@ public struct NativeSettings: Sendable {
 
     /// Where books sync to; nil while sync is off, as it is until the user turns it on.
     public var sync: SyncSetting? { SyncSetting(json: read()["sync"]) }
-    public func set(sync: SyncSetting?) throws { try write(sync?.json, for: "sync") }
+    public func set(sync: SyncSetting?) throws {
+        if let before = self.sync, before != sync { try write(([before] + formerSync.filter { $0 != before }).prefix(Self.mostFormer).map(\.json), for: "formerSync") }
+        try write(sync?.json, for: "sync")
+    }
+    /// Those before, the last one first: books may have originals there that this Mac does not have.
+    public var formerSync: [SyncSetting] { (read()["formerSync"] as? [Any] ?? []).compactMap(SyncSetting.init(json:)) }
+    static let mostFormer = 5
+
+    /// Whether books sync by themselves, and whether their originals are downloaded without being asked for. On until the user turns it off.
+    public var syncAutomatically: Bool { read()["syncAutomatically"] as? Bool ?? true }
+    public func set(syncAutomatically: Bool) throws { try write(syncAutomatically ? nil : false, for: "syncAutomatically") }
+    public var keepOriginals: Bool { read()["keepOriginals"] as? Bool ?? true }
+    public func set(keepOriginals: Bool) throws { try write(keepOriginals ? nil : false, for: "keepOriginals") }
 
     /// The folders of the books that sync on this Mac, as far as they were open here: nothing else lists them (`SyncScheduler.syncClosed`).
     public var syncedBooks: [URL] { (read()["syncedBooks"] as? [String] ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) } }
@@ -68,21 +80,27 @@ public enum SyncSetting: Equatable, Sendable {
         }
     }
 
-    public struct Refusal: Error, Equatable, LocalizedError { public let errorDescription: String? }
+    public struct Refusal: Error, Equatable, LocalizedError {
+        public let errorDescription: String?
+        public init(errorDescription: String?) { self.errorDescription = errorDescription }
+    }
     /// The folder that the user chose. Throws when it is no place for books to sync to.
     public static func choosing(_ folder: URL) throws -> SyncSetting {
         let folder = URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true)
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { throw Refusal(errorDescription: "There is no folder at \(folder.path).") }
         // A book would be sent into itself, again and again.
-        var place = folder
+        guard !isInsideBook(folder) else { throw Refusal(errorDescription: "“\(folder.lastPathComponent)” is inside a book. Choose a sync folder outside every book.") }
+        return .folder(folder)
+    }
+    /// Whether the folder is a book, or in one.
+    public static func isInsideBook(_ folder: URL) -> Bool {
+        var place = URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true)
         while place.path != "/" {
             let isBook = ["project.json", "photos.json"].allSatisfy { FileManager.default.fileExists(atPath: place.appendingPathComponent($0).path) }
-            if isBook || place.pathExtension.lowercased() == "imageflow" {
-                throw Refusal(errorDescription: "“\(folder.lastPathComponent)” is inside a book. Choose a sync folder outside every book.")
-            }
+            if isBook || place.pathExtension.lowercased() == "imageflow" { return true }
             place.deleteLastPathComponent()
         }
-        return .folder(folder)
+        return false
     }
 }

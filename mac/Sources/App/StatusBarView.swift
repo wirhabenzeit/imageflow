@@ -30,7 +30,7 @@ final class StatusBarView: NSView {
     private let badge = NSButton()
     /// How the book syncs; hidden for one that does not. With the progress of its originals beside it.
     private let syncButton = NSButton(), syncSpinner = NSProgressIndicator()
-    private let transferField = NSTextField(labelWithString: "")
+    private let transferField = NSTextField(labelWithString: ""), transferCancel = NSButton()
     private var popover: NSPopover?
     /// The book the poll re-reads; set when the bar is pinned into its window.
     private weak var book: BookWindowController?
@@ -122,7 +122,10 @@ final class StatusBarView: NSView {
         syncSpinner.controlSize = .small
         small(transferField, secondary: true)
         transferField.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        let sync = NSStackView(views: [transferField, syncSpinner, syncButton])
+        transferCancel.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Cancel")
+        (transferCancel.isBordered, transferCancel.imagePosition, transferCancel.contentTintColor) = (false, .imageOnly, .secondaryLabelColor)
+        (transferCancel.toolTip, transferCancel.target, transferCancel.action, transferCancel.isHidden) = ("Cancel the download of originals", self, #selector(cancelTransfer), true)
+        let sync = NSStackView(views: [transferField, transferCancel, syncSpinner, syncButton])
         (sync.orientation, sync.spacing) = (.horizontal, 6)
         for view in sync.views { view.isHidden = true }
 
@@ -260,6 +263,7 @@ final class StatusBarView: NSView {
         syncSpinner.isHidden = words?.isBusy != true
         if syncSpinner.isHidden { syncSpinner.stopAnimation(nil) } else { syncSpinner.startAnimation(nil) }
         transferField.isHidden = words?.transfer == nil
+        transferCancel.isHidden = words?.transfer?.canCancel != true
         transferField.stringValue = words?.transfer.map { "\($0.text) \($0.done)/\($0.total)" } ?? ""
         guard let words else { return }
         syncButton.attributedTitle = NSAttributedString(string: words.label, attributes: [
@@ -270,10 +274,12 @@ final class StatusBarView: NSView {
     private(set) var shownSync: SyncWords?
     /// For checks, a picture of it among them.
     var syncTitle: String { syncButton.isHidden ? "" : syncButton.title }
+    @objc private func cancelTransfer() { book?.sync?.cancelOriginals() }
     @objc func clickSync() { book?.sync?.click() }
     /// The right-click menu: the items ask the document, as those of File → Sync.
     private func syncMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Sync Settings…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")

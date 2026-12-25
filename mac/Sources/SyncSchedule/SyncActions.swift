@@ -3,19 +3,13 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowSync
 
-/// What goes when a book is deleted from the remote, for the app to say before.
-public struct SyncDeletionWarning: Sendable {
-    /// The photos, by ID, whose original this Mac does not have. `SyncScheduler.fetchOriginals` gets them; those that no other Mac has are lost else.
-    public let originalsNotHere: [String]
-    /// Versions of other Macs that are not in the book here.
-    public let versionsNotHere: [SyncDivergence.Version]
-}
-
 /// What the user asks for. Each of these ends or waits for a sync that is under way, and none begins by itself meanwhile. What fails throws, for the app to say; how the book stands
 /// is in its status.
 extension SyncScheduler {
+    /// `storage`: the one the user was asked about, if they were.
     /// `endsWithBook`: it is cancelled when the storage becomes another one, and as the book closes, if it takes too long then. Whoever asked gets a `CancellationError`.
-    private func perform<Answer: Sendable>(_ id: OpenBookID, cuttingOff: Bool = false, endsWithBook: Bool = false, _ body: @escaping (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
+    private func perform<Answer: Sendable>(_ id: OpenBookID, on storage: SyncStorageID? = nil, cuttingOff: Bool = false, endsWithBook: Bool = false, _ body: @escaping (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
+        if let storage { try check(storage) }
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
         guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
         book.requests += 1
@@ -46,8 +40,8 @@ extension SyncScheduler {
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     /// The same, for what ends like a sync.
-    private func sync(_ id: OpenBookID, cuttingOff: Bool = false, _ body: @escaping @Sendable (SyncEngine) async throws -> SyncOutcome) async throws -> SyncOutcome {
-        try await perform(id, cuttingOff: cuttingOff, endsWithBook: true) { book, engine in
+    private func sync(_ id: OpenBookID, on storage: SyncStorageID? = nil, cuttingOff: Bool = false, _ body: @escaping @Sendable (SyncEngine) async throws -> SyncOutcome) async throws -> SyncOutcome {
+        try await perform(id, on: storage, cuttingOff: cuttingOff, endsWithBook: true) { book, engine in
             do {
                 let outcome = try await body(engine)
                 guard book.engine === engine, !book.isClosing else { return outcome }
@@ -59,6 +53,9 @@ extension SyncScheduler {
             } catch {
                 // Its storage or its window has gone meanwhile, and nobody is to be told of what that broke.
                 guard book.engine === engine, !book.isClosing else { throw CancellationError() }
+                // One that was made before the sync failed is there, and nothing else would tell of it.
+                book.status.take(copies: await engine.conflictCopies)
+                book.status.decided = await engine.decided
                 book.plan.wasCutOff()
                 throw error
             }
@@ -82,19 +79,52 @@ extension SyncScheduler {
 
     /// The book syncs from now on, on this Mac. `off(.otherRemote)` for one that has its history with other storage: nothing is done then.
     @discardableResult
-    public func turnOn(_ id: OpenBookID) async throws -> SyncOutcome {
+    public func turnOn(_ id: OpenBookID, on storage: SyncStorageID) async throws -> SyncOutcome {
+        try check(storage)
         let book = books[id], engine = book?.engine
         // It is no longer off: if the book closes now, the rest goes without a window.
         if engine != nil, book?.isClosing == false { book?.status.state = .notYetKnown }
-        do { return try await sync(id, cuttingOff: true) { try await $0.start() } } catch {
+        do { return try await sync(id, on: storage, cuttingOff: true) { try await $0.start() } } catch {
             // Whether it has begun is in the book's record. Where it has, it goes on by itself.
             if let book, let engine, books[id] === book, book.engine === engine, !book.isClosing { await connect(book) }
             throw error
         }
     }
+    /// `SyncEngine.startAnew`: for one that is `off(.otherRemote)`, `off(.otherAccount)` or `deleted`, once the user has said so. `asAnotherBook`: they were
+    /// asked about one that was deleted, which this storage takes nothing more for. Where that is not how it stands (any more), nothing is done (`changedMeanwhile`).
+    @discardableResult
+    public func startAnew(_ id: OpenBookID, asAnotherBook: Bool, on storage: SyncStorageID) async throws -> SyncOutcome {
+        guard let known = books[id] else { throw SyncScheduleError.notOpen }
+        let bookID = await known.book.session.bookID?.lowercased()
+        try check(storage)
+        guard let book = books[id] else { throw SyncScheduleError.notOpen }
+        switch book.status.state {
+        case .deleted where asAnotherBook, .off(.otherRemote) where !asAnotherBook, .off(.otherAccount) where !asAnotherBook: break
+        default: throw SyncScheduleError.changedMeanwhile
+        }
+        let engine = book.engine, before = book.status.state, account = bookID.flatMap { accounts[$0] }
+        // Whose it was before no longer counts.
+        if let bookID { accounts[bookID] = nil }
+        if engine != nil, !book.isClosing { book.status.state = .notYetKnown }
+        do {
+            return try await sync(id, on: storage, cuttingOff: true) { try await $0.startAnew(asAnotherBook: asAnotherBook) }
+        } catch {
+            if books[id] === book, book.engine === engine, !book.isClosing {
+                // Whether it has begun is in the book's record.
+                let record = try? await book.book.session.syncRecord()
+                if record?.lastSynced == nil, record?.isEnabled == true { await connect(book) } else {
+                    if let bookID { accounts[bookID] = account }
+                    book.plan.stop()
+                    book.status.state = before
+                    change(book)
+                }
+            }
+            throw error
+        }
+    }
     /// It does not any more, on this Mac. The book stays here and on the remote.
-    public func turnOff(_ id: OpenBookID) async throws {
-        try await perform(id, cuttingOff: true) { book, engine in
+    public func turnOff(_ id: OpenBookID, on storage: SyncStorageID) async throws {
+        try await perform(id, on: storage, cuttingOff: true) { book, engine in
             do { try await engine.stop() } catch {
                 book.plan.wasCutOff()
                 throw error
@@ -122,10 +152,18 @@ extension SyncScheduler {
     }
 
     /// Gets originals that this Mac lacks, of these photos or of the whole book. Beside any sync. The progress is in the status, and the end of the asking task ends it.
-    public func fetchOriginals(_ id: OpenBookID, of photos: Set<String>? = nil) async throws -> FetchedOriginals {
+    public func fetchOriginals(_ id: OpenBookID, of photos: Set<String>? = nil) async throws -> FetchedOriginals { try await fetch(id, of: photos, from: nil) }
+    /// The same from the storage that the book synced with before there was another. It is only read, and no file here is replaced. `SyncEngineError.notSynced` when it is not that one.
+    public func fetchMissingOriginals(_ id: OpenBookID, from other: SyncRemote) async throws -> FetchedOriginals { try await fetch(id, of: nil, from: other) }
+    private func fetch(_ id: OpenBookID, of photos: Set<String>?, from other: SyncRemote?) async throws -> FetchedOriginals {
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
-        guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
-        let own = UUID(), fetch = Task { [weak self] in try await engine.fetchOriginals(of: photos) { progress in await self?.fetching(progress, id, own) } }
+        guard let engine = other.map({ SyncEngine(book.book.session, $0, pictures: book.book.pictures, options: .init(mac: mac)) }) ?? book.engine else {
+            throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "")
+        }
+        let own = UUID(), fetch = Task { [weak self] in
+            let show: @Sendable (SyncProgress) async -> Void = { progress in await self?.fetching(progress, id, own) }
+            return try await other == nil ? engine.fetchOriginals(of: photos, progress: show) : engine.fetchMissingOriginals(progress: show)
+        }
         book.fetches[own] = fetch
         defer {
             book.fetches[own] = nil
@@ -140,25 +178,48 @@ extension SyncScheduler {
         change(book)
     }
 
-    /// Asked for before `deleteFromRemote`.
-    public func deletionWarning(_ id: OpenBookID) async throws -> SyncDeletionWarning {
+    /// Asked for before `deleteFromRemote`: what goes with the book, as the remote says now. Throws when it cannot be asked.
+    public func deletionWarning(_ id: OpenBookID, on storage: SyncStorageID) async throws -> SyncDeletionWarning {
+        try check(storage)
         guard let book = books[id] else { throw SyncScheduleError.notOpen }
-        guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
-        var versions: [SyncDivergence.Version] = []
-        if case .diverged(let divergence) = book.status.state { versions = divergence.versions }
-        return SyncDeletionWarning(originalsNotHere: try await engine.originalsNotHere(), versionsNotHere: versions)
+        // The storage was another one just now.
+        guard let engine = book.engine else { throw SyncScheduleError.changedMeanwhile }
+        return try await engine.deletionWarning()
     }
-    /// Deletes the book from the remote, for every Mac, and turns its sync off here. After `SyncRemoteError.deletionFailed(started: true)` it is called again to finish.
-    public func deleteFromRemote(_ id: OpenBookID) async throws {
-        try await perform(id, cuttingOff: true) { book, engine in
-            do { try await engine.deleteFromRemote() } catch {
+    /// Deletes the book from the remote, for every Mac, and turns its sync off here. `SyncEngineError.warningOutdated` when more would go by now than the user was told of: they are
+    /// asked again. After `SyncRemoteError.deletionFailed(started: true)` it is called again to finish.
+    public func deleteFromRemote(_ id: OpenBookID, after warning: SyncDeletionWarning, on storage: SyncStorageID) async throws {
+        try await perform(id, on: storage, cuttingOff: true) { book, engine in
+            do { try await engine.deleteFromRemote(after: warning) } catch {
                 // The next sync says how it stands now.
                 book.plan.wasCutOff()
                 throw error
             }
+            // One that synced elsewhere still says so.
+            guard warning.isSyncedHere else { return book.plan.wasCutOff() }
             book.plan.stop()
             book.status.state = .off(.stopped)
         }
+    }
+
+    // MARK: - Books without a window
+
+    /// `turnOff`, `deletionWarning` and `deleteFromRemote` for a book of this Mac that is not open. `BookError.alreadyOpen` for one that is.
+    public func turnOff(closed folder: URL, on storage: SyncStorageID) async throws { try await withClosed(folder, on: storage, endsSync: true) { try await $0.stop() } }
+    public func deletionWarning(closed folder: URL, on storage: SyncStorageID) async throws -> SyncDeletionWarning {
+        try await withClosed(folder, on: storage, endsSync: false) { try await $0.deletionWarning() }
+    }
+    public func deleteFromRemote(closed folder: URL, after warning: SyncDeletionWarning, on storage: SyncStorageID) async throws {
+        _ = try await withClosed(folder, on: storage, endsSync: warning.isSyncedHere) { try await $0.deleteFromRemote(after: warning) }
+    }
+    /// The same for a book that this Mac does not have.
+    public func deletionWarning(of bookID: String, on storage: SyncStorageID) async throws -> SyncDeletionWarning {
+        try check(storage)
+        return try await SyncEngine.deletionWarning(of: bookID, on: remote())
+    }
+    public func deleteFromRemote(_ bookID: String, after warning: SyncDeletionWarning, on storage: SyncStorageID) async throws {
+        try check(storage)
+        try await SyncEngine.delete(bookID, from: remote(), after: warning, now: clock.date())
     }
 
     // MARK: - What is on the remote
@@ -184,7 +245,29 @@ extension SyncScheduler {
         try await SyncEngine.fetchLostFiles(of: folder, locations: own ?? locations, from: remote())
     }
 
-    /// Deletes nothing.
-    public func planCleanUp() async throws -> CleanUpPlan { try await remote().planCleanUp() }
-    public func cleanUp(_ plan: CleanUpPlan) async throws -> (bytes: Int, objects: Int) { try await remote().cleanUp(plan) }
+    /// What a book takes up on the remote.
+    public func usage(_ bookID: String) async throws -> SyncRemote.Usage { try await remote().usage(bookID) }
+
+    /// Deletes nothing. A book of this Mac is left alone while the remote does not have all of it: that it is about to name something again nobody else can know.
+    public func planCleanUp(on storage: SyncStorageID) async throws -> CleanUpPlan {
+        try check(storage)
+        let remote = try remote()
+        var unsent: Set<String> = []
+        func isSent(_ status: BookSyncStatus) -> Bool {
+            if case .inSync = status.state { return !status.hasEdits && !status.isSyncing && status.originalsLeft == 0 }
+            return false
+        }
+        for book in books.values {
+            guard let id = await book.book.session.bookID?.lowercased(), !isSent(book.status) else { continue }
+            unsent.insert(id)
+        }
+        let closed = closedFolders.union(overview.closed.filter { !isSent($0.value) }.keys)
+        for folder in closed { if let id = await BookSession.names(in: folder)?.id { unsent.insert(id.lowercased()) } }
+        return try await remote.planCleanUp().leaving(unsent)
+    }
+    /// `storage`: the one the plan is of.
+    public func cleanUp(_ plan: CleanUpPlan, on storage: SyncStorageID) async throws -> (bytes: Int, objects: Int) {
+        try check(storage)
+        return try await remote().cleanUp(plan)
+    }
 }

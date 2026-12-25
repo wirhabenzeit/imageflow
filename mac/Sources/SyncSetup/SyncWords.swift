@@ -9,8 +9,20 @@ public struct SyncWords: Equatable, Sendable {
         /// The user has to do something, or to know it.
         case attention
     }
-    public enum Click: Sendable { case none, sync, settings, question }
-    public struct Transfer: Equatable, Sendable { public let text: String, done: Int, total: Int }
+    public enum Click: Sendable {
+        case none, sync, settings, question
+        /// The window for conflicts.
+        case conflicts
+        /// Whether a book that was deleted from sync is to sync again, or one that synced elsewhere here.
+        case deleted, elsewhere
+        /// What to do about a template that is gone.
+        case template
+    }
+    public struct Transfer: Equatable, Sendable {
+        public let text: String, done: Int, total: Int
+        /// What this Mac has goes up whatever the user says; what they fetch does not.
+        public var canCancel = false
+    }
 
     public internal(set) var label: String
     /// For the tooltip.
@@ -42,10 +54,14 @@ public struct SyncWords: Equatable, Sendable {
         case .sync: lines.append("Click to sync with \(place).")
         case .settings: lines.append("Click to open Settings.")
         case .question: lines.append("Click to answer.")
+        case .conflicts: lines.append("Click to choose what to keep.")
+        case .deleted: lines.append("Click to sync it again, or to keep it on this Mac only.")
+        case .elsewhere: lines.append("Click to sync it with \(place).")
+        case .template: lines.append("Click for what to do.")
         }
         detail = lines.filter { !$0.isEmpty }.joined(separator: "\n")
         if let moving = status.fetching.map({ ("Downloading originals", $0) }) ?? status.sending.map({ ("Uploading originals", $0) }), moving.1.total > 0 {
-            transfer = Transfer(text: moving.0, done: moving.1.done, total: moving.1.total)
+            transfer = Transfer(text: moving.0, done: moving.1.done, total: moving.1.total, canCancel: status.fetching != nil)
         }
         if status.isSyncing { (self.label, detail, self.tone, self.click, isBusy) = ("Syncing…", "Syncing with \(place).", .quiet, .none, true) }
     }
@@ -54,8 +70,8 @@ public struct SyncWords: Equatable, Sendable {
         switch status.state {
         case .unavailable(let reason): return syncs ? ("Sync unavailable", reason, .attention, .settings) : nil
         case .off(.neverStarted), .off(.stopped): return nil
-        case .off(.otherRemote): return ("Synced elsewhere", "This book last synced somewhere else, so it does not sync here. What it synced before stays where it is.", .attention, .settings)
-        case .off(.otherAccount): return ("Another account", "This book synced with another account, so it does not sync with this one.", .attention, .settings)
+        case .off(.otherRemote): return ("Synced elsewhere", "This book last synced somewhere else, so it does not sync here. What it synced before stays where it is.", .attention, .elsewhere)
+        case .off(.otherAccount): return ("Another account", "This book synced with another account, so it does not sync with this one.", .attention, .elsewhere)
         case .notYetKnown: return ("Not synced yet", "The book has not synced since it was opened.", .quiet, .sync)
         case .inSync:
             return status.hasEdits ? ("Changes to sync", "This Mac has changes the remote does not have yet.", .quiet, .sync) : ("In sync", "This book matches its synced version.", .quiet, .sync)
@@ -65,13 +81,13 @@ public struct SyncWords: Equatable, Sendable {
         case .needsUpdate: return ("Update to sync", "A newer version of ImageFlow synced this book. Update ImageFlow to sync it here.", .attention, .sync)
         case .question: return ("Which book is this?", "ImageFlow has to know whether this folder is the book it knows, or a copy, before it syncs.", .attention, .question)
         case .diverged:
-            return ("Changed on two Macs", "The book has conflicting edits on two Macs, so it does not sync by itself. Your edits are saved on this Mac.", .attention, .sync)
-        case .deleted: return ("Removed from sync", "This book was deleted from sync on another Mac. The book on this Mac stays as it is.", .attention, .sync)
+            return ("Changed on two Macs", "The book has conflicting edits on two Macs, so it does not sync by itself. Your edits are saved on this Mac.", .attention, .conflicts)
+        case .deleted: return ("Removed from sync", "This book was deleted from sync on another Mac. The book on this Mac stays as it is.", .attention, .deleted)
         case .waitingForUser:
             return ("Changes waiting", "Changes from another Mac wait until you have finished what is open in this window. What you edit here is saved on this Mac, and sent after that.", .quiet, .sync)
         case .remoteBehind: return ("Remote catching up", "The remote does not have everything another Mac synced yet. ImageFlow syncs again once it has caught up.", .quiet, .sync)
         case .stuck(let cause, _): return ("Sync stopped", "The last sync could not be finished, so the book may be partly updated. " + cause.localizedDescription, .attention, .sync)
-        case .templateMissing: return ("Sync stopped", SyncEngineError.templateMissing.localizedDescription, .attention, .sync)
+        case .templateMissing: return ("Sync stopped", SyncEngineError.templateMissing.localizedDescription, .attention, .template)
         case .failed(let text): return ("Sync unavailable", text, .attention, .sync)
         }
     }
@@ -95,8 +111,8 @@ public struct SyncOffers: Equatable, Sendable {
         switch status.state {
         case .unavailable, .question: return
         case .off(.neverStarted), .off(.stopped): start = !status.isSyncing
-        // Its history is elsewhere: a new one here is for a later version.
-        case .off(.otherRemote), .off(.otherAccount): return
+        // The user is asked first, as it begins a new history.
+        case .off(.otherRemote), .off(.otherAccount), .deleted: start = !status.isSyncing
         default:
             (syncNow, stop) = (!status.isSyncing, true)
             downloadOriginals = !status.isSyncing && status.fetching == nil

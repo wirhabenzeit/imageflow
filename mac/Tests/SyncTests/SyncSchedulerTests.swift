@@ -245,7 +245,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
         guard case .off(.neverStarted) = await app.state else { return XCTFail("it syncs") }
         await pass(600, app)
         XCTAssertEqual(one.store.requests(), [])
-        try await inSync(app.scheduler.turnOn(app.id))
+        try await inSync(app.scheduler.turnOn(app.id, on: app.scheduler.asked))
         await app.rest()
         try await app.title("Sent")
         await pass(8, app)
@@ -255,7 +255,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let gate = hold(one, "get remote")
         app.signals.send(.woke)
         await eventually("a sync is under way") { gate.count == 1 }
-        try await app.scheduler.turnOff(app.id)
+        try await app.scheduler.turnOff(app.id, on: app.scheduler.asked)
         one.store.step = { _, _ in }
         guard case .off(.stopped) = await app.state else { return XCTFail("it syncs still") }
         try await one.title("Not sent")
@@ -264,7 +264,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
         await pass(600, app)
         count = try await commits().count
         XCTAssertEqual(count, 2)
-        try await inSync(app.scheduler.turnOn(app.id))
+        try await inSync(app.scheduler.turnOn(app.id, on: app.scheduler.asked))
         count = try await commits().count
         XCTAssertEqual(count, 3)
     }
@@ -274,14 +274,14 @@ final class SyncSchedulerTests: ScheduleTestCase {
         _ = try await other.export("segla", "an original")
         try await inSync(other.engine.sync())
         let app = try await running(one), theirs = try await running(other)
-        let warning = try await app.scheduler.deletionWarning(app.id)
+        let warning = try await app.scheduler.deletionWarning(app.id, on: app.scheduler.asked)
         XCTAssertEqual(warning.originalsNotHere, ["segla"])
         XCTAssertEqual(warning.versionsNotHere.count, 0)
         let fetched = try await app.scheduler.fetchOriginals(app.id)
         XCTAssertEqual(fetched.placed, ["segla"])
-        let after = try await app.scheduler.deletionWarning(app.id)
+        let after = try await app.scheduler.deletionWarning(app.id, on: app.scheduler.asked)
         XCTAssertEqual(after.originalsNotHere, [])
-        try await app.scheduler.deleteFromRemote(app.id)
+        try await app.scheduler.deleteFromRemote(app.id, after: app.scheduler.deletionWarning(app.id, on: app.scheduler.asked), on: app.scheduler.asked)
         guard case .off(.stopped) = await app.state else { return XCTFail("it syncs still") }
         await pass(60, app, theirs)
         guard case .deleted(let date?) = await theirs.state else { return XCTFail("not deleted") }
@@ -367,7 +367,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let overview = await app.scheduler.current
         XCTAssertEqual(overview.summary, .unavailable(reason: "No iCloud here."))
         do { _ = try await app.scheduler.remoteBooks(); XCTFail("a list") } catch { XCTAssertEqual(error as? SyncScheduleError, .unavailable(reason: "No iCloud here.")) }
-        do { try await app.scheduler.turnOn(app.id); XCTFail("it began") } catch { XCTAssertEqual(error as? SyncScheduleError, .unavailable(reason: "No iCloud here.")) }
+        do { try await app.scheduler.turnOn(app.id, on: app.scheduler.asked); XCTFail("it began") } catch { XCTAssertEqual(error as? SyncScheduleError, .unavailable(reason: "No iCloud here.")) }
         XCTAssertEqual(one.store.requests(), [])
         // The user signs in.
         await app.scheduler.use(.ready(SyncRemote(one.store), account: "one"))
@@ -394,7 +394,7 @@ final class SyncSchedulerTests: ScheduleTestCase {
     func testAnotherAccountIsKnownAfterALaunch() async throws {
         let one = try await first(), before = app(one)
         try await before.open()
-        try await inSync(before.scheduler.turnOn(before.id))
+        try await inSync(before.scheduler.turnOn(before.id, on: before.scheduler.asked))
         await before.close()
         let theirs = WatchedStore(MemoryStore()), app = app(one, .ready(SyncRemote(theirs), account: "two"))
         try await app.open()
@@ -489,9 +489,9 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let scheduler = SyncScheduler(.ready(SyncRemote(store), account: nil), locations: locations, mac: "Third", signals: signals, clock: time.clock) { _ in throw BookError.missing }
         try await scheduler.download(Self.bookID, to: place, staging: third.appendingPathComponent("downloads"))
         XCTAssertEqual(try one.title(in: place), try one.title())
-        let plan = try await scheduler.planCleanUp()
+        let plan = try await scheduler.planCleanUp(on: scheduler.asked)
         XCTAssertEqual(plan.objects, 0)
-        let cleaned = try await scheduler.cleanUp(plan)
+        let cleaned = try await scheduler.cleanUp(plan, on: scheduler.asked)
         XCTAssertEqual(cleaned.objects, 0)
         await scheduler.shutDown()
     }

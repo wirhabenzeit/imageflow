@@ -1789,7 +1789,7 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - A cover that is out of date is not sent, also when the remote has none. Electron notes which covers it has offered; here nothing is noted.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
-**Not here:** when to sync ([the scheduler](#when-books-sync)); beginning a new history for a book that was deleted from sync, or with another remote (duplicate the book and start that: the copy has an ID of its own); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
+**Not here:** when to sync ([the scheduler](#when-books-sync)); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
 A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in, also not for a downloaded book. Previews of one picture made by the two apps
 differ, and are not matched.
 
@@ -1867,14 +1867,18 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 
 | | |
 | --- | --- |
-| `NativeSettings` | `native-settings.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"iCloud"}`; absent is off) and `syncedBooks`, the books that sync, at most 100. Other keys are kept. |
+| `NativeSettings` | `native-settings.json` in the folder of `--user-data`: `agentAccess`, `sync` (`{"kind":"folder","path":…}` or `{"kind":"icloud"}`; absent is off), `syncedBooks`, the books that sync, at most 100, `formerSync`, the last five storages before, and `syncAutomatically` and `keepOriginals`, which are only there when turned off. Other keys are kept. |
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
+| `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |
+| `ConflictResolver` | Carries out a decision about a divergence, and keeps it while it cannot be. No AppKit: the agents' `resolve_sync_conflicts` is to call it, too. |
+| `SyncQuestion` | What is asked before a book is stopped, deleted from the storage or started anew, and when it does not open. |
+| `BookList`, `StorageWords` | The rows of Synced Books; sizes and the clean-up plan in words. |
 | `CoverPicture` | The cover of a version: the first sheet's preview, 320 px wide, its right half if that sheet is a spread. |
 
 - **Settings → Sync** has Off, iCloud and Folder. iCloud can be chosen only in a build with the entitlement. A folder inside a book is refused. A folder that is away is never made anew (`FolderStore(isExpected:)`): books say “Sync unavailable” until it is back.
 - **A book syncs once File → Sync → Start Syncing is chosen for it.** Before that the user is asked to trust it, as its template runs on the other Macs.
-- **The status** is at the end of the status bar; a click syncs, opens Settings or asks the open question. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
+- **The status** is at the end of the status bar; a click syncs, opens Settings, or asks what the book waits for. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
 - **The signals:** the window in front, wake, unlock, screens on, the network (only for iCloud), change notifications of iCloud, and the end of an agent's edits.
 - **Opening** goes through `AppSync.opening`: `willOpen`, the session, `opened` or `failedToOpen`, with `fetchLostFiles` in between when files of a pull are missing. **Closing** (`ClosingBooks.prepare`): what is being typed is entered, `willClose` sends, and what was typed meanwhile is entered, too, right before the session closes; from there until then the window takes no keys and no clicks. A book that does not sync has nothing to wait for: its text is entered once, and its window is not blocked. Then `closed`, or `closeWasCancelled`. Quitting does so with all books at once, then `shutDown`. A book that was closing already ends that first, and if it stays open the app does, too. While the user is asked about one book the other windows are usable, and what was typed there is entered before the next attempt.
 - **Books without a window** (`ClosedBook`) are opened with the same rules, facts and pictures. A launch syncs those in `syncedBooks`.
@@ -1883,20 +1887,29 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 - **Which book is this?** For a copy the app answers itself if the storage does not know the book; otherwise it asks: Same Book, Separate Copy or Not Now.
 - **App Nap** is kept away while `SyncOverview.isWorking`.
 
-**Not there yet.** These states are said in the status, and the book is left alone:
+- **Conflicts** (`ConflictSheet`). “Changed on two Macs” opens a sheet on the book's window, as does Sync Now: a side for each conflict, one side for all, a copy of this Mac's version beside the book, or Keep Both. If the book or the remote changes while it is up, it shows what is to be decided now, with what was chosen for the conflicts that are still the same.
+  - *One side for all* names every conflict in `byID`. `defaultSide` alone would leave an item that one side has edited and the other deleted.
+  - *A decision is kept* (`ConflictResolver`) when the user has something open for longer than `SyncTiming.heldBack`, and is carried out once that is finished; and when the storage does not answer, after the next sync that goes well, at most five times. Choices are applied to a later state of the book only if every conflict there was seen, and both versions still have the same in that place (`MergeConflict.content`, a digest of both sides, with what is in the texts and files that are named there); edits elsewhere in the book do not matter. For a photo, text or file that goes, the whole of `project.json` counts, as all its uses go with it. A conflict that only came up because of another choice is not in the divergence that a sync finds: the engine compares it as it merges with the choices (`MergeChoices.seen`), and if it is about something else, or does not come up any more, nothing is merged. Keep Both holds only for exactly the versions it was chosen for. Else the sheet comes back and says so. Once the book has taken a decision in, it is over, even if the sync fails right after (`BookSyncStatus.decided`). It is in memory only: after closing the book the user is asked again.
+  - *Keep Both* with several versions on the remote asks which one to go on with. What that one and the others differ in is asked next.
+  - A copy that was made before the sync failed is in `BookSyncStatus.conflictCopies`, and so in the tooltip of the status. If the book was edited after that, the next try makes another, and both are named.
+- **A new history** (`SyncScheduler.startAnew`, `SyncEngine.startAnew`). A book that was deleted elsewhere is kept here only (`turnOff`) or synced again, with a new `bookId`, as the remote takes nothing more for the old one (`BookSession.becomeAnotherBook`). A book of other storage or another account starts here with the `bookId` it has. The record is written first (`SyncRecord.Change.startAnew`), then the id: a crash in between leaves a book that finds the deletion again. For a book of other storage the question counts the originals that are not on this Mac (`SyncEngine.missingOriginals`), which would not be in the new history. They can be downloaded first (`fetchMissingOriginals`, which only reads there and replaces no file here) if one of `formerSync` is the storage of the book's record and answers (`SyncConnection.remote`). A book with a pull that was given up starts no history (`SyncEngineError.halfUpdated`).
+- **A book that does not open** as a sync was cut off asks in an alert, before there is a window (`BookDocumentController.openOrRepair`): I Moved It Here (`finishingSyncHere`), Try Again, or Open a Copy (`copyUnfinished`), which says what such a copy is.
+- **A template that is gone** says so with Sync Again and Show in Finder.
+- **Synced Books** (`SyncedBooks`, `SyncedBooksWindow`; Settings, File → Sync, the status' right-click menu) lists the books that sync here, those of the storage that were stopped here (`BookSession.known`), and those only the storage has. It downloads, stops, and deletes from the storage after a warning. What needs more than one question (Start Syncing, Sync Again, conflicts) opens the book and asks there. Books that are not open are stopped and deleted without a window (`SyncScheduler.withClosed`). Unfinished downloads are in `sync-downloads` of the `--user-data` folder.
+- **The warning before a deletion** (`SyncDeletionWarning`, `Sync/Engine/Deletion.swift`) is of the storage as it is when asked: its latest versions that are not in the book here, their originals and those of the last synced version that this Mac lacks, and whether something could not be read, such as a version whose file has not all arrived. If the storage does not answer, there is an error and no question. The deletion looks again, and is refused if more would go than was said (`warningOutdated`); the user is then asked again. A book here that syncs with another storage is left alone, and goes on syncing there.
+- **What was agreed to is only done with the storage it was asked for** (`SyncStorageID`, taken by `AppSync.asked()` before the question). Stop, start, start anew, delete and clean up are refused with `changedMeanwhile` if it is another one by then, even the same place chosen anew; starting anew also if the book no longer stands as in the question.
+- **An action on a book without a window** that fails leaves its waiting sync as it was. Opening the book waits for the action to end.
+- **Clean Up** shows the plan (`CleanUpPlan`) before anything goes. The scheduler leaves out books of this Mac whose last state is not on the remote yet.
+- **Sync automatically** off: nothing is asked of the storage or sent to it, at closing and at a launch neither, until the user asks (`SyncPlan.isAutomatic`). **Keep originals on this Mac**: after a sync, those that are missing are downloaded (`SyncScheduler.keepsOriginals`); what another Mac has not sent yet is looked for again at most every 5 minutes. The ✕ beside the progress ends it until the user asks, or opens the book again.
 
-- the window for conflicts (`resolve`, `keepBoth`);
-- the plan for cleaning up the storage, and deleting a book from it with `deletionWarning`;
-- Keep Here Only and Sync Again for a book that was deleted elsewhere;
-- a new start for a book of other storage or another account (“Synced elsewhere”, “Another account”), once a version of it has been there;
-- the repairs of a book that does not open (`finishHere`, `copyUnfinished`, `tryAgain`);
-- the message for `templateMissing`, and sync of the template library;
-- a list of the books in the storage, to download them;
-- `sync` in `list_books` and `resolve_sync_conflicts` for agents.
+**Not there yet:**
+
+- sync of the template library;
+- `sync` in `list_books` and `resolve_sync_conflicts` for agents;
+- in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
-- Known limit: `keepBoth` copies this Mac's version before it takes in the other one. If that then waits too long for the user, the copy is there without being named to anybody, and after a further edit the next try makes another. Nothing in the app calls it yet.
 
-`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). `SyncSetupTests` has the logic without the app. iCloud itself was only constructed, never called.
+`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
