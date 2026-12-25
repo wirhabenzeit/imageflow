@@ -23,10 +23,12 @@ export type Follow = {
   pictures?: HandedPictures;
   /** The template as the app compiled it (`readTemplateBundle`). Without it the service bundles the one in the folder. */
   templateBundle?: string;
+  /** The template may reach the sites it declares, as the app decided. */
+  reachesSites?: boolean;
 };
 
 /** What the app hands over after an edit. */
-export type FollowRequest = { revision: string; order?: number; project: string; photos: string; approvals?: string; reload?: boolean; templateBundle?: string };
+export type FollowRequest = { revision: string; order?: number; project: string; photos: string; approvals?: string; reload?: boolean; templateBundle?: string; reachesSites?: boolean };
 
 export type Manifests = OpenProject['manifests'];
 

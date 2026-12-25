@@ -204,7 +204,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
             let preview = try await service.ask(PreparePreviewRequest(page: current.id, url: url))
             try requireOpen()
             _ = Self.grow(current.view, toFitWidth: side, height: side)
-            if preview.network == current.network, current.view.navigate(to: preview.url) {
+            let network = reachable(preview.network)
+            if network == current.network, current.view.navigate(to: preview.url) {
                 try await current.view.loaded(timeout: .seconds(Self.budget))
                 return (current.view, preview.url)
             }
@@ -216,18 +217,20 @@ final class CEFPreviewRenderer: PreviewRenderer {
         defer { if !opened { service.send(ReleasePreviewRequest(page: id)) { _ in } } }
         let preview = try await service.ask(PreparePreviewRequest(page: id, url: url))
         try requireOpen()
-        let service = service
-        guard let view = pages.openView(id, url: preview.url, network: preview.network,
+        let service = service, network = reachable(preview.network)
+        guard let view = pages.openView(id, url: preview.url, network: network,
                                         viewport: CGSize(width: side, height: side), scale: scale, load: {
             [weak service] resource, upload in
             guard let service else { throw CancellationError() }
             return try await service.resource(page: id, url: resource, upload: upload)
         }) else { throw EditorError("Cannot create the preview page.") }
         opened = true
-        page = (id, view, preview.network, scale)
+        page = (id, view, network, scale)
         try await view.loaded(timeout: .seconds(Self.budget))
         return (view, preview.url)
     }
+
+    private func reachable(_ network: [String]) -> [String] { service.sites?.among(network) ?? network }
 
     private func discard() {
         guard let page else { return }

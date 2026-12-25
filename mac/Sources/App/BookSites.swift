@@ -1,0 +1,108 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowTemplateCompiler
+
+/// Which sites the template of an open book may reach (ADR 0006). `TemplateGate` decides, from what the template declares and what the user allowed this book on this Mac; this
+/// reads both, asks the user and has the session keep the answer. The document service is only told what came of it.
+@MainActor
+final class BookSites {
+    /// What every page of the book asks before it loads something.
+    let reachable = ReachableSites()
+    /// The sites the template may reach: all that it declares, or none.
+    private(set) var allowed: [String] = []
+    var isAllowed: Bool { !allowed.isEmpty }
+
+    /// Shows the question, and is true if the user trusts the book.
+    var ask: (([String]) async -> Bool)? { didSet { lookSoon() } }
+    /// `allowed` is another one.
+    var onChange: (() -> Void)?
+    /// A word for the user, who is not asked.
+    var onNotice: ((String) -> Void)?
+
+    /// The hashes of the templates that ImageFlow ships or has shipped, which `build.sh` puts into the app.
+    private static let own: Set<String> = {
+        let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/own-templates.json")
+        return Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? [])
+    }()
+
+    private let session: BookSession
+    private let declarations: TemplatePages
+    private var gate = TemplateGate()
+    private var isAsking = false, isEnded = false
+    /// What was allowed since the book was opened, nil if nothing was. It holds from the answer on: a look that read the record before the answer was in it must not ask again. In
+    /// a book that is only read, which keeps nothing, it holds until the book is closed.
+    private var answered: [String]?
+    private var looking: Task<Void, Never>?
+    private var following: Task<Void, Never>?
+
+    init(_ session: BookSession, _ declarations: TemplatePages) {
+        (self.session, self.declarations) = (session, declarations)
+        following = Task { [weak self] in
+            var known = await session.approvals
+            for await _ in session.durability {
+                let now = await session.approvals
+                guard now != known else { continue }
+                known = now
+                self?.lookSoon()
+            }
+        }
+    }
+
+    func end() {
+        isEnded = true
+        following?.cancel()
+        looking?.cancel()
+    }
+
+    /// The template or the record may be another one.
+    func lookSoon() { Task { await look() } }
+    /// Returns once `allowed` is of the template as it is now. While what it declares cannot be read, as of a broken one, that is nothing.
+    func look() async {
+        let before = looking
+        let next = Task {
+            await before?.value
+            await decide()
+        }
+        looking = next
+        await next.value
+    }
+
+    private func decide() async {
+        guard !isEnded else { return }
+        var template: TemplateSites?
+        if let (bundle, declared) = try? await declarations.sites() {
+            var hash: String?
+            if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
+            template = TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
+        }
+        var trust = TemplateTrust(await session.approvals)
+        if let answered { trust = trust.trusting(answered) }
+        guard !isEnded else { return }
+        let step = gate.look(at: template, trust), isOther = step.allowed != allowed
+        allowed = step.allowed
+        reachable.set(allowed)
+        if isOther { onChange?() }
+        if !step.record.isEmpty { await keep(step.record, step.recordHash) }
+        if let notice = step.notice { onNotice?(notice) }
+        if let template, !step.question.isEmpty { question(step.question, template) }
+    }
+
+    /// The book does not wait for the answer. One question at a time: what comes meanwhile is looked at after it.
+    private func question(_ sites: [String], _ template: TemplateSites) {
+        guard let ask, !isAsking else { return }
+        isAsking = true
+        Task {
+            let isTrusted = await ask(sites)
+            isAsking = false
+            guard !isEnded else { return }
+            if isTrusted { await keep(sites, template.hash) } else { gate.decline(template) }
+            await look()
+        }
+    }
+    private func keep(_ sites: [String], _ hash: String?) async {
+        answered = (answered ?? []) + sites
+        do { try await session.trustTemplate(sites, hash: hash) } catch {
+            fputs("What the template of the book may reach could not be kept: \(error.localizedDescription)\n", stderr)
+        }
+    }
+}

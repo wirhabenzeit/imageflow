@@ -239,6 +239,43 @@ final class HiddenPageRulesTests: XCTestCase {
         XCTAssertEqual(caught.message, "Error: no\n    at <anonymous>:1:7")
     }
 
+    func testTheEditorLoadsWhatTheAppServesAndTheSitesOfNow() {
+        let sites = ReachableSites()
+        let rule = EditorRequestRule(served: ["http://127.0.0.1:5001/secret/", "http://localhost:5002/render/a?view=sheet"], sites: sites)
+        for url in ["http://127.0.0.1:5001/assets/a.js", "http://localhost:5002/render/b/data", "data:text/plain,a", "blob:http://localhost:5002/a", "about:blank"] {
+            XCTAssertTrue(rule.allows(url), url)
+        }
+        let tile = "https://a.tiles.example/1.png"
+        for url in [tile, "http://127.0.0.1:5003/", "https://127.0.0.1:5001/", "http://127.0.0.1:5001.away.example/", "http://user@127.0.0.1:5001/", "file:///etc/hosts", "ws://127.0.0.1:5001/", "no url"] {
+            XCTAssertFalse(rule.allows(url), url)
+        }
+        sites.set(["https://*.tiles.example"])
+        XCTAssertTrue(rule.allows(tile), "the user has allowed it meanwhile")
+        XCTAssertFalse(rule.allows("https://other.example/"))
+        XCTAssertFalse(rule.allows("http://a.tiles.example/1.png"))
+        XCTAssertEqual(sites.among(["https://other.example", "https://*.tiles.example"]), ["https://*.tiles.example"])
+        sites.set([])
+        XCTAssertFalse(rule.allows(tile))
+    }
+
+    func testTheEditorsProxyLeadsToWhatTheAppServesAndTheSitesOfNow() {
+        let sites = ReachableSites(), served = ["http://127.0.0.1:5001/secret/", "http://localhost:5002/render/a?view=sheet"]
+        let own = "<-loopback>;http://127.0.0.1:5001;http://localhost:5002"
+        XCTAssertEqual(sites.proxy(served: served), .fixed(bypass: own))
+        var heard: [HiddenPageProxy] = []
+        sites.follow {
+            heard.append(sites.proxy(served: served))
+            return heard.count < 2
+        }
+        sites.set(["https://tiles.example"])
+        sites.set([])
+        sites.set(["https://tiles.example"])
+        XCTAssertEqual(heard, [.fixed(bypass: own + ";https://tiles.example:443"), .fixed(bypass: own)], "until it wants to hear no more")
+        guard case .script(let script) = sites.proxy(served: served, route: { _ in "PROXY proxy.example:3128" }) else { return XCTFail("no script") }
+        XCTAssertTrue(script.contains(#"["http://127.0.0.1:5001/","http://localhost:5002/"]"#))
+        XCTAssertTrue(script.contains(#"["tiles.example",false,"PROXY proxy.example:3128"]"#))
+    }
+
     func testTheWrappedScriptHoldsTheLimit() {
         let script = HiddenPageEvaluation.wrap("'a' // ends in a comment", maxLength: 7)
         XCTAssertTrue(script.contains("'a' // ends in a comment\n)"), "a trailing comment does not swallow the wrapper")

@@ -14,8 +14,11 @@ final class CEFEngine: EditorEngine {
         if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView? {
         let rule = NavigationRule(page: url, frames: renderURL)
+        let requests = sites.map { EditorRequestRule(served: [url, renderURL].compactMap { $0 }, sites: $0) }
+        let served = [url, renderURL].compactMap { $0 }
+        let proxy = { sites?.proxy(served: served, route: HiddenPageProxy.systemRoute).preference }
         let notices = IFPageNotices()
         // The view's browser keeps these blocks, and the channel the transport weakly.
         notices.message = { [weak channel] text, length, context in
@@ -23,7 +26,12 @@ final class CEFEngine: EditorEngine {
         }
         notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
         notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
-        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, notices) else { return nil }
+        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices) else { return nil }
+        sites?.follow { [weak view] in
+            guard let view, let proxy = proxy() else { return false }
+            IFSetBrowserProxy(view, proxy)
+            return true
+        }
         channel.attach(CEFPageTransport(view: view))
         return view
     }
@@ -79,7 +87,7 @@ final class CEFEngine: EditorEngine {
         return CEFPreviewRenderer(pages: pages, service: service, window: window)
     }
 
-    /// Every browser shares CEF's global cookie store.
+    /// The cookie of a book's servers is in the store of its editor's own context, which ends with the editor.
     func removeSessionCookie(base: URL, name: String) { IFDeleteSessionCookie(base.absoluteString, name) }
 
     func stop() { IFStopCEF() }

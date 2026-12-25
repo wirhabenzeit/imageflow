@@ -182,6 +182,24 @@ final class BookImportTests: BookTestCase {
         await again.close()
     }
 
+    /// The answer about the template is in the state of the book, not in its folder, and is there when the book is opened again.
+    func testTrustInTheTemplateIsKept() async throws {
+        let folder = try makeBook(), session = try await open(folder), site = "https://tiles.example"
+        let before = try contents(folder)
+        try await session.approve([SourceGrant(key: "photo:one", path: "/a.jpg")])
+        try await session.trustTemplate([site], hash: "a")
+        await session.close()
+        let again = try await open(folder), kept = await again.approvals
+        XCTAssertEqual(TemplateTrust(kept).sites, [site])
+        XCTAssertTrue(TemplateTrust(kept).isTrusted)
+        XCTAssertEqual(kept.flatMap(JSONObject.init)?.ordered.map(\.key), ["photo:one", "network:" + site, "trust:book"])
+        XCTAssertEqual(try contents(folder), before)
+        await again.close()
+        let reader = try await open(folder, access: .readOnly)
+        do { try await reader.trustTemplate([site], hash: nil); XCTFail("read-only") } catch {}
+        await reader.close()
+    }
+
     func testFactsOfAPictureThatLeftGo() async throws {
         let folder = try makeBook(), session = try await open(folder)
         await session.record(pictureFacts: ["one": Data("{\"a\":1}".utf8), "two": Data("{\"b\":1}".utf8)])

@@ -23,6 +23,8 @@ NSString * _Nullable IFStartCEF(void);
 
 /// Whether a frame of the browser may navigate to `url`. Asked on the main thread for every navigation.
 typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
+/// Whether a page of the browser may load `url`. Called on a thread of Chromium's.
+typedef BOOL (^IFRequestRule)(NSString *url);
 
 /// The navigations, popups and downloads refused so far, the latest hundred as a JSON array of
 /// {kind, url, main, editor}. For the window checks.
@@ -45,8 +47,12 @@ NSString *IFCEFRefusals(void);
 /// view alive while it is on screen. Returns nil if CEF is not initialized or
 /// browser creation fails. The browser navigates only where `rule` allows, and
 /// opens no popups or downloads.
+/// It has a request context of its own (EditorContext.inc), where whatever no page asks for is refused, nothing is connected or looked up ahead of time, and WebRTC
+/// goes through the proxy only. `proxy` is the value of Chromium's preference for what no request handler sees, as a socket; nil leaves the system's.
 NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, IFNavigationRule rule,
-                                   IFPageNotices *notices);
+                                   IFRequestRule _Nullable access, NSDictionary<NSString *, NSString *> * _Nullable proxy, IFPageNotices *notices);
+/// Another proxy for an open browser.
+void IFSetBrowserProxy(NSView *view, NSDictionary<NSString *, NSString *> *proxy);
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
 
