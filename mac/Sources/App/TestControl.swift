@@ -50,6 +50,9 @@ import ScreenCaptureKit
 @MainActor
 final class TestControl {
     private weak var book: BookWindowController?
+    /// `{"cmd":"surface","backing":2}`: the editor paints as for a display with this many pixels per point. `window` gives the window a size,
+    /// `scroll` moves the canvas by so much of the document.
+    static var backingScale: CGFloat?
 
     init?(_ book: BookWindowController) {
         guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
@@ -378,13 +381,24 @@ final class TestControl {
         guard book.presentation.usesDocumentSurface, let view = book.browser else {
             return reply(["error": "no document surface"])
         }
+        if let size = command["window"] as? [Double], size.count == 2 {
+            book.window.setFrame(NSRect(x: 0, y: 0, width: size[0], height: size[1]), display: true)
+            book.window.contentView?.layoutSubtreeIfNeeded()
+        }
         let x = (command["x"] as? Double ?? 0.5) * view.bounds.width
         let y = (command["y"] as? Double ?? 0.5) * view.bounds.height
         let center = view.convert(NSPoint(x: x, y: y), to: nil)
+        if let backing = command["backing"] as? Double { Self.backingScale = backing }
         if let zoom = command["zoom"] as? Double {
             book.canvas.magnify(by: zoom / book.canvas.magnification - 1, atWindowPoint: center)
         }
+        if let by = command["scroll"] as? [Double], by.count == 2 {
+            let clip = book.canvas.contentView
+            clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: by[0], dy: by[1])).origin)
+            book.canvas.reflectScrolledClipView(clip)
+        }
         #if IMAGEFLOW_CEF
+        if let watch = command["watch"] as? [Double], watch.count == 2 { IFSurfaceWatch(view, watch[0], watch[1]) }
         if command["popups"] as? Bool == true { return reply(["popups": IFSurfaceDebugState(view) ?? "{}"]) }
         if let menu = command["menu"] as? Int32 {
             return reply(["chosen": IFSurfaceChooseMenuItem(view, menu)])

@@ -2,6 +2,16 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+/** Waits until the surface shows what is in view at the screen's own resolution or better, and says how. */
+export async function painted(surface) {
+  let paint;
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(20)) {
+    paint = JSON.parse((await surface({ popups: true })).popups).paint;
+    if (paint.steady && paint.covers && paint.density > Math.min(paint.needed, 1e6) - 0.001) return paint;
+  }
+  throw new Error('The surface did not settle: ' + JSON.stringify(paint));
+}
+
 export async function checkSurface(request) {
   const evaluate = async script => JSON.parse((await request({ cmd: 'eval', script })).result);
   const surface = args => request({ cmd: 'surface', ...args });
@@ -25,16 +35,10 @@ export async function checkSurface(request) {
   for (const zoom of [0.6, 2.8, 1.1, 2.3, initial.zoom]) {
     const before = await surface({ zoom });
     assert.ok(before.aligned && before.raster > 0, JSON.stringify(before));
-    const deadline = Date.now() + 5000;
-    let state, size;
-    do {
-      await sleep(80);
-      state = await surface();
-      size = await geometry();
-      assert.deepEqual(size.slice(0, 4), layout, 'CSS layout moved');
-      if (state.raster === size[0] * size[4]) break;
-    } while (Date.now() < deadline);
-    assert.equal(state.raster, size[0] * size[4], 'raster did not follow DPR');
+    await painted(surface);
+    const state = await surface();
+    // The page never learns of the zoom: neither its size nor its scale may move.
+    assert.deepEqual(await geometry(), [...layout, 2], 'the layout moved');
     if (!process.env.IMAGEFLOW_OSR_SOFTWARE) {
       const { pixel } = await surface({ pixel: true });
       assert.deepEqual(pixel, [255, 0, 0, 255], 'Metal layer pixel');
@@ -75,8 +79,7 @@ export async function checkSurface(request) {
   // before the first glyph past the end, release, then type over the selection.
   // Wait for Chromium to install the zoomed hit-test data before the drag.
   await surface({ zoom: 1.5 });
-  const dragBy = Date.now() + 5000;
-  while ((await surface()).raster === initial.raster && Date.now() < dragBy) await sleep(25);
+  await painted(surface);
   await surface({ mouse: 'down', x: 0.42 });
   for (const x of [0.43, 0.46, 0.5, 0.55]) await surface({ mouse: 'drag', x });
   await surface({ mouse: 'up', x: 0.55 });
@@ -94,11 +97,7 @@ export async function checkSurface(request) {
     return JSON.stringify(el.value);
   })()`), 'b', 'replacement typed over selection');
   await surface({ zoom: initial.zoom });
-  const deadline = Date.now() + 5000;
-  while ((await surface()).raster !== initial.raster) {
-    if (Date.now() >= deadline) throw new Error('Initial raster was not restored after drag');
-    await sleep(20);
-  }
+  await painted(surface);
   // Starter title page: the hero fills the right page, with the heading near its foot.
   for (const [kind, y] of [['crop', 0.32], ['text', 0.83]]) {
     await surface({ click: true, x: 0.73, y });
