@@ -105,7 +105,8 @@ public actor AgentBook {
         return await session.current.snapshot.resources.filter { isTemplate($0.key) } == book.resources.filter { isTemplate($0.key) }
     }
 
-    public func inspect(_ asked: InspectBookArguments, by client: AgentCaller) async throws -> InspectBookResult {
+    /// `sync`: what tells how the book syncs, for its summary.
+    public func inspect(_ asked: InspectBookArguments, by client: AgentCaller, sync: AgentSync? = nil) async throws -> InspectBookResult {
         guard asked.view != .elements else {
             throw AgentFailure("TOOL_NOT_AVAILABLE", "The elements view of inspect_book is not available in this version of ImageFlow yet. All other views are.")
         }
@@ -116,10 +117,13 @@ public actor AgentBook {
         if asked.view == .summary, case .editing(let editor) = await window.state() {
             result.activeEditor = .init(label: editor.label, spread: editor.spread, page: editor.page.flatMap(AgentPageSide.init), field: editor.field)
         }
+        let syncState = asked.view == .summary ? await sync?.state() : nil
+        if let state = syncState?.value { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("sync", state)]) }
         let findings = result.diagnostics, news = try reported.news(in: findings, for: client.session)
         result.diagnostics = news.listed
         if let unchanged = news.unchanged { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("diagnosticsUnchanged", unchanged)]) }
         try reported.remember(findings, for: client.session)
+        if let syncState { await sync?.wasShown(syncState, to: client) }
         return result
     }
 

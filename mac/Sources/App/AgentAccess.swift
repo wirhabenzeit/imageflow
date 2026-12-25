@@ -83,15 +83,18 @@ final class AgentAccess {
     private func answer(_ call: AgentCall, _ caller: AgentCaller) async throws -> AgentValue {
         do {
             switch call {
-            case .listBooks: return try await AgentValue(encoding: listBooks())
+            case .listBooks: return try await AgentValue(encoding: listBooks(for: caller))
             case .applyBookChanges(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.apply(request, by: caller) })
             case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
             case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
-            case .inspectBook(let request): return try await AgentValue(encoding: book(request.project).inspect(request, by: caller))
+            case .inspectBook(let request):
+                let document = try document(request.project)
+                return try await AgentValue(encoding: document.agent.inspect(request, by: caller, sync: document.agentSync))
             case .importSources(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.importSources(request, by: caller) })
             case .renameSource(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.renameSource(request, by: caller) })
+            case .resolveSyncConflicts(let request): return try await AgentValue(encoding: resolve(request, caller))
             default:
-                let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes, import_sources, rename_source and list_book_checkpoints"
+                let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
                 throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
             }
         } catch let failure as AgentFailure { return failure.result }
@@ -108,8 +111,15 @@ final class AgentAccess {
         return answer
     }
 
-    private func listBooks() async -> ListBooksResult {
-        var projects: [ListBooksResult.Project] = []
+    private func resolve(_ request: ResolveSyncConflictsArguments, _ caller: AgentCaller) async throws -> ResolveSyncConflictsResult {
+        let document = try document(request.project)
+        // For a moment while the book opens.
+        guard let sync = document.agentSync else { throw AgentFailure("SYNC_UNAVAILABLE", "This book is still being opened. Try again.") }
+        return try await sync.resolve(request, by: caller)
+    }
+
+    private func listBooks(for caller: AgentCaller) async -> ListBooksResult {
+        var projects: [ListBooksResult.Project] = [], shown: [(AgentSync, AgentSync.State)] = []
         for document in controller.books where document.closing == nil {
             let state = await document.session.current, snapshot = state.snapshot
             // Neither on the main thread: they read the whole book.
@@ -117,9 +127,15 @@ final class AgentAccess {
             let title = await Task.detached { (try? JSONParser.parse(snapshot.project))?.object?.string("title") ?? snapshot.folder.deletingPathExtension().lastPathComponent }.value
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
-            // `sync` is missing, as for every book that does not sync: what agents are told of sync comes with the tool that decides conflicts.
-            projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history))
+            // Missing for a book that does not sync here.
+            var sync: AgentMap<AgentValue> = [:]
+            if let agentSync = document.agentSync, let state = await agentSync.state() {
+                sync = ["sync": state.value]
+                shown.append((agentSync, state))
+            }
+            projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history, more: sync))
         }
+        for (sync, state) in shown { await sync.wasShown(state, to: caller) }
         return ListBooksResult(projects: projects, scope: "The books that are open in ImageFlow. Handles expire when a book is closed or reopened.")
     }
 }

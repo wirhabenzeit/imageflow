@@ -58,7 +58,7 @@ public enum BookSyncState: Sendable {
         }
     }
 
-    init(_ error: any Error) {
+    public init(_ error: any Error) {
         switch error {
         case let error as SyncStoreError:
             switch error.kind {
@@ -75,7 +75,7 @@ public enum BookSyncState: Sendable {
         default: self = .failed(error.localizedDescription)
         }
     }
-    init(_ result: SyncOutcome.Result) {
+    public init(_ result: SyncOutcome.Result) {
         switch result {
         case .inSync: self = .inSync
         case .diverged(let divergence): self = .diverged(divergence)
@@ -97,6 +97,8 @@ public struct BookSyncStatus: Sendable {
     public internal(set) var isSyncing = false
     /// When the remote and this Mac last had the same book, since it was opened.
     public internal(set) var lastSynced: Date?
+    /// When a sync last read the remote, and when one last took in a version of another Mac and sent one of this.
+    public internal(set) var lastLooked: Date?, lastTook: Date?, lastSent: Date?
     /// Something was saved since the last sync began.
     public internal(set) var hasEdits = false
     /// How many syncs of the book have ended since it was opened: a state that one has found anew is told from one that is only still there.
@@ -124,6 +126,12 @@ public struct BookSyncStatus: Sendable {
     mutating func take(_ outcome: SyncOutcome, at date: Date) {
         state = BookSyncState(outcome.result)
         if case .inSync = outcome.result { lastSynced = date }
+        switch outcome.result {
+        case .off, .question: break
+        default: lastLooked = date
+        }
+        if !outcome.pulled.isEmpty { lastTook = date }
+        if !outcome.pushed.isEmpty { lastSent = date }
         previewsLeft = outcome.previewsLeft
         take(copies: outcome.conflictCopies)
         missingInCopies.merge(outcome.missingInCopies) { $1 }

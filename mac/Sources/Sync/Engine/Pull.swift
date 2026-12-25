@@ -83,17 +83,21 @@ extension SyncEngine {
         }
     }
 
-    /// Texts and files that the book refers to and that are gone here, while the version last synced has them: they come back, as nobody has removed them from the book.
-    /// Sent like this, the book would be refused; merged, their absence would say nothing. True when something was put back.
-    func putBackMissing(_ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Bool {
-        guard !local.state.missing.isEmpty, let synced else { return false }
+    /// The files of the book with those that `putBackMissing` would put back; nil when it would do nothing.
+    func withMissing(_ local: LocalBook, _ synced: SyncedRecord?) async throws -> JObject? {
+        guard !local.state.missing.isEmpty, let synced else { return nil }
         let last = try await snapshot(synced.stateDigest, of: local.id), content = local.state.content.clone()
         var isFound = false
         for path in local.state.missing where last.content.has(path) {
             content[path] = last.content[path]
             isFound = true
         }
-        guard isFound else { return false }
+        return isFound ? content : nil
+    }
+    /// Texts and files that the book refers to and that are gone here, while the version last synced has them: they come back, as nobody has removed them from the book.
+    /// Sent like this, the book would be refused; merged, their absence would say nothing. True when something was put back.
+    func putBackMissing(_ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Bool {
+        guard let synced, let content = try await withMissing(local, synced) else { return false }
         let own = local.state.portable, whole = BookVersion(project: own.project, photos: own.photos, content: content)
         var version = StagedVersion(try SyncedSnapshot(whole), basedOn: local.revision, record: synced)
         version.stateRevision = try whole.revision()

@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowSync
 import ImageFlowSyncSchedule
@@ -172,11 +173,15 @@ final class DocumentSync {
         let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew)
         conflicts = sheet
         Task {
-            // A decision that still waits is made anew.
-            await resolver.forget()
+            // A decision that still waits is made anew. From here on no agent decides.
+            guard await resolver.userChooses() else {
+                conflicts = nil
+                document?.book?.report("The conflicts of this book are just being resolved.")
+                return
+            }
             let answer = await sheet.ask(on: window)
             (conflicts, choices) = (nil, sheet.choices)
-            guard let answer else { return }
+            guard let answer else { return await resolver.userChoseNothing() }
             took(await resolver.answer(answer, to: sheet.choices.divergence))
         }
     }
@@ -190,11 +195,18 @@ final class DocumentSync {
         goOnWithDecision()
     }
     private func goOnWithDecision() {
-        Task { if let end = await resolver.goOn(userIsDone: !isHoldingBack) { took(end) } }
+        Task {
+            guard let (decision, by) = await resolver.goOnWithDecision(userIsDone: !isHoldingBack) else { return }
+            switch by {
+            case .user: took(decision.end)
+            // The agent has its answer already, and the user is not asked anything on its account: the status says what is still to be decided.
+            case .agent: tell(ofAgent: decision)
+            }
+        }
     }
+    private func kept(_ copies: [URL]) -> String { copies.isEmpty ? "" : " Kept beside the book: " + copies.map(\.lastPathComponent).joined(separator: ", ") + "." }
     private func took(_ end: ConflictResolver.End) {
         guard let book = document?.book else { return }
-        func kept(_ copies: [URL]) -> String { copies.isEmpty ? "" : " Kept beside the book: " + copies.map(\.lastPathComponent).joined(separator: ", ") + "." }
         switch end {
         case .inSync(let copies):
             choices = nil
@@ -211,6 +223,13 @@ final class DocumentSync {
         case .over: break
         }
     }
+
+    private func tell(ofAgent decision: ConflictResolver.Decision) { if let words = decision.words { document?.book?.report(words) } }
+
+    /// For the tools of agents. They decide with the same `resolver`, so never at the same time as the user.
+    private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
+        BookSyncAccess.Facts(place: self?.app.place, syncs: self?.syncs ?? false, isAutomatic: self?.app.settings.syncAutomatically ?? false)
+    } tookIn: { @MainActor [weak self] in self?.tell(ofAgent: $0) }
 
     func stop() {
         guard app.place != nil else { return }

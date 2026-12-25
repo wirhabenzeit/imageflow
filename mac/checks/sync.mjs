@@ -2,7 +2,8 @@
 // started from File → Sync; edits then arrive on the other Mac without anybody asking, are held back while the user is typing there, and are joined with those made there. A book that is
 // closed is sent what was edited last, opened with what came meanwhile, and synced without a window at a launch. Then the remote's disk goes away and comes back, and sync is stopped.
 // Conflicts are decided in each of the ways the sheet has; the book is deleted from the storage, kept, synced anew and downloaded in Synced Books; one that a sync left unfinished is opened.
-// Everything is in a temporary folder. The labels of the status bar are written down as they pass.
+// An agent on one of the Macs, the real MCP client over the helper of the built app, follows a sync in `list_books` and decides conflicts.
+// Everything is in a temporary folder; no configuration of an agent is read or written. The labels of the status bar are written down as they pass.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/sync.mjs [--pictures DIR]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,8 +12,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
-const executable = resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow');
+const contents = resolve('.build/mac/ImageFlow.app/Contents'), executable = join(contents, 'MacOS/ImageFlow'), helper = join(contents, 'Helpers/imageflow-mcp');
 const pictures = process.argv.includes('--pictures') ? resolve(process.argv[process.argv.indexOf('--pictures') + 1]) : undefined;
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-sync-')));
 const remote = join(work, 'Shared');
@@ -168,6 +171,19 @@ class Mac {
     await Promise.race([this.ended, sleep(40_000).then(() => { throw new Error(this.name + ' did not quit'); })]);
   }
 }
+/** An agent on this Mac. Its tools answer with what they return, or with `{ error }`. */
+async function agentOn(mac) {
+  assert.equal((await mac.request({ cmd: 'agents', on: true })).on, true);
+  const connection = join(mac.userData, 'mcp-connection.json');
+  await until('the app listens', () => exists(connection), 20);
+  const client = new Client({ name: 'Check agent', version: '1.0.0' });
+  await client.connect(new StdioClientTransport({ command: helper, args: ['--connection', connection], env: { PATH: process.env.PATH, HOME: work }, stderr: 'ignore' }));
+  const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).structuredContent;
+  /** The book as `list_books` has it now. */
+  const book = async () => (await call('list_books')).projects.find(one => one.folder === mac.book);
+  const resolveConflicts = async (args = {}) => call('resolve_sync_conflicts', { project: (await book()).project, ...args });
+  return { client, call, book, resolve: resolveConflicts };
+}
 const exists = path => lstat(path).then(() => true, () => false);
 /** The versions of the book that the remote has. */
 async function versions() {
@@ -176,6 +192,7 @@ async function versions() {
 }
 
 const studio = new Mac('Studio'), laptop = new Mac('Laptop');
+let agent;
 try {
   await cp('sample/starter', studio.book, { recursive: true });
   await cp('sample/shared/photos', join(studio.book, 'photos'), { recursive: true });
@@ -345,7 +362,66 @@ try {
     assert.equal(copy.spreads.find(one => one.id === 'coast').params.heading, 'Five of the laptop');
     assert.notEqual(copy.bookId, (await laptop.project()).bookId);
     assert.ok((await laptop.sync()).detail.includes(copies[0]));
+  });
+
+  await check('an agent decides conflicts that it was shown, but not while the user is asked', async () => {
+    agent = await agentOn(laptop);
+    assert.deepEqual([(await agent.book()).sync.state, (await agent.book()).sync.automatic], ['in-sync', false]);
+    await studio.sends(['coast', 'Six of the studio'], ['title', 'Seven of the studio']);
+    await laptop.conflict(2, ['coast', 'Six of the laptop'], ['title', 'Seven of the laptop']);
+    const { sync } = await agent.book();
+    assert.equal(sync.state, 'diverged');
+    assert.match(sync.detail, /^Conflicting edits: /);
+    assert.equal(sync.conflicts.length, 2);
+    const summary = await agent.call('inspect_book', { project: (await agent.book()).project, view: 'summary' });
+    assert.deepEqual(summary.sync, sync);
+    // The sheet is open.
+    assert.equal((await agent.resolve({ dryRun: false })).error.code, 'EDIT_IN_PROGRESS');
+    const shown = await agent.resolve({ dryRun: true });
+    assert.deepEqual([shown.action, shown.dryRun, shown.canMerge, shown.conflicts.length], ['preview', true, true, 2]);
+    await laptop.request({ cmd: 'press', title: 'Cancel' });
+    await until('the sheet is closed', async () => !(await laptop.document()).sheets.length, 20);
+    assert.equal((await laptop.headings()).coast, 'Six of the laptop');
+    const mine = shown.conflicts.find(one => one.localSummary.includes('Six of the laptop'));
+    const merged = await agent.resolve({ dryRun: false, defaultSide: 'remote', choices: { [mine.id]: 'local' } });
+    assert.deepEqual([merged.action, merged.changed, merged.pushed?.length, merged.sync?.state], ['merged', true, 1, 'in-sync'], JSON.stringify(merged));
+    assert.deepEqual(merged.conflicts.map(one => one.winner).toSorted(), ['local', 'remote']);
+    assert.match((await laptop.request({ cmd: 'editing', book: 'Coast' })).status, /^An agent has resolved the conflicts of this book\./);
+    for (const mac of [laptop, studio]) { await mac.has('coast', 'Six of the laptop'); await mac.has('title', 'Seven of the studio'); }
+    await studio.draws('coast', 'Six of the laptop');
+    await laptop.draws('title', 'Seven of the studio');
+    assert.equal((await laptop.document()).sheets.length, 0);
+  });
+  await check('what an agent decides while the user is typing is done once they have finished', async () => {
+    await studio.sends(['coast', 'Eight of the studio']);
+    await laptop.heading('coast', 'Eight of the laptop');
+    assert.equal((await agent.resolve({ dryRun: true })).conflicts.length, 1);
+    await laptop.types('a word');
+    const waits = await agent.resolve({ dryRun: false, defaultSide: 'remote' });
+    assert.deepEqual([waits.action, waits.changed], ['deferred', false], JSON.stringify(waits));
+    assert.equal((await laptop.headings()).coast, 'Eight of the laptop');
+    assert.equal((await laptop.request({ cmd: 'typed', book: 'Coast' })).text, 'a word');
+    await laptop.request({ cmd: 'endTyping', book: 'Coast' });
+    await laptop.has('coast', 'Eight of the studio');
+    await laptop.shows('In sync');
     await laptop.settings({ choose: 'Sync automatically' });
+  });
+  await check('an agent follows a sync in list_books', async () => {
+    // Turned on again, the app syncs at once.
+    const before = await until('it is in sync', async () => { const { sync } = await agent.book(); return sync.state === 'in-sync' && sync; }, 30), seen = [];
+    assert.equal(before.automatic, true);
+    await laptop.heading('title', 'For the agent');
+    await until('it is sent', async () => {
+      const { sync } = await agent.book();
+      if (seen.at(-1) !== sync.state) seen.push(sync.state);
+      return sync.state === 'in-sync' && sync.lastPush > (before.lastPush ?? '');
+    });
+    assert.ok(seen.includes('to-send') && seen.every(state => ['to-send', 'syncing', 'in-sync'].includes(state)), seen.join(' → '));
+    await studio.has('title', 'For the agent');
+    await studio.sends(['coast', 'For the agent, too']);
+    await until('it is taken in', async () => (await agent.book()).sync.lastPull > (before.lastPull ?? ''));
+    assert.equal((await laptop.headings()).coast, 'For the agent, too');
+    await agent.client.close();
   });
 
   const bookId = (await studio.project()).bookId;
@@ -480,6 +556,7 @@ try {
 } catch (error) {
   if (!failed) { failed += 1; console.log('FAIL ' + (error.stack ?? error)); }
 } finally {
+  await agent?.client.close().catch(() => {});
   for (const mac of running) { mac.child.kill('SIGKILL'); await mac.ended; }
   console.log('Labels: Studio ' + studio.labels.join(' → ') + '\n        Laptop ' + laptop.labels.join(' → '));
   if (failed) {

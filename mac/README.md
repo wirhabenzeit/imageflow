@@ -1909,7 +1909,7 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
 | `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |
-| `ConflictResolver` | Carries out a decision about a divergence, and keeps it while it cannot be. No AppKit: the agents' `resolve_sync_conflicts` is to call it, too. |
+| `ConflictResolver` | Carries out a decision about a divergence, and keeps it while it cannot be. No AppKit: the sheet and the agents' `resolve_sync_conflicts` both decide through it, never at the same time. |
 | `SyncQuestion` | What is asked before a book is stopped, deleted from the storage or started anew, and when it does not open. |
 | `BookList`, `StorageWords` | The rows of Synced Books; sizes and the clean-up plan in words. |
 | `CoverPicture` | The cover of a version: the first sheet's preview, 320 px wide, its right half if that sheet is a spread. |
@@ -1943,11 +1943,10 @@ With `--swift-document`. `AppSync` is there once and owns the scheduler; each wi
 **Not there yet:**
 
 - sync of the template library;
-- `sync` in `list_books` and `resolve_sync_conflicts` for agents;
 - in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
 
-`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called.
+`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
@@ -2023,7 +2022,7 @@ swift test --package-path mac --filter AgentsTests
 ## Agent access
 
 With `--swift-document`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
-`import_sources`, `rename_source` and `list_book_checkpoints` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+`import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. Without `--swift-document` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
@@ -2085,9 +2084,41 @@ whole book, so any open editor refuses them.
 - `BookInspection` in the document core says what is on spreads, cover and sources; `BookInspector` and `AuthoringContext` make the answers of it. The declarations come from `TemplatePages`. With a template that does not load, the book
   is described without layouts and page numbers, and `diagnostics` say why.
 - *Nothing is rendered.* `checks.layout` is always `not-run`, so findings about the layout are missing, which Electron lists here. `check_book` and the `elements` view need a rendered page and answer `TOOL_NOT_AVAILABLE`.
-  `sync` and `sdk` are left out, as in Electron for a book that does not sync and an app without its type declarations: this app has nothing yet that writes `template/.imageflow-sdk`.
+  `sync` is in the `summary` view, and left out for a book that does not sync. `sdk` is left out, as in Electron for an app without its type declarations: this app has nothing yet that writes `template/.imageflow-sdk`.
 - `sheet` is drawn by `PhotoSheet` from the photos' files and previews. A photo whose original is away is drawn from its preview.
 - Topics and examples are those of the skill in `Resources/skills`. `Resources/agents/mcp-context.json` has the guide, the capabilities and the list of topics; `scripts/generate-mcp-contract.mjs` writes it from `src/authoring-context.ts`.
+
+**Sync** (`AgentSync`, `AgentSyncState`). `list_books` and the summary of `inspect_book` have `sync` for each book that syncs here; `resolve_sync_conflicts` looks at conflicts (`dryRun`) and decides them:
+
+| `state` | |
+| --- | --- |
+| none | Sync is off in Settings, or for this book: never started, stopped, of other storage or of another account. |
+| `unknown`, `syncing`, `in-sync` | |
+| `to-send` | Edits wait to be sent; with a `detail` if the storage is full. |
+| `to-fetch` | A version waits until the user has finished what is open in the book. |
+| `diverged` | With the `conflicts`. The `detail` says if a choice was made that is still to be carried out. |
+| `arriving`, `needs-update`, `removed` | |
+| `interrupted` | An update was cut off, or the template's files are gone. |
+| `unavailable` | The storage does not answer, the Mac is offline, iCloud needs a sign-in, a sync failed, or the user has to say which book this is. The `detail` says which. |
+
+- *Answers with `sync`* ask nothing of the storage and save nothing. `in-sync` is said only of the very state of the book that was synced last (`SyncEngine.isAsSynced`), so not while an edit is unsaved or unsent.
+- *A look* (`SyncEngine.look`) goes through the steps of a sync and ends before it would send something or take a version in. It writes nothing on the remote and finishes no update that was cut off. **It does save**: edits that are
+  still in memory go into the book's folder, as with any save, since a look is about the saved book. A push of this Mac whose answer was lost counts as sent. If a sync would first put missing files back or send the end of a merge, the answer is
+  that the conflicts are not known yet; a call without `dryRun` then syncs, and decides nothing.
+- *An agent decides what it was shown*, in a `dryRun`, in `sync` or in an earlier answer on the same connection. The contract names a conflict only by its place, so if it was not shown, or either side has changed since,
+  nothing is done and the conflicts of now come back as `diverged`. Electron decides these unseen. What counts is what earlier calls had answered when the deciding call arrived, not what one beside it finds, nor one that was cancelled. The
+  contract has no field in which an agent could say which conflicts it means. So if it sends two calls at once and the first is answered before the second arrives, the second counts as knowing that answer. Choices go through `ConflictChoices` and `ConflictResolver`, with the same rules as the sheet's.
+- *The user goes first.* While the sheet is open, or while something that they have decided waits or runs, an agent gets `EDIT_IN_PROGRESS`, except for a `dryRun`; so does a second agent while another's decision is carried out. The sheet does not open
+  during that time either. When it opens, a decision of an agent that still waits is dropped.
+- *While the user has something open in the book*, the call waits up to `SyncTiming.heldBack` and is then answered with `deferred`. The decision is kept and carried out later; Electron makes the agent ask again. The same holds if the storage does
+  not answer. If the decision no longer fits by then, the window says so, and nobody is asked.
+- *A copy* of this Mac's version is made if `keepBackup` says so; without it, whenever the sheet would suggest one; and always when the choices take a text or file of this Mac out of the book or replace it, also with `keepBackup: false`, which Electron follows. Versions that cannot be merged are both kept, as with Keep Both. If the remote has several of these, only the user can choose.
+- *The window says* what an agent's decision has done to the book, and where the copy is, as soon as the book has it (`ConflictResolver.Decision.words`), also if the sync fails after that.
+- With nothing in conflict it is Sync Now.
+- `changed` is about the book on this Mac, and is false if that already was what was decided. Electron always says true after a merge.
+- *Not there:* what a sync took in before an agent's write (`sync`, `pulled` and `notice` of the results of writes), as this app does not sync before one. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
+
+`Tests/AgentToolsTests/Generator/sync.ts` has the Electron app's own code answer for two Macs over a folder; `AgentSyncTests` (in `SyncTests`) expects the same.
 
 **The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
