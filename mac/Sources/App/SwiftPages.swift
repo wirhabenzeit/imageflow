@@ -156,6 +156,8 @@ final class SwiftPages {
         }
     }
 
+    /// The book is drawn with the template in this bundle.
+    func isMade(_ book: PageBook, with file: URL) -> Bool { compiled?.file == file && compiled?.template === book.template }
     private func compiledTemplate() async throws -> PageTemplate {
         switch await template.current() {
         case .bundle(let file):

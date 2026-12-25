@@ -241,6 +241,18 @@ final class LocalDrawings {
         while isOpen, failure == nil, (book?.number ?? 0) < number { await withCheckedContinuation { waiting.append((number, $0)) } }
         return isOpen && (book?.number ?? 0) >= number
     }
+    /// Returns once the book is drawn with the template as it is now. False if it cannot be, which `onProblem` says.
+    func showsTemplate() async -> Bool {
+        var hasWaited = false
+        while isOpen {
+            guard case .bundle(let file) = await template.current(), isOpen else { return false }
+            if let book, pages.isMade(book, with: file) { return true }
+            if hasWaited, failure != nil, !isMaking, !isDue { return false }
+            await withCheckedContinuation { waiting.append((0, $0)) }
+            hasWaited = true
+        }
+        return false
+    }
     private func settle() {
         let ready = waiting
         waiting = []

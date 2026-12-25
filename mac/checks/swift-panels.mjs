@@ -1,5 +1,5 @@
 // The part of swift-document.mjs about the sidebar, the layout picker and the Inspector: the app computes them from the book and the declarations of its template, so they show an
-// edit as soon as the book has it. The document service is stopped (SIGSTOP) while that is checked: nothing here can have come from it.
+// edit as soon as the book has it.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -35,12 +35,6 @@ export async function checkPanels({ app, copyOf, check, until }) {
   const set = (key, value, scope) => window.inspector('set', { key, value, scope });
   const inspector = (what, test) => until(what, async () => { const state = await read(); return test(state) && state; });
   const keys = state => state.visibleFieldKeys.join();
-  /** `body` with a document service that does nothing. */
-  const alone = async body => {
-    const { pid } = await window.tell({ cmd: 'service' });
-    process.kill(pid, 'SIGSTOP');
-    try { return await body(); } finally { process.kill(pid, 'SIGCONT'); }
-  };
   let sheets;
 
   await check('panels: the settings that the page edits are left out, its texts are listed', async () => {
@@ -57,24 +51,21 @@ export async function checkPanels({ app, copyOf, check, until }) {
     assert.deepEqual(state.bookFields.map(one => one.path), ['theme', 'headingFont', 'textSize', 'spacing', 'showPageNumbers'].map(key => 'document.' + key));
   });
 
-  await check('panels: an edit shows at once, without the document service', async () => {
+  await check('panels: an edit shows at once', async () => {
     await until('the tiles can be drawn', async () => (await picker()).drawable, 30);
     const before = await picker();
-    await alone(async () => {
-      await set('mode', 'rich');
-      assert.equal(keys(await inspector('the group', state => state.values.mode === 'rich')), rich.join());
-      const after = await until('the picker', async () => { const state = await picker(); return state.previewKey !== before.previewKey && state; });
-      assert.equal(after.drawable, false, 'the service has no drawing of this book');
-      await set('lined', true);
-      const state = await inspector('the inner group', state => state.values.lined === true);
-      assert.equal(keys(state), 'mode,opened,season,track,tint,steps,lined,stops');
-      assert.equal(state.fields.find(one => one.path === 'track').caption, 'Below the control');
-      await window.sidebar('undo');
-      await window.sidebar('undo');
-      await inspector('Undo', state => keys(state) === 'mode');
-      assert.equal((await picker()).previewKey, before.previewKey, 'the same book has the same tiles');
-    });
-    await until('the service has followed', async () => (await picker()).drawable, 30);
+    await set('mode', 'rich');
+    assert.equal(keys(await inspector('the group', state => state.values.mode === 'rich')), rich.join());
+    await until('the picker', async () => { const state = await picker(); return state.previewKey !== before.previewKey && state; });
+    await set('lined', true);
+    const state = await inspector('the inner group', state => state.values.lined === true);
+    assert.equal(keys(state), 'mode,opened,season,track,tint,steps,lined,stops');
+    assert.equal(state.fields.find(one => one.path === 'track').caption, 'Below the control');
+    await window.sidebar('undo');
+    await window.sidebar('undo');
+    await inspector('Undo', state => keys(state) === 'mode');
+    assert.equal((await picker()).previewKey, before.previewKey, 'the same book has the same tiles');
+    await until('the tiles can be drawn again', async () => (await picker()).drawable, 30);
   });
 
   await check('panels: a value of every kind is saved', async () => {
@@ -104,16 +95,14 @@ export async function checkPanels({ app, copyOf, check, until }) {
     const [axis] = (await inspector('the left page', state => state.spreadId === 'contents' && state.axes.length)).axes;
     assert.deepEqual([axis.tag, axis.current, (await read()).title], ['style', 'bleed', 'Page settings']);
     const framed = axis.layouts.find(id => /framed/i.test(id));
-    await alone(async () => {
-      await window.inspector('family', { definition: framed });
-      await inspector('the axis', state => state.axes[0].current === 'framed');
-      assert.equal((await until('the picker', async () => { const state = await picker(); return state.current === framed && state; })).spreadId, 'contents');
-    });
+    await window.inspector('family', { definition: framed });
+    await inspector('the axis', state => state.axes[0].current === 'framed');
+    assert.equal((await until('the picker', async () => { const state = await picker(); return state.current === framed && state; })).spreadId, 'contents');
     const state = await inspector('its settings', state => !state.held && state.visibleFieldKeys.includes('align'));
     assert.equal(state.notice, null);
   });
 
-  await check('panels: the sidebar shows every edit of the sheets without the document service, and what did not change keeps its preview', async () => {
+  await check('panels: the sidebar shows every edit of the sheets, and what did not change keeps its preview', async () => {
     const bar = () => window.sidebar('state'), undo = () => app.request({ cmd: 'action', book: 'Panels', action: 'undoBook:' });
     const drawn = async () => {
       let last;
@@ -129,32 +118,29 @@ export async function checkPanels({ app, copyOf, check, until }) {
     /** What the list says, without the pictures. */
     const listed = ({ ids, labels, movable, swappable, actions, layouts, book }) => ({ ids, labels, movable, swappable, actions, layouts, book });
     const pictures = state => Object.fromEntries(state.ids.map((id, index) => [id, state.items[index]]));
-    /** One edit and its Undo while the service does nothing: the list at once, with a placeholder only for `added`, which may be one that came back. */
+    /** One edit and its Undo: the list at once, with a placeholder only for `added`, which may be one that came back. */
     const step = async (what, sheet, act, shows) => {
       await window.select(sheet);
       const before = await drawn(), live = before.ids[sheet];
-      await alone(async () => {
-        await act();
-        let last;
-        const after = await until(what, async () => { last = await bar(); return shows(last, before) && last; }, 5)
-          .catch(async error => { throw new Error(error.message + ' ' + JSON.stringify([last.ids, last.labels, last.selection, last.status])); });
-        const added = after.ids.filter(id => !before.ids.includes(id)), gone = before.ids.filter(id => !after.ids.includes(id));
-        const kept = (state, others) => {
-          assert.deepEqual(state.placeholders, others, what);
-          // The live sheet leaves its picture as it leaves the page.
-          for (const id of state.ids) if (id !== live && pictures(before)[id] && !others.includes(id)) assert.equal(pictures(state)[id], pictures(before)[id], what + ': ' + id);
-        };
-        kept(after, added);
-        await undo();
-        const back = await until('undo of ' + what, async () => { const now = await bar(); return isDeepStrictEqual(listed(now), listed(before)) && now; }, 5)
-          .catch(async () => { assert.deepEqual(listed(await bar()), listed(before)); });
-        kept(back, gone);
-      });
-      const after = await drawn();
-      assert.deepEqual(listed(after), listed(before), 'the service says nothing else');
+      await act();
+      let last;
+      const after = await until(what, async () => { last = await bar(); return shows(last, before) && last; }, 5)
+        .catch(async error => { throw new Error(error.message + ' ' + JSON.stringify([last.ids, last.labels, last.selection, last.status])); });
+      const added = after.ids.filter(id => !before.ids.includes(id)), gone = before.ids.filter(id => !after.ids.includes(id));
+      const kept = (state, others) => {
+        assert.deepEqual(state.placeholders, others, what);
+        // The live sheet leaves its picture as it leaves the page.
+        for (const id of state.ids) if (id !== live && pictures(before)[id] && !others.includes(id)) assert.equal(pictures(state)[id], pictures(before)[id], what + ': ' + id);
+      };
+      kept(after, added);
+      await undo();
+      const back = await until('undo of ' + what, async () => { const now = await bar(); return isDeepStrictEqual(listed(now), listed(before)) && now; }, 5)
+        .catch(async () => { assert.deepEqual(listed(await bar()), listed(before)); });
+      kept(back, gone);
+      assert.deepEqual(listed(await drawn()), listed(before), 'the list of before');
     };
     const { ids, movable, swappable, layouts, labels } = await drawn(), sheet = ids.indexOf('coast');
-    // The page names a copy as well, without the service. Before that it has the label of its layout, for a moment that this may miss (swift-names.mjs).
+    // The page names a copy as well. Before that it has the label of its layout, for a moment that this may miss (swift-names.mjs).
     const count = delta => (now, before) => now.ids.length === before.ids.length + delta && now.book.spreads === before.book.spreads + delta && now.book.pages === before.book.pages + 2 * delta;
     await step('add', sheet, () => window.sidebar('add', { sheet }), (now, before) => count(1)(now, before) && now.selection === sheet + 1);
     await step('duplicate', sheet, () => window.sidebar('duplicate', { sheet }), (now, before) => count(1)(now, before) && now.labels[sheet + 1].name === labels[sheet].name);
@@ -170,23 +156,20 @@ export async function checkPanels({ app, copyOf, check, until }) {
     await step(covered ? 'without the cover' : 'with a cover', sheet, () => window.sidebar('settings', { format }), now => (now.ids[0] === '.cover') !== covered && now.book.cover === (covered ? 'none' : 'laid-out'));
   });
 
-  await check('panels: a sheet that is new opens once the service has drawn it, and another one can be chosen before', async () => {
+  await check('panels: a sheet that is new opens once it is drawn, and another one can be chosen before', async () => {
     const { ids } = await window.settled(), sheet = ids.indexOf('coast');
     await window.select(sheet);
-    await alone(async () => {
-      await window.sidebar('add', { sheet });
-      const state = await until('the new sheet', async () => { const now = await window.sidebar('state'); return now.ids.length === ids.length + 1 && now; }, 5);
-      assert.deepEqual([state.selection, state.opening, state.ready], [sheet + 1, false, false]);
-      await window.sidebar('select', { sheet: 1 });
-      await window.sidebar('select', { sheet: sheet + 1 });
-    });
-    const state = await window.settled();
-    assert.equal(state.selection, sheet + 1);
+    await window.sidebar('add', { sheet });
+    const state = await until('the new sheet', async () => { const now = await window.sidebar('state'); return now.ids.length === ids.length + 1 && now; }, 5);
+    assert.deepEqual([state.selection, state.ready], [sheet + 1, false]);
+    await window.sidebar('select', { sheet: 1 });
+    await window.sidebar('select', { sheet: sheet + 1 });
+    assert.equal((await window.settled()).selection, sheet + 1);
     await app.request({ cmd: 'action', book: 'Panels', action: 'undoBook:' });
     await until('undone', async () => (await window.settled()).ids.length === ids.length, 30);
   });
 
-  await check('panels: the picker’s tiles are drawn once the service has the book', async () => {
+  await check('panels: the picker’s tiles are drawn', async () => {
     await window.layouts('state');
     const state = await until('the tiles', async () => { const state = await picker(); return state.renderedTileCount > 0 && state.renderedTileCount === state.choiceCount && state; }, 60);
     assert.ok(state.allowedChoices.includes('__blank__') && state.allowedChoices.length < state.choiceCount + 1);

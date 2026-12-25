@@ -136,7 +136,7 @@ class App {
   close(book) { return this.request({ cmd: 'close', book }); }
   sheet(book, seconds) { return this.when(book, 'a sheet', one => one?.sheets.length === 1, seconds).then(one => one.sheets[0]); }
   async press(book, title) { await this.sheet(book); await this.request({ cmd: 'press', title }); }
-  /** Its service has copied the book and shows it: what a check does to the folder does not reach that. */
+  /** It shows the book. */
   page(book) { return this.when(book, 'the page', one => one?.page, 60); }
   gone(book) { return this.when(book, 'closed', one => !one); }
   saved(book) { return this.when(book, 'saved', one => one && !one.unsaved && !one.dot); }
@@ -152,10 +152,10 @@ class App {
 }
 const running = [];
 const launched = app => { running.push(app); return app; };
-/** The app without the flag, which shows a copy of this book. */
+/** The app with the document service, which shows a copy of this book. */
 const serviceWindow = book => {
   const app = launched(new App({ IMAGEFLOW_BOOK: book }));
-  app.arguments = [...app.arguments.slice(0, 6), '--use-mock-keychain', '--disable-background-networking'];
+  app.arguments = ['--document-service', ...app.arguments.slice(0, 2), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'];
   return app;
 };
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');

@@ -52,7 +52,7 @@ public final class PageBook: Sendable {
     public let revision: BookRevision, number: Int
     /// The IDs of its sheets, and `project.json`.
     public let sheets: [String], project: Data
-    let template: PageTemplate
+    public let template: PageTemplate
     let pictures: [String: PictureSource]
     let folder: URL
     let scope: String

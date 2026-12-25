@@ -1476,6 +1476,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard self?.pending == command.id else { return }
             page.send(PageAsksOpenSheet(spread: ids[index]), timeout: .seconds(60), mustGo: true) { [weak self] result in
                 guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
+                if case .failure = result, self.sidebar.state?.ids.contains(ids[index]) != true {
+                    return self.perform(self.coordinator.openOvertaken(command, sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy))
+                }
                 opened(self.completed(command, result.mapError { ServiceFailure(message: $0.message) }) != nil, command)
             }
         }

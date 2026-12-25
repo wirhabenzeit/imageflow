@@ -12,8 +12,7 @@ extension BookDocument {
             do {
                 let build = try await editing.template.rebuildPackages()
                 // The window says that it loaded the book again. This is said after it, and not over what is wrong with a template that does not compile with its new packages.
-                let number = await session.current.number
-                guard await editing.drawings.shows(number), !book.coordinator.isClosing else { return }
+                guard await editing.drawings.showsTemplate(), !book.coordinator.isClosing else { return }
                 let count = build.imports.count
                 book.report(count == 0 ? "The template imports no packages." : "Rebuilt the template’s dependencies: \(count) import" + (count == 1 ? "" : "s") + " bundled into template/vendor.")
                 await offerToRemoveInstalledPackages(from: book.window)
