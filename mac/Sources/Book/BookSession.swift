@@ -2040,16 +2040,21 @@ public actor BookSession {
                     edits.leave()
                     continue
                 }
-                let (folder, known, coordination) = (try await locate(), disk.documents, self.coordination)
+                let (folder, known, revision, coordination) = (try await locate(), disk.documents, durable, self.coordination)
                 let found = try await offMain {
                     try coordination.read(folder) { url in try BookDisk.read(url).documents == known ? SavedBook(url, known, owned: ownedFiles) : nil }
                 }
-                if let found { return found }
+                if var found {
+                    found.revision = revision
+                    return found
+                }
             }
             throw BookError.busy
         }
     }
 
+    /// Why a synced version is only partly in place here; nil when none is. Unlike `savedBook` this does not try to finish it.
+    public var unfinishedPull: BookError? { pull?.problem }
     /// What is lacking to finish the pull that is under way here; nil when nothing is. The session puts back by itself what it still has in memory. Once the rest is
     /// in `LostFiles.staging`, `checkOutside` goes on with the pull.
     public func lostFiles() async throws -> LostFiles? {

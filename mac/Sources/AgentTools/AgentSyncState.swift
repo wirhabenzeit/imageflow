@@ -13,10 +13,11 @@ public struct BookSyncAccess: Sendable {
         public init(place: String?, syncs: Bool, isAutomatic: Bool) { (self.place, self.syncs, self.isAutomatic) = (place, syncs, isAutomatic) }
     }
     let scheduler: SyncScheduler, id: OpenBookID, resolver: ConflictResolver
-    let facts: @Sendable () async -> Facts
-    /// `resolver`: the one that the book's window uses, too, or the user and an agent could both decide.
-    public init(_ scheduler: SyncScheduler, _ id: OpenBookID, _ resolver: ConflictResolver, facts: @escaping @Sendable () async -> Facts) {
-        (self.scheduler, self.id, self.resolver, self.facts) = (scheduler, id, resolver, facts)
+    let facts: @Sendable () async -> Facts, tookIn: @Sendable (ConflictResolver.Decision) async -> Void
+    /// `resolver`: the one that the book's window uses, too, or the user and an agent could both decide. `tookIn`: told of each decision of an agent that is in the book when its call ends
+    /// (`Decision.isInBook`), whatever the agent is answered; of one that had to wait `ConflictResolver.goOnWithDecision` says it.
+    public init(_ scheduler: SyncScheduler, _ id: OpenBookID, _ resolver: ConflictResolver, facts: @escaping @Sendable () async -> Facts, tookIn: @escaping @Sendable (ConflictResolver.Decision) async -> Void) {
+        (self.scheduler, self.id, self.resolver, self.facts, self.tookIn) = (scheduler, id, resolver, facts, tookIn)
     }
 }
 
@@ -29,21 +30,21 @@ struct AgentSyncState {
     let name: Name, detail: String?
     private let status: BookSyncStatus, isAutomatic: Bool
 
-    /// nil for a book that does not sync here. `hasEdits`: something waits to be sent, which a caller may know better than the status (`SyncScheduler.hasEdits`). `decisionWaits`: what was decided about its conflicts is still to be carried out.
-    init?(_ status: BookSyncStatus, _ facts: BookSyncAccess.Facts, hasEdits: Bool? = nil, decisionWaits: Bool) {
+    /// nil for a book that does not sync here. `isAsSynced`: nothing waits to be sent, as `SyncScheduler.isAsSynced` says it: the status may hear of an edit later. `decisionWaits`: what was decided about its conflicts is still to be carried out.
+    init?(_ status: BookSyncStatus, _ facts: BookSyncAccess.Facts, isAsSynced: Bool, decisionWaits: Bool) {
         guard facts.place != nil else { return nil }
         if case .unavailable = status.state, !facts.syncs { return nil }
-        guard let (name, detail) = Self.words(status, hasEdits ?? status.hasEdits) else { return nil }
+        guard let (name, detail) = Self.words(status, isAsSynced) else { return nil }
         (self.status, isAutomatic) = (status, facts.isAutomatic)
         if status.isSyncing { (self.name, self.detail) = (.syncing, nil) } else if name == .diverged, decisionWaits {
             (self.name, self.detail) = (name, (detail ?? "") + " A choice was made, and is carried out as soon as it can be.")
         } else { (self.name, self.detail) = (name, detail) }
     }
-    private static func words(_ status: BookSyncStatus, _ hasEdits: Bool) -> (Name, String?)? {
+    private static func words(_ status: BookSyncStatus, _ isAsSynced: Bool) -> (Name, String?)? {
         switch status.state {
         case .off: return nil
         case .notYetKnown: return (.unknown, nil)
-        case .inSync: return (hasEdits ? .toSend : .inSync, nil)
+        case .inSync: return (isAsSynced ? .inSync : .toSend, nil)
         case .storageFull: return (.toSend, "There is no room for this book’s changes in the sync storage. They are saved on this Mac.")
         case .waitingForUser: return (.toFetch, "Changes from another Mac wait until the user has finished what is open in this book.")
         case .diverged(let divergence): return (.diverged, divergence.detail)

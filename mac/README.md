@@ -2063,14 +2063,19 @@ whole book, so any open editor refuses them.
 | `interrupted` | An update was cut off, or the template's files are gone. |
 | `unavailable` | The storage does not answer, the Mac is offline, iCloud needs a sign-in, a sync failed, or the user has to say which book this is. The `detail` says which. |
 
-- *A look* (`SyncEngine.look`) goes through the steps of a sync and ends before it would write anything, here or on the remote.
+- *Answers with `sync`* ask nothing of the storage and save nothing. `in-sync` is said only of the very state of the book that was synced last (`SyncEngine.isAsSynced`), so not while an edit is unsaved or unsent.
+- *A look* (`SyncEngine.look`) goes through the steps of a sync and ends before it would send something or take a version in. It writes nothing on the remote and finishes no update that was cut off. **It does save**: edits that are
+  still in memory go into the book's folder, as with any save, since a look is about the saved book. A push of this Mac whose answer was lost counts as sent. If a sync would first put missing files back or send the end of a merge, the answer is
+  that the conflicts are not known yet; a call without `dryRun` then syncs, and decides nothing.
 - *An agent decides what it was shown*, in a `dryRun`, in `sync` or in an earlier answer on the same connection. The contract names a conflict only by its place, so if it was not shown, or either side has changed since,
-  nothing is done and the conflicts of now come back as `diverged`. Electron decides these unseen. Choices go through `ConflictChoices` and `ConflictResolver`, with the same rules as the sheet's.
+  nothing is done and the conflicts of now come back as `diverged`. Electron decides these unseen. What counts is what earlier calls had answered when the deciding call arrived, not what one beside it finds, nor one that was cancelled. The
+  contract has no field in which an agent could say which conflicts it means. So if it sends two calls at once and the first is answered before the second arrives, the second counts as knowing that answer. Choices go through `ConflictChoices` and `ConflictResolver`, with the same rules as the sheet's.
 - *The user goes first.* While the sheet is open, or while something that they have decided waits or runs, an agent gets `EDIT_IN_PROGRESS`, except for a `dryRun`; so does a second agent while another's decision is carried out. The sheet does not open
   during that time either. When it opens, a decision of an agent that still waits is dropped.
 - *While the user has something open in the book*, the call waits up to `SyncTiming.heldBack` and is then answered with `deferred`. The decision is kept and carried out later; Electron makes the agent ask again. The same holds if the storage does
   not answer. If the decision no longer fits by then, the window says so, and nobody is asked.
-- *A copy* of this Mac's version is made if `keepBackup` says so; without it, whenever the sheet would suggest one. Versions that cannot be merged are both kept, as with Keep Both. If the remote has several of these, only the user can choose.
+- *A copy* of this Mac's version is made if `keepBackup` says so; without it, whenever the sheet would suggest one; and always when the choices take a text or file of this Mac out of the book or replace it, also with `keepBackup: false`, which Electron follows. Versions that cannot be merged are both kept, as with Keep Both. If the remote has several of these, only the user can choose.
+- *The window says* what an agent's decision has done to the book, and where the copy is, as soon as the book has it (`ConflictResolver.Decision.words`), also if the sync fails after that.
 - With nothing in conflict it is Sync Now.
 - `changed` is about the book on this Mac, and is false if that already was what was decided. Electron always says true after a merge.
 - *Not there:* what a sync took in before an agent's write (`sync`, `pulled` and `notice` of the results of writes), as this app does not sync before one. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.

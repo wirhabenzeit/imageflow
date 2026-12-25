@@ -196,10 +196,11 @@ final class DocumentSync {
     }
     private func goOnWithDecision() {
         Task {
-            guard let (end, by) = await resolver.goOnWithDecision(userIsDone: !isHoldingBack) else { return }
+            guard let (decision, by) = await resolver.goOnWithDecision(userIsDone: !isHoldingBack) else { return }
             switch by {
-            case .user: took(end)
-            case .agent: tookOfAgent(end)
+            case .user: took(decision.end)
+            // The agent has its answer already, and the user is not asked anything on its account: the status says what is still to be decided.
+            case .agent: tell(ofAgent: decision)
             }
         }
     }
@@ -223,23 +224,12 @@ final class DocumentSync {
         }
     }
 
-    /// Of a decision of an agent that had to wait. The agent has its answer already, and the user is not asked anything on its account: the status says what is still to be decided.
-    private func tookOfAgent(_ end: ConflictResolver.End) {
-        switch end {
-        case .inSync(let copies), .tookIn(let copies, _): tellOfAgent(copies)
-        case .asks(_, let copies): document?.book?.report("What an agent chose for the conflicts was not carried out, as the book has changed since." + kept(copies))
-        case .failed(let error): document?.book?.report("What an agent chose for the conflicts could not be carried out. " + error.localizedDescription)
-        case .waitsForUser, .waitsForStorage, .over: break
-        }
-    }
-    private func tellOfAgent(_ copies: [URL]) { document?.book?.report("An agent has resolved the conflicts of this book." + kept(copies)) }
+    private func tell(ofAgent decision: ConflictResolver.Decision) { if let words = decision.words { document?.book?.report(words) } }
 
     /// For the tools of agents. They decide with the same `resolver`, so never at the same time as the user.
     private(set) lazy var forAgents = BookSyncAccess(app.scheduler, id, resolver) { @MainActor [weak self] in
         BookSyncAccess.Facts(place: self?.app.place, syncs: self?.syncs ?? false, isAutomatic: self?.app.settings.syncAutomatically ?? false)
-    }
-    /// An agent has decided, and the book took that in.
-    func agentResolved(copy: String?) { tellOfAgent(copy.map { [URL(fileURLWithPath: $0)] } ?? []) }
+    } tookIn: { @MainActor [weak self] in self?.tell(ofAgent: $0) }
 
     func stop() {
         guard app.place != nil else { return }

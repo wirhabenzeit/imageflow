@@ -117,11 +117,13 @@ public actor AgentBook {
         if asked.view == .summary, case .editing(let editor) = await window.state() {
             result.activeEditor = .init(label: editor.label, spread: editor.spread, page: editor.page.flatMap(AgentPageSide.init), field: editor.field)
         }
-        if asked.view == .summary, let state = await sync?.state(for: client) { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("sync", state)]) }
+        let syncState = asked.view == .summary ? await sync?.state() : nil
+        if let state = syncState?.value { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("sync", state)]) }
         let findings = result.diagnostics, news = try reported.news(in: findings, for: client.session)
         result.diagnostics = news.listed
         if let unchanged = news.unchanged { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("diagnosticsUnchanged", unchanged)]) }
         try reported.remember(findings, for: client.session)
+        if let syncState { await sync?.wasShown(syncState, to: client) }
         return result
     }
 

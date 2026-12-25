@@ -115,14 +115,11 @@ final class AgentAccess {
         let document = try document(request.project)
         // For a moment while the book opens.
         guard let sync = document.agentSync else { throw AgentFailure("SYNC_UNAVAILABLE", "This book is still being opened. Try again.") }
-        let result = try await sync.resolve(request, by: caller)
-        // Nobody else tells the user of what was decided for them.
-        if !request.dryRun, !result.conflicts.isEmpty || result.conflictCopy != nil, result.action == .merged || result.pulled != nil { document.sync?.agentResolved(copy: result.conflictCopy) }
-        return result
+        return try await sync.resolve(request, by: caller)
     }
 
     private func listBooks(for caller: AgentCaller) async -> ListBooksResult {
-        var projects: [ListBooksResult.Project] = []
+        var projects: [ListBooksResult.Project] = [], shown: [(AgentSync, AgentSync.State)] = []
         for document in controller.books where document.closing == nil {
             let state = await document.session.current, snapshot = state.snapshot
             // Neither on the main thread: they read the whole book.
@@ -131,9 +128,14 @@ final class AgentAccess {
             guard document.closing == nil else { continue }
             let history = AgentHistory(undo: state.history.undo, redo: state.history.redo)
             // Missing for a book that does not sync here.
-            let sync = await document.agentSync?.state(for: caller).map { AgentMap([("sync", $0)]) } ?? [:]
+            var sync: AgentMap<AgentValue> = [:]
+            if let agentSync = document.agentSync, let state = await agentSync.state() {
+                sync = ["sync": state.value]
+                shown.append((agentSync, state))
+            }
             projects.append(ListBooksResult.Project(project: document.agentHandle, title: title, folder: snapshot.folder.path, writable: snapshot.bookID != nil, revision: revision, history: history, more: sync))
         }
+        for (sync, state) in shown { await sync.wasShown(state, to: caller) }
         return ListBooksResult(projects: projects, scope: "The books that are open in ImageFlow. Handles expire when a book is closed or reopened.")
     }
 }

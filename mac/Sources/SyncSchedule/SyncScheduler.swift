@@ -420,6 +420,17 @@ public actor SyncScheduler {
         change(book)
     }
 
+    /// After a sync: a save that came while it ran is one of the version it took in, or an edit that it has not sent, which the plan sends next.
+    private func lookForSaves(_ book: Book) async {
+        guard let engine = book.engine else { return }
+        let isAsSynced = await engine.isAsSynced()
+        guard books[book.id] === book, book.engine === engine, book.run == nil, book.requests == 0, case .inSync = book.status.state else { return }
+        let hasEdits = book.plan.lastSave != nil && !isAsSynced
+        guard book.status.hasEdits != hasEdits else { return }
+        book.status.hasEdits = hasEdits
+        change(book)
+    }
+
     // MARK: - One sync of an open book
 
     private enum End: Sendable { case outcome(SyncOutcome), failed(any Error), question(BookQuestion), nothingToSend }
@@ -487,7 +498,7 @@ public actor SyncScheduler {
         switch outcome.result {
         case .inSync:
             book.plan.isSlow = false
-            if !isAutomatic { Task { await lookForEdits(book) } }
+            Task { if isAutomatic { await lookForSaves(book) } else { await lookForEdits(book) } }
             // Others may have come with the version.
             if !outcome.pulled.isEmpty, book.originalsDueAt != nil { book.originalsDueAt = now }
             getOriginals(book)

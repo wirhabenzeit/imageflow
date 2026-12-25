@@ -71,7 +71,7 @@ extension SyncScheduler {
     }
     /// A sync as Sync Now does it, for whoever waits for what comes of it.
     public func sync(_ id: OpenBookID) async throws -> SyncOutcome { try await sync(id) { try await $0.sync() } }
-    /// What a sync would do now (`SyncEngine.look`). Nothing is changed or sent; a divergence that is found is the book's status from then on.
+    /// What a sync would do now (`SyncEngine.look`). A divergence that is found is the book's status from then on, as it would be after a sync.
     public func look(_ id: OpenBookID) async throws -> SyncLook {
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
         guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
@@ -85,11 +85,8 @@ extension SyncScheduler {
         }
         return found
     }
-    /// Whether the book has anything that no sync has sent. Unlike `BookSyncStatus.hasEdits` it does not take a version that was just taken in for an edit. nil when that cannot be said.
-    public func hasEdits(_ id: OpenBookID) async -> Bool? {
-        guard let engine = books[id]?.engine else { return nil }
-        return try? await engine.hasEdits()
-    }
+    /// Whether the book is just what was synced last (`SyncEngine.isAsSynced`). Says it at once, and saves nothing.
+    public func isAsSynced(_ id: OpenBookID) async -> Bool { await books[id]?.engine?.isAsSynced() ?? false }
     /// The app has settled which book this is (`BookSession.answer`).
     public func questionAnswered(_ id: OpenBookID) async {
         guard let book = books[id] else { return }

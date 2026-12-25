@@ -58,6 +58,9 @@ public actor SyncRemote {
         return try await readIdentity().map(know)
     }
 
+    /// The same, asked of the store each time.
+    func readIdentityIfAny() async throws -> String? { try await readIdentity().map(know) }
+
     // MARK: - Commits
 
     /// Whether `put(_:state:)` stores a snapshot and its commit in one request; elsewhere the snapshot goes up first.

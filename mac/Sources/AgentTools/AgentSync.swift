@@ -22,19 +22,22 @@ public actor AgentSync {
 
     // MARK: How it stands
 
-    /// nil for a book that does not sync on this Mac.
-    public func state(for client: AgentCaller) async -> AgentValue? {
-        guard let state = await standing() else { return nil }
-        if let divergence = state.divergence { show(divergence, to: client) }
-        return state.value
+    /// `sync` of a book for an answer. Whoever sends that says so with `wasShown`, as only then the agent knows the conflicts.
+    public struct State: Sendable {
+        public let value: AgentValue
+        fileprivate let divergence: SyncDivergence?
+    }
+    /// nil for a book that does not sync on this Mac. Asks nothing of the storage, and saves nothing.
+    public func state() async -> State? { await standing().map { State(value: $0.value, divergence: $0.divergence) } }
+    /// The last thing a call does before its answer goes out. Nobody gets that of a call that was cancelled.
+    public func wasShown(_ state: State, to client: AgentCaller) {
+        guard !Task.isCancelled, let divergence = state.divergence else { return }
+        show(divergence, to: client)
     }
     private func standing() async -> AgentSyncState? {
         let facts = await access.facts(), decisionWaits = await access.resolver.isPending
         guard let status = await access.scheduler.status(of: access.id) else { return nil }
-        // Right after a merge the status counts the merged version as an edit, until the next sync.
-        var hasEdits = status.hasEdits
-        if hasEdits, !status.isSyncing, case .inSync = status.state { hasEdits = await access.scheduler.hasEdits(access.id) ?? true }
-        return AgentSyncState(status, facts, hasEdits: hasEdits, decisionWaits: decisionWaits)
+        return AgentSyncState(status, facts, isAsSynced: await access.scheduler.isAsSynced(access.id), decisionWaits: decisionWaits)
     }
     private func show(_ divergence: SyncDivergence, to client: AgentCaller) {
         if shown.updateValue(divergence, forKey: client.session) == nil { callers.append(client.session) }
@@ -44,8 +47,26 @@ public actor AgentSync {
 
     // MARK: resolve_sync_conflicts
 
+    /// One call. What it decides is about what the agent had been shown when it came: what another call finds meanwhile, or this one, the agent does not know yet.
+    private final class Call {
+        let seen: SyncDivergence?
+        /// What its answer shows.
+        var shows: SyncDivergence?
+        var hasDecided = false
+        init(seen: SyncDivergence?) { self.seen = seen }
+    }
     /// Throws an `AgentFailure`, or a `CancellationError`.
     public func resolve(_ asked: ResolveSyncConflictsArguments, by client: AgentCaller) async throws -> ResolveSyncConflictsResult {
+        // Before anything is waited for.
+        let call = Call(seen: shown[client.session]), result = try await resolve(asked, call)
+        if call.hasDecided {
+            shown[client.session] = nil
+            callers.removeAll { $0 == client.session }
+        }
+        if let shows = call.shows, !Task.isCancelled { show(shows, to: client) }
+        return result
+    }
+    private func resolve(_ asked: ResolveSyncConflictsArguments, _ call: Call) async throws -> ResolveSyncConflictsResult {
         guard await session.current.snapshot.bookID != nil else { throw AgentFailure.readOnly }
         try await checkSetUp()
         // Before anything is asked of the storage; and again as the decision is made.
@@ -56,10 +77,10 @@ public actor AgentSync {
             return await answer(asked, .preview, [], AgentFailure(BookSyncState(error)).message, canMerge: false)
         }
         if case .ends(.diverged(let divergence)) = found {
-            return asked.dryRun ? try await preview(divergence, asked, client) : try await decide(divergence, asked, client)
+            return asked.dryRun ? try await preview(divergence, asked, call) : try await decide(divergence, asked, call)
         }
         try Self.check(asked.choices, among: [])
-        return asked.dryRun ? await preview(found, asked) : try await sync(asked, client)
+        return asked.dryRun ? await preview(found, asked) : try await sync(asked, call)
     }
     /// How a book has to stand for its storage to be asked at all.
     private func checkSetUp() async throws {
@@ -73,9 +94,9 @@ public actor AgentSync {
 
     // MARK: Looking
 
-    private func preview(_ divergence: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ client: AgentCaller) async throws -> ResolveSyncConflictsResult {
+    private func preview(_ divergence: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ call: Call) async throws -> ResolveSyncConflictsResult {
         try Self.check(asked.choices, among: divergence.conflicts)
-        show(divergence, to: client)
+        call.shows = divergence
         guard case .conflicts(let conflicts) = divergence.reason else { return await answer(asked, .preview, [], Self.notice(ofUnmergeable: divergence), canMerge: false) }
         let notice = (conflicts.count == 1 ? "1 sync conflict" : "\(conflicts.count) sync conflicts") + " can be resolved by 3-way merge: " + divergence.places
             + ". Call resolve_sync_conflicts with dryRun: false to merge and sync."
@@ -93,6 +114,9 @@ public actor AgentSync {
             var result = await answer(asked, .preview, [], notice, canMerge: true)
             (result.suggestBackup, result.remoteDate) = (false, date.map(SyncTime.text))
             return result
+        case .settlesFirst:
+            return await answer(asked, .preview, [], "What is in conflict is not known yet: this book’s last sync was cut off, or files of it are missing on this Mac, and the next sync settles that first. "
+                                + "Call resolve_sync_conflicts with dryRun: false to sync now. No conflicts are decided by that.")
         case .ends(let result): return await answer(asked, .preview, [], AgentFailure(BookSyncState(result)).message, canMerge: false)
         }
     }
@@ -105,64 +129,66 @@ public actor AgentSync {
 
     // MARK: Deciding
 
-    private func decide(_ now: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ client: AgentCaller) async throws -> ResolveSyncConflictsResult {
-        guard let seen = shown[client.session] else {
+    private func decide(_ now: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ call: Call) async throws -> ResolveSyncConflictsResult {
+        guard let seen = call.seen else {
             try Self.check(asked.choices, among: now.conflicts)
-            return await undecided(now, asked, client, "You were not shown these conflicts before, so nothing was changed.")
+            return await undecided(now, asked, call, "You were not shown these conflicts before, so nothing was changed.")
         }
         try Self.check(asked.choices, among: seen.conflicts)
         let outdated = "The book has changed on one of the Macs since you were shown its conflicts, so nothing was changed."
         let given: ConflictAnswer, choices = ConflictChoices(seen, asked)
         if case .conflicts = now.reason {
-            guard choices.decides(now) else { return await undecided(now, asked, client, outdated) }
+            guard choices.decides(now) else { return await undecided(now, asked, call, outdated) }
             given = .merge(choices)
         } else {
             // Of whole versions.
-            guard seen.id == now.id else { return await undecided(now, asked, client, outdated) }
-            guard now.versions.count < 2 else { return await undecided(now, asked, client, "Nothing was changed.") }
+            guard seen.id == now.id else { return await undecided(now, asked, call, outdated) }
+            guard now.versions.count < 2 else { return await undecided(now, asked, call, "Nothing was changed.") }
             given = .keepBoth(goingOnWith: nil)
         }
         let decision: ConflictResolver.Decision
         do { decision = try await access.resolver.agentAnswers(given, to: now) } catch { throw try failure(error) }
-        return try await answer(asked, client, given, decision)
+        if decision.isInBook { await access.tookIn(decision) }
+        return try await answer(asked, call, given, decision)
     }
     /// The conflicts as they are now, to be decided with the next call.
-    private func undecided(_ now: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ client: AgentCaller, _ why: String, copies: [URL] = []) async -> ResolveSyncConflictsResult {
-        show(now, to: client)
+    private func undecided(_ now: SyncDivergence, _ asked: ResolveSyncConflictsArguments, _ call: Call, _ why: String, copies: [URL] = []) async -> ResolveSyncConflictsResult {
+        call.shows = now
         guard case .conflicts = now.reason else { return await answer(asked, .diverged, [], why + " " + Self.notice(ofUnmergeable: now) + Self.words(copies), canMerge: false, copies: copies) }
         let notice = why + " These are to be decided now: " + now.places + ". Look at them, and call resolve_sync_conflicts again." + Self.words(copies)
         return await answer(asked, .diverged, Self.listed(ConflictChoices(now, asked)), notice, canMerge: true, copies: copies)
     }
-    private func answer(_ asked: ResolveSyncConflictsArguments, _ client: AgentCaller, _ given: ConflictAnswer, _ decision: ConflictResolver.Decision) async throws -> ResolveSyncConflictsResult {
-        var conflicts: [ResolveSyncConflictsResult.Conflict] = [], isMerge = false
+    private func answer(_ asked: ResolveSyncConflictsArguments, _ call: Call, _ given: ConflictAnswer, _ decision: ConflictResolver.Decision) async throws -> ResolveSyncConflictsResult {
+        var conflicts: [ResolveSyncConflictsResult.Conflict] = [], isMerge = false, copyWords = ""
         if case .merge(let choices) = given {
             isMerge = true
+            if asked.keepBackup == false, choices.keepsCopy, !decision.copies.isEmpty { copyWords = " It was made although keepBackup is false, as a text or file of this Mac gave way." }
             conflicts = decision.settled.isEmpty ? Self.listed(choices, asChosen: true) : decision.settled.map { ResolveSyncConflictsResult.Conflict($0, winner: $0.winner) }
         }
-        let done: (copies: [URL], later: String)
+        let done: (copies: [URL], later: String), state = decision.isInBook ? "A part of it is in the book already" : "Nothing was changed yet"
         switch decision.end {
         case .inSync(let copies): done = (copies, "")
         case .tookIn(let copies, let why): done = (copies, " It is sent to the other Macs once the book can sync again. " + why)
         case .asks(let next, let copies):
-            var result = await undecided(next, asked, client, "What is in conflict has changed, or your choices raise another conflict.", copies: copies)
+            var result = await undecided(next, asked, call, "What is in conflict has changed, or your choices raise another conflict.", copies: copies)
             result.take(decision)
+            result.notice += copyWords
             return result
         case .waitsForUser:
             return await answer(asked, .deferred, conflicts, "The user has something open in this book. Your choices are kept, and are carried out once they have finished, unless they decide themselves or the "
-                                + "conflicts change. Nothing was changed yet; list_books says when the book is in sync.")
+                                + "conflicts change. \(state); list_books says when the book is in sync.")
         case .waitsForStorage(let why):
-            return await answer(asked, .deferred, conflicts, "Your choices are kept, and are carried out once the book can sync again, unless the user decides or the conflicts change. Nothing was changed yet. " + why)
+            return await answer(asked, .deferred, conflicts, "Your choices are kept, and are carried out once the book can sync again, unless the user decides or the conflicts change. \(state). " + why)
         case .failed(let error): throw try failure(error)
         case .over:
             try Task.checkCancellation()
             guard let status = await access.scheduler.status(of: access.id) else { throw AgentFailure.closed }
             throw AgentFailure(status.state)
         }
-        shown[client.session] = nil
-        callers.removeAll { $0 == client.session }
+        call.hasDecided = true
         let number = conflicts.count == 1 ? "1 conflict" : "\(conflicts.count) conflicts"
         let notice = isMerge ? "Merged changes from both Macs and resolved \(number) (" + Self.places(conflicts) + ")." : "The two versions could not be merged structurally; pulled the remote version."
-        var result = await answer(asked, isMerge ? .merged : .diverged, conflicts, notice + Self.words(done.copies) + done.later, canMerge: isMerge ? nil : false, copies: done.copies)
+        var result = await answer(asked, isMerge ? .merged : .diverged, conflicts, notice + Self.words(done.copies) + copyWords + done.later, canMerge: isMerge ? nil : false, copies: done.copies)
         result.take(decision)
         // One that failed once the book had it does not say what it changed.
         if !done.later.isEmpty { result.changed = true }
@@ -171,14 +197,14 @@ public actor AgentSync {
     }
 
     /// Nothing is in conflict: a sync as the user asks for it.
-    private func sync(_ asked: ResolveSyncConflictsArguments, _ client: AgentCaller) async throws -> ResolveSyncConflictsResult {
+    private func sync(_ asked: ResolveSyncConflictsArguments, _ call: Call) async throws -> ResolveSyncConflictsResult {
         let outcome: SyncOutcome
         do { outcome = try await access.scheduler.sync(access.id) } catch SyncEngineError.heldBack {
             return await answer(asked, .deferred, [], "Sync was deferred because the book is busy.")
         } catch { throw try failure(error) }
         let action: ResolveSyncConflictsResult.Action, notice: String
         switch outcome.result {
-        case .diverged(let divergence): return await undecided(divergence, asked, client, "You were not shown these conflicts before, so nothing was decided.", copies: outcome.conflictCopies)
+        case .diverged(let divergence): return await undecided(divergence, asked, call, "You were not shown these conflicts before, so nothing was decided.", copies: outcome.conflictCopies)
         case .inSync:
             switch (outcome.pulled.isEmpty, outcome.pushed.isEmpty) {
             case (true, true): (action, notice) = (.inSync, "The book is already in sync.")
@@ -277,11 +303,11 @@ extension AgentFailure {
     }
 }
 extension ConflictChoices {
-    /// A side for each conflict by its name, as the user's sheet has it.
+    /// A side for each conflict by its name, as the user's sheet has it. Without the user no text or file of this Mac is given up without a copy, whatever `keepBackup` says.
     init(_ divergence: SyncDivergence, _ asked: ResolveSyncConflictsArguments) {
         self.init(divergence, everywhere: asked.defaultSide.side)
         for conflict in divergence.conflicts { if let side = asked.choices?[conflict.id] { choose(side.side, for: conflict.id) } }
-        if let keeps = asked.keepBackup { keepsCopy = keeps }
+        if let keeps = asked.keepBackup { keepsCopy = keeps || givesUpContent }
     }
 }
 extension ResolveSyncConflictsResult {

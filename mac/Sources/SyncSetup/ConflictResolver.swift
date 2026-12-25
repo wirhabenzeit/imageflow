@@ -43,12 +43,32 @@ public actor ConflictResolver {
         /// The decision of an agent is being carried out.
         case isRunning
     }
-    /// What came of an agent's decision. `pulled`, `pushed` and `changed` are those of its syncs (`SyncOutcome`), as far as one ended.
+    /// What came of a decision. `pulled`, `pushed` and `changed` are those of its syncs (`SyncOutcome`), as far as one ended.
     public struct Decision: Sendable {
-        public let end: End
+        public fileprivate(set) var end: End
         public fileprivate(set) var pulled: [String] = [], pushed: [String] = [], changed: Set<String> = []
         /// The conflicts as they were settled (`SyncOutcome.settled`).
         public fileprivate(set) var settled: [MergeConflict] = []
+        /// What was decided: this Mac's version makes room for another as a whole, or a text or file of it does.
+        public fileprivate(set) var isKeepBoth = false, givesUpContent = false
+        /// The book had synced by the time the decision could be carried out: the conflicts were resolved elsewhere, or by a sync that was cut off.
+        public fileprivate(set) var wasSettled = false
+
+        fileprivate init(end: End) { self.end = end }
+        /// The versions that were kept beside the book.
+        public var copies: [URL] {
+            switch end {
+            case .inSync(let copies), .asks(_, let copies), .tookIn(let copies, _): return copies
+            case .waitsForUser, .waitsForStorage, .failed, .over: return []
+            }
+        }
+        /// The decision has changed the book, or how it stands with the remote, whatever came after that.
+        public var isInBook: Bool {
+            switch end {
+            case .inSync, .tookIn: return !wasSettled
+            case .asks, .waitsForUser, .waitsForStorage, .failed, .over: return !pulled.isEmpty || !changed.isEmpty
+            }
+        }
     }
     private struct Pending {
         let by: Decider
@@ -61,7 +81,7 @@ public actor ConflictResolver {
     }
     private let scheduler: SyncScheduler, book: OpenBookID
     private var pending: Pending?, isRunning = false, userIsChoosing = false
-    private var made = Decision(end: .over)
+    private var made = Decision(end: .over), copiesBefore: [URL] = []
     /// How often the storage may fail for a decision while the syncs in between go well.
     static let mostTries = 5
 
@@ -88,8 +108,8 @@ public actor ConflictResolver {
     public func agentAnswers(_ answer: ConflictAnswer, to divergence: SyncDivergence) async throws -> Decision {
         try agentMayDecide()
         pending = Pending(by: .agent, answer: answer, seen: divergence.id)
-        let end = await carryOut(divergence)
-        return Decision(end: end, pulled: made.pulled, pushed: made.pushed, changed: made.changed, settled: made.settled)
+        made.end = await carryOut(divergence)
+        return made
     }
     public func agentMayDecide() throws {
         if userIsChoosing { throw Refusal.userIsChoosing }
@@ -97,12 +117,13 @@ public actor ConflictResolver {
         if isRunning { throw Refusal.isRunning }
     }
     /// Goes on with a decision that waits. nil when there is none, or it is to wait on. `userIsDone`: nothing is open in the book that a version would wait for.
-    public func goOn(userIsDone: Bool) async -> End? { await goOnWithDecision(userIsDone: userIsDone)?.end }
+    public func goOn(userIsDone: Bool) async -> End? { await goOnWithDecision(userIsDone: userIsDone)?.decision.end }
     /// The same, and whose decision it was.
-    public func goOnWithDecision(userIsDone: Bool) async -> (end: End, by: Decider)? {
+    public func goOnWithDecision(userIsDone: Bool) async -> (decision: Decision, by: Decider)? {
         let by = pending?.by
         guard let by, let end = await goOnWaiting(userIsDone) else { return nil }
-        return (end, by)
+        made.end = end
+        return (made, by)
     }
     private func goOnWaiting(_ userIsDone: Bool) async -> End? {
         guard let waiting = pending, !isRunning, let status = await scheduler.status(of: book), pending?.seen == waiting.seen, pending?.by == waiting.by, !isRunning else { return nil }
@@ -114,9 +135,12 @@ public actor ConflictResolver {
         case .inSync:
             guard !status.isSyncing else { return nil }
             pending = nil
+            made = Decision(end: .over)
+            made.wasSettled = true
             return .inSync(copies: status.conflictCopies)
         case .off, .deleted, .unavailable, .needsUpdate, .question, .stuck, .templateMissing:
             pending = nil
+            made = Decision(end: .over)
             return .over
         // A sync that goes well says more.
         case .notYetKnown, .waitingForNetwork, .waitingForUser, .signInNeeded, .storageFull, .remoteBehind, .failed: return nil
@@ -128,7 +152,13 @@ public actor ConflictResolver {
         isRunning = true
         defer { isRunning = false }
         made = Decision(end: .over)
+        switch pending?.answer {
+        case .merge(let choices)?: made.givesUpContent = choices.givesUpContent
+        case .keepBoth?: made.isKeepBoth = true
+        case nil: break
+        }
         var now = first, copies: [URL] = []
+        copiesBefore = await scheduler.status(of: book)?.conflictCopies ?? []
         // Each time round the book or the remote has changed since the divergence was found.
         for _ in 0..<4 {
             guard let pending else { return .over }
@@ -174,7 +204,9 @@ public actor ConflictResolver {
         guard var pending else { return .over }
         if let status, status.decided == divergence {
             self.pending = nil
-            return .tookIn(copies: copies + status.conflictCopies.filter { !copies.contains($0) }, error.localizedDescription)
+            // Those of now, as far as that can be told: one that was made before may serve again.
+            let all = copies + status.conflictCopies.filter { !copies.contains($0) }, new = all.filter { !copiesBefore.contains($0) }
+            return .tookIn(copies: new.isEmpty ? all : new, error.localizedDescription)
         }
         switch error {
         case SyncEngineError.heldBack:
@@ -199,5 +231,29 @@ public actor ConflictResolver {
         (pending.waitsForUser, pending.after) = (false, status?.syncs ?? 0)
         self.pending = pending
         return .waitsForStorage(error.localizedDescription)
+    }
+}
+
+extension ConflictResolver.Decision {
+    /// What the book's window says of a decision of an agent, which nobody else tells the user of; nil while there is nothing to say.
+    public var words: String? {
+        let place = copies.isEmpty ? "" : " Kept beside the book: " + copies.map(\.lastPathComponent).joined(separator: ", ") + "."
+        if wasSettled {
+            if case .inSync = end { return "The conflicts of this book have been resolved." + place }
+            return nil
+        }
+        if isInBook {
+            let what: String
+            if isKeepBoth { what = "An agent has replaced this book with the version of another Mac." } else {
+                what = "An agent has resolved the conflicts of this book." + (givesUpContent ? " Texts or files of this Mac were replaced." : "")
+            }
+            if case .asks = end { return what + place + " There is more to decide." }
+            return what + place
+        }
+        switch end {
+        case .asks: return "What an agent chose for the conflicts was not carried out, as the book has changed since." + place
+        case .failed(let error): return "What an agent chose for the conflicts could not be carried out. " + error.localizedDescription
+        case .inSync, .tookIn, .waitsForUser, .waitsForStorage, .over: return nil
+        }
     }
 }
