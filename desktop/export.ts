@@ -2,8 +2,8 @@ import { BrowserWindow } from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { renderIdleMs } from '../src/render-budget';
 import { proofCoverUnavailable } from '../src/export-errors';
-import { printTarget, finishBookPdf, savePdf } from './export-pdf';
-import type { PrintTarget } from './export-pdf';
+import { finishBookPdf, savePdf } from './export-pdf';
+import { printPlan } from '../src/print-plan';
 import type { Issue, RenderStatus } from '../src/desktop';
 
 // A hidden window that renders the book at `url` and the status it reports once every picture is drawn or failed.
@@ -83,13 +83,13 @@ export async function printBook(url: string, fontNames: string[], signal: AbortS
   progress(surface === 'cover' ? 'Rendering cover…' : 'Rendering spreads…');
   return renderOffscreen(url, signal, async (window, status) => {
     if (status.state === 'error') throw new Error(status.message);
-    const target: PrintTarget = printTarget(status, surface);
+    const plan = printPlan(status, surface);
     progress('Printing PDF…');
     const printed = await window.webContents.printToPDF({
-      pageSize: { width: target.outputWidth / 25.4, height: target.height / 25.4 },
+      pageSize: { width: plan.outputWidth / 25.4, height: plan.height / 25.4 },
       preferCSSPageSize: true, printBackground: true, margins: { top: 0, bottom: 0, left: 0, right: 0 },
     });
-    return finishBookPdf(status, target, new Uint8Array(printed), fontNames, progress);
+    return finishBookPdf(plan, new Uint8Array(printed), fontNames, progress);
   });
 }
 

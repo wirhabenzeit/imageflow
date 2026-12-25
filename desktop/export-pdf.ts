@@ -6,15 +6,12 @@ import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, rgb } from 'pdf-lib';
 import type { PDFObject } from 'pdf-lib';
-import { formatSchema, pdfPoints, resolveFormat, trimBox } from '../src/format';
-import type { PrintFormat } from '../src/format';
-import { coverTrimBox, printSpecificationSchema, resolveCover } from '../src/cover';
-import { parseDocument } from '../src/project';
-import type { Issue, RenderStatus } from '../src/desktop';
-import { isUnavailableSource } from '../src/source-diagnostics';
+import { pdfPoints } from '../src/format';
+import type { Issue } from '../src/desktop';
+import { unavailableMark } from '../src/print-plan';
+import type { PrintPlan } from '../src/print-plan';
 
 const name = PDFName.of;
-type ReadyStatus = Extract<RenderStatus, { state: 'ready' }>;
 
 function preflightPage(page: PDFDict, resources: PDFDict | undefined, fontNames: string[], forbidTransparency: boolean) {
   const visited = new Set<PDFObject>();
@@ -53,78 +50,43 @@ function preflightPage(page: PDFDict, resources: PDFDict | undefined, fontNames:
   return [...errors];
 }
 
-/** What one print surface of the book is: the parsed format, the resolved cover when the surface is the cover,
- *  and the output sheet's size in mm. The print call sizes its paper from this; the PDF work below boxes it. */
-export type PrintTarget = {
-  format: PrintFormat;
-  resolved: ReturnType<typeof resolveFormat>;
-  cover: Extract<ReturnType<typeof resolveCover>, { status: 'ready' }> | undefined;
-  outputWidth: number;
-  height: number;
-  /** The output spec that applies: the cover's own when the surface is the cover, the format's otherwise. */
-  output: PrintFormat['output'];
-};
-
-/** Parses the printed surface out of a ready render status, refusing what a printer cannot take, exactly as
- *  desktop/export.ts's printBook always has. */
-export function printTarget(status: ReadyStatus, surface?: 'cover'): PrintTarget {
-  const format = parseDocument(formatSchema, status.template.format, 'Print format');
-  const resolved = resolveFormat(format);
-  const cover = surface === 'cover' ? resolveCover(parseDocument(printSpecificationSchema,
-    { interior: format, cover: status.template.coverFormats?.[status.template.formatId] }, 'Cover print specification'), status.pages) : undefined;
-  if (cover && cover.status !== 'ready') throw new Error('The cover dimensions cannot be resolved for export.');
-  if (!cover && !status.units.length) throw new Error('The book has no spreads yet. Add a spread before exporting.');
-  return {
-    format,
-    resolved,
-    cover,
-    outputWidth: cover ? cover.geometry.sheet.width : resolved.outputWidth,
-    height: cover ? cover.geometry.sheet.height : resolved.height,
-    output: cover?.geometry.output ?? format.output,
-  };
-}
-
 /** Checks and boxes the PDF a print pipeline produced: page count and size, the media/crop/bleed/trim boxes the
  *  printer needs, the resource preflight, and the ORIGINAL UNAVAILABLE mark on pages whose sources could not be
  *  read. Returns the finished bytes with the render's warnings and the preflight's errors; the caller decides
  *  whether errors are worth stopping for. */
-export async function finishBookPdf(status: ReadyStatus, target: PrintTarget, printed: Uint8Array, fontNames: string[],
+export async function finishBookPdf(plan: PrintPlan, printed: Uint8Array, fontNames: string[],
   progress: (message: string) => void): Promise<{ bytes: Uint8Array; warnings: Issue[]; errors: Issue[] }> {
-  const { cover, resolved, outputWidth, height, output } = target;
   progress('Checking PDF…');
   const pdf = await PDFDocument.load(printed, { updateMetadata: false });
-  if (pdf.getPageCount() !== (cover ? 1 : status.units.length)) throw new Error('Chromium did not produce the expected number of PDF pages.');
-  const widthPt = pdfPoints(outputWidth);
-  const heightPt = pdfPoints(height);
+  if (pdf.getPageCount() !== plan.pages.length) throw new Error('Chromium did not produce the expected number of PDF pages.');
+  const widthPt = pdfPoints(plan.outputWidth);
+  const heightPt = pdfPoints(plan.height);
   const issues = new Set<string>();
   for (const [index, page] of pdf.getPages().entries()) {
-    const where = cover ? 'Cover' : status.units[index].where;
+    const { where, trim, unavailable } = plan.pages[index];
     const actual = page.getMediaBox();
     if (Math.abs(actual.width - widthPt) > 0.5 || Math.abs(actual.height - heightPt) > 0.5) {
       throw new Error('Chromium produced an unexpected size on PDF page ' + (index + 1) + '.');
     }
-    const box = cover ? coverTrimBox(cover) : trimBox(resolved, status.units[index].side);
     page.setMediaBox(0, 0, widthPt, heightPt);
     page.setCropBox(0, 0, widthPt, heightPt);
     page.setBleedBox(0, 0, widthPt, heightPt);
-    page.setTrimBox(pdfPoints(box.x), pdfPoints(box.y), pdfPoints(box.width), pdfPoints(box.height));
-    for (const issue of preflightPage(page.node, page.node.Resources(), fontNames, output.transparency === 'forbid')) {
+    page.setTrimBox(trim.x, trim.y, trim.width, trim.height);
+    for (const issue of preflightPage(page.node, page.node.Resources(), fontNames, plan.forbidTransparency)) {
       issues.add(where + ' · ' + issue[0].toUpperCase() + issue.slice(1) + '.');
     }
-    if (status.errors.some((issue) => isUnavailableSource(issue) &&
-        (cover ? issue.cover : !issue.spread || issue.spread === status.units[index].spread))) {
+    if (unavailable) {
       page.drawRectangle({ x: 0, y: 0, width: widthPt, height: 22, color: rgb(1, .91, .86), opacity: .96 });
-      page.drawText('ORIGINAL UNAVAILABLE - cached content or placeholder', { x: 8, y: 7, size: 8, color: rgb(.65, .08, .05) });
+      page.drawText(unavailableMark, { x: 8, y: 7, size: 8, color: rgb(.65, .08, .05) });
     }
   }
-  const errors: Issue[] = [...status.errors, ...[...issues].map((message) => ({ message, code: 'pdf-resource' }))];
+  const errors: Issue[] = [...plan.errors, ...[...issues].map((message) => ({ message, code: 'pdf-resource' }))];
   const bytes = await pdf.save();
-  const limit = (cover ? cover.geometry.output : output).maxFileSize;
-  if (limit && bytes.length > limit) {
-    errors.push({ code: 'pdf-file-size', message: 'The PDF is ' + Math.ceil(bytes.length / 1e6) + ' MB; the format allows ' + Math.floor(limit / 1e6) + ' MB.' });
+  if (plan.maxFileSize && bytes.length > plan.maxFileSize) {
+    errors.push({ code: 'pdf-file-size', message: 'The PDF is ' + Math.ceil(bytes.length / 1e6) + ' MB; the format allows ' + Math.floor(plan.maxFileSize / 1e6) + ' MB.' });
   }
   // A usable PDF can be saved after the user reviews these findings. Rendering failures still abort above.
-  return { bytes, warnings: status.warnings satisfies Issue[], errors };
+  return { bytes, warnings: plan.warnings, errors };
 }
 
 /** Saves the finished bytes at `path`, never leaving a partial file behind: written to a staging folder beside

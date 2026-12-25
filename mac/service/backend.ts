@@ -57,7 +57,9 @@ import { checkProject } from '../../desktop/check';
 import { captureProjectInputs } from '../../desktop/revisions';
 import { CheckRenditionCache } from '../../desktop/check-cache';
 import { bundledFontNames } from '../../desktop/fonts';
-import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
+import { finishBookPdf, savePdf } from '../../desktop/export-pdf';
+import { printPlan } from '../../src/print-plan';
+import type { PrintPlan } from '../../src/print-plan';
 import { errorMessage, inPhotoTurn, serviceContext } from './context';
 import type { BookHost, BookShare, ContextOptions } from './context';
 import { pageOrigin } from './app-frames';
@@ -2291,13 +2293,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         renders.set(id, { id, book, mode: 'export', pictureSession: makePictureSession(book) });
         try {
           exportReport(surface === 'cover' ? 'Rendering cover…' : 'Rendering spreads…');
-          let target: ReturnType<typeof printTarget> | undefined;
-          const { status, bytes } = await renderer.printPdf(
+          let plan: PrintPlan | undefined;
+          const { bytes } = await renderer.printPdf(
             renderJob(id, surface === 'cover' ? '?view=cover' : '', 'export', originsFor(book)), job.signal,
-            (ready) => { target = printTarget(ready, surface); return target; });
+            (ready) => { plan = printPlan(ready, surface); return plan; });
           job.signal.throwIfAborted();
           const { bytes: finished, warnings, errors } =
-            await finishBookPdf(status, target!, bytes, fonts, exportReport);
+            await finishBookPdf(plan!, bytes, fonts, exportReport);
           // A save that landed while the export worked would print a revision that no longer exists: refuse it,
           // exactly as the Electron app's export does.
           if (activeId !== revisionBefore) throw new Error('Assets changed during export. No PDF was saved; retry after the save finishes.');

@@ -696,6 +696,9 @@ declare global {
     imageflowSheetTitles?: (revision: TitledRevision) => Record<string, string>;
     // Set with it: the template's default format, whichever format the book is in.
     imageflowDefaultFormat?: string;
+    /** The Book check's findings of this render, once it has a status (view=check). */
+    imageflowCheckReport?: () => import('./check-report').CheckReport | undefined;
+    imageflowPreparePrint?: () => Promise<import('./print-plan').PrintPlan>;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
     // is, and how many failed once all are done. The native app's sheet previews ask it, and by a
     // `sheet-pictures` message its live editor.
