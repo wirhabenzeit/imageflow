@@ -142,7 +142,8 @@ async function makeCalendar() {
 let copies = 0;
 async function follow(name, book, project, photos) {
   const before = await everything(book);
-  const follower = await start(name, { follow: { folder: book } });
+  // The other service does not ask about a template of ImageFlow's own, and lets it reach its sites.
+  const follower = await start(name, { follow: { folder: book, reachesSites: true } });
   assert.equal(follower.opened.info.editsInPlace, undefined);
 
   let sent, order = 0;
@@ -211,7 +212,7 @@ try {
 
   // A sheet opens by its spread in the page, though an edit moves it after it was asked for: while the page still opens
   // another, and while that sheet waits its turn.
-  browser = await chromium.launch();
+  browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   await page.goto(follower.opened.url + '?sheet=2');
   const place = (id) => project.spreads.findIndex((spread) => spread.id === id) + shift;
