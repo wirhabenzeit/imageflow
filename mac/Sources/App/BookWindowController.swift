@@ -220,7 +220,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.engine = engine
         launch = options
         directory = options.work
-        service = DocumentService(node: options.node, script: options.service, directory: options.work, copyOf: options.copyOf, follows: editing != nil,
+        service = DocumentService(node: options.node, script: options.service, directory: options.work, copyOf: options.copyOf, follows: editing != nil, sites: editing?.sites.reachable,
                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         previewCache = PreviewCache(engine: engine.name)
         super.init()
@@ -1348,7 +1348,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
             let channel = makePageChannel()
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
-                                                   renderURL: previewURLs.first { !$0.isEmpty }, channel: channel) else {
+                                                   renderURL: previewURLs.first { !$0.isEmpty }, sites: editing?.sites.reachable, channel: channel) else {
                 queuedClick = nil
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))

@@ -12,8 +12,9 @@
 //     must not show the previews the untrusted launch drew, which have no map tiles.
 //  4. A disposable copy of that book (`IMAGEFLOW_BOOK`) is another folder: it asks again, and its answer is kept in its own
 //     workspace, so the desktop app's store holds exactly what it did and the copy's work folder takes the rest away.
+//  5. The same for books that the app edits itself (`--swift-document`), where the app asks and keeps the answer: swift-trust.mjs.
 //
-// Usage: npm run build && bash mac/build.sh && node mac/checks/template-trust.mjs (opens windows; the Mac must be unlocked).
+// Usage: npm run build && bash mac/build.sh && node mac/checks/template-trust.mjs [--only service|swift] (opens windows; the Mac must be unlocked).
 // HOME is a temporary folder: neither the app nor its service touches the account's own ImageFlow folder.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -23,6 +24,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkSwiftTrust } from './swift-trust.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-template-trust-'));
@@ -30,6 +32,7 @@ const home = join(dir, 'home');
 const store = join(home, 'Library', 'Application Support', 'ImageFlow', 'source-access');
 const bundle = join(root, '.build/mac/ImageFlow.app');
 const launched = [];
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 
 // What the starter's template declares, read from its own source: the book below is the starter with its template edited,
 // so that its hash is nobody's and the app trusts it for nothing.
@@ -151,67 +154,72 @@ const results = [];
 const note = (message) => { results.push(message); console.log(message); };
 
 try {
-  // 1. Not Now -------------------------------------------------------------------------------------------------------------
-  const first = await launch('first');
-  await question(first);
-  // The sheet is still up: the book opens, renders and shows its editor without waiting for it.
-  const shown = await first.settled('the book to open under the sheet');
-  assert.equal((await first.trust()).asking, true, 'the question waits for the user');
-  assert.deepEqual(await first.sites(), [], 'no site is allowed while the question waits');
-  const before = await first.frame();
-  assert.ok(before, 'the live editor shows a revision');
-  assert.equal((await first.trust('answer', { trust: false })).asking, false, 'the sheet goes');
-  await sleep(1500);
-  assert.deepEqual(await first.sites(), [], 'Not Now allows no site');
-  assert.equal(await first.frame(), before, 'the frames stay as they are');
-  assert.deepEqual((await first.settled()).ids, shown.ids);
-  assert.equal((await first.trust()).asking, false, 'it is not asked again');
-  assert.equal((await stored()).text.includes('network:'), false, 'Not Now writes no approval');
-  assert.equal(cached(first), 0, 'the first launch has nothing cached');
-  await first.quit();
-  note('Not Now: the book opened and rendered under the sheet, no site was allowed and nothing was stored');
+  if (only !== 'swift') {
+    // 1. Not Now -------------------------------------------------------------------------------------------------------------
+    const first = await launch('first');
+    await question(first);
+    // The sheet is still up: the book opens, renders and shows its editor without waiting for it.
+    const shown = await first.settled('the book to open under the sheet');
+    assert.equal((await first.trust()).asking, true, 'the question waits for the user');
+    assert.deepEqual(await first.sites(), [], 'no site is allowed while the question waits');
+    const before = await first.frame();
+    assert.ok(before, 'the live editor shows a revision');
+    assert.equal((await first.trust('answer', { trust: false })).asking, false, 'the sheet goes');
+    await sleep(1500);
+    assert.deepEqual(await first.sites(), [], 'Not Now allows no site');
+    assert.equal(await first.frame(), before, 'the frames stay as they are');
+    assert.deepEqual((await first.settled()).ids, shown.ids);
+    assert.equal((await first.trust()).asking, false, 'it is not asked again');
+    assert.equal((await stored()).text.includes('network:'), false, 'Not Now writes no approval');
+    assert.equal(cached(first), 0, 'the first launch has nothing cached');
+    await first.quit();
+    note('Not Now: the book opened and rendered under the sheet, no site was allowed and nothing was stored');
 
-  // 2. Trust This Book -----------------------------------------------------------------------------------------------------
-  const second = await launch('second');
-  await question(second);
-  await second.settled('the book to open under the sheet');
-  assert.ok(cached(second) > 0, 'still untrusted, the book shows the previews the first launch drew');
-  const unchanged = await second.frame();
-  const revision = (await second.sidebar()).revision;
-  await second.trust('answer', { trust: true });
-  await second.until('the sites to be allowed', () => second.sites(), (sites) => sites.length === declared.length);
-  assert.deepEqual([...(await second.sites())].sort(), [...declared].sort());
-  const now = await second.until('the frames to load again', async () => ({ frame: await second.frame(), state: await second.sidebar() }),
-    ({ frame, state }) => frame && frame !== unchanged && state.ready && state.rendered && state.aligned);
-  assert.notEqual(now.state.revision, revision, 'the previews were drawn again for a new revision');
-  assert.equal(now.frame, now.state.revision, 'the live frame shows that revision');
-  const approved = await stored();
-  for (const site of declared) assert.ok(approved.text.includes('network:' + site), 'the approval of ' + site + ' is in the desktop app\'s store');
-  assert.ok(approved.text.includes('trust:book'), 'the book is marked as trusted there');
-  await second.quit();
-  note('Trust This Book: the sites were allowed, the frames and previews loaded again under a new revision, the store has the approvals');
+    // 2. Trust This Book -----------------------------------------------------------------------------------------------------
+    const second = await launch('second');
+    await question(second);
+    await second.settled('the book to open under the sheet');
+    assert.ok(cached(second) > 0, 'still untrusted, the book shows the previews the first launch drew');
+    const unchanged = await second.frame();
+    const revision = (await second.sidebar()).revision;
+    await second.trust('answer', { trust: true });
+    await second.until('the sites to be allowed', () => second.sites(), (sites) => sites.length === declared.length);
+    assert.deepEqual([...(await second.sites())].sort(), [...declared].sort());
+    const now = await second.until('the frames to load again', async () => ({ frame: await second.frame(), state: await second.sidebar() }),
+      ({ frame, state }) => frame && frame !== unchanged && state.ready && state.rendered && state.aligned);
+    assert.notEqual(now.state.revision, revision, 'the previews were drawn again for a new revision');
+    assert.equal(now.frame, now.state.revision, 'the live frame shows that revision');
+    const approved = await stored();
+    for (const site of declared) assert.ok(approved.text.includes('network:' + site), 'the approval of ' + site + ' is in the desktop app\'s store');
+    assert.ok(approved.text.includes('trust:book'), 'the book is marked as trusted there');
+    await second.quit();
+    note('Trust This Book: the sites were allowed, the frames and previews loaded again under a new revision, the store has the approvals');
 
-  // 3. Opened again --------------------------------------------------------------------------------------------------------
-  const third = await launch('third');
-  await third.settled('the book to open again');
-  assert.equal(cached(third), 0, 'trusted, the book does not show the previews drawn before it was: they have no map tiles');
-  assert.deepEqual([...(await third.sites())].sort(), [...declared].sort(), 'the sites are allowed from the first revision');
-  await sleep(3000);
-  assert.equal((await third.trust()).asking, false, 'a trusted book asks nothing');
-  await third.quit();
-  note('Opened again: nothing was asked, the sites were allowed at once');
+    // 3. Opened again --------------------------------------------------------------------------------------------------------
+    const third = await launch('third');
+    await third.settled('the book to open again');
+    assert.equal(cached(third), 0, 'trusted, the book does not show the previews drawn before it was: they have no map tiles');
+    assert.deepEqual([...(await third.sites())].sort(), [...declared].sort(), 'the sites are allowed from the first revision');
+    await sleep(3000);
+    assert.equal((await third.trust()).asking, false, 'a trusted book asks nothing');
+    await third.quit();
+    note('Opened again: nothing was asked, the sites were allowed at once');
 
-  // 4. A disposable copy ---------------------------------------------------------------------------------------------------
-  const kept = await stored();
-  const copy = await launch('copy', { copy: true });
-  await question(copy);
-  await copy.settled('the copy to open under the sheet');
-  assert.deepEqual(await copy.sites(), []);
-  await copy.trust('answer', { trust: true });
-  await copy.until('the sites to be allowed', () => copy.sites(), (sites) => sites.length === declared.length);
-  assert.deepEqual(await stored(), kept, 'the copy wrote nothing into the desktop app\'s store');
-  await copy.quit();
-  note('A disposable copy: asked again, allowed the sites, and left the desktop app\'s store as it was');
+    // 4. A disposable copy ---------------------------------------------------------------------------------------------------
+    const kept = await stored();
+    const copy = await launch('copy', { copy: true });
+    await question(copy);
+    await copy.settled('the copy to open under the sheet');
+    assert.deepEqual(await copy.sites(), []);
+    await copy.trust('answer', { trust: true });
+    await copy.until('the sites to be allowed', () => copy.sites(), (sites) => sites.length === declared.length);
+    assert.deepEqual(await stored(), kept, 'the copy wrote nothing into the desktop app\'s store');
+    await copy.quit();
+    note('A disposable copy: asked again, allowed the sites, and left the desktop app\'s store as it was');
+  }
+
+  // 5. Books as documents. The one above was trusted in the desktop app's store.
+  if (only !== 'service') await checkSwiftTrust({ dir, note, ...(only ? {} : { trusted: book, electron: join(home, 'Library', 'Application Support', 'ImageFlow') }) });
 
   console.log('\ntemplate-trust: ' + results.length + ' scenarios passed');
 } catch (error) {

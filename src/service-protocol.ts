@@ -495,7 +495,8 @@ export const serviceOperations = {
    * edits"). It is opened where it is, without the writer lock; every operation that would change it is refused, and
    * `history` in any answer says nothing. `folder` is its absolute path and `approvals` the text of what the user allowed
    * it on this Mac (`approvals.json`); without it no linked original is read. `templateBundle` is the file the app keeps the compiled
-   * template in; without it the service bundles `template/` itself. Without `follow` the service opens the book
+   * template in; without it the service bundles `template/` itself. `reachesSites`: the template may reach the sites it declares (ADR 0006). The app
+   * decides that and asks the user; the service asks nothing about such a book, and without this it reaches none. Without `follow` the service opens the book
    * its environment names, or a copy of the starter.
    *
    * `pictures`: the app reads the photos of this book, in libraries and in files, and this is how they are now, by ID. The service then connects to no
@@ -503,7 +504,7 @@ export const serviceOperations = {
    * watches no linked text or parameter file either: the app has it read them again (`reload`). Only for an export it reads the files, and asks the app
    * for the originals in libraries (`lightroomJob`, `photosImage`); the first also for what the user does with Lightroom by a command. */
   openBook: withoutBook({ follow: z.strictObject({ folder: string, approvals: string.optional(),
-    pictures: z.strictObject({ reports: pictureReports, lightroom: lightroomPlugin }).optional(), templateBundle: string.optional() }).optional() }, openedBook),
+    pictures: z.strictObject({ reports: pictureReports, lightroom: lightroomPlugin }).optional(), templateBundle: string.optional(), reachesSites: boolean.optional() }).optional() }, openedBook),
   /** Hands over a followed book after a change: the whole text of project.json and photos.json, whether or not they are
    * written yet. `revision` names this state in every render URL from now on: a lower-case UUID (the routes take 36
    * hexadecimal digits and hyphens), and a new one for every state; any other is refused. A follow that is refused
@@ -520,10 +521,12 @@ export const serviceOperations = {
    * `templateBundle` goes with `reload`: the compiled template, as in `openBook`, for this load and those after it. A
    * `reload` without it has the service bundle `template/`.
    *
+   * `reachesSites`, when it changed, reads again too, so that the pages of the template load under the other policy.
+   *
    * `order` counts the app's states up. A follow whose `order` is not above that of the last one accepted is refused,
    * unless it repeats that revision. */
   followBook: onBook({ revision: string, order: int.optional(), project: string, photos: string, approvals: string.optional(), reload: boolean.optional(),
-    templateBundle: string.optional() }, followedBook),
+    templateBundle: string.optional(), reachesSites: boolean.optional() }, followedBook),
   /** Hands over how photos are now, of a book opened with `pictures`: those named, the others stay. The book is not read again: only
    * the sheets that show these photos are drawn anew (`bookChanged`, which comes before the answer). */
   showPictures: onBook({ reports: pictureReports }, picturesTaken),

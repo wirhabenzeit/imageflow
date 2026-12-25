@@ -106,6 +106,14 @@ editor_app() {
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
 }
+# The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/App/BookSites.swift).
+own_templates() {
+  # $1 Contents folder
+  mkdir -p "$1/Resources"
+  node --input-type=module -e 'import { readFile } from "node:fs/promises"; import { builtInHashes, releasedFile } from "./scripts/released-templates.mjs";
+    const released = Object.keys(JSON.parse(await readFile(releasedFile, "utf8")).templates), current = (await builtInHashes()).map(({ hash }) => hash);
+    console.log(JSON.stringify([...new Set([...released, ...current])].sort()));' > "$1/Resources/own-templates.json"
+}
 # The plugin for Lightroom Classic, which the app installs on request (mac/Sources/Pictures/LightroomApp.swift).
 lightroom_plugin() {
   # $1 Contents folder
@@ -211,6 +219,7 @@ template_compiler "$contents"
 type_checker "$contents"
 lightroom_plugin "$contents"
 editor_app "$contents"
+own_templates "$contents"
 agent_helper "$contents"
 plist "$contents" ImageFlow '' "$document_types"
 flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")

@@ -14,8 +14,9 @@ final class CEFEngine: EditorEngine {
         if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView? {
         let rule = NavigationRule(page: url, frames: renderURL)
+        let requests = sites.map { EditorRequestRule(served: [url, renderURL].compactMap { $0 }, sites: $0) }
         let notices = IFPageNotices()
         // The view's browser keeps these blocks, and the channel the transport weakly.
         notices.message = { [weak channel] text, length, context in
@@ -23,7 +24,7 @@ final class CEFEngine: EditorEngine {
         }
         notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
         notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
-        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, notices) else { return nil }
+        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, notices) else { return nil }
         channel.attach(CEFPageTransport(view: view))
         return view
     }

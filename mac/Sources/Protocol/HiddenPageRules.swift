@@ -60,6 +60,48 @@ struct HiddenPageOrigin: Equatable, Sendable {
     }
 }
 
+/// The sites that the template of one open book may reach now. Every page of the book asks here, whatever the document service says: its editor for each request, a hidden page
+/// when it is made. Safe on any thread.
+final class ReachableSites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: Set<String> = [], origins: [HiddenPageOrigin] = []
+
+    func set(_ sites: [String]) {
+        let origins = sites.compactMap(HiddenPageOrigin.init)
+        lock.withLock { (names, self.origins) = (Set(sites), origins) }
+    }
+    /// Those of a list that may be reached.
+    func among(_ sites: [String]) -> [String] {
+        let names = lock.withLock { names }
+        return sites.filter(names.contains)
+    }
+    func allow(_ url: URLComponents) -> Bool { lock.withLock { origins }.contains { $0.allows(url) } }
+}
+
+/// What the page of the editor and the frames of the template in it may load: what the app serves for them, and the sites that the template may reach. Everything else is
+/// refused, whatever a page's own security policy says.
+struct EditorRequestRule: Sendable {
+    private let own: Set<String>
+    private let sites: ReachableSites
+
+    /// `served`: any address of each origin that the app serves the editor from.
+    init(served: [String], sites: ReachableSites) {
+        own = Set(served.compactMap { URLComponents(string: $0).flatMap(Self.origin) })
+        self.sites = sites
+    }
+    private static func origin(_ url: URLComponents) -> String? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), url.user == nil, url.password == nil else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    /// `data:`, `blob:` and `about:` hold what a page made itself and reach nothing.
+    func allows(_ url: String) -> Bool {
+        if ["data:", "blob:", "about:"].contains(where: url.hasPrefix) { return true }
+        guard let parts = URLComponents(string: url) else { return false }
+        return Self.origin(parts).map(own.contains) ?? false || sites.allow(parts)
+    }
+}
+
 /// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
 /// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
 /// WebRTC over TCP.

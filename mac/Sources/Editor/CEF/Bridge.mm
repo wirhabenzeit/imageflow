@@ -242,6 +242,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, strong) NSView *container;
 @property(nonatomic, assign) cef_browser_t *browser;
 @property(nonatomic, copy) IFNavigationRule rule;
+@property(nonatomic, copy) IFRequestRule access;
 @property(nonatomic, strong) IFPageNotices *notices;
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closeSent;  // CEF was told to close the browser
@@ -722,7 +723,7 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
   };
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
-  client->request = IFMakeRequestHandler(box.rule, box.notices);
+  client->request = IFMakeRequestHandler(box.rule, box.access, box.notices);
   client->client.get_request_handler = [](cef_client_t *self) {
     auto *request = reinterpret_cast<IFClient *>(self)->request;
     request->base.add_ref(&request->base);
@@ -1533,7 +1534,7 @@ NSString *IFStartCEF(void) {
   }
 }
 
-NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFPageNotices *notices) {
+NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFRequestRule access, IFPageNotices *notices) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
@@ -1542,6 +1543,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IF
     IFCefBrowserBox *box = [[IFCefBrowserBox alloc] init];
     box.container = container;
     box.rule = rule;
+    box.access = access;
     box.notices = notices;
 
     IFRegisterBox(box);

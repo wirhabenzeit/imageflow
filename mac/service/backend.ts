@@ -682,6 +682,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let approvals = follow?.approvals;
   // The file the template on show was read from.
   let templateBundle = follow?.templateBundle;
+  let reachesSites = !!follow?.reachesSites;
   // The `order` of the last follow that gave one.
   let followedOrder: number | undefined;
 
@@ -719,7 +720,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
     const allowed = request.approvals !== undefined && request.approvals !== approvals;
     // Undo of a removal is a load too: what had been read of the source went with it.
-    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before, !!host.pictures);
+    const reachedBefore = reachesSites, reachesOthers = request.reachesSites !== undefined && request.reachesSites !== reachesSites;
+    const reloaded = !!request.reload || allowed || reachesOthers || namesUnreadSource(before, files) || await missingFileCame(before, !!host.pictures);
     if (again && !reloaded) {
       followedOrder = order ?? followedOrder;
       return { revision: activeId, ...templateOf(before), reloaded, sheets: await sheetIds(before) };
@@ -727,6 +729,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const allowedBefore = allowed ? await replaceSourceAccess(bookFolder, request.approvals) : undefined;
     // Asked for by hand, as Retry is.
     if (request.reload) retryPreviews();
+    // What a load allows the pages of its template (prepareNetwork).
+    if (reachesOthers) reachesSites = request.reachesSites!;
     let next: OpenProject;
     try {
       // A load the app did not ask for keeps the template. One it asks for without a bundle reads the folder's.
@@ -735,6 +739,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       next = reloaded ? await loadBook(bookFolder, manifests, template) : { ...withProjectFiles(before, files), manifests };
     } catch (error) {
       // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
+      reachesSites = reachedBefore;
       if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
       throw error;
     }
@@ -2986,6 +2991,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     try { declared = [...new Set((await loadTemplateInfo(book)).info.network ?? [])]; } catch { /* no template */ }
     const none = { hash, declared, allowed: [] as string[], pending: [] as string[] };
     if (!hash || !declared.length) return none;
+    // Of a book the app edits itself the app decides, and asks the user.
+    if (follow) return { ...none, allowed: reachesSites ? declared : [] };
     const known = await approvedNetwork(book.folder).catch((error) => {
       console.error('ImageFlow document service could not read the approved sites:', errorMessage(error));
       return [] as string[];

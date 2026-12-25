@@ -110,6 +110,13 @@ final class TemplatePages: TemplateDeclarationsSource {
         return declarations
     }
 
+    /// The sites that the template as it is now declares, and its bundle. Throws as `current` does.
+    func sites() async throws -> (bundle: URL, declared: [String]) {
+        let (bundle, declarations) = try await read()
+        await give(declarations, of: bundle)
+        return (bundle, declarations.template.network)
+    }
+
     // MARK: Reading
 
     /// The declarations of the template as it is now, or what is wrong with it. Whoever asks for a state that was read before, or is being read, gets the result of that.

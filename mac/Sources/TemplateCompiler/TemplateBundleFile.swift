@@ -39,6 +39,14 @@ extension TemplateBundle {
         }
     }
 
+    /// The hash of the template that the bundle in this file was made from; nil for one with links.
+    public static func templateHash(of file: URL) -> String? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count > digestLength else { return nil }
+        let body = data.dropFirst(digestLength + 1)
+        guard let end = body.firstIndex(of: newline) else { return nil }
+        return (try? JSONDecoder().decode(Contents.self, from: Data(body[..<end])))?.templateHash
+    }
+
     static func isWhole(_ data: Data) -> Bool {
         guard data.count > digestLength, data[data.startIndex + digestLength] == newline else { return false }
         return data.prefix(digestLength).elementsEqual(hexadecimal(SHA256.hash(data: data.dropFirst(digestLength + 1))).utf8)

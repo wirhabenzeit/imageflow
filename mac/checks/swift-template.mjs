@@ -225,11 +225,19 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
   let now;
   await check('template: a parameter that a template file adds can be set, and no edit of the book reads the template again', async () => {
     now = await readFile(index, 'utf8');
-    const before = await window.declared();
+    const [before, loaded] = [await window.declared(), await loads()];
     assert.equal((await window.edit('probe', 'x')).outcome, 'refused');
     await writeFile(index, now.replace(parameters, probe));
     await until('the new parameter is accepted', async () => (await window.edit('probe', 'x')).outcome === 'applied', 30);
     assert.equal((await window.edit('probe', 'y')).outcome, 'applied');
+    // The parameter is there before the service has read the template, which waits for what it declares.
+    await until('the template read by the service', async () => await loads() > loaded, 30);
+    let sheet, since;
+    await until('the live sheet drawn from it', async () => {
+      const drawn = await window.drawn();
+      if (!drawn || drawn !== sheet) [sheet, since] = [drawn, Date.now()];
+      return drawn && Date.now() - since > 1500;
+    }, 30);
     await window.settled();
     assert.equal(await window.declared(), before + 1, 'read once for this state of the template');
   });
@@ -238,7 +246,8 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await writeFile(index, now.replace(parameters, probe).replace(version, "\n  version: '',"));
     const said = await until('the error', async () => { const status = await window.status(); return /version/.test(status) && status; }, 30);
     assert.match(said, /Template → version: /);
-    assert.equal(await window.drawn(), before, 'the sheet of before is still there');
+    // For a moment the page says that it is not ready, while the message appears.
+    assert.equal(await until('the live sheet', window.drawn, 5), before, 'the sheet of before is still there');
     assert.equal((await window.edit('probe', 'z')).outcome, 'applied');
     const { state, findings } = await report();
     assert.equal(state, 'error');

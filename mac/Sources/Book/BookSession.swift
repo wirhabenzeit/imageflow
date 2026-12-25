@@ -1264,6 +1264,22 @@ public actor BookSession {
         }
     }
 
+    /// The user trusts this book, or did before, and its template (with this hash) declares these sites (`TemplateTrust`). It is no edit either.
+    public func trustTemplate(_ sites: [String], hash: String?) async throws {
+        guard access == .edit else { throw BookError.readOnly }
+        try await withFiles {
+            guard let state else { throw BookError.readOnly }
+            let file = try await offMain {
+                let file = TemplateTrust.adding(sites, hash: hash, to: try state.bytes(BookClaim.approvals))
+                try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: file)
+                return file
+            }
+            guard approvals != file else { return }
+            approvals = file
+            durabilityReport.tell(shown) { $0 }
+        }
+    }
+
     /// So that AppKit takes it for no other program's.
     private func noteOwnWrite(_ written: (isChanged: Bool, modified: Date?)?) {
         guard let written, written.isChanged, !closed else { return }
