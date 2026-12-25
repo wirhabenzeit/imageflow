@@ -158,6 +158,45 @@ final class TestControl {
         case "focus": book.toggleFocusMode(); reply(["focus": book.isFocusMode])
         case "chrome":
             chrome(command, book)
+        case "wheel":
+            // A turn of the wheel at a place of the window (from its lower left), by the way of a real one: past the app's monitors to the view there.
+            if command["op"] as? String == "places" {
+                func rect(_ view: NSView) -> [Double] { let place = view.convert(view.bounds, to: nil); return [place.minX, place.minY, place.width, place.height] }
+                return reply(["panel": rect(book.assetStrip), "canvas": rect(book.canvas), "turns": book.canvas.wheelTurns])
+            }
+            guard let x = command["x"] as? Double, let y = command["y"] as? Double,
+                  let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(command["dy"] as? Double ?? 0),
+                                     wheel2: Int32(command["dx"] as? Double ?? 0), wheel3: 0) else { return reply(["error": "wheel needs x and y"]) }
+            guard let event = NSEvent(cgEvent: turn) else { return reply(["error": "no event"]) }
+            NSApp.sendEvent(TestWheel(event, at: NSPoint(x: x, y: y), in: book.window))
+            reply([:])
+        case "editBar":
+            let bar = book.editBar
+            switch command["op"] as? String {
+            case "done": bar.pressDone()
+            case "more": return reply(["shown": bar.settings.openMore()])
+            case "set":
+                guard let raw = command["value"], let value = Self.value(raw), let control = bar.settings.controls.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
+                return reply(["set": control.commit(value)])
+            case "type":
+                guard let control = bar.settings.controls.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
+                return reply(["typed": control.beginTyping(command["text"] as? String ?? "")])
+            default: break
+            }
+            book.window.contentView?.layoutSubtreeIfNeeded()
+            let frame = bar.convert(bar.bounds, to: nil), canvas = book.canvas.convert(book.canvas.bounds, to: nil)
+            reply(["kind": book.editBarState.kind.rawValue, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
+                   "canvas": [canvas.minX, canvas.minY, canvas.width, canvas.height], "titles": bar.settings.titles,
+                   "values": Dictionary(bar.settings.controls.map { ($0.field.label, Self.plain($0.field.value)) }, uniquingKeysWith: { first, _ in first })])
+        case "descriptions":
+            // What the window says of itself in tooltips and to VoiceOver.
+            var said: [String] = []
+            func look(at view: NSView) {
+                said += [view.toolTip, view.accessibilityLabel(), view.accessibilityHelp(), (view as? NSImageView)?.image?.accessibilityDescription].compactMap { $0 }.filter { !$0.isEmpty }
+                view.subviews.forEach(look)
+            }
+            book.window.contentView.map(look)
+            reply(["descriptions": said])
         case "page": await page(command, book)
         case "presentation": await presentation(command, book)
         case "pageMenu": pageMenu(command, book)
@@ -782,7 +821,10 @@ final class TestControl {
                 else { document.mouseUp(with: event) }
             }
         case "move": if let target = command["target"] as? Int { list.onMove?(sheet, target) }
-        case "swap": list.onSwap?(sheet)
+        case "swap":
+            list.onSwap?(sheet)
+            // The window as it is at once.
+            if let path = command["path"] as? String { try? Self.cacheCapture(book.window)?.write(to: URL(fileURLWithPath: path)) }
         case let op? where op == "undo" || op == "redo": list.onHistory?(op)
         case let op? where op == "add" || op == "duplicate" || op == "delete" || op == "start" || op == "end":
             list.onAction?(op, sheet)
@@ -870,6 +912,7 @@ final class TestControl {
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
                    && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
+               "swapped": zip(state.ids, document.sheets).filter { $1.isExchanged }.map(\.0), "coversLiveSheet": book.swappedLiveSheet != nil,
                "items": document.sheets.map(\.id.uuidString), "placeholders": zip(state.ids, document.sheets).filter { !$1.isReadable }.map(\.0), "status": book.status.stringValue,
                "placeholderDraws": document.placeholderDraws,
                "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
@@ -1017,6 +1060,7 @@ final class TestControl {
             "offersFiles": state?.offersFiles ?? false,
             "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
             "stripHeight": strip.frame.height,
+            "scrolledBy": strip.scrolledBy,
             "preferredHeight": strip.preferredHeight,
             "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,
@@ -1636,4 +1680,27 @@ final class TestControl {
                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
     }
+}
+
+/// A turn of the wheel in a window. Only the window server says where one is that it did not deliver itself.
+private final class TestWheel: NSEvent {
+    private var turn: NSEvent!, place = NSPoint.zero, inside: NSWindow!
+
+    convenience init(_ turn: NSEvent, at place: NSPoint, in window: NSWindow) {
+        self.init()
+        (self.turn, self.place, inside) = (turn, place, window)
+    }
+    override var type: NSEvent.EventType { .scrollWheel }
+    override var window: NSWindow? { inside }
+    override var windowNumber: Int { inside.windowNumber }
+    override var locationInWindow: NSPoint { place }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
+    override var phase: NSEvent.Phase { [] }
+    override var momentumPhase: NSEvent.Phase { [] }
+    override var hasPreciseScrollingDeltas: Bool { true }
+    override var scrollingDeltaX: CGFloat { turn.scrollingDeltaX }
+    override var scrollingDeltaY: CGFloat { turn.scrollingDeltaY }
+    override var deltaX: CGFloat { turn.deltaX }
+    override var deltaY: CGFloat { turn.deltaY }
+    override var cgEvent: CGEvent? { turn.cgEvent }
 }

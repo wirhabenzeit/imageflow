@@ -4,7 +4,7 @@ import { visibleControls } from './controls';
 import type { TextSource } from './BoxContent';
 import { popoverBar, resolveEditBarAction } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
-import { drawMenu, EditBar, parametersOf, useBarRevision } from './EditBar';
+import { drawMenu, EditBar, editBarHost, parametersOf, useBarRevision, useNativeBar } from './EditBar';
 import { CloseButton, DiscardPrompt } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -208,6 +208,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Focus the selected item's first control without scrolling the book to the floating panel.
   useLayoutEffect(() => {
     if (!host) return;
+    // The native app draws the compact bar; this one is not seen, and only takes the keys.
+    if (compact && editBarHost()) { panel.current?.focus({ preventScroll: true }); return; }
     (panel.current?.querySelector<HTMLElement>('[data-autofocus]') ??
       panel.current?.querySelector<HTMLElement>('fieldset :is(select, input, textarea, button):not(:disabled)'))?.focus({ preventScroll: true });
   }, [host]);
@@ -254,6 +256,15 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     id: edits[0] ?? '', revision: 0, title, nodes: drafted(shown), blocked, textFallback, content: source && [source.menu],
     actions: actions?.map(({ id, label }) => ({ kind: 'button', id, label, enabled: true })),
   }));
+  function act(action: EditBarAction) {
+    const result = resolveEditBarAction(bar, action);
+    if (!result.ok) return;
+    if ('target' in result) apply({ [fieldPath(result.target)]: result.value });
+    else if (result.itemId === 'done') finish();
+    else if (result.itemId === 'text-source') source?.choose(result.value as string);
+    else actions?.find(({ id }) => id === result.itemId)?.run();
+  }
+  useNativeBar(compact && host ? bar : undefined, act, leave);
   if (!host) return null;
   const [only] = visible;
   const heading: ReactNode = title ?? (visible.length === 1
@@ -296,15 +307,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
 
   if (compact) {
     const first = bar.groups.flatMap(({ items }) => parametersOf(items))[0]?.id;
-    function act(action: EditBarAction) {
-      const result = resolveEditBarAction(bar, action);
-      if (!result.ok) return;
-      if ('target' in result) apply({ [fieldPath(result.target)]: result.value });
-      else if (result.itemId === 'done') finish();
-      else if (result.itemId === 'text-source') source?.choose(result.value as string);
-      else actions?.find(({ id }) => id === result.itemId)?.run();
-    }
-    return createPortal(<EditBar ref={panel} className={place + ' editing-bar edit-popover-compact'} bar={bar} onAction={act} {...contain}
+    return createPortal(<EditBar ref={panel} className={place + ' editing-bar edit-popover-compact'} bar={bar} onAction={act} tabIndex={-1} {...contain}
       surfaces={{ done: asked }} typing={(items) => typing(parametersOf(items).map(({ field }) => fieldPath(field.target)))}
       // The control shows the saved value and its draft apart.
       parameter={(item, send, note) => control({ ...item.field, value: fields.get(fieldPath(item.field.target))?.value ?? item.field.value },

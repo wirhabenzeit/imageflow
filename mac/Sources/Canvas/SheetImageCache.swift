@@ -111,10 +111,10 @@ final class SheetImageCache {
             return nil
         }
         pending.insert(key)
-        let url = item.url
+        let url = item.url, isExchanged = item.isExchanged
         let size = Self.decodeSize(item, bucket: bucket)
         decodeQueue.async { [weak self] in
-            let decoded = Self.decode(url: url, maxPixelSize: size)
+            let decoded = Self.decode(url: url, maxPixelSize: size, isExchanged: isExchanged)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else {
@@ -138,11 +138,17 @@ final class SheetImageCache {
     func prepareReplacement(_ item: SheetItem, pixelWidth: CGFloat) async {
         let bucket = Self.bucket(forPixelWidth: pixelWidth)
         let size = Self.decodeSize(item, bucket: bucket)
-        let url = item.url
+        let url = item.url, isExchanged = item.isExchanged
         let image: CGImage? = await withCheckedContinuation { continuation in
-            decodeQueue.async { continuation.resume(returning: Self.decode(url: url, maxPixelSize: size)) }
+            decodeQueue.async { continuation.resume(returning: Self.decode(url: url, maxPixelSize: size, isExchanged: isExchanged)) }
         }
         if let image { store(image, for: Key(itemID: item.id, bucket: bucket)) }
+    }
+
+    /// Has the picture of a sheet whose pages are swapped at once, from what is there of the sheet it stands in for.
+    func exchange(_ item: SheetItem, for standIn: SheetItem) {
+        guard let key = images.keys.filter({ $0.itemID == item.id }).max(by: { $0.bucket < $1.bucket }), let image = images[key].flatMap(exchangingHalves) else { return }
+        store(image, for: Key(itemID: standIn.id, bucket: key.bucket))
     }
 
     func store(_ image: CGImage, for key: Key) {
@@ -185,7 +191,7 @@ final class SheetImageCache {
     }
 
     /// Pure ImageIO work, safe to run from any queue: reads no cache state.
-    private nonisolated static func decode(url: URL, maxPixelSize: Int) -> CGImage? {
+    private nonisolated static func decode(url: URL, maxPixelSize: Int, isExchanged: Bool) -> CGImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
         let options: [CFString: Any] = [
@@ -194,6 +200,7 @@ final class SheetImageCache {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        return isExchanged ? image.flatMap(exchangingHalves) : image
     }
 }

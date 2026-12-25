@@ -9,8 +9,30 @@ struct SheetItem {
     let pixelSize: CGSize
     let aspectRatio: CGFloat
     let isReadable: Bool
+    /// The picture is drawn with its left and its right half in each other's place.
+    var isExchanged: Bool { exchanged?.isExchanged == true }
+    private let exchanged: Exchanged?
+
+    /// The file of an exchanged picture, under a name of its own: the new picture of the sheet takes the place of the old one's file while
+    /// this may still have to be decoded from it. It goes with the last item that shows it.
+    private final class Exchanged: Sendable {
+        let url: URL, isExchanged: Bool
+        init?(_ original: URL, isExchanged: Bool) {
+            url = original.deletingLastPathComponent().appendingPathComponent("exchanged-\(UUID().uuidString).png")
+            self.isExchanged = isExchanged
+            guard (try? FileManager.default.linkItem(at: original, to: url)) != nil || (try? FileManager.default.copyItem(at: original, to: url)) != nil else { return nil }
+        }
+        deinit { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// The sheet of `other` as it looks once its pages are swapped, until it is drawn: what there is of it, cut at the gutter. nil for one without a preview.
+    init?(swappingPagesOf other: SheetItem) {
+        guard other.isReadable, let file = Exchanged(other.url, isExchanged: !other.isExchanged) else { return nil }
+        (url, pixelSize, aspectRatio, isReadable, exchanged) = (file.url, other.pixelSize, other.aspectRatio, true, file)
+    }
 
     init(url: URL) {
+        exchanged = nil
         self.url = url
         let size = Self.readPixelSize(at: url)
         if size.width > 0, size.height > 0 {
@@ -26,6 +48,7 @@ struct SheetItem {
 
     /// A sheet whose preview does not exist yet, laid out at the size it will have.
     init(url: URL, placeholderSize: CGSize) {
+        exchanged = nil
         self.url = url
         if placeholderSize.width.isFinite, placeholderSize.height.isFinite,
            placeholderSize.width > 0, placeholderSize.height > 0 {
@@ -52,6 +75,18 @@ struct SheetItem {
               width > 0, height > 0 else { return .zero }
         return CGSize(width: width, height: height)
     }
+}
+
+/// A picture of a sheet with its two halves in each other's place.
+func exchangingHalves(of image: CGImage) -> CGImage? {
+    let width = image.width, height = image.height, half = width / 2
+    let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+    guard half > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .none
+    context.draw(image, in: CGRect(x: -half, y: 0, width: width, height: height))
+    context.draw(image, in: CGRect(x: width - half, y: 0, width: width, height: height))
+    return context.makeImage()
 }
 
 /// The next sheet to render a preview for: visible gaps first (nearest the viewport centre), then the

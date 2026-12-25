@@ -210,8 +210,12 @@ final class BookEditing: DocumentHistory {
     /// What the last import or relinking came to, for the checks: the status line may say something else by then.
     var sourceWords = ""
 
+    /// The book with the last edit of the app's controls in it.
+    private(set) var lastApplied: BookRevision?
+
     @discardableResult
     private func heard(_ outcome: EditOutcome) -> Bool {
+        if case .applied(let applied) = outcome { lastApplied = applied.follower.revision }
         guard case .refused(let refusal) = outcome else { return true }
         refuse(Self.words(refusal))
         return false

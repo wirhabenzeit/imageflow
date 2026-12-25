@@ -354,6 +354,11 @@ final class SheetDocumentView: NSView {
 
     // MARK: - Drawing
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let visible = visibleRect
         let dirty = dirtyRect.intersection(visible)
@@ -384,6 +389,10 @@ final class SheetDocumentView: NSView {
                 requestThumbnail(index: index, bucket: bucket)
             }
         }
+
+        // The edges first, so that no sheet's shadow falls on another sheet. The live sheet lies over its own place, inside its edge.
+        let magnification = enclosingScrollView?.magnification ?? 1
+        for index in 0..<count { SheetEdge.draw(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
 
         // Sliding sheets draw last, the farthest-travelling on top.
         let order = (0..<count).sorted { a, b in

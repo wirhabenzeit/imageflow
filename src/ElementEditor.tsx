@@ -20,7 +20,7 @@ import { usePanelModel } from './panel-model';
 import { CloseButton } from './EditingBar';
 import { elementBar, resolveEditBarAction } from './edit-bar';
 import type { EditBarAction } from './edit-bar';
-import { EditBar, useBarRevision } from './EditBar';
+import { EditBar, useBarRevision, useNativeBar } from './EditBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, editorOperations, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -464,6 +464,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     if ('target' in result) change(result.target.key, result.value);
     else if (result.itemId === 'done') requestClose();
   }
+  useNativeBar(inline && host ? bar : undefined, act, close);
   if (inline) {
     return <>
       {inspectorHost && side.length > 0 && createPortal(<section ref={inspector} className="inspector selection-editor" aria-label={title} {...contain}>

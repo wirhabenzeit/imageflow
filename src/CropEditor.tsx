@@ -2,6 +2,7 @@ import { adjustsInspector } from './panels';
 import { composingKey } from './editor-keys';
 import { CropBar } from './CropBar';
 import type { CropBarContent } from './CropBar';
+import { editBarHost } from './EditBar';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
@@ -11,8 +12,6 @@ import { centered, getCrop, maxZoom, placementOf } from './spread';
 import type { Dimensions, Placement, Turn } from './spread';
 import type { EmbeddedFinishRef } from './embedded-editor';
 
-// The native shell's edit bar (installed on `window` by mac/service/live-editor.mjs; absent in the standalone app).
-type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
 
 // A selected photo. Dragging it moves the photo inside its frame; pinching (or ctrl-scrolling) and the toolbar zoom
 // it. While it is selected, the whole photo shows faded around the frame, so you see what can be brought in; it
@@ -309,7 +308,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
   };
   const barKey = JSON.stringify(barState ?? null);
   useEffect(() => {
-    const bar = (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
+    const bar = editBarHost();
     if (!bar || !barState) return;
     const run = (name: string, payload: Record<string, unknown>) => barRun.current(name, payload);
     bar.publish('crop', barState, run);

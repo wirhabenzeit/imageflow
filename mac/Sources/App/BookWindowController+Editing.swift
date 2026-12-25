@@ -361,14 +361,17 @@ extension BookWindowController {
         let spread = ExactString(id), shown = shownSheets?.revision
         // What is typed for the spread goes with its copy.
         inspector.commitPending()
-        editing.begin {
+        let standIn = op == "swap" ? showSwapped(id) : nil
+        editing.begin { [self] in
             switch op {
             case "add":
                 guard let operation = try? await editing.queue.newSpread(behind: spread) else { return editing.refuse("No layout of this book fits after this spread.") }
                 await editing.editSheets([operation], label: "Spread added", basedOn: shown, ifStale: .apply)
             case "duplicate": await editing.editSheets([.duplicateSpread(spread)], label: "Spread duplicated", basedOn: shown, ifStale: .apply)
             case "delete": await editing.editSheets([.removeSpread(spread)], label: "Spread deleted", basedOn: shown, ifStale: .apply)
-            default: await editing.edit([.swapPages(spread)], label: "Pages swapped", basedOn: shown, ifStale: .apply)
+            default:
+                let isSwapped = await editing.edit([.swapPages(spread)], label: "Pages swapped", basedOn: shown, ifStale: .apply)
+                self.pagesSwapped(standIn, isSwapped ? editing.lastApplied : nil)
             }
         }
     }

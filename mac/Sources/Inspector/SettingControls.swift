@@ -183,6 +183,22 @@ class FieldControl: NSObject {
     /// Refreshes the control from the latest field and enabled state.
     func update(_ next: InspectorModel.Field, enabled: Bool) { field = next }
 
+    /// Lays the control out in one line of 28 points, for a bar: without its slider and what is said below it, which the tooltip says.
+    final func layInRow() {
+        for constraint in stack.constraints where constraint.firstAttribute == .width && constraint.secondAttribute == .width { constraint.isActive = false }
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.toolTip = field.description ?? field.parameter.description
+        for view in stack.arrangedSubviews {
+            if view is NSSlider || view is NSTextField && view !== stack.arrangedSubviews.first && !(view as! NSTextField).isEditable { view.removeFromSuperview() }
+            else if let popUp = view as? NSPopUpButton { popUp.controlSize = .small; popUp.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true }
+            else if let segments = view as? NSSegmentedControl { segments.controlSize = .small }
+            else if let text = view as? NSTextField, text.isEditable { text.controlSize = .small; text.widthAnchor.constraint(equalToConstant: 180).isActive = true }
+        }
+        (stack.arrangedSubviews.first as? NSTextField)?.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
     /// False for a value that the template does not allow, which the user is told at the field.
     @discardableResult
     final func commit(_ value: Value) -> Bool {
@@ -699,7 +715,7 @@ private final class FileControl: FieldControl {
         choose.identifier = NSUserInterfaceItemIdentifier(Self.choose)
         menu.addItem(choose)
         popUp.menu = menu
-        popUp.toolTip = known?.path
+        popUp.toolTip = known?.name
         popUp.selectItem(at: choices.firstIndex { $0.0 == current } ?? 0)
     }
 

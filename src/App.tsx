@@ -3455,7 +3455,7 @@ export function App() {
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread)} blocked={blockedInline || undefined}
                 edit={(change, notice, operations) => edit(change, notice, undefined, undefined, operations)} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} finishRef={finishRefs.current.inline} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
-                docked={!!dock} compact={!dock && editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
+                docked={!!dock} compact={!dock && (editing.owner?.type === 'markdown' || embeddedMode && editing.owner?.type !== 'photo')} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
                 finishRef={finishRefs.current.popover}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}

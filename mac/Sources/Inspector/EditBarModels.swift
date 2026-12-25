@@ -10,6 +10,8 @@ struct EditBarState: Decodable, Equatable {
         case none
         case crop
         case text
+        case element
+        case popover
     }
 
     /// How the photo's print resolution compares with the template's limits: fine, below the target (`warn`),
@@ -46,6 +48,8 @@ struct EditBarState: Decodable, Equatable {
     var buttons: [EditBarButton]
     /// Text: what is typed in the field so far, which the app keeps if the document service ends before the page saves it.
     var draft: EditBarDraft?
+    /// Element and popover: the bar's controls.
+    var bar: EditBarDescription?
 
     init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
          ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
@@ -80,6 +84,9 @@ struct EditBarState: Decodable, Equatable {
                   canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
                   frame: report.frame, spread: report.spread, page: report.page, box: report.box,
                   attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft)
+        bar = report.bar.flatMap(EditBarDescription.init)
+        // Controls this build cannot read are no bar.
+        if bar == nil, kind == .element || kind == .popover { kind = .none }
     }
 
     init(from decoder: Decoder) throws { self.init(try EditBarReport(from: decoder)) }

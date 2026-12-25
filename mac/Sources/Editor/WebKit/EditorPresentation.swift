@@ -7,6 +7,8 @@ final class EditorPresentation {
     func handlePopupWheel(_ view: NSView, _ event: NSEvent) -> Bool { false }
     func dismissPopup(_ view: NSView) {}
     let usesDocumentSurface = false
+    /// Whether AppKit can draw what the editor shows into a bitmap.
+    static let isDrawnHere = false
     let editorOverlay = EditorOverlayView()
     var isRevealing: Bool { zoomRevealTask != nil }
 

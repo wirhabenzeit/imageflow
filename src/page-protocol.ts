@@ -41,7 +41,7 @@ const editBarDraft = named('EditBarDraft', z.object({ field: string, session: st
 /** Which editor is open on the page and what the native edit bar shows for it. Only `kind` and `version` are always
  * there; the crop editor and the text editor each send the fields they have. `version` grows with every change. */
 const editBarReport = named('EditBarReport', z.object({
-  /** `none`, `crop` or `text`. */
+  /** `none`, `crop`, `text`, `element` or `popover`. */
   kind: string, version: int, label: string.optional(),
   // The crop editor.
   zoom: number.optional(), minZoom: number.optional(), maxZoom: number.optional(),
@@ -55,6 +55,8 @@ const editBarReport = named('EditBarReport', z.object({
   spread: string.optional(), page: string.optional(), box: string.optional(), attached: z.array(string).optional(),
   // The text editor.
   buttons: z.array(editBarButton).optional(), draft: editBarDraft.optional(),
+  /** The bar of an element or a popover, as JSON: an `EditBar` of src/edit-bar.ts. */
+  bar: string.optional(),
 }));
 
 const done = named('PageActionResult', z.object({ ok: boolean }));

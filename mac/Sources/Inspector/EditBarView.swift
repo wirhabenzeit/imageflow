@@ -3,7 +3,8 @@ import AppKit
 /// The floating bar at the bottom of the canvas for the editor open on the page: a photo's crop controls or a
 /// text field's formatting buttons. It is native, so it stays one size at every zoom and never sits inside the
 /// spread. The embedded editor's `window.__imageflowEditBar` supplies the state (`apply(_:)`) and performs the
-/// actions (`onAction`: "zoom" `{value, final}`, "reset", "turn" `{by: 90 | -90}`, "remove", "format" `{id}`, "done").
+/// actions (`onAction`: "zoom" `{value, final}`, "reset", "turn" `{by: 90 | -90}`, "remove", "format" `{id}`, "done"). The bar
+/// of an element or a popover is drawn from the page's description of it ("item" `{itemId, revision, value}`, "cancel").
 ///
 /// The controls are built once and updated in place, so a state refresh never rebuilds a control the user is
 /// holding: a zoom slider keeps following the pointer while the editor reports the zooms it just received. The
@@ -37,6 +38,13 @@ final class EditBarView: NSView {
     private var formatButtons: [(button: NSButton, model: EditBarButton)] = []
     private var state = EditBarState.none
 
+    /// The controls of an element's or a popover's bar.
+    let settings = EditBarSettings()
+    /// How wide the bar may be.
+    var availableWidth: CGFloat = 0 {
+        didSet { if availableWidth != oldValue, state.bar != nil { showSettings() } }
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         build()
@@ -55,13 +63,22 @@ final class EditBarView: NSView {
         state = newState
         switch newState.kind {
         case .none:
+            settings.show(nil, width: 0)
             isHidden = true
             return
         case .crop:
+            settings.show(nil, width: 0)
             applyCrop(newState)
         case .text:
+            settings.show(nil, width: 0)
             applyText(newState, previous: previous)
+        case .element, .popover:
+            setCropControlsHidden(true)
+            removeFormatButtons()
+            showSettings()
         }
+        titleLabel.isHidden = newState.bar != nil
+        settings.row.isHidden = newState.bar == nil
         isHidden = false
         invalidateIntrinsicContentSize()
     }
@@ -88,6 +105,13 @@ final class EditBarView: NSView {
         rotateButton.isHidden = !state.canTurn
         removeButton.isHidden = !state.canRemove
         removeFormatButtons()
+    }
+
+    private func showSettings() {
+        // Beside the settings there are the separator, Done and the space around them.
+        settings.show(state.bar, width: availableWidth - doneButton.fittingSize.width - 2 * Metrics.horizontalPadding - 26)
+        toolTip = state.bar?.hint
+        invalidateIntrinsicContentSize()
     }
 
     private func setCropControlsHidden(_ hidden: Bool) {
@@ -195,11 +219,14 @@ final class EditBarView: NSView {
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
         ])
 
-        for view in [titleLabel, zoomSlider, zoomLabel, resolutionBadge, rotateButton, resetButton, removeButton, separator, doneButton] {
+        settings.onAction = { [weak self] in self?.onAction?($0, $1) }
+        settings.onResize = { [weak self] in self?.invalidateIntrinsicContentSize() }
+        for view in [titleLabel, zoomSlider, zoomLabel, resolutionBadge, rotateButton, resetButton, removeButton, settings.row, separator, doneButton] {
             stack.addArrangedSubview(view)
         }
         stack.setCustomSpacing(12, after: titleLabel)
         stack.setCustomSpacing(12, after: removeButton)
+        stack.setCustomSpacing(12, after: settings.row)
         stack.setCustomSpacing(12, after: separator)
         updateColors()
     }
@@ -296,8 +323,20 @@ final class EditBarView: NSView {
     }
 
     @objc private func done(_ sender: NSButton) {
+        settings.commitPending()
         onAction?("done", nil)
     }
+
+    /// Escape in one of the bar's own fields.
+    override func cancelOperation(_ sender: Any?) {
+        guard state.bar != nil else { return }
+        for control in settings.controls { control.discard() }
+        onAction?("cancel", nil)
+    }
+
+    // MARK: - For checks
+
+    func pressDone() { done(doneButton) }
 
     // MARK: - Appearance
 

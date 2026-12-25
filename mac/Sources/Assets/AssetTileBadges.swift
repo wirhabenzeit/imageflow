@@ -605,7 +605,8 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
         let label = (placed ? "\(photo.title), \(usageText)" : "\(photo.title), not placed") + (state.map { ", " + $0 } ?? "")
         view.setAccessibilityLabel(capture.map { label + ", " + $0 } ?? label)
         view.setAccessibilityIdentifier("assets.photo.\(index)")
-        view.toolTip = [photo.title, usageText, capture, state.map { photo.sourceProblem ?? $0 }, photo.originalPath ?? photo.fileName]
+        // Names, never the place on the disk: that may be a preview in a cache.
+        view.toolTip = [photo.title, photo.fileName == photo.title ? nil : photo.fileName, usageText, capture, state.map { photo.sourceProblem ?? $0 }]
             .compactMap { $0 }.joined(separator: "\n")
 
         configureThumbnail(photo: photo, previousID: previousID)
@@ -680,9 +681,9 @@ private func cardLabel(_ size: CGFloat, _ weight: NSFont.Weight = .regular, colo
 
 /// What is wrong with a card's source, before the rest of its last line, as Electron's warning badge: in orange where somebody has to act.
 @MainActor
-private func cardLine(state: String?, _ rest: [String]) -> NSAttributedString {
+private func cardLine(state: String?, _ rest: [String], alignment: NSTextAlignment = .natural) -> NSAttributedString {
     let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), style = NSMutableParagraphStyle()
-    style.lineBreakMode = .byTruncatingTail
+    (style.lineBreakMode, style.alignment) = (.byTruncatingTail, alignment)
     let line = NSMutableAttributedString(string: (state.map { _ in " · " } ?? "") + rest.joined(separator: " · "), attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
     if let state { line.insert(NSAttributedString(string: state, attributes: [.font: font, .foregroundColor: NSColor.systemOrange]), at: 0) }
     line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
@@ -782,7 +783,7 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
 
         view.setAccessibilityLabel(placed ? "\(text.title), \(usageText)" : "\(text.title), not placed")
         view.setAccessibilityIdentifier("assets.text.\(index)")
-        view.toolTip = [text.title, usageText, state.map { text.sourceProblem ?? $0 }, text.originalPath ?? text.fileName].compactMap { $0 }.joined(separator: "\n")
+        view.toolTip = [text.title, text.fileName == text.title ? nil : text.fileName, usageText, state.map { text.sourceProblem ?? $0 }].compactMap { $0 }.joined(separator: "\n")
         view.needsLayout = true
     }
 
@@ -791,14 +792,14 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
     }
 }
 
-/// A file of the book's file parameters, as a row of Electron's Files list: the document's icon, its name (and, for a linked file, its folder), and
-/// where the book uses it with what is wrong with it. The rows stand in columns, as many below each other as the panel is tall.
+/// A file of the book's file parameters, as the Finder shows one: its icon, its name below, and where the book uses it (and, for a linked
+/// file, its folder) with what is wrong with it. Electron lists the files in rows and columns; here they are one row of tiles which
+/// scrolls sideways, as the photos and the texts do.
 @MainActor
 final class AssetFileItem: NSCollectionViewItem, AssetTile {
-    static let size = NSSize(width: 236, height: 44)
     private let iconView = NSImageView()
     // Cut in the middle: the end of the name says what kind of file it is.
-    private let nameLabel = cardLabel(12, .medium, truncating: .byTruncatingMiddle)
+    private let nameLabel = cardLabel(12, truncating: .byTruncatingMiddle)
     private let lineLabel = cardLabel(10, color: .secondaryLabelColor)
     private let sourceBadge = AssetSourceBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
     private var tileView: AssetTileView!
@@ -815,16 +816,19 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         view = tile
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.contentTintColor = .secondaryLabelColor
+        (nameLabel.alignment, lineLabel.alignment) = (.center, .center)
         for subview in [iconView, nameLabel, lineLabel, sourceBadge] as [NSView] { tile.addSubview(subview) }
         tile.onLayout = { [weak self] in self?.place(in: $0) }
     }
 
+    /// The last line at the bottom, the name above it, and the icon in the middle of the rest.
     private func place(in bounds: NSRect) {
-        let middle = bounds.midY, left: CGFloat = 46, right = bounds.maxX - (sourceBadge.isHidden ? 8 : 30)
-        iconView.frame = NSRect(x: 8, y: middle - 16, width: 32, height: 32)
-        nameLabel.frame = NSRect(x: left, y: middle, width: right - left, height: 16)
-        lineLabel.frame = NSRect(x: left, y: middle - 15, width: right - left, height: 14)
-        sourceBadge.frame = NSRect(x: bounds.maxX - 24, y: middle - 8, width: 16, height: 16)
+        let side: CGFloat = 8, inset: CGFloat = bounds.height < 90 ? 6 : 8, width = bounds.width - 2 * side
+        lineLabel.frame = NSRect(x: side, y: inset, width: width, height: 14)
+        nameLabel.frame = NSRect(x: side, y: lineLabel.frame.maxY, width: width, height: 16)
+        let low = nameLabel.frame.maxY + 4, room = bounds.maxY - inset - low, icon = min(96, max(16, room))
+        iconView.frame = NSRect(x: (bounds.midX - icon / 2).rounded(), y: (low + (room - icon) / 2).rounded(), width: icon, height: icon)
+        sourceBadge.frame = NSRect(x: bounds.maxX - side - 16, y: bounds.maxY - inset - 16, width: 16, height: 16)
     }
 
     func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool, showState: Bool = false) {
@@ -841,11 +845,11 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         let usage = file.unused || file.usage.isEmpty ? "Not used" : file.usage
         // Electron says the folder of a linked file beside its name.
         let folder = file.provider == "linked" ? file.originalPath.map { (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent } : nil
-        lineLabel.attributedStringValue = cardLine(state: state, [usage] + (folder.map { ["in " + $0] } ?? []))
+        lineLabel.attributedStringValue = cardLine(state: state, [usage] + (folder.map { ["in " + $0] } ?? []), alignment: .center)
 
         view.setAccessibilityLabel("\(file.fileName), \(usage)" + (state.map { ", " + $0 } ?? ""))
         view.setAccessibilityIdentifier("assets.file.\(index)")
-        view.toolTip = [file.fileName, usage, state.map { file.sourceProblem ?? $0 } ?? "", file.originalPath ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        view.toolTip = [file.fileName, usage, state.map { file.sourceProblem ?? $0 } ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
         view.needsLayout = true
     }
 

@@ -69,6 +69,7 @@ struct EditBarReport: Codable, Equatable {
     var attached: [String]? = nil
     var buttons: [EditBarButton]? = nil
     var draft: EditBarDraft? = nil
+    var bar: String? = nil
 }
 
 struct PageActionResult: Codable, Equatable {

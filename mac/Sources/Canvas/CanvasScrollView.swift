@@ -56,8 +56,6 @@ final class CanvasScrollView: NSScrollView {
     }
 
     private func configure() {
-        drawsBackground = true
-        backgroundColor = Self.surface
         borderType = .noBorder
         hasVerticalScroller = true
         hasHorizontalScroller = true
@@ -66,8 +64,10 @@ final class CanvasScrollView: NSScrollView {
         minMagnification = Self.defaultMinMagnification
         maxMagnification = 4.0
         let clip = CenteringClipView()
-        clip.drawsBackground = false
         contentView = clip
+        // The clip view draws it, so not before there is this one.
+        drawsBackground = true
+        backgroundColor = Self.surface
         documentView = document
         contentView.postsBoundsChangedNotifications = true
         observeWindow(nil)
@@ -153,7 +153,11 @@ final class CanvasScrollView: NSScrollView {
         }
     }
 
+    /// How many turns of the wheel have come here. For checks: behind a locked screen none of them scrolls.
+    private(set) var wheelTurns = 0
+
     override func scrollWheel(with event: NSEvent) {
+        wheelTurns += 1
         if event.modifierFlags.contains(.control) {
             let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.006 : 0.08
             let delta = min(max(event.scrollingDeltaY * scale, -0.35), 0.35)

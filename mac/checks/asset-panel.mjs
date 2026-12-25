@@ -2,6 +2,8 @@
 //  - the header at a wide and a narrow window: every control inside, none over another, none cut; a control without its title has an icon with a tooltip;
 //  - the panel's edge: dragged, the tiles follow, the canvas keeps its zoom and what is in its middle, as when the window is resized, and the height is there again when the book is opened again;
 //  - the cards of Texts and Files: one headline, no part over another, the pencil always there;
+//  - Files is one row that scrolls sideways, as Photos and Texts; the wheel over any part of the panel moves the tiles or nothing, never the canvas behind it;
+//  - no tooltip and nothing VoiceOver reads names a place of the app's own on the disk;
 //  - where a photo comes from, with the libraries connected, and with Lightroom gone and Photos denied.
 // Both libraries are stand-ins (tests/lightroom-fake.ts, FakePhotosLibrary): neither Lightroom nor the Photos library is asked anything.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/asset-panel.mjs [--app path/to/ImageFlow.app] (opens a window; a locked screen is enough)
@@ -94,7 +96,7 @@ const overlap = ([ax, ay, aw, ah], [bx, by, bw, bh]) => Math.min(ax + aw, bx + b
 function apart(parts, what) {
   parts.forEach((one, index) => parts.slice(index + 1).forEach(other => assert.ok(!overlap(one.frame, other.frame), `${what}: ${one.name} ${one.frame} lies over ${other.name} ${other.frame}`)));
 }
-const smallest = 120, usual = 164;
+const smallest = 126, usual = 170;
 
 try {
   await photos('authorized');
@@ -212,6 +214,44 @@ try {
       await assets('tab', { tab: 'photo' });
     });
   }
+
+  await step('files are one row, and the wheel over the panel never reaches the canvas behind it', async () => {
+    // The live sheet is larger than the canvas, so that it goes on behind the panel.
+    await tell({ cmd: 'surface', zoom: 1.5, scroll: [0, 200] });
+    await aligned();
+    const turns = async () => (await tell({ cmd: 'wheel', op: 'places' })).turns;
+    for (const [tab, extent] of [['file', smallest], ['file', 400], ['photo', usual]]) {
+      await assets('tab', { tab });
+      const { tiles, stripHeight } = await drag(extent);
+      assert.ok(tiles.length > 1 && tiles.every(tile => Math.abs(tile.y - tiles[0].y) < 1 && tile.height > stripHeight - 60), `${tab}: one row of whole height at ${extent}`);
+    }
+    const { panel, canvas: around } = await tell({ cmd: 'wheel', op: 'places' }), [left, bottom, width, height] = panel, x = left + width / 2, before = await turns();
+    for (const [where, y] of [['the header', bottom + height - 6], ['the gap below it', bottom + height - 36], ['the tiles', bottom + 60], ['the edge below them', bottom + 3]]) {
+      const from = (await assets('state')).scrolledBy;
+      await tell({ cmd: 'wheel', x, y, dx: -60 });
+      await until(where + ' scrolls the tiles sideways', async see => { const now = (await assets('state')).scrolledBy; see([from, now]); return now > from + 20; }, 3);
+      const there = (await assets('state')).scrolledBy;
+      await tell({ cmd: 'wheel', x, y, dy: -60 });
+      await sleep(200);
+      assert.equal((await assets('state')).scrolledBy, there, where + ': up and down does nothing');
+      assert.equal(await turns(), before, where + ': the canvas got it');
+      await tell({ cmd: 'wheel', x, y, dx: 1000 });
+    }
+    await tell({ cmd: 'wheel', x: around[0] + around[2] / 2, y: around[1] + around[3] / 2, dy: -60 });
+    assert.equal(await turns(), before + 1, 'over the canvas it is the canvas’s');
+  });
+
+  await step('no tooltip or description names a place of the app on the disk', async () => {
+    for (const tab of ['photo', 'text', 'file']) {
+      await assets('tab', { tab });
+      const { descriptions } = await tell({ cmd: 'descriptions' });
+      assert.ok(descriptions.length > 20, 'the window tells its descriptions');
+      // A file that is missing is said with the place the user gave it, in the book.
+      const internal = descriptions.filter(text => /\/var\/|\/Users\/|Caches?\b|\.png\b|^file:/.test(text) && !/missing/i.test(text));
+      assert.deepEqual(internal, [], tab);
+    }
+    await assets('tab', { tab: 'photo' });
+  });
 
   await step('the height is there again when the book is opened again', async () => {
     await drag(260);

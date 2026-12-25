@@ -150,10 +150,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onAllowPhotos: (() -> Void)?
 
     /// The expanded strip's height until its edge is dragged: top border, control bar, tiles of 120 pt and the scroller inset below them.
-    static let stripHeight: CGFloat = 1 + 30 + 13 + 120
+    static let stripHeight: CGFloat = 1 + 36 + 13 + 120
     /// What the edge can be dragged to. At the least a text card still has its title, a line of the text and its word count; the
     /// largest is Electron's (`limits.bottom` of src/panels.tsx), and never more than half the canvas column (`BookWindowController`).
-    static let minimumHeight: CGFloat = 120
+    static let minimumHeight: CGFloat = 126
     static let maximumHeight: CGFloat = 600
     /// The compact strip's height: top border and one row of small tiles, no control bar.
     static let compactHeight: CGFloat = 72
@@ -184,7 +184,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     private enum Metrics {
-        static let barHeight: CGFloat = 30
+        /// The small controls of the header with as much room above as below them.
+        static let barHeight: CGFloat = 36
         static let barInset: CGFloat = 12
         static let barSpacing: CGFloat = 8
         static let searchWidth: CGFloat = 140
@@ -197,8 +198,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         static let photoAspect: CGFloat = 0.8
         /// A text card is as wide at every height, as Electron's: a taller one shows more of the text.
         static let textWidth: CGFloat = 220
-        static let fileSpacing: CGFloat = 6
-        static let sideInset: CGFloat = 10
+        static let fileWidth: CGFloat = 148
+        /// The tiles begin where the header's first control does.
+        static let sideInset: CGFloat = barInset
         static let tileSpacing: CGFloat = 10
         /// What separates one group's tiles from the next, as Electron's grouped strip gaps them.
         static let groupSpacing: CGFloat = 24
@@ -407,7 +409,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         searchField.toolTip = "Search by title, file name, text, keywords or caption"
 
         // The Filter control opens the popover, and takes the accent colour while a filter is in effect.
-        filterButton.bezelStyle = .recessed
+        filterButton.bezelStyle = .rounded
         filterButton.controlSize = .small
         filterButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         filterButton.image = NSImage(systemSymbolName: "line.3.horizontal.decrease.circle", accessibilityDescription: nil)
@@ -429,7 +431,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                           tooltip: "Sort, group, source indicators and capture times")
 
         // New Text, the Texts tab's own button (C-7): the host prompts for the name and creates the text.
-        newTextButton.bezelStyle = .recessed
+        newTextButton.bezelStyle = .rounded
         newTextButton.controlSize = .small
         newTextButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         newTextButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
@@ -536,7 +538,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     private func configurePullDown(_ button: NSPopUpButton, title: String, symbol: String, tooltip: String) {
-        button.bezelStyle = .recessed
+        button.bezelStyle = .rounded
         button.controlSize = .small
         button.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         button.toolTip = tooltip
@@ -554,6 +556,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         flowLayout.minimumInteritemSpacing = Metrics.tileSpacing
         collectionView.collectionViewLayout = flowLayout
         collectionView.strip = self
+        // The header and the tiles are one surface.
+        collectionView.backgroundColors = [.clear]
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.isSelectable = true
@@ -603,6 +607,21 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         }
         super.viewWillMove(toWindow: newWindow)
     }
+
+    private var isPassingScroll = false
+
+    /// A scroll the tiles did not take (up and down, or over the header and the gaps) ends here: sideways it scrolls the tiles,
+    /// anything else does nothing. It never goes on to what is behind the panel.
+    override func scrollWheel(with event: NSEvent) {
+        guard !isPassingScroll, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) || event.phase == .mayBegin,
+              !scrollView.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
+        isPassingScroll = true
+        defer { isPassingScroll = false }
+        scrollView.scrollWheel(with: event)
+    }
+
+    /// How far the tiles are scrolled, for checks.
+    var scrolledBy: CGFloat { scrollView.contentView.bounds.minX }
 
     /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
     /// staying there, and the grouped strip's headings draw where the tiles now sit.
@@ -1071,7 +1090,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             let button = NSButton(title: chip.label + "  ×", target: nil, action: nil)
             button.controlSize = .small
             button.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-            button.bezelStyle = .recessed
+            button.bezelStyle = .inline
             button.lineBreakMode = .byTruncatingTail
             button.cell?.truncatesLastVisibleLine = true
             button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
@@ -1272,7 +1291,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let height = tileHeight
         switch asset(at: indexPath) {
         case .file:
-            return NSSize(width: AssetFileItem.size.width, height: min(height, AssetFileItem.size.height))
+            return NSSize(width: Metrics.fileWidth, height: height)
         case .text, nil:
             return NSSize(width: Metrics.textWidth, height: height)
         case .photo(let photo)?:
@@ -1286,12 +1305,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                         insetForSectionAt section: Int) -> NSEdgeInsets {
         let band = !compact && sections[safe: section]?.label != nil ? Metrics.headingBand : 0
         let vertical = compact ? Metrics.compactInset : 0
-        if activeTab == .file {
-            // What whole rows leave is kept free at the end: the layout would put it between the rows.
-            let row = AssetFileItem.size.height + Metrics.fileSpacing, rows = max(1, ((tileHeight + Metrics.fileSpacing) / row).rounded(.down))
-            let rest = max(0, tileHeight - (rows * row - Metrics.fileSpacing)), top = compact ? (rest / 2).rounded(.down) : 0
-            return NSEdgeInsets(top: vertical + top, left: Metrics.sideInset, bottom: vertical + rest - top, right: Metrics.sideInset)
-        }
         // Grouped runs sit apart, as Electron's grouped strip gaps them; the edges keep the strip's inset.
         let leading = sections[safe: section]?.label == nil || section == 0 ? Metrics.sideInset : Metrics.groupSpacing
         let trailing = section == sections.count - 1 ? Metrics.sideInset : 8
@@ -1305,7 +1318,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         minimumInteritemSpacingForSectionAt section: Int) -> CGFloat {
-        activeTab == .file ? Metrics.fileSpacing : Metrics.tileSpacing
+        Metrics.tileSpacing
     }
 
     /// The parts of the text and file cards in sight, by asset, in their card's coordinates; for checks.

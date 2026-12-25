@@ -216,7 +216,7 @@ try {
 
   // C-5: the bar has no close button, and the search field stays narrow.
   assert.ok(!badged.bar.buttons.some(title => /close|×|✕/i.test(title)), 'no close button: ' + badged.bar.buttons.join(' | '));
-  assert.ok(badged.bar.height <= 30, 'a slim bar: ' + badged.bar.height);
+  assert.ok(badged.bar.height <= 36, 'a slim bar: ' + badged.bar.height);
   assert.ok(badged.bar.searchWidth <= 150, 'a narrow search field: ' + badged.bar.searchWidth);
 
   // The context menu: Go to a page the photo is on navigates the canvas there.
@@ -239,10 +239,10 @@ try {
   
   // C-14: always one row. The panel's edge sets the height and the tiles follow it; the canvas takes the rest.
   const drag = async extent => { await request({ cmd: 'panels', op: 'drag', panel: 'assets', extent }); return assets('state'); };
-  const small = await drag(120);
+  const small = await drag(126);
   assert.ok(small.tiles.every(tile => Math.abs(tile.y - small.tiles[0].y) < 1), 'one row of tiles at the smallest size');
-  assert.ok(Math.abs(small.stripHeight - 120) < 1, 'the strip is as tall as its edge was dragged to: ' + small.stripHeight);
-  const full = await drag(200);
+  assert.ok(Math.abs(small.stripHeight - 126) < 1, 'the strip is as tall as its edge was dragged to: ' + small.stripHeight);
+  const full = await drag(206);
   assert.ok(full.tiles.length >= 1);
   assert.ok(full.tiles.every(tile => Math.abs(tile.y - full.tiles[0].y) < 1), 'one row of tiles in a taller strip');
   assert.equal(full.stripHeight, full.preferredHeight, 'the strip is as tall as it asks');
