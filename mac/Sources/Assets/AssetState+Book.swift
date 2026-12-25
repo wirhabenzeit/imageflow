@@ -37,7 +37,7 @@ extension AssetState {
         let texts = sources.texts.enumerated().map { index, text in
             let own = documents["markdown:" + text.id] ?? AssetDocument()
             return TextAsset(
-                id: text.id, title: own.excerpt?.heading ?? text.fileName, fileName: text.fileName, excerpt: own.excerpt?.body ?? "", words: own.excerpt?.words ?? 0,
+                id: text.id, title: own.excerpt?.heading ?? text.fileName, fileName: text.fileName, excerpt: own.excerpt?.body(below: own.excerpt?.heading ?? text.fileName) ?? "", words: own.excerpt?.words ?? 0,
                 originalPath: own.file?.path, usage: text.use.label, unused: text.use.isUnused, provider: text.isLinked ? "linked" : "package",
                 sourceState: own.state, sourceProblem: own.problem, repairs: Self.fileRepairs, importIndex: index, places: Self.places(text.use))
         }

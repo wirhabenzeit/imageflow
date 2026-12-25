@@ -237,8 +237,8 @@ struct AssetViewOptions: Codable, Equatable {
     var showCaptureTime = false
     /// Whether the tiles carry a badge for where an asset comes from (photo-view.ts `showSource`).
     var showSourceIndicators = true
-    /// Thumbnail size from 0 (smallest one-row tiles) to 1 (largest, filling the strip).
-    var tileScale = 1.0
+    /// The height the panel was dragged to; nil until then.
+    var height: Double?
 
     static let standard = AssetViewOptions()
 
@@ -253,8 +253,14 @@ struct AssetViewOptions: Codable, Equatable {
         }
         showCaptureTime = (try? container.decode(Bool.self, forKey: .showCaptureTime)) ?? false
         showSourceIndicators = (try? container.decode(Bool.self, forKey: .showSourceIndicators)) ?? true
-        tileScale = min(1, max(0, (try? container.decode(Double.self, forKey: .tileScale)) ?? 1))
+        height = try? container.decode(Double.self, forKey: .height)
+        // Earlier builds kept the value of a size slider instead, from tiles of 56 pt to 120 pt.
+        if height == nil, let scale = try? decoder.container(keyedBy: Earlier.self).decode(Double.self, forKey: .tileScale), scale.isFinite {
+            height = (44 + 56 + 64 * min(1, max(0, scale))).rounded()
+        }
     }
+
+    private enum Earlier: String, CodingKey { case tileScale }
 
     init() {}
 }

@@ -73,9 +73,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Whether the service was last told that the user is editing in the page, and which service (a new one knows nothing).
     private(set) var reportedEditing: (service: ObjectIdentifier?, active: Bool)?
     private(set) var editBarState: EditBarState = .none
+    /// The compact or hidden strip's height, and the one an expanded strip is dragged to: less than a window's own size, so that a
+    /// small window shortens the strip and not the strip the window.
     private var assetStripHeight: NSLayoutConstraint!
+    private var assetStripWanted: NSLayoutConstraint!
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
     private let assetStripEdge = PanelEdgeView()
+    /// While the strip's edge is dragged: its height before.
+    private var assetStripBeforeDrag: CGFloat?
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
     private(set) var assetsMode: PanelMode = .expanded
@@ -260,6 +265,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         banner.translatesAutoresizingMaskIntoConstraints = false
         canvasColumn.addSubview(banner, positioned: .above, relativeTo: nil)
         assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
+        assetStripWanted = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
+        assetStripWanted.priority = NSLayoutConstraint.Priority(480)
         NSLayoutConstraint.activate([
             banner.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 10),
             banner.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
@@ -275,7 +282,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             assetStrip.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             assetStrip.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
             assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor),
-            assetStripHeight,
+            assetStripWanted,
+            assetStrip.heightAnchor.constraint(lessThanOrEqualTo: canvasColumn.heightAnchor, multiplier: 0.5),
 
             // A few points either side of the strip's top edge; along the column's bottom while hidden.
             assetStripEdge.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
@@ -500,11 +508,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// The slider set a new tile height: the strip's height follows it and the canvas takes the difference (C-14).
+    /// The strip wants another height: the canvas takes the difference, by the same resize as a window's (C-14).
     private func assetStripResized() {
         guard assetsMode == .expanded else { return }
-        assetStripHeight.constant = assetStrip.preferredHeight
+        placeAssetStrip()
         panelsResized()
+    }
+    private func placeAssetStrip() {
+        let height = assetsMode == .hidden ? 0 : assetStrip.preferredHeight
+        (assetStripHeight.constant, assetStripWanted.constant) = (height, height)
+        // In this order when both change: never two at once.
+        if assetsMode == .expanded { assetStripHeight.isActive = false; assetStripWanted.isActive = true }
+        else { assetStripWanted.isActive = false; assetStripHeight.isActive = true }
     }
 
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then the service removes the entries
@@ -1298,12 +1313,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A panel changed its mode or size: lay the window out, keep the edited sheet in view, and let the live
     /// editor follow. The canvas's resize can carry the selected sheet out of the viewport, and the settle that
     /// follows a scroll would then select whichever sheet is at the centre: a panel change never selects.
+    /// While the strip's edge is dragged the canvas stays where it was scrolled to, also when the edited sheet leaves it: jumping back
+    /// to that sheet in the middle of a drag would lose the place.
     func panelsResized() {
         window.contentView?.layoutSubtreeIfNeeded()
         lastSelection = ProcessInfo.processInfo.systemUptime
         settling?.cancel()
         let frames = canvas.document.sheetFrames
-        if frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
+        if assetStripBeforeDrag == nil, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
             _ = canvas.document.ensureRectVisible(frames[requested], padding: 10)
         }
         placeBrowser()
@@ -1954,7 +1971,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetsMode = mode
         assetStrip.isHidden = mode == .hidden
         assetStrip.compact = mode == .compact
-        assetStripHeight.constant = mode == .hidden ? 0 : assetStrip.preferredHeight
+        placeAssetStrip()
         // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
         if mode == .hidden, let responder = window.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
             window.makeFirstResponder(canvas)
@@ -1964,12 +1981,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         refreshChrome()
     }
 
-    /// A drag of the strip's top edge to `extent` above the column's bottom: the strip has one expanded
-    /// height, so the drag snaps between it, the compact row and nothing (`PanelMode.dragged`).
+    /// A drag of the strip's top edge to `extent` above the column's bottom: the strip follows it down to its least height, and
+    /// then snaps to the compact row and to nothing (`PanelMode.dragged`). One that ends there leaves the height as it was, for
+    /// when the strip is expanded again.
     private func assetStripDragged(to extent: CGFloat, ended: Bool) {
-        let mode = PanelMode.dragged(extent: extent, minimum: AssetStripView.stripHeight,
-                                     compact: AssetStripView.compactHeight).mode
+        let (mode, height) = PanelMode.dragged(extent: extent, minimum: AssetStripView.minimumHeight, compact: AssetStripView.compactHeight)
+        let before = assetStripBeforeDrag ?? assetStrip.viewOptions.height.map { CGFloat($0) } ?? AssetStripView.stripHeight
+        assetStripBeforeDrag = before
+        defer { if ended { assetStripBeforeDrag = nil } }
+        if mode == .expanded { assetStrip.setPanelHeight(min(height, canvasColumn.bounds.height / 2), isOver: ended) }
         if mode != assetsMode { setAssetsMode(mode) }
+        if mode != .expanded, ended { assetStrip.setPanelHeight(before, isOver: true) }
     }
 
     /// Asks the document service for the strip's state without disturbing the editor or the command in
@@ -2487,17 +2509,27 @@ final class PanelEdgeView: NSView {
         addCursorRect(bounds, cursor: .resizeUpDown)
     }
 
+    /// How far from the edge itself the pointer took hold of it: a press alone moves nothing.
+    private var hold: CGFloat = 0
+    private var isDragged = false
+
+    override func mouseDown(with event: NSEvent) {
+        (hold, isDragged) = (event.locationInWindow.y - convert(NSPoint(x: 0, y: bounds.midY), to: nil).y, false)
+    }
+
     override func mouseDragged(with event: NSEvent) {
+        isDragged = true
         report(event, ended: false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        report(event, ended: true)
+        if isDragged { report(event, ended: true) }
+        (hold, isDragged) = (0, false)
     }
 
     private func report(_ event: NSEvent, ended: Bool) {
         guard let origin = extentOrigin?() else { return }
-        onDrag?(event.locationInWindow.y - origin, ended)
+        onDrag?(event.locationInWindow.y - hold - origin, ended)
     }
 }
 

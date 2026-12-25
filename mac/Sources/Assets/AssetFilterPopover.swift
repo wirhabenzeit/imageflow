@@ -57,7 +57,7 @@ final class AssetFilterPopover: NSPopover {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 0, bottom: 12, right: 0)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let noun = kind.nounPlural.capitalized
@@ -81,6 +81,8 @@ final class AssetFilterPopover: NSPopover {
                 let button = NSButton(title: AssetFilter.sourceTitle(source), target: self, action: #selector(sourcePressed))
                 button.controlSize = .small
                 button.bezelStyle = .recessed
+                button.image = AssetSourceBadge.image(for: source)
+                button.imagePosition = .imageLeading
                 button.setButtonType(.pushOnPushOff)
                 button.state = filter.sources.contains(source) ? .on : .off
                 button.tag = index
@@ -190,17 +192,19 @@ final class AssetFilterPopover: NSPopover {
         // Opaque, like the book check: the glass popover let the photos behind it show through the controls.
         let content = OpaquePopoverBackgroundView(frame: NSRect(x: 0, y: 0, width: 292, height: 100))
         content.addSubview(stack)
+        // The margins at the sides are constraints: a row wider than the others runs over a stack's own insets.
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         ])
         contentViewController = NSViewController()
         contentViewController?.view = content
         contentViewController?.view.layoutSubtreeIfNeeded()
         let fitting = content.fittingSize
-        contentSize = NSSize(width: 292, height: ceil(fitting.height))
+        // Four sources with their names are wider than the rest.
+        contentSize = NSSize(width: max(292, ceil(fitting.width)), height: ceil(fitting.height))
         setAccessibilityLabel("Filter \(kind.nounPlural)")
     }
 

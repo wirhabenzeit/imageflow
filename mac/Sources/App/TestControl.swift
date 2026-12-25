@@ -698,7 +698,9 @@ final class TestControl {
         }
         let canvas = book.canvas
         let sheet = canvas.document.sheetFrames.first
+        let visible = canvas.contentView.bounds
         reply(["magnification": canvas.magnification, "percent": canvas.printZoom * 100, "fitted": canvas.isFitted,
+               "visible": [visible.minX, visible.minY, visible.width, visible.height],
                "approximate": canvas.displayScale.approximate, "pointsPerMM": canvas.displayScale.pointsPerMillimeter,
                "sheetWidthMM": canvas.sheetWidthMM.map { Double($0) } ?? 0,
                "sheetWidthPoints": Double((sheet?.width ?? 0) * canvas.magnification),
@@ -861,14 +863,13 @@ final class TestControl {
             if let show = command["showCaptureTime"] as? Bool { options.showCaptureTime = show }
             if let show = command["showSourceIndicators"] as? Bool { options.showSourceIndicators = show }
             if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
-            if let scale = command["tileScale"] as? Double { options.tileScale = scale }
             strip.setViewOptions(options)
         case "select":
             strip.select(ids: command["ids"] as? [String] ?? [])
         case "shot":
             // The strip as drawn, for the visual comparisons.
             guard let path = command["path"] as? String else { return reply(["error": "shot needs a path"]) }
-            let shot = (command["menu"] as? String).map { Self.menuShot(strip, menu: $0, path: path) } ?? Self.stripShot(strip, path: path)
+            let shot = (command["menu"] as? String).map { Self.menuShot(strip, menu: $0, path: path) } ?? Self.shot(strip, path: path)
             guard shot else {
                 return reply(["error": "could not capture the strip"])
             }
@@ -893,6 +894,10 @@ final class TestControl {
             switch command["do"] as? String {
             case "open": strip.openFilterPopover()
             case "close": strip.closeFilterPopover()
+            case "shot":
+                guard let path = command["path"] as? String, let content = strip.filterPopoverContent, Self.shot(content, path: path) else {
+                    return reply(["error": "could not capture the popover"])
+                }
             case "choose":
                 guard let title = command["title"] as? String, strip.chooseInFilterPopover(titled: title) else {
                     return reply(["error": "no popover control " + (command["title"] as? String ?? "")])
@@ -965,8 +970,9 @@ final class TestControl {
             "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
             "stripHeight": strip.frame.height,
             "preferredHeight": strip.preferredHeight,
-            "bar": ["height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth],
+            "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,
+            "cards": strip.cardParts.mapValues { $0.map { ["name": $0.name, "text": $0.text, "frame": [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height]] as [String: Any] } },
             "gapMinutes": strip.viewOptions.gapMinutes,
             "showSourceIndicators": strip.viewOptions.showSourceIndicators,
             "tab": strip.activeTab.rawValue,
@@ -975,7 +981,6 @@ final class TestControl {
             "search": strip.searchText,
             "sort": strip.viewOptions.photoSort.rawValue,
             "grouping": strip.viewOptions.grouping.rawValue,
-            "tileScale": strip.viewOptions.tileScale,
             "displayedIDs": strip.displayedIDs,
             "selectedIDs": strip.selectedIDs,
             "sections": strip.sectionLabels,
@@ -1188,12 +1193,16 @@ final class TestControl {
         return saved
     }
 
-    private static func stripShot(_ strip: AssetStripView, path: String) -> Bool {
-        let bounds = strip.bounds
-        guard bounds.width > 1, bounds.height > 1, let rep = strip.bitmapImageRepForCachingDisplay(in: bounds) else { return false }
-        strip.cacheDisplay(in: bounds, to: rep)
+    private static func shot(_ view: NSView, path: String) -> Bool {
+        let bounds = view.bounds
+        guard bounds.width > 1, bounds.height > 1, let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return false }
+        view.cacheDisplay(in: bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+
+    private static func barControls(_ strip: AssetStripView) -> [[String: Any]] {
+        strip.barControls.map { ["name": $0.name, "title": $0.title, "toolTip": $0.toolTip ?? "", "isCut": $0.isCut, "frame": [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height]] }
     }
 
     /// A menu's titles in order, a submenu's as "Parent > Child", a checked item's with a leading "✓ " and a

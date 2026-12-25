@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // The tile chrome the strip's three tile kinds share (C-1): no card, a rounded shape, the selection ring,
 // and the badges a photo carries — where it comes from (C-2), how often the book uses it, when it was
@@ -34,6 +35,14 @@ protocol AssetTile: NSCollectionViewItem {
 final class AssetTileView: NSView {
     var isSelected = false {
         didSet { if oldValue != isSelected { needsDisplay = true } }
+    }
+
+    /// Places what is on the tile, for one whose content depends on its height.
+    var onLayout: ((NSRect) -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?(bounds)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -227,8 +236,8 @@ final class AssetCountBadge: NSView {
 }
 
 /// Where an asset comes from, one small mark (C-2): a book for the package, a chain for a linked file,
-/// "Lr" for Lightroom Classic, a flower for Apple Photos — the marks SourceBadge.tsx draws where the
-/// app's own icon is missing.
+/// and for a photo of Lightroom Classic or Apple Photos that app's own icon, or "Lr" and a flower where the app is not on this
+/// Mac (SourceBadge.tsx).
 @MainActor
 final class AssetSourceBadge: NSView {
     enum Origin: String {
@@ -270,8 +279,32 @@ final class AssetSourceBadge: NSView {
 
     private var origin: Origin = .package
 
+    /// The icons of the apps on this Mac, asked for once.
+    static let appIcons: [Origin: NSImage] = {
+        var icons: [Origin: NSImage] = [:]
+        // Lightroom Classic where its installer puts it, as desktop/main.ts looks for it.
+        let apps = [(Origin.lightroom, "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app"), (.photos, "/System/Applications/Photos.app")]
+        for (origin, path) in apps where FileManager.default.fileExists(atPath: path) { icons[origin] = NSWorkspace.shared.icon(forFile: path) }
+        return icons
+    }()
+    /// Whether the marks stand in for the apps' icons, for tests.
+    var drawsMarks = false
+    /// What the badge shows, as an image for a button.
+    static func image(for provider: String, size: CGFloat = 14) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let badge = AssetSourceBadge(frame: rect)
+            badge.origin = Origin(provider: provider)
+            badge.draw(rect)
+            return true
+        }
+    }
+
     override func draw(_ rect: NSRect) {
         let bounds = self.bounds
+        if !drawsMarks, let icon = Self.appIcons[origin] {
+            icon.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            return
+        }
         switch origin {
         case .lightroom:
             NSColor(calibratedRed: 0, green: 0.12, blue: 0.21, alpha: 1).setFill()
@@ -293,7 +326,8 @@ final class AssetSourceBadge: NSView {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .foregroundColor: color
         ]
-        (text as NSString).draw(in: bounds, withAttributes: attributes)
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attributes)
     }
 
     private func drawSymbol(named name: String, color: NSColor) {
@@ -309,18 +343,14 @@ final class AssetSourceBadge: NSView {
     /// Apple Photos' flower: six petals around the centre, as SourceBadge.tsx outlines it.
     private func drawFlower(color: NSColor) {
         color.setStroke()
-        let saved = NSGraphicsContext.current
         for step in 0..<6 {
-            NSGraphicsContext.current = saved
-            let transform = NSAffineTransform()
-            transform.translateX(by: bounds.midX, yBy: bounds.midY)
-            transform.rotate(byDegrees: CGFloat(step) * 60)
-            transform.concat()
-            let petal = NSBezierPath(ovalIn: NSRect(x: -1.5, y: 1.5, width: 3, height: 4.5))
-            petal.lineWidth = 1.1
+            let petal = NSBezierPath(ovalIn: NSRect(x: -1.4, y: 0.7, width: 2.8, height: 4.2)), turn = NSAffineTransform()
+            turn.translateX(by: bounds.midX, yBy: bounds.midY)
+            turn.rotate(byDegrees: CGFloat(step) * 60)
+            petal.transform(using: turn as AffineTransform)
+            petal.lineWidth = 0.9
             petal.stroke()
         }
-        NSGraphicsContext.current = saved
     }
 }
 
@@ -423,6 +453,8 @@ struct AssetTileDetail: Equatable {
     var timeOnly = false
     /// Whether a photo that is not as it should be says so (`assetStateLabel`).
     var showState = false
+    /// The tile is taller than its thumbnail is sharp at.
+    var isLarge = false
 }
 
 /// The photo's own picture, filling its tile edge to edge with rounded corners (C-1): nothing but the
@@ -513,6 +545,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     private var tileView: AssetTileView!
     private(set) var assetID: String?
     private(set) var configuredPath: String?
+    private var isLarge = false
 
     override func loadView() {
         let tile = AssetTileView(frame: .zero)
@@ -551,6 +584,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     func configure(photo: PhotoAsset, at index: Int, selected: Bool, detail: AssetTileDetail) {
         let previousID = assetID
         assetID = photo.id
+        isLarge = detail.isLarge
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: photo.id)
 
@@ -575,6 +609,18 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             .compactMap { $0 }.joined(separator: "\n")
 
         configureThumbnail(photo: photo, previousID: previousID)
+        if detail.isLarge { sharpen(photo) }
+    }
+
+    /// Over the thumbnail, which stands until the photo's own file is decoded. One that is not here (Lightroom's, Photos'), or whose format
+    /// takes long, keeps the thumbnail.
+    private func sharpen(_ photo: PhotoAsset) {
+        guard let path = photo.originalPath, photo.sourceState ?? "available" == "available",
+              ["jpg", "jpeg", "png", "heic", "webp"].contains((path as NSString).pathExtension.lowercased()) else { return }
+        AssetThumbnailCache.large.request(path: path) { [weak self] image in
+            guard let self, let image, self.assetID == photo.id, self.isLarge else { return }
+            (self.thumbnailView.image, self.thumbnailView.loadState) = (image, .loaded)
+        }
     }
 
     /// One mark in the bottom-right chip — flag first, then favourite, then stars — and the colour label
@@ -623,32 +669,52 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
     }
 }
 
-/// One text clip as a card (C-7): the preview fills the card in the book's serif face with the heading
-/// inline in bold, the title row with its pencil above, the file name small under it, and one plain line
-/// "620 words · Pages 6–7, 14–15" that never truncates the word count.
+/// A label of a card: it never draws outside its frame.
+@MainActor
+private func cardLabel(_ size: CGFloat, _ weight: NSFont.Weight = .regular, color: NSColor = .labelColor, truncating: NSLineBreakMode = .byTruncatingTail) -> NSTextField {
+    let label = NSTextField(labelWithString: "")
+    label.font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+    (label.textColor, label.lineBreakMode, label.maximumNumberOfLines, label.clipsToBounds) = (color, truncating, 1, true)
+    return label
+}
+
+/// What is wrong with a card's source, before the rest of its last line, as Electron's warning badge: in orange where somebody has to act.
+@MainActor
+private func cardLine(state: String?, _ rest: [String]) -> NSAttributedString {
+    let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    let line = NSMutableAttributedString(string: (state.map { _ in " · " } ?? "") + rest.joined(separator: " · "), attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+    if let state { line.insert(NSAttributedString(string: state, attributes: [.font: font, .foregroundColor: NSColor.systemOrange]), at: 0) }
+    line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
+    return line
+}
+
+/// One text as a card, as Electron's `.source-text`: its name with the pencil, how it goes on in the book's serif face, and one plain line
+/// "620 words · Pages 6–7, 14–15". Electron names the card by the file and begins the excerpt with the text's heading. Here the
+/// heading is the name, said once, and the file's name stands small below it where the card is tall enough.
 @MainActor
 final class AssetTextItem: NSCollectionViewItem, AssetTile {
-    private let titleRow = NSStackView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = cardLabel(12, .semibold)
     private let editButton = NSButton()
-    private let fileNameLabel = NSTextField(labelWithString: "")
+    private let sourceBadge = AssetSourceBadge(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
+    private let fileNameLabel = cardLabel(10, color: .tertiaryLabelColor, truncating: .byTruncatingMiddle)
     private let excerptLabel = NSTextField(wrappingLabelWithString: "")
-    private let footerLabel = NSTextField(labelWithString: "")
+    private let footerLabel = cardLabel(10, color: .secondaryLabelColor)
     private var tileView: AssetTileView!
+
+    /// The parts of the card, for checks.
+    var parts: [(name: String, text: String, view: NSView)] {
+        [("title", titleLabel.stringValue, titleLabel as NSView), ("edit", "", editButton), ("file", fileNameLabel.stringValue, fileNameLabel),
+         ("excerpt", excerptLabel.stringValue, excerptLabel), ("line", footerLabel.stringValue, footerLabel)].filter { !$0.2.isHidden }
+    }
 
     override func loadView() {
         let tile = AssetTileView(frame: .zero)
         tileView = tile
         view = tile
 
-        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.cell?.truncatesLastVisibleLine = true
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
         editButton.bezelStyle = .inline
+        editButton.isBordered = false
         editButton.controlSize = .small
         editButton.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
         editButton.imagePosition = .imageOnly
@@ -656,110 +722,68 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
         editButton.toolTip = "Edit Text…"
         editButton.setAccessibilityLabel("Edit Text")
 
-        titleRow.orientation = .horizontal
-        titleRow.alignment = .centerY
-        titleRow.spacing = 4
-        titleRow.addView(titleLabel, in: .leading)
-        titleRow.addView(editButton, in: .trailing)
-
-        fileNameLabel.font = NSFont.systemFont(ofSize: 9, weight: .regular)
-        fileNameLabel.textColor = .tertiaryLabelColor
-        fileNameLabel.lineBreakMode = .byTruncatingMiddle
-        fileNameLabel.maximumNumberOfLines = 1
-        fileNameLabel.cell?.truncatesLastVisibleLine = true
-        fileNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        excerptLabel.font = assetSerifFont
-        excerptLabel.textColor = .secondaryLabelColor
-        excerptLabel.maximumNumberOfLines = 0
+        excerptLabel.isSelectable = false
         excerptLabel.lineBreakMode = .byWordWrapping
         excerptLabel.cell?.truncatesLastVisibleLine = true
-        excerptLabel.cell?.wraps = true
-        // The excerpt gives way to the footer: it shows as many whole lines as fit (viewDidLayout).
-        excerptLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(100), for: .vertical)
-        excerptLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(100), for: .vertical)
+        excerptLabel.clipsToBounds = true
 
-        footerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular)
-        footerLabel.textColor = .tertiaryLabelColor
-        footerLabel.lineBreakMode = .byTruncatingTail
-        footerLabel.maximumNumberOfLines = 1
-        footerLabel.cell?.truncatesLastVisibleLine = true
-        footerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        footerLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        for subview in [sourceBadge, titleLabel, editButton, fileNameLabel, excerptLabel, footerLabel] as [NSView] { tile.addSubview(subview) }
+        tile.onLayout = { [weak self] in self?.place(in: $0) }
+    }
 
-        for subview in [titleRow, fileNameLabel, excerptLabel, footerLabel] as [NSView] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            tile.addSubview(subview)
+    private static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: assetSerifFont))
+
+    /// From the top the name, the file's name and as many whole lines of the text as there is room for above the last line. What finds no room is not shown.
+    private func place(in bounds: NSRect) {
+        let left: CGFloat = 10, width = bounds.width - 2 * left, inset: CGFloat = bounds.height < 90 ? 6 : 8
+        func frame(_ top: CGFloat, _ height: CGFloat, x: CGFloat? = nil, width other: CGFloat? = nil) -> NSRect {
+            NSRect(x: x ?? left, y: bounds.maxY - top - height, width: max(0, other ?? width), height: height)
         }
-        NSLayoutConstraint.activate([
-            titleRow.topAnchor.constraint(equalTo: tile.topAnchor, constant: 8),
-            titleRow.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
-            titleRow.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -8),
-
-            fileNameLabel.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 1),
-            fileNameLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
-            fileNameLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -10),
-
-            excerptLabel.topAnchor.constraint(equalTo: fileNameLabel.bottomAnchor, constant: 4),
-            excerptLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
-            excerptLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -10),
-            excerptLabel.bottomAnchor.constraint(lessThanOrEqualTo: footerLabel.topAnchor, constant: -4),
-
-            footerLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
-            footerLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -10),
-            footerLabel.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -8)
-        ])
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        let lineHeight = ceil(assetSerifFont.ascender - assetSerifFont.descender + assetSerifFont.leading)
-        let available = view.bounds.height - 8 - titleRow.frame.height - 1 - fileNameLabel.frame.height - 4 - 4 - footerLabel.frame.height - 8
-        let lines = max(1, Int(floor(available / lineHeight)))
+        let badge: CGFloat = sourceBadge.isHidden ? 0 : 19
+        sourceBadge.frame = frame(inset + 1, 14, width: 14)
+        editButton.frame = frame(inset - 1, 17, x: bounds.maxX - 8 - 20, width: 20)
+        titleLabel.frame = frame(inset, 16, x: left + badge - 2, width: width - badge - 22)
+        var top = inset + 16
+        fileNameLabel.isHidden = fileNameLabel.stringValue.isEmpty || bounds.height < 100
+        if !fileNameLabel.isHidden { fileNameLabel.frame = frame(top, 14, x: left - 2, width: width + 4); top += 14 }
+        let last = bounds.height - inset - 14
+        footerLabel.frame = frame(last, 14, x: left - 2, width: width + 4)
+        top += 3
+        let lines = Int((last - 2 - top) / Self.lineHeight)
+        excerptLabel.isHidden = lines < 1
+        guard lines > 0 else { return }
         if excerptLabel.maximumNumberOfLines != lines { excerptLabel.maximumNumberOfLines = lines }
+        excerptLabel.frame = frame(top, CGFloat(lines) * Self.lineHeight, x: left - 2, width: width + 4)
     }
 
-    func configure(text: TextAsset, at index: Int, selected: Bool, showState: Bool = false, onEdit: (() -> Void)?) {
+    func configure(text: TextAsset, at index: Int, selected: Bool, showSourceBadge: Bool = false, showState: Bool = false, onEdit: (() -> Void)?) {
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: text.id)
 
         let title = text.title.isEmpty ? text.fileName : text.title
         titleLabel.stringValue = title
-        fileNameLabel.stringValue = text.fileName
+        fileNameLabel.stringValue = title == text.fileName ? "" : text.fileName
+        sourceBadge.configure(provider: text.provider)
+        sourceBadge.isHidden = !showSourceBadge
         editButton.isEnabled = onEdit != nil
         editButton.onAction { onEdit?() }
 
-        // The preview in the book's serif face, the heading inline in bold (Electron's `.source-excerpt`);
-        // a text without a heading keeps its file name for the title only.
-        if !text.excerpt.isEmpty {
-            let bold = NSFontManager.shared.convert(assetSerifFont, toHaveTrait: .boldFontMask)
-            let attributed = NSMutableAttributedString(string: text.excerpt, attributes: [
-                .font: assetSerifFont, .foregroundColor: NSColor.secondaryLabelColor
-            ])
-            if !text.title.isEmpty && text.title != text.fileName {
-                attributed.insert(NSAttributedString(string: text.title + " ", attributes: [
-                    .font: bold, .foregroundColor: NSColor.labelColor
-                ]), at: 0)
-            }
-            excerptLabel.attributedStringValue = attributed
-        } else {
-            excerptLabel.attributedStringValue = NSAttributedString(string: "No text yet", attributes: [
-                .font: assetSerifFont, .foregroundColor: NSColor.tertiaryLabelColor
-            ])
-        }
+        let state = showState ? assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem) : nil
+        // A text that is not here has no words to count, unless the book kept a copy.
+        let isAbsent = text.words == 0 && text.excerpt.isEmpty && text.sourceState != nil && text.sourceState != "available"
+        excerptLabel.attributedStringValue = NSAttributedString(
+            string: isAbsent ? (text.sourceState == "missing" ? "Missing file" : "The file cannot be read here") : text.excerpt.isEmpty && text.words == 0 ? "No text yet" : text.excerpt,
+            attributes: [.font: assetSerifFont, .foregroundColor: isAbsent ? NSColor.systemRed : text.excerpt.isEmpty ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor])
 
-        // One plain line, the word count first so truncation only ever cuts the pages (C-7).
+        // The word count first, so truncation only ever cuts the pages (C-7).
         let (usageText, placed) = assetUsageText(usage: text.usage, unused: text.unused)
         let words = text.words == 1 ? "1 word" : "\(text.words) words"
-        let state = showState ? assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem) : nil
-        footerLabel.attributedStringValue = NSAttributedString(string: (state.map { $0 + " · " } ?? "") + "\(words) · \(usageText)", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
-            .foregroundColor: NSColor.tertiaryLabelColor
-        ])
+        footerLabel.attributedStringValue = cardLine(state: state, isAbsent ? [usageText] : [words, usageText])
 
         view.setAccessibilityLabel(placed ? "\(text.title), \(usageText)" : "\(text.title), not placed")
         view.setAccessibilityIdentifier("assets.text.\(index)")
         view.toolTip = [text.title, usageText, state.map { text.sourceProblem ?? $0 }, text.originalPath ?? text.fileName].compactMap { $0 }.joined(separator: "\n")
+        view.needsLayout = true
     }
 
     func setCardSelected(_ selected: Bool) {
@@ -767,54 +791,40 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
     }
 }
 
-/// A file of the book's file parameters as a tile (C-3): the document's own icon above its name, with the
-/// use-count badge and the source badge photos carry. Electron's Files tab lists rows; the strip keeps
-/// its one horizontal run, so a file becomes an icon tile with its name beneath.
+/// A file of the book's file parameters, as a row of Electron's Files list: the document's icon, its name (and, for a linked file, its folder), and
+/// where the book uses it with what is wrong with it. The rows stand in columns, as many below each other as the panel is tall.
 @MainActor
 final class AssetFileItem: NSCollectionViewItem, AssetTile {
+    static let size = NSSize(width: 236, height: 44)
     private let iconView = NSImageView()
-    private let nameLabel = NSTextField(wrappingLabelWithString: "")
-    private let countBadge = AssetCountBadge(frame: .zero)
+    // Cut in the middle: the end of the name says what kind of file it is.
+    private let nameLabel = cardLabel(12, .medium, truncating: .byTruncatingMiddle)
+    private let lineLabel = cardLabel(10, color: .secondaryLabelColor)
     private let sourceBadge = AssetSourceBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
     private var tileView: AssetTileView!
     private(set) var assetID: String?
+
+    /// The parts of the card, for checks.
+    var parts: [(name: String, text: String, view: NSView)] {
+        [("icon", "", iconView as NSView), ("title", nameLabel.stringValue, nameLabel), ("line", lineLabel.stringValue, lineLabel), ("source", "", sourceBadge)].filter { !$0.2.isHidden }
+    }
 
     override func loadView() {
         let tile = AssetTileView(frame: .zero)
         tileView = tile
         view = tile
-
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.contentTintColor = .secondaryLabelColor
-        nameLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-        nameLabel.textColor = .labelColor
-        nameLabel.alignment = .center
-        nameLabel.maximumNumberOfLines = 2
-        nameLabel.lineBreakMode = .byWordWrapping
-        nameLabel.cell?.truncatesLastVisibleLine = true
+        for subview in [iconView, nameLabel, lineLabel, sourceBadge] as [NSView] { tile.addSubview(subview) }
+        tile.onLayout = { [weak self] in self?.place(in: $0) }
+    }
 
-        for subview in [iconView, nameLabel, countBadge, sourceBadge] as [NSView] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            tile.addSubview(subview)
-        }
-        NSLayoutConstraint.activate([
-            iconView.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
-            iconView.topAnchor.constraint(equalTo: tile.topAnchor, constant: 8),
-            iconView.widthAnchor.constraint(lessThanOrEqualToConstant: 48),
-            iconView.heightAnchor.constraint(lessThanOrEqualToConstant: 48),
-
-            nameLabel.topAnchor.constraint(greaterThanOrEqualTo: iconView.bottomAnchor, constant: 4),
-            nameLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -6),
-            nameLabel.bottomAnchor.constraint(lessThanOrEqualTo: tile.bottomAnchor, constant: -6),
-
-            countBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: 4),
-            countBadge.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -4),
-            sourceBadge.topAnchor.constraint(equalTo: tile.topAnchor, constant: 4),
-            sourceBadge.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 4),
-            sourceBadge.widthAnchor.constraint(equalToConstant: 16),
-            sourceBadge.heightAnchor.constraint(equalToConstant: 16)
-        ])
+    private func place(in bounds: NSRect) {
+        let middle = bounds.midY, left: CGFloat = 46, right = bounds.maxX - (sourceBadge.isHidden ? 8 : 30)
+        iconView.frame = NSRect(x: 8, y: middle - 16, width: 32, height: 32)
+        nameLabel.frame = NSRect(x: left, y: middle, width: right - left, height: 16)
+        lineLabel.frame = NSRect(x: left, y: middle - 15, width: right - left, height: 14)
+        sourceBadge.frame = NSRect(x: bounds.maxX - 24, y: middle - 8, width: 16, height: 16)
     }
 
     func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool, showState: Bool = false) {
@@ -822,19 +832,33 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: file.id)
 
-        let url = file.originalPath.map { URL(fileURLWithPath: $0) }
-        iconView.image = url.map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
+        showIcon(of: file)
         nameLabel.stringValue = file.fileName
-        countBadge.configure(uses: file.places?.count)
         sourceBadge.configure(provider: file.provider)
         sourceBadge.isHidden = !showSourceBadge
 
-        // As a file without a document's icon looks anyway; the words are the pointer's and VoiceOver's.
         let state = showState ? assetStateLabel(file.sourceState, isPending: false, problem: file.sourceProblem) : nil
-        view.setAccessibilityLabel("\(file.fileName), \(file.usage)" + (state.map { ", " + $0 } ?? ""))
+        let usage = file.unused || file.usage.isEmpty ? "Not used" : file.usage
+        // Electron says the folder of a linked file beside its name.
+        let folder = file.provider == "linked" ? file.originalPath.map { (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent } : nil
+        lineLabel.attributedStringValue = cardLine(state: state, [usage] + (folder.map { ["in " + $0] } ?? []))
+
+        view.setAccessibilityLabel("\(file.fileName), \(usage)" + (state.map { ", " + $0 } ?? ""))
         view.setAccessibilityIdentifier("assets.file.\(index)")
-        view.toolTip = [file.fileName, file.usage, state.map { file.sourceProblem ?? $0 } ?? "", file.originalPath ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        view.toolTip = [file.fileName, usage, state.map { file.sourceProblem ?? $0 } ?? "", file.originalPath ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        view.needsLayout = true
+    }
+
+    /// The icon of its kind, also for a file that is not here; a picture shows itself, as in Finder.
+    private func showIcon(of file: FileAsset) {
+        let type = UTType(filenameExtension: (file.fileName as NSString).pathExtension) ?? .data
+        iconView.image = file.originalPath.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSWorkspace.shared.icon(for: type)
+        iconView.alphaValue = file.originalPath == nil ? 0.5 : 1
+        guard type.conforms(to: .image), let path = file.originalPath else { return }
+        AssetThumbnailCache.shared.request(path: path) { [weak self] image in
+            guard let self, let image, self.assetID == file.id else { return }
+            self.iconView.image = NSImage(cgImage: image, size: .zero)
+        }
     }
 
     func setCardSelected(_ selected: Bool) {

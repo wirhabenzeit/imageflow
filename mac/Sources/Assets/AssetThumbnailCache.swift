@@ -9,9 +9,11 @@ import ImageIO
 @MainActor
 final class AssetThumbnailCache {
     static let shared = AssetThumbnailCache()
+    /// Of the few tiles in sight while the panel is tall, from the photos' own files: a thumbnail on disk has 240 pixels.
+    static let large = AssetThumbnailCache(maxEntries: 40, maxPixelSize: 1200, maxCost: 128 * 1024 * 1024)
 
     /// Longest edge of a decoded thumbnail: the largest tile artwork at 2x, with a little headroom.
-    static let maxPixelSize = 280
+    private let maxPixelSize: Int
 
     private let decodeQueue = DispatchQueue(
         label: "ch.wirhabenzeit.imageflow.assets.decode",
@@ -20,7 +22,7 @@ final class AssetThumbnailCache {
     )
 
     private let maxEntries: Int
-    private let maxCost = 48 * 1024 * 1024
+    private let maxCost: Int
     private var images: [String: CGImage] = [:]
     private var costs: [String: Int] = [:]
     private var recency: [String] = []
@@ -30,7 +32,8 @@ final class AssetThumbnailCache {
     /// Paths whose decode failed, bounded so a file that appears later is retried.
     private var failed = Set<String>()
 
-    init(maxEntries: Int = 160) {
+    init(maxEntries: Int = 160, maxPixelSize: Int = 280, maxCost: Int = 48 * 1024 * 1024) {
+        (self.maxPixelSize, self.maxCost) = (maxPixelSize, maxCost)
         self.maxEntries = max(1, maxEntries)
     }
 
@@ -68,7 +71,7 @@ final class AssetThumbnailCache {
         inFlight.insert(path)
         waiters[path] = [completion]
         let url = URL(fileURLWithPath: path)
-        let maxPixelSize = Self.maxPixelSize
+        let maxPixelSize = maxPixelSize
         decodeQueue.async { [weak self] in
             let image = Self.decode(url: url, maxPixelSize: maxPixelSize)
             Task { @MainActor [weak self] in

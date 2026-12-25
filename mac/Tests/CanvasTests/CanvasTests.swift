@@ -522,7 +522,7 @@ final class AssetStripTests: XCTestCase {
         let stored = try JSONDecoder().decode(AssetViewOptions.self, from: Data(#"{"photoSort":"name","tileScale":4,"future":1}"#.utf8))
         XCTAssertEqual(stored.photoSort, .name)
         XCTAssertEqual(stored.textSort, .importOrder)
-        XCTAssertEqual(stored.tileScale, 1, "clamped")
+        XCTAssertEqual(stored.height, 164, "the value of the earlier size slider, clamped")
         let roundTrip = try JSONDecoder().decode(AssetViewOptions.self, from: JSONEncoder().encode(stored))
         XCTAssertEqual(roundTrip, stored)
     }
@@ -582,8 +582,6 @@ final class AssetStripTests: XCTestCase {
         XCTAssertEqual(strip.selectedIDs, ["p0", "p3"])
         XCTAssertEqual(strip.contextMenu()?.items.first?.title, "Quick Look 2 Items")
 
-        strip.stepTileSize(-1)
-        XCTAssertEqual(strip.viewOptions.tileScale, 0.75)
         strip.compact = true
         XCTAssertEqual(strip.preferredHeight, AssetStripView.compactHeight)
         XCTAssertTrue(strip.sectionLabels.isEmpty, "no day headers in the compact row")
@@ -621,13 +619,13 @@ final class AssetStripTests: XCTestCase {
         strip.setViewOptions(options)
         XCTAssertEqual(strip.sectionLabels.count, 4)
         let viewTitles = strip.viewMenuItems().map(\.title)
-        for title in ["30 Minutes", "2 Hours", "6 Hours", "Custom…", "Larger Thumbnails", "Smaller Thumbnails"] {
+        for title in ["30 Minutes", "2 Hours", "6 Hours", "Custom…"] {
             XCTAssertTrue(viewTitles.contains(title), title)
         }
         XCTAssertFalse(viewTitles.contains("Show Source Indicators"), "only once photos come from several sources")
     }
 
-    func testFilesTabAndOneRowSizing() throws {
+    func testFilesTab() throws {
         let json = """
         {"photos":[],"texts":[],"files":[{"id":"fl-1","fileName":"route.gpx","originalPath":null,"usage":"Book settings","unused":false,"provider":"package"},
                                          {"id":"fl-2","fileName":"alpine.gpx","originalPath":null,"usage":"","unused":true,"provider":"linked"}],
@@ -648,15 +646,29 @@ final class AssetStripTests: XCTestCase {
         strip.setTab(.file)
         XCTAssertEqual(strip.visibleCount, 2)
 
-        // One row always: the slider sets the tile height and the strip's height follows it, never below compact.
-        XCTAssertEqual(AssetStripView.tileHeight(for: 1), AssetStripView.maxTileHeight)
-        XCTAssertEqual(AssetStripView.tileHeight(for: 0), AssetStripView.minTileHeight)
-        strip.setHeightScale(1)
-        let largest = strip.preferredHeight
-        strip.setHeightScale(0)
-        XCTAssertLessThan(strip.preferredHeight, largest)
-        XCTAssertGreaterThanOrEqual(strip.preferredHeight, AssetStripView.compactHeight)
-        XCTAssertEqual(AssetStripView.scale(forHeight: largest), 1, accuracy: 0.001)
+    }
+
+    func testTheHeightThatTheEdgeIsDraggedTo() throws {
+        let book = "height-" + UUID().uuidString, (_, strip) = makeStrip(), state = AssetState(photos: [photo("a")], texts: [], book: book)
+        defer { UserDefaults.standard.removeObject(forKey: "AssetStrip.view." + book) }
+        var asked = 0
+        strip.onPreferredHeightChanged = { asked += 1 }
+        strip.apply(state)
+        XCTAssertEqual([strip.preferredHeight, CGFloat(asked)], [AssetStripView.stripHeight, 0])
+        strip.setPanelHeight(300, isOver: false)
+        XCTAssertEqual([strip.preferredHeight, CGFloat(asked)], [300, 1])
+        for (height, bounded) in [(10, AssetStripView.minimumHeight), (5000, AssetStripView.maximumHeight), (240, 240)] as [(CGFloat, CGFloat)] {
+            strip.setPanelHeight(height, isOver: true)
+            XCTAssertEqual(strip.preferredHeight, bounded)
+        }
+        // Another window of the same book, later.
+        let (_, later) = makeStrip()
+        var isTold = false
+        later.onPreferredHeightChanged = { isTold = true }
+        later.apply(state)
+        XCTAssertEqual(later.preferredHeight, 240)
+        XCTAssertTrue(isTold)
+        XCTAssertFalse(later.viewMenuItems().contains { $0.title.contains("Thumbnails") })
     }
 
     func testStripAppliesStateTabsAndFilters() {

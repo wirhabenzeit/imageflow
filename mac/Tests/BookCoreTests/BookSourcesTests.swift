@@ -97,6 +97,12 @@ final class BookSourcesTests: XCTestCase {
         let note = "# [[Trip#Day 1|Day one]]\n\nSee [[Trip#Day 1]] ==now== %%not this%% ![[a.png]]\n> [!note]- Careful"
         XCTAssertEqual([excerpt(note, "obsidian").heading, excerpt(note, "obsidian").body], ["Day one", "See Trip > Day 1 now Careful"])
         XCTAssertEqual(excerpt("One – two, 3").words, 3)
+        // A list names the text above how it begins: the name is not said twice.
+        let twice = excerpt("---\ntitle: Karakol Valley\n---\n\n**Karakol valley**\n\nWe wake up early.")
+        XCTAssertEqual([twice.body, twice.body(below: "Karakol Valley")], ["Karakol valley We wake up early.", "We wake up early."])
+        XCTAssertEqual(excerpt("Kegety\n\nA pass.").body(below: "Kegety.md"), "A pass.")
+        XCTAssertEqual(excerpt("# Day 1\n\n## Day 1\nAn early start.").body(below: "Day 1"), "An early start.")
+        XCTAssertEqual(excerpt("We wake up early.").body(below: "We"), "We wake up early.")
         XCTAssertEqual(excerpt("").words, 0)
     }
 }
