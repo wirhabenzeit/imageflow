@@ -1,14 +1,14 @@
 // Builds and opens the native app on a disposable copy of the starter book.
-// Usage: npm run build && node mac/run.mjs [--webkit | --swift-document] [--as-app] [--book PATH | --edit PATH [--state DIR]]
+// Usage: npm run build && node mac/run.mjs [--webkit | --document-service] [--as-app] [--book PATH | --edit PATH [--state DIR]]
 // --as-app starts the app through LaunchServices (`open`), as the Finder does: ImageFlow, not the terminal, is then the
 // app macOS asks about Photos and about the folders the book and this checkout are in. Without it the app is a child of
 // this shell and the terminal answers for it: Photos pictures then need a terminal that declares Photos use
 // (NSPhotoLibraryUsageDescription), or macOS refuses the request or ends the app.
 // --book PATH opens a copy of that .imageflow book instead of the starter; the original is never written.
 // --edit PATH opens that book where it is: edits are saved into it, under the writer lock the desktop app takes.
-// --swift-document runs the app that opens books as documents (mac/README.md). It has no edits in place through the service, so --book and the starter are
-// copied into the work folder here, with a state folder of their own that goes with them. A book opened with --edit, or by File > Open, has its state in
-// ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
+// --book and the starter are copied into the work folder here, with a state folder of their own that goes with them. A book opened with --edit, or by
+// File > Open, has its state in ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
+// --document-service runs the app as it was before it owned its books: one window, whose book mac/service has. --webkit always does.
 import { spawn, execFileSync } from 'node:child_process';
 import { constants, cpSync, createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,10 +18,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
 const asApp = process.argv.includes('--as-app');
-const swiftDocument = process.argv.includes('--swift-document');
-// The WebKit build has no pages to read a template in; the app would say so too.
-if (webkit && swiftDocument) { console.error('--swift-document needs the build with the CEF editor: leave out --webkit.'); process.exit(2); }
-const usage = () => { console.error('Usage: node mac/run.mjs [--webkit | --swift-document] [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
+const swiftDocument = !webkit && !process.argv.includes('--document-service');
+const usage = () => { console.error('Usage: node mac/run.mjs [--webkit | --document-service] [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
 function pathArgument(flag) {
   const index = process.argv.indexOf(flag);
   if (index < 0) return undefined;
@@ -50,12 +48,11 @@ if (editPath) { delete env.IMAGEFLOW_BOOK; env.IMAGEFLOW_EDIT = editPath; env.IM
 execFileSync('bash', ['mac/build.sh', ...(webkit ? ['--webkit'] : [])], { cwd: root, stdio: 'inherit' });
 const work = mkdtempSync(join(tmpdir(), 'imageflow-native-'));
 const appArguments = [
-  '--work', work, '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
+  '--work', work, ...(swiftDocument ? [] : ['--document-service', '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs')]),
   ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
 ];
 if (swiftDocument) {
   for (const name of ['IMAGEFLOW_BOOK', 'IMAGEFLOW_EDIT', 'IMAGEFLOW_EDIT_LAUNCH']) delete env[name];
-  appArguments.push('--swift-document');
   if (statePath) appArguments.push('--state', statePath);
   let book = editPath;
   if (!book) {

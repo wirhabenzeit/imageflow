@@ -11,7 +11,7 @@ let package = Package(
     products: [.library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"])],
     targets: [
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
-        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "FollowOrder.swift", "ServiceRestart.swift", "SheetNames.swift"]),
+        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "ServiceRestart.swift", "SheetNames.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .target(name: "ImageFlowPictures", path: "Sources/Pictures"),
         .target(name: "ImageFlowBook", path: "Sources/Book"),

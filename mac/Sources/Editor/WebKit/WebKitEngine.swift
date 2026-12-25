@@ -16,7 +16,7 @@ final class WebKitEngine: EditorEngine {
     }
 
     /// `sites`: only for books opened as documents, which this engine does not open.
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView? {
         guard let initial = URL(string: url) else { return nil }
         return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial,
                                                   rule: NavigationRule(page: url, frames: renderURL), channel: channel)
@@ -65,8 +65,8 @@ final class WebKitEngine: EditorEngine {
 
     private static let previewWidth = 2400
 
-    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String, secret: String,
-                             service: DocumentService) async throws -> PreviewRenderer {
+    func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer {
+        guard let (base, cookieName, secret) = source.session else { throw EditorError("The book has no session for its previews.") }
         let snapshotter = SheetSnapshotter()
         // Parsed from a header because HTTPCookiePropertyKey has no HttpOnly: page script must not read the secret.
         let header = "\(cookieName)=\(secret); Path=/; HttpOnly; SameSite=Strict"

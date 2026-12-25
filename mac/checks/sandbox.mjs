@@ -16,7 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const bundle = resolve('.build/mac/ImageFlow.app');
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-sandbox-'));
-const appArguments = work => ['--work', work, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
+const appArguments = work => ['--work', work, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
   '--use-mock-keychain', '--disable-background-networking'];
 const environment = work => ({ ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache') });
 

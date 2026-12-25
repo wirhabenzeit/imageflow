@@ -59,6 +59,22 @@ extension BookWindowController {
         if editing != nil { return changeSources { try await $0.locate(key, at: path) } }
         runBookChange(.source) { LocateSourceRequest(sheet: $0, key: key, path: path) }
     }
+    func removeSources(_ keys: [String]) {
+        if editing != nil { return changeSources { try await $0.remove(keys) } }
+        runBookChange(.source) { RemoveSourcesRequest(sheet: $0, keys: keys) }
+    }
+    func renameSource(_ key: String, to name: String) {
+        if editing != nil { return changeSources { try await $0.rename(key, to: name) } }
+        runBookChange(.source) { RenameSourceRequest(sheet: $0, key: key, name: name) }
+    }
+    /// Of a book that the app edits: an empty text, which its program then opens.
+    func addText(_ file: String) {
+        changeSources { [weak self] editing in
+            let (words, place) = try await editing.newText(file)
+            self?.editText(path: place.path)
+            return words
+        }
+    }
     func locateMissing(in folder: String) {
         report("Looking for the originals…")
         if editing != nil { return changeSources { try await $0.locate(in: folder) } }

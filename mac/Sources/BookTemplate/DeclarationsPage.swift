@@ -37,20 +37,20 @@ public struct DeclarationsPage: Sendable {
     private let data: Data
 
     /// `file`: the compiled template (`BookTemplate.Outcome.bundle`). `app`: the folder of the built editor app. `templateID`: of the template that the book names, which the page
-    /// compares with the one that is there. Nil when the file is no whole bundle. Not for the main thread: it reads the file.
-    public init?(bundle file: URL, app: URL, templateID: String) {
+    /// compares with the one that is there. `format`: the one the declarations are to be for; nil for the template's default one. Nil when the file is no whole bundle. Not for the main thread: it reads the file.
+    public init?(bundle file: URL, app: URL, templateID: String, format: String? = nil) {
         guard let encoded = try? Data(contentsOf: file), let bundle = TemplateBundle(encoded: encoded) else { return nil }
-        self.init(bundle, name: file.deletingPathExtension().lastPathComponent, app: app, templateID: templateID)
+        self.init(bundle, name: file.deletingPathExtension().lastPathComponent, app: app, templateID: templateID, format: format)
     }
 
     /// `name` is part of the addresses that a template may put into its declarations: the same one for the same bundle.
-    init?(_ bundle: TemplateBundle, name: String, app: URL, templateID: String) {
+    init?(_ bundle: TemplateBundle, name: String, app: URL, templateID: String, format: String? = nil) {
         path = "/render/" + name
         url = Self.origin + path + "?view=declarations"
         let base = Self.origin + path + "/template/"
         (self.app, files) = (app, bundle.files)
         // Without its styles: no declaration depends on them. Without a format the page takes the template's default one.
-        let book = Book(project: .init(template: .init(id: templateID)), template: .init(script: base + "template.js", assets: bundle.urls.mapValues { base + $0 }, pictureScopes: bundle.pictureScopes))
+        let book = Book(project: .init(template: .init(id: templateID), format: format), template: .init(script: base + "template.js", assets: bundle.urls.mapValues { base + $0 }, pictureScopes: bundle.pictureScopes))
         guard let data = try? JSONEncoder().encode(book) else { return nil }
         self.data = data
     }
@@ -59,7 +59,7 @@ public struct DeclarationsPage: Sendable {
     private struct Book: Encodable {
         struct Project: Encodable {
             struct Named: Encodable { let id: String }
-            let title = "", template: Named, spreads: [String] = []
+            let title = "", template: Named, format: String?, spreads: [String] = []
         }
         struct Template: Encodable { let script: String, assets: [String: String], pictureScopes: [String: String] }
         let project: Project, mode = "edit", photos: [String: String] = [:], texts: [String: String] = [:], files: [String: String] = [:], template: Template

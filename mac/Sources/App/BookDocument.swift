@@ -298,11 +298,11 @@ final class BookDocument: NSDocument {
 
     // MARK: - The window
 
-    /// The document service of the window reads the folder and shows the book as the session has it; the session alone writes it (`ServiceFollower`).
+    /// The window shows the book as the session has it, and the session alone writes it.
     override func makeWindowControllers() {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
-        let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service)
+        let options = LaunchOptions(work: work)
         let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
         self.book = book
         book.sync = sync

@@ -67,13 +67,6 @@ struct ServiceSupervisor: Equatable {
         return .restart
     }
 
-    /// The window ends the service itself to have another one, which is no death. False unless all is well with it.
-    mutating func replace() -> Bool {
-        guard hasOpened, phase == .running else { return false }
-        phase = .reconnecting
-        return true
-    }
-
     /// The new service could not open the book again (its own reason, such as a lock that is stuck): no loop. A service
     /// that ended while it opened the book is not that: its end is a death like any other (`died`), counted there, so
     /// the window tries again until the limit. Returns whether the window gave up.

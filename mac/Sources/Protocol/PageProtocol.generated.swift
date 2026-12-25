@@ -160,6 +160,11 @@ struct PageFinished: Codable, Equatable {
     var spread: String? = nil
 }
 
+struct PageOpenedSheet: Codable, Equatable {
+    var spread: String? = nil
+    var revision: String? = nil
+}
+
 struct PageEditing: Codable, Equatable {
     let active: Bool
     var label: String? = nil
@@ -187,6 +192,11 @@ struct PageSaved: Codable, Equatable {
 
 struct PageNote: Codable, Equatable {
     let text: String
+}
+
+struct AppBookChanged: Codable, Equatable {
+    let id: String
+    let order: Int
 }
 
 struct AppAsksPing: AppAsk {
@@ -309,6 +319,12 @@ struct PageAsksFinishEditing: PageAsk {
     static let operation = "finishEditing"
 }
 
+struct PageAsksOpenSheet: PageAsk {
+    typealias Reply = PageOpenedSheet
+    static let operation = "openSheet"
+    let spread: String
+}
+
 enum PageEventEditBar: PageEvent {
     typealias State = EditBarReport
     static let operation = "editBar"
@@ -352,4 +368,9 @@ enum PageEventNote: PageEvent {
 enum AppEventNote: AppEvent {
     typealias State = PageNote
     static let operation = "note"
+}
+
+enum AppEventBookChanged: AppEvent {
+    typealias State = AppBookChanged
+    static let operation = "bookChanged"
 }

@@ -63,7 +63,7 @@ class Mac {
     await mkdir(place, { recursive: true });
     await mkdir(this.userData, { recursive: true });
     await mkdir(this.copies, { recursive: true });
-    this.child = spawn(executable, ['--work', place, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document', '--user-data', this.userData,
+    this.child = spawn(executable, ['--work', place, '--user-data', this.userData,
       '--copies', this.copies, '--use-mock-keychain', '--disable-background-networking', ...books.flatMap(one => ['--book', one]), '-ApplePersistenceIgnoreState', 'YES'],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_SYNC_POLL: '10', IMAGEFLOW_PREVIEW_CACHE: join(this.place, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(this.place, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
     running.add(this);

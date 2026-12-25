@@ -247,7 +247,7 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       }
       *handle_request = 0;
       response->refs++;  // until answered
-      dispatch_async(dispatch_get_main_queue(), ^{
+      dispatch_async(response->delegate.loadsAnywhere ? IFHPFiles() : dispatch_get_main_queue(), ^{
         response->delegate.load(url, upload, type, ^(int status, NSDictionary<NSString *, NSString *> *headers,
                                                      NSData *body, NSString *path) {
           IFHPUploaded(upload);

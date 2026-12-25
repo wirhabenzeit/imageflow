@@ -125,6 +125,8 @@ final class PageChannel {
     /// Texts that were not from the page the channel is connected to. For checks.
     private(set) var refused = 0
     var isConnected: Bool { connection != nil }
+    /// Its renderer ended: only another view gets a page again.
+    private(set) var hasEnded = false
     var page: String? { connection?.page }
     var inFlight: Int { waiting.count }
 
@@ -175,6 +177,7 @@ final class PageChannel {
 
     /// The page's renderer process ended: there is no page until another is loaded.
     func pageEnded() {
+        hasEnded = true
         abandonIntroduction()
         lose()
     }

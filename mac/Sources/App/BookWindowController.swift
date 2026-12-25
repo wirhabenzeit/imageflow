@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookPages
 import ImageFlowPictures
 import Photos
 import PhotosUI
@@ -13,8 +14,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
     let engine: EditorEngine
-    /// The document service, which a restart replaces by a new one (`BookWindowController+Restart.swift`).
-    var service: DocumentService
+    /// The document service, which a restart replaces by a new one (`BookWindowController+Restart.swift`); nil for a book that the app edits itself.
+    var service: DocumentService?
     /// How the app starts a service, which a restart does again.
     let launch: LaunchOptions
     let previewCache: PreviewCache
@@ -22,11 +23,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let directory: URL
 
     let window: NSWindow
-    /// An `NSDocument` owns the window and decides about closing it (`--swift-document`).
+    /// An `NSDocument` owns the window and decides about closing it (not with `--document-service`).
     let isDocumentWindow: Bool
     /// Edits the book, where the app does that itself; nil where the document service does.
     let editing: BookEditing?
-    /// The changes that the document service has not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
+    /// The changes that are not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
     var changesToShow: [(number: Int, sheets: Set<String>?)] = []
     /// The book whose sheets the sidebar lists, where the app edits it.
     var shownSheets: ShownSheets?
@@ -37,8 +38,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A spread that was moved is selected at its new place.
     var sheetToSelect: String?
     var previewsDue: DispatchWorkItem?
-    /// The service is being replaced because the folder of the book moved.
-    var isFollowingMove = false
     var assetsDue: DispatchWorkItem?
     let canvas = CanvasScrollView(frame: .zero)
     /// The canvas and the asset strip below it, as the sidebar split's right pane: the left thumbnail
@@ -59,7 +58,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private(set) var pageHasEdits = false { didSet { sync?.lookAtWork() } }
     /// A sheet of the sidebar or a tile of the strip is being dragged.
     private(set) var isDraggingInList = false { didSet { sync?.lookAtWork() } }
-    /// With `--swift-document`: the book's sync.
+    /// Of a book that the app edits: its sync.
     weak var sync: DocumentSync?
     func syncChanged() { chromeChanged() }
     var pageHasEditor: Bool { pageEditing != nil || editBarState.kind != .none }
@@ -72,7 +71,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A dropped or placed asset whose placement the strip does not show yet: the page's next save brings it.
     private var awaitedPlacement: AwaitedPlacement?
     /// Whether the service was last told that the user is editing in the page, and which service (a new one knows nothing).
-    private(set) var reportedEditing: (service: ObjectIdentifier, active: Bool)?
+    private(set) var reportedEditing: (service: ObjectIdentifier?, active: Bool)?
     private(set) var editBarState: EditBarState = .none
     private var assetStripHeight: NSLayoutConstraint!
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
@@ -119,6 +118,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
     let trustQuestion = BookTrustQuestion()
     var restartTask: Task<Void, Never>?
+    /// A book that the app edits is being drawn for the first time.
+    private var opening: Task<Void, Never>?
     /// Numbers the services, so a late callback of an older one is ignored.
     var serviceGeneration = 0
     /// What the command in flight would lose if the service ended now.
@@ -220,10 +221,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.engine = engine
         launch = options
         directory = options.work
-        service = DocumentService(node: options.node, script: options.service, directory: options.work, copyOf: options.copyOf, follows: editing != nil, sites: editing?.sites.reachable,
-                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         previewCache = PreviewCache(engine: engine.name)
         super.init()
+        if editing == nil { service = makeService() }
         buildCanvasColumn()
         connectAssetStrip()
         connectEditBar()
@@ -401,13 +401,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Tells the service whether the user is editing in the page (an open editor, typing, a drag): it holds back the
     /// reloads that arriving previews cause meanwhile, and makes one when the editing ends (`editing`).
     func reportEditing(_ active: Bool) {
-        let id = ObjectIdentifier(service)
+        let id = service.map { ObjectIdentifier($0) }
         let before = reportedEditing.map { $0.service == id && $0.active } ?? false
         guard active != before else { return }
         reportedEditing = (id, active)
         editing?.pictures?.setEditing(active)
         if !active { jobs.checkIfQuiet() }
-        _ = service.send(EditingRequest(active: active)) { _ in }
+        service?.send(EditingRequest(active: active)) { _ in }
     }
 
     /// The status line's editing hint shows only while the editor is live and nothing in it is selected.
@@ -518,7 +518,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
         }
         let run = { [weak self] in
-            self?.runBookChange(.source) { RemoveSourcesRequest(sheet: $0, keys: ids.map { Self.assetKey(kind, $0) }) }
+            self?.removeSources(ids.map { Self.assetKey(kind, $0) })
         }
         guard !placed.isEmpty else { run(); return }
         let alert = NSAlert()
@@ -538,7 +538,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard kind != .photo else { return }
         askForName(title: "Rename", message: "Enter a new name for “\(currentName)”.", initial: currentName, button: "Rename") { [weak self] name in
             guard name != currentName else { return }
-            self?.runBookChange(.source) { RenameSourceRequest(sheet: $0, key: Self.assetKey(kind, id), name: name) }
+            self?.renameSource(Self.assetKey(kind, id), to: name)
         }
     }
 
@@ -547,6 +547,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func createText() {
         askForName(title: "New Text", message: "Name the new text.", initial: "", button: "Create") { [weak self] name in
             let file = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".md", with: "", options: [.caseInsensitive, .anchored, .backwards]) + ".md"
+            if self?.editing != nil { return self?.addText(file) ?? () }
             self?.runBookChange(.source, completion: { [weak self] result in
                 guard case .success(let reply) = result, let text = reply.assets?.texts.first(where: { $0.fileName == file }),
                       let path = text.originalPath else { return }
@@ -673,14 +674,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             completion(.failure(Self.unavailable))
             return
         }
-        if editing != nil {
-            Task {
-                await sync?.holdBack()
-                if let problem = await bringServiceUpToDate() { return completion(.failure(ServiceFailure(message: problem))) }
-                sent(ask(ExportBookRequest(surface: surface), then: completion))
-            }
-            return
-        }
         queue(BookChange(name: "The PDF export was not started", send: { [weak self] sheet in
             guard let self, let command = self.coordinator.beginCommand(.exportCommand, sheet: sheet) else {
                 completion(.failure(Self.unavailable))
@@ -773,14 +766,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func cancelRequest(_ id: Int) {
-        service.cancel(id)
+        service?.cancel(id)
     }
 
     /// Sends a request and, when it is answered, takes in what the reply says about the book before anything else.
     @discardableResult
     func ask<R: ServiceRequest>(_ request: R, then completion: @escaping ServiceChannel.Completion<R>) -> Int {
-        service.send(request) { [weak self] result in
-            if case .success(let reply) = result, let news = (reply as? BookNewsCarrying)?.news, self?.editing?.follower.isCurrent(news.revision) != false { self?.apply(news) }
+        guard let service else {
+            completion(.failure(Self.unavailable))
+            return 0
+        }
+        return service.send(request) { [weak self] result in
+            if case .success(let reply) = result, let news = (reply as? BookNewsCarrying)?.news { self?.apply(news) }
             completion(result)
         }
     }
@@ -842,7 +839,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         // Through the app's Photos library (PhotosBridge), so that an answer to the system prompt reaches the document
         // service as the library's status: the pictures imported here do not show as unreadable.
-        let library = service.photos?.library
+        let library = photosLibrary
         switch library?.status ?? "unsupported-build" {
         case "authorized":
             showPhotosPicker()
@@ -1014,6 +1011,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Show in Lightroom Classic: the plugin selects the photos and brings Lightroom to the front.
     func showInLightroom(photoIDs: [String]) {
+        if let editing {
+            Task {
+                do {
+                    let words = try await editing.showInLightroom(photoIDs)
+                    try? await Self.lightroom?.launch()
+                    if let words { report(words) }
+                } catch { alertSheet(error.localizedDescription, detail: nil) }
+            }
+            return
+        }
         callService(ShowInLightroomRequest(keys: photoIDs.map { "photo:" + $0 })) { [weak self] result in
             self?.lightroomNotice(result)
         }
@@ -1208,9 +1215,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return nil
         }
         report("Rendering previews…")
-        attach(service)
         banner.onRetry = { [weak self] in self?.tryAgain() }
         banner.onClose = { [weak self] in self?.window.performClose(nil) }
+        guard let service else { return openBook() }
+        attach(service)
         do {
             try service.start()
             greetService()
@@ -1328,6 +1336,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// layout switch), or open the requested sheet. Does nothing while a command is in flight; its reply
     /// calls this again.
     func advance() {
+        // Before the first preview there is no place to open a sheet in; that preview calls this again.
+        if editing != nil, coordinator.hasSheets, canvas.document.sheets.isEmpty { return }
         if sidebar.busy || inspector.busy { queuedClick = nil }
         perform(coordinator.advance(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
     }
@@ -1340,6 +1350,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         sessionRevision = currentRevision
         clearZoomTransform()
+        if page?.hasEnded == true { dropEditor() }
         let rect = expectedEditorFrame(for: index)
         if let container = editorContainer, let browser {
             prepareEditor(browser, container: container, rect: rect)
@@ -1348,7 +1359,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
             let channel = makePageChannel()
             guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
-                                                   renderURL: previewURLs.first { !$0.isEmpty }, sites: editing?.sites.reachable, channel: channel) else {
+                                                   renderURL: editing != nil ? BookPageServer.origin + "/" : previewURLs.first { !$0.isEmpty },
+                                                   sites: editing?.sites.reachable, channel: channel, server: editing?.pages.editor) else {
                 queuedClick = nil
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
@@ -1428,9 +1440,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func sendOpen(_ index: Int) {
-        let ids = sidebar.state?.ids ?? []
-        send(.open, sheet: index, OpenSheetRequest(sheet: index, spread: editing != nil && ids.indices.contains(index) ? ids[index] : nil)) { [weak self] result, command in
-            guard let self, self.completed(command, result) != nil else { return }
+        let opened = { [weak self] (succeeded: Bool, command: DocumentCoordinator.Command) in
+            guard let self, succeeded else { return }
             let effects = self.coordinator.openSucceeded(command, sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy)
             self.perform(effects)
             let live = { [weak self] in
@@ -1455,6 +1466,27 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 }
             }
         }
+        guard editing != nil else {
+            return send(.open, sheet: index, OpenSheetRequest(sheet: index)) { [weak self] result, command in opened(self?.completed(command, result) != nil, command) }
+        }
+        // The page opens its sheet by itself, without the document service.
+        guard let ids = sidebar.state?.ids, ids.indices.contains(index), let page, let command = coordinator.beginCommand(.open, sheet: index) else { return }
+        started = ProcessInfo.processInfo.systemUptime
+        page.afterActions { [weak self] in
+            guard self?.pending == command.id else { return }
+            page.send(PageAsksOpenSheet(spread: ids[index]), timeout: .seconds(60), mustGo: true) { [weak self] result in
+                guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
+                opened(self.completed(command, result.mapError { ServiceFailure(message: $0.message) }) != nil, command)
+            }
+        }
+    }
+    /// The page of the editor is gone, and nothing can be read from it: the next sheet gets another one.
+    private func dropEditor() {
+        stopEditBar()
+        closePageChannel()
+        if let browser { engine.closeEditorView(browser) }
+        editorContainer?.removeFromSuperview()
+        (browser, editorContainer, draftsSeeded) = (nil, nil, nil)
     }
 
     private func sendFinish(_ index: Int) {
@@ -1591,23 +1623,51 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         switch event {
         case .bookChanged(let change):
             if BookJobs.automated { changesHeard.append(change.building == true ? "load" : change.redraw.map { $0 as Any } ?? change.error ?? "all") }
-            // The sheets of a book that the app edits are its own: of what the service loaded again it is only told that it does, and of the drawing.
-            if let editing, change.building != true, change.error == nil { return editing.follower.hear(change) }
             // Before the window has the book: its first previews are to be of this one.
             guard sidebar.state != nil else {
-                if editing == nil, change.previews != nil { changeBeforeOpen = change }
+                if change.previews != nil { changeBeforeOpen = change }
                 return
             }
             apply(change.news)
             bookChanged(change)
         case .previewProgress(let progress): jobs.previewProgress(progress)
-        case .photoFacts(let learned): editing?.follower.learned(learned)
+        // Only of a book that the app edits.
+        case .photoFacts: break
         case .exportProgress(let progress): jobs.exportProgress(progress)
+        }
+    }
+
+    /// Shows a book that the app edits. One that cannot be drawn, because its template does not compile, is tried again after each change.
+    private func openBook() {
+        guard let editing else { return }
+        opening = Task { [weak self] in
+            var changes = editing.session.updates.makeAsyncIterator()
+            _ = await changes.next()
+            while !Task.isCancelled {
+                do {
+                    try await editing.drawings.open()
+                    let sheets = try? await editing.panels.sheets(), snapshot = await editing.session.current.snapshot
+                    guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = editing.panels.drawing else { return }
+                    self.startFailure = nil
+                    var info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
+                    info.draftKey = PageBook.viewKey(snapshot)
+                    self.apply(BookNews(revision: drawing.id, info: info))
+                    self.showAssets()
+                    let state = sheets?.state ?? SidebarState(ids: [], movable: [], swappable: [], canUndo: false, canRedo: false)
+                    self.opened(OpenedBook(book: snapshot.folder.path, url: EditorPage.url, cookieName: "", previews: [], sidebar: state, revision: drawing.id, history: BookHistory(canUndo: false, canRedo: false), info: info), sheets)
+                    return
+                } catch is CancellationError { return } catch {
+                    guard let self, !Task.isCancelled, !self.coordinator.isClosing else { return }
+                    if self.startFailure != error.localizedDescription { self.startFailed(error.localizedDescription) }
+                }
+                guard await changes.next() != nil else { return }
+            }
         }
     }
 
     /// Agrees on the protocol version with the service, then has it open the book.
     func greetService(restarting: Bool = false) {
+        guard let service else { return }
         let generation = serviceGeneration
         // With the Photos library's status as it is now: a service that replaces a dead one learns it here too.
         let greeting = service.photos?.hello(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
@@ -1634,8 +1694,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                         + "Install ImageFlow again, or rebuild it.", false)
                     return
                 }
-                self.service.pages?.printFolder = hello.printFolder
-                self.service.photos?.helloAnswered()
+                service.pages?.printFolder = hello.printFolder
+                service.photos?.helloAnswered()
                 let answered = { [weak self] (result: Result<OpenedBook, ServiceFailure>) in
                     guard let self, generation == self.serviceGeneration else { return }
                     switch result {
@@ -1643,22 +1703,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     case .success(let book): if restarting { self.reopened(book) } else { self.opened(book) }
                     }
                 }
-                guard let editing = self.editing else {
-                    self.ask(OpenBookRequest(), then: answered)
-                    return
-                }
-                let service = self.service
-                Task { [weak self] in
-                    do {
-                        let book = try await editing.follower.open(service)
-                        let sheets = try? await editing.panels.sheets()
-                        guard let self, generation == self.serviceGeneration else { return }
-                        self.apply(BookNews(revision: book.revision, info: sheets?.info ?? book.info))
-                        self.showAssets()
-                        if restarting { self.reopened(book, sheets) } else { self.opened(book, sheets) }
-                    } catch is CancellationError {
-                    } catch { answered(.failure(error as? ServiceFailure ?? ServiceFailure(message: error.localizedDescription))) }
-                }
+                self.ask(OpenBookRequest(), then: answered)
             }
         }
     }
@@ -1674,7 +1719,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         supervisor.opened()
         loadDrafts(for: book)
         base = URL(string: book.url)
-        cookieName = book.cookieName
+        cookieName = book.cookieName.isEmpty ? nil : book.cookieName
         coordinator.serviceReady()
         if editing == nil { sidebar.accept(state) } else { showFirst(sheets, book) }
         coordinator.hasSheets = sidebar.state?.ids.isEmpty == false
@@ -2081,14 +2126,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A shutdown between creation and use closes the fresh renderer instead of leaking it.
     private func renderLayoutBatch(_ url: String) async throws -> PreviewBatchResult {
         try Task.checkCancellation()
-        guard !coordinator.isClosing, let base, let cookieName, let secret = ServiceURL.secret(base) else {
+        guard !coordinator.isClosing, let source = previewSource() else {
             throw CancellationError()
         }
         if let renderer = layoutPreviewRenderer {
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
         }
-        let renderer = try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName,
-                                                            secret: secret, service: service)
+        let renderer = try await engine.makePreviewRenderer(window: window, source: source)
         if Task.isCancelled || coordinator.isClosing {
             await renderer.close()
             throw CancellationError()
@@ -2233,7 +2277,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         captureTask = nil
         removeSessionCookie()
         restartTask?.cancel()
-        service.stop()
+        service?.stop()
         // Leave shouldTerminate before asking AppKit to terminate again.
         Task { @MainActor in NSApp.terminate(nil) }
     }
@@ -2268,13 +2312,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         closeLayoutPreviewRenderer()
         removeEventMonitors()
         removeSessionCookie()
-        service.stop()
+        service?.stop()
     }
 
     /// The document of the window is closed, and the app goes on with others: ends what belongs to this window. The document has saved
     /// the book before.
     func closeWithDocument() {
         _ = coordinator.beginClosing(sidebarBusy: false)
+        opening?.cancel()
+        jobs.end()
         editing?.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
@@ -2285,7 +2331,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         browser = nil
         let (service, directory) = (service, directory)
         Task {
-            await service.waitForExit()
+            await service?.waitForExit()
             try? FileManager.default.removeItem(at: directory)
         }
     }

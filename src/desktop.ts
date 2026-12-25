@@ -13,7 +13,10 @@ import type { MergeConflict, MergeSide } from './sync-merge';
 import type { HostSurface } from './runtime-exports';
 
 export const desktopScheme = 'imageflow';
-export const editorURL = desktopScheme + '://editor/';
+// The native app answers its pages at addresses of their own (mac/README.md, "Pages without the document service"). Electron's processes read this file too, and have no location.
+const at = (globalThis as { location?: { protocol: string; hostname: string } }).location;
+const inApp = at?.protocol === 'https:' && ['editor', 'render'].includes(at.hostname);
+export const editorURL = inApp ? 'https://editor/' : desktopScheme + '://editor/';
 export const startURL = desktopScheme + '://editor/start';
 export const starterURL = desktopScheme + '://editor/new';
 export const markdownURL = desktopScheme + '://editor/markdown';
@@ -22,7 +25,7 @@ export const assetsURL = desktopScheme + '://editor/assets';
 export const templatesURL = desktopScheme + '://editor/templates';
 export const syncURL = desktopScheme + '://editor/sync';
 export const settingsURL = desktopScheme + '://editor/settings';
-export const renderOrigin = desktopScheme + '://render';
+export const renderOrigin = inApp ? 'https://render' : desktopScheme + '://render';
 export const isRenderOrigin = (origin: string) => origin === renderOrigin;
 
 // Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable

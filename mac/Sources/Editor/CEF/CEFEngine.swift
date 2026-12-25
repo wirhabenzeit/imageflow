@@ -14,10 +14,11 @@ final class CEFEngine: EditorEngine {
         if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView? {
         let rule = NavigationRule(page: url, frames: renderURL)
         let requests = sites.map { EditorRequestRule(served: [url, renderURL].compactMap { $0 }, sites: $0) }
-        let served = [url, renderURL].compactMap { $0 }
+        // What the app answers itself goes to no proxy.
+        let served = server == nil ? [url, renderURL].compactMap { $0 } : []
         let proxy = { sites?.proxy(served: served, route: HiddenPageProxy.systemRoute).preference }
         let notices = IFPageNotices()
         // The view's browser keeps these blocks, and the channel the transport weakly.
@@ -26,7 +27,7 @@ final class CEFEngine: EditorEngine {
         }
         notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
         notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
-        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices) else { return nil }
+        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices, server.map(Self.delegate)) else { return nil }
         sites?.follow { [weak view] in
             guard let view, let proxy = proxy() else { return false }
             IFSetBrowserProxy(view, proxy)
@@ -34,6 +35,25 @@ final class CEFEngine: EditorEngine {
         }
         channel.attach(CEFPageTransport(view: view))
         return view
+    }
+
+    /// Answers the page off the main thread.
+    private static func delegate(_ answer: @escaping EditorAnswer) -> IFHiddenPageDelegate {
+        let delegate = IFHiddenPageDelegate()
+        delegate.loadsAnywhere = true
+        delegate.sentCookie = { _ in }
+        delegate.refused = { kind, url in DispatchQueue.main.async { fputs("ImageFlow: refused a request of the editor (\(kind)) to \(URL(string: url)?.host ?? "")\n", stderr) } }
+        delegate.load = { @Sendable url, body, type, respond in
+            let upload = body.map { HiddenPageUpload(data: $0, type: type ?? "") }
+            Task.detached(priority: .userInitiated) {
+                guard let response = await answer(url, upload) else { return respond(0, nil, nil, nil) }
+                switch response.body {
+                case .data(let data): respond(Int32(response.status), response.headers, data, nil)
+                case .file(let path): respond(Int32(response.status), response.headers, nil, path)
+                }
+            }
+        }
+        return delegate
     }
 
     func closeEditorView(_ view: NSView) {
@@ -81,10 +101,9 @@ final class CEFEngine: EditorEngine {
     }
 
     /// Previews render in hidden pages of their own (CEFPreviewRenderer.swift): they need no session of the editor's.
-    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String, secret: String,
-                             service: DocumentService) async throws -> PreviewRenderer {
-        guard let pages = service.pages else { throw EditorError("This engine has no hidden pages for previews.") }
-        return CEFPreviewRenderer(pages: pages, service: service, window: window)
+    func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer {
+        guard let pages = source.pages else { throw EditorError("This engine has no hidden pages for previews.") }
+        return CEFPreviewRenderer(pages: pages, source: source, window: window)
     }
 
     /// The cookie of a book's servers is in the store of its editor's own context, which ends with the editor.

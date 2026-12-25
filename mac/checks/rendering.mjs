@@ -211,7 +211,7 @@ process.stdout.write = (chunk, ...rest) => { appendFileSync(${JSON.stringify(sen
 await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).href)});
 `);
   child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
-    ['--work', dir, '--node', process.execPath, '--service', service, '--use-mock-keychain', '--disable-background-networking'],
+    ['--work', dir, '--document-service', '--node', process.execPath, '--service', service, '--use-mock-keychain', '--disable-background-networking'],
     { env: { ...env, IMAGEFLOW_TEST_CONTROL: '1' }, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
   const output = createInterface({ input: child.stderr });
   const exited = new Promise((done) => child.once('exit', done));

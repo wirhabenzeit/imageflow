@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowTemplateCompiler
 
 /// Which sites the template of an open book may reach (ADR 0006). `TemplateGate` decides, from what the template declares and what the user allowed this book on this Mac; this
-/// reads both, asks the user and has the session keep the answer. The document service is only told what came of it.
+/// reads both, asks the user and has the session keep the answer. The pages are made with what came of it.
 @MainActor
 final class BookSites {
     /// What every page of the book asks before it loads something.

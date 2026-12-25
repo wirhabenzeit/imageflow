@@ -30,11 +30,7 @@ extension BookWindowController {
         waitingNoted = false
         removeSessionCookie()
         jobs.serviceStopped()
-        editing?.follower.stop()
-        // One that ends while it is being replaced, or after that, is a crash again.
-        let isReplaced = isFollowingMove && supervisor.isReconnecting && service.isRunning
-        if !isReplaced { isFollowingMove = false }
-        let decision = isReplaced ? .restart : supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
+        let decision = supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
         let restarting = decision == .restart
         // The window already gave up (the reopen was refused, say): the service going away is no news, and the reason
         // on the banner stays.
@@ -58,7 +54,7 @@ extension BookWindowController {
         case .ignore:
             break
         case .restart:
-            if !isReplaced { banner.show(.reconnecting(reconnecting)) }
+            banner.show(.reconnecting(reconnecting))
             startRestart()
         case .stop(let reason):
             giveUp(reason)
@@ -98,7 +94,7 @@ extension BookWindowController {
 
     // MARK: - Starting over
 
-    private var reconnecting: String { isFollowingMove ? "Opening the book at its new place…" : "The document service stopped. Reconnecting…" }
+    private var reconnecting: String { "The document service stopped. Reconnecting…" }
 
     func startRestart() {
         restartTask?.cancel()
@@ -111,10 +107,10 @@ extension BookWindowController {
         await takeDownEditor()
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return }
         let old = service
-        old.stop()
+        old?.stop()
         // The old service's writer lock goes with its process; the new one recovers a lock a dead process left, but a
         // live one must not still be writing.
-        await old.waitForExit()
+        await old?.waitForExit()
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return }
         try? await Task.sleep(for: .milliseconds(100))
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return }
@@ -125,11 +121,16 @@ extension BookWindowController {
     /// A new service, with new hidden pages of its own (the old ones were closed with it) and the same arguments, so it
     /// opens the same book. A start that fails is a failed reopen.
     func launchService() {
-        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf, follows: editing != nil, sites: editing?.sites.reachable,
-                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
+        guard let next = makeService() else { return }
         service = next
         attach(next)
         do { try next.start() } catch { restartFailed(error.localizedDescription) }
+    }
+
+    /// Nil without the paths that only `--document-service` needs.
+    func makeService() -> DocumentService? {
+        guard let node = launch.node, let script = launch.service else { return nil }
+        return DocumentService(node: node, script: script, directory: launch.work, copyOf: launch.copyOf, pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
     }
 
     /// Lets the window hear a service, until a newer one replaces it.
@@ -371,7 +372,7 @@ extension BookWindowController {
 
     /// The new service opened the book: the window is rebuilt from what it says, what the dead service may have lost is
     /// looked for in it, and the selected sheet opens again.
-    func reopened(_ book: OpenedBook, _ sheets: ShownSheets? = nil) {
+    func reopened(_ book: OpenedBook) {
         guard supervisor.isReconnecting else { return }
         let generation = serviceGeneration
         base = URL(string: book.url)
@@ -379,18 +380,16 @@ extension BookWindowController {
         bookDraftKey = book.info?.draftKey ?? bookDraftKey
         coordinator.serviceReady()
         // The sheets, as after a change from outside: the book may hold a save the dead service had begun.
-        if editing != nil { showAgain(sheets) } else {
-            bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
-                                    history: book.history, assets: book.assets, info: book.info))
-        }
-        if !isFollowingMove { banner.show(.reconnecting("Reconnected. Checking what the last moments changed…")) }
+        bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
+                                history: book.history, assets: book.assets, info: book.info))
+        banner.show(.reconnecting("Reconnected. Checking what the last moments changed…"))
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in await self?.settleAfterRestart(generation) }
     }
 
     private func settleAfterRestart(_ generation: Int) async {
         // Where the app has the book, a service that ends takes nothing of it along.
-        var notes = isFollowingMove ? [] : [editing == nil ? "The document service stopped and was restarted. This book is open again; its Undo history is gone."
+        var notes = [editing == nil ? "The document service stopped and was restarted. This book is open again; its Undo history is gone."
             : "The document service stopped and was restarted. No change of the book was lost."]
         if editing == nil, jobs.info?.editsInPlace != true {
             notes.append("This is a temporary copy, so it started again from the starter book.")
@@ -408,8 +407,7 @@ extension BookWindowController {
         restartNotes = []
         supervisor.opened()
         if !notes.isEmpty { banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n"))) }
-        report(isFollowingMove ? "Click a photo or text to edit" : "The document service was restarted.")
-        isFollowingMove = false
+        report("The document service was restarted.")
         perform(coordinator.resumeAfterReconnect(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
         refreshLayouts()
         refreshInspector()

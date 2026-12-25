@@ -18,7 +18,7 @@ export async function withApp({ webkit = false, prepare }, use) {
     await copySample(resolve('sample/starter'), book);
     await prepare?.(book);
     child = spawn(resolve(`.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`),
-      ['--work', join(dir, 'work'), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
+      ['--work', join(dir, 'work'), '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
         ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])],
       { env: { ...process.env, IMAGEFLOW_BOOK: book, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
         stdio: ['pipe', 'ignore', 'pipe'], detached: true });

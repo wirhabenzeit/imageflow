@@ -50,11 +50,15 @@ final class NavigationRule {
         return base == "about:blank" || base == "about:srcdoc"
     }
 
-    /// The parts of an http URL without credentials; the app serves everything it loads over loopback http.
+    /// What the app answers itself, in the process (`BookPageServer`).
+    private static let served: Set<String> = ["editor", "render"]
+
+    /// The parts of a URL without credentials that the app serves: over loopback http, or itself, as https.
     private static func web(_ url: String) -> (scheme: String, host: String, port: Int, encodedPath: String, query: String?)? {
-        guard let parts = URLComponents(string: url), parts.scheme?.lowercased() == "http",
-              parts.user == nil, parts.password == nil, let host = parts.host, !host.isEmpty else { return nil }
-        return ("http", host.lowercased(), parts.port ?? 80,
+        guard let parts = URLComponents(string: url), let scheme = parts.scheme?.lowercased(),
+              parts.user == nil, parts.password == nil, let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
+        guard scheme == "http" || scheme == "https" && served.contains(host) && parts.port == nil else { return nil }
+        return (scheme, host, parts.port ?? 80,
                 parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath, parts.percentEncodedQuery)
     }
 }

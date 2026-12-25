@@ -3,7 +3,7 @@ import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowPictures
 
-/// The app with `--swift-document`: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app without it.
+/// The app: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app with `--document-service`.
 @MainActor
 final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// Only an engine with hidden pages: the templates of the books say in one what they declare.
@@ -98,5 +98,6 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         for document in controller.books { document.book?.close() }
         pictures?.stop()
         engine.stop()
+        if options.isOwnWork { try? FileManager.default.removeItem(at: options.work) }
     }
 }

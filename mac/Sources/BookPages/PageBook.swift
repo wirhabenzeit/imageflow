@@ -27,6 +27,8 @@ public struct PageContent: Sendable {
     public var epoch = 0
     /// For print only: the originals that are here. Any other photo is printed from its preview, and marked.
     public var originals: [String: Original]?
+    /// For the Book check only: the page draws as for print, from the previews.
+    public var isForCheck = false
 
     public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int,
                 undo: String? = nil, redo: String? = nil) {
@@ -40,10 +42,16 @@ public final class PageBook: Sendable {
     public let id: String
     /// What a page draws the book from (`renderData` of desktop/project.ts).
     public let data: Data
-    /// What the editor knows of it (`projectSummary`); empty of a book for print.
+    /// What the editor knows of it (`projectSummary`); empty of a book for print or a check.
     public let summary: Data
     public let network: [String]
     public let isForPrint: Bool
+    /// For one page that is loaded once: the editor is never given it.
+    let isApart: Bool
+    /// Which book it is of, and which of its states.
+    public let revision: BookRevision, number: Int
+    /// The IDs of its sheets, and `project.json`.
+    public let sheets: [String], project: Data
     let template: PageTemplate
     let pictures: [String: PictureSource]
     let folder: URL
@@ -58,6 +66,8 @@ public final class PageBook: Sendable {
         let manifests = try BookSchema.load(project: [UInt8](book.project), photos: [UInt8](book.photos))
         let sources = PageSources(manifests, content, files)
         (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
+        isApart = isForPrint || content.isForCheck
+        (revision, number, sheets, self.project) = (book.revision, content.number, content.sheets, book.project)
         let project = JSONText.compact(Value(.object(manifests.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
         let origin = BookPageServer.origin, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
 
@@ -85,16 +95,18 @@ public final class PageBook: Sendable {
         }
         pictures = drawn
 
+        let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, base: base))
         data = Self.object([
-            ("project", project), ("mode", Self.text(.string(isForPrint ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
-            ("photos", Self.text(.record(photos))), ("texts", texts), ("files", Self.text(.record(sources.files))), ("sources", statuses),
-            ("template", Self.text(Self.template(content.template, base: base))),
+            ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
+            ("photos", shownPhotos), ("texts", texts), ("files", files), ("sources", statuses), ("template", shownTemplate),
         ])
-        guard !isForPrint else { summary = Data(); return }
+        guard !isApart else { summary = Data(); return }
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
             ("photoIndex", Self.text(.object(manifests.photos))), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
             ("photoDates", Self.text(.record(dates))), ("photoSizes", Self.text(.record(sizes))), ("texts", texts), ("sources", statuses),
+            // What its pages draw besides the project. Of two books with the same project and the same of this, one is drawn like the other.
+            ("looks", Self.text(.string(BookPageServer.digest(Data([shownPhotos, texts, files, shownTemplate, Self.text(network)].joined(separator: [0])))))),
             ("handle", Self.text(.string(scope))), ("network", Self.text(network)), ("sheets", Self.text(.list(content.sheets.map(JSON.string)))),
             ("history", Self.text(.record([("undo", content.undo), ("redo", content.redo)].compactMap { key, label in label.map { (key, .string($0)) } }))),
             ("followed", Self.text(.record([("revision", .string(book.revision.id)), ("order", .number(Double(content.number)))]))),
@@ -104,6 +116,9 @@ public final class PageBook: Sendable {
         if let hash = content.template.hash { known.append(("templateHash", Self.text(.string(hash)))) }
         summary = Self.object(known)
     }
+
+    /// Whether both are drawn with the same code.
+    public func hasTemplate(of other: PageBook) -> Bool { template === other.template }
 
     private static func template(_ template: PageTemplate, base: String) -> JSON {
         let bundle = template.bundle
@@ -134,7 +149,7 @@ public final class PageBook: Sendable {
         return Date(timeIntervalSince1970: Double((all - thousandths) / 1000)).formatted(.iso8601).dropLast() + String(format: ".%03dZ", thousandths)
     }
     /// What the editor keeps the view of this book under.
-    private static func viewKey(_ book: BookSnapshot) -> String {
+    public static func viewKey(_ book: BookSnapshot) -> String {
         SHA256.hash(data: Data((book.bookID ?? book.folder.path).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

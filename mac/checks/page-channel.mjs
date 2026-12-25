@@ -18,7 +18,7 @@ async function launch() {
   dir = await mkdtemp(join(tmpdir(), 'imageflow-page-channel-'));
   pending = book = undefined;
   child = spawn(resolve(`.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`),
-    ['--work', dir, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
+    ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
       ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
       stdio: ['pipe', 'ignore', 'pipe'], detached: true });

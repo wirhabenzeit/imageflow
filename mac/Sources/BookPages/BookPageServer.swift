@@ -22,31 +22,62 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// How many books are answered for: a page may still load the one before, and Undo returns to one.
     private static let most = 24
-    private let app: URL, files: PagePictureFiles?, store: PageStore
+    let app: URL
+    private let files: PagePictureFiles?, store: PageStore, patience: Duration
     private let lock = NSLock()
     /// The newest last.
     private var books: [PageBook] = []
+    /// The ids of books that were passed over, with that of the one made instead.
+    private var passed: [String: String] = [:]
 
     /// `app`: the folder of the built editor app. `files`: nil where the app could not set up its libraries.
-    public init(app: URL, files: PagePictureFiles?, store: PageStore) { (self.app, self.files, self.store) = (app, files, store) }
+    /// `patience`: how long a page waits for a book that is still being made: the editor shows a change before that.
+    public init(app: URL, files: PagePictureFiles?, store: PageStore, patience: Duration = .zero) {
+        (self.app, self.files, self.store, self.patience) = (app, files, store, patience)
+    }
 
     /// From now on there are pages of this book. Called before anybody is told of its id.
-    public func add(_ book: PageBook) {
+    /// `passed`: the ids of older ones that came so quickly after one another that nobody made them. Their pages show this one.
+    public func add(_ book: PageBook, alsoFor older: [String] = []) {
         lock.withLock {
             books.append(book)
-            // Those for print stay until the export is done.
-            let others = books.filter { !$0.isForPrint && $0.scope == book.scope }
-            if others.count > Self.most { let old = others[0].id; books.removeAll { $0.id == old } }
+            for id in older where id != book.id { passed[id] = book.id }
+            // Those for one page stay until it is done.
+            let others = books.filter { !$0.isApart && $0.scope == book.scope }
+            if others.count > Self.most {
+                let old = others[0].id
+                books.removeAll { $0.id == old }
+                passed = passed.filter { $0.value != old }
+            }
         }
     }
-    /// An export is done.
+    /// An export or a check is done.
     public func remove(_ id: String) { lock.withLock { books.removeAll { $0.id == id } } }
     /// The book is closed.
     public func close(scope: String) {
-        lock.withLock { books.removeAll { $0.scope == scope } }
+        lock.withLock {
+            books.removeAll { $0.scope == scope }
+            let left = Set(books.map(\.id))
+            passed = passed.filter { left.contains($0.value) }
+        }
         store.release(scope)
     }
-    public func book(_ id: String) -> PageBook? { lock.withLock { books.last { $0.id == id } } }
+    public func book(_ id: String) -> PageBook? {
+        lock.withLock {
+            let made = books.last { $0.id == id }
+            return made ?? passed[id].flatMap { other in books.last { $0.id == other } }
+        }
+    }
+    /// The one the editor shows.
+    func newest(of scope: String) -> PageBook? { lock.withLock { books.last { $0.scope == scope && !$0.isApart } } }
+    /// What `find` finds, now or in a moment.
+    func waiting(for find: () -> PageBook?) async -> PageBook? {
+        let end = ContinuousClock.now + patience
+        while true {
+            if let book = find() { return book }
+            guard .now < end, (try? await Task.sleep(for: .milliseconds(20))) != nil else { return nil }
+        }
+    }
 
     // MARK: Answers
 
@@ -58,7 +89,7 @@ public final class BookPageServer: @unchecked Sendable {
         guard steps.count >= 2, steps[0] == "render" else { return Self.nothing(404) }
         if steps[1] == "photos" { return upload == nil ? await keyedPhoto(path) : Self.nothing(405) }
         if steps.count >= 4, steps[2] == "template" { return upload == nil ? template(steps[1], steps[3...].joined(separator: "/")) : Self.nothing(405) }
-        guard let book = book(steps[1]) else { return Self.nothing(404) }
+        guard let book = await waiting(for: { book(steps[1]) }) else { return Self.nothing(404) }
         let rest = Array(steps[2...])
         if rest.count == 2, ["picture", "place"].contains(rest[0]) { return picture(rest[0], rest[1], of: book, upload) }
         guard upload == nil else { return Self.nothing(405) }
@@ -82,7 +113,7 @@ public final class BookPageServer: @unchecked Sendable {
             + (network.isEmpty ? "" : "; worker-src 'self' blob:; child-src blob:") + "; frame-ancestors \(editorOrigin); base-uri 'self'"
     }
 
-    private func asset(_ name: String) -> Answer {
+    func asset(_ name: String) -> Answer {
         guard name.range(of: #"^[A-Za-z0-9_-][A-Za-z0-9._-]*$"#, options: .regularExpression) != nil else { return Self.nothing(404) }
         return file(app.appendingPathComponent("assets/" + name), Self.type(of: name))
     }
@@ -139,14 +170,14 @@ public final class BookPageServer: @unchecked Sendable {
 
     // MARK: Parts of answers
 
-    private func file(_ file: URL, _ type: String, _ more: [String: String] = [:]) -> Answer {
+    func file(_ file: URL, _ type: String, _ more: [String: String] = [:]) -> Answer {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return Self.nothing(404) }
         return Answer(status: 200, headers: Self.headers(type).merging(more) { $1 }, body: .file(file))
     }
-    private static func answer(_ data: Data, _ type: String, _ more: [String: String] = [:], status: Int = 200) -> Answer {
+    static func answer(_ data: Data, _ type: String, _ more: [String: String] = [:], status: Int = 200) -> Answer {
         Answer(status: status, headers: headers(type).merging(more) { $1 }, body: .data(data))
     }
-    private static func nothing(_ status: Int) -> Answer { Answer(status: status, headers: ["x-content-type-options": "nosniff", "cache-control": "no-store"], body: .data(Data())) }
+    static func nothing(_ status: Int) -> Answer { Answer(status: status, headers: ["x-content-type-options": "nosniff", "cache-control": "no-store"], body: .data(Data())) }
     private static func headers(_ type: String) -> [String: String] { ["content-type": type, "x-content-type-options": "nosniff"] }
     /// `assetTypes` of desktop/project.ts
     private static let types = ["js": "text/javascript", "css": "text/css", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp",

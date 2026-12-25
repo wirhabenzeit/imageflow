@@ -31,10 +31,10 @@ struct PreviewCache {
         root.appendingPathComponent(identity.bookKey, isDirectory: true)
     }
 
-    /// Asks the document service for the book summary and derives the cache identity, or nil if it cannot.
-    func identity(base: URL) async -> Identity? {
+    /// Derives the cache identity from the summary of the book, or nil if there is none. Not for the main thread.
+    func identity(_ read: () async throws -> [String: Any]) async -> Identity? {
         do {
-            let summary = try await Self.summary(base: base)
+            let summary = try await read()
             let project = summary["project"] as? [String: Any] ?? [:]
             let template = project["template"] as? [String: Any] ?? [:]
             let book: [String: Any] = [
@@ -116,7 +116,7 @@ struct PreviewCache {
     /// Everything in the summary that can change rendered pixels.
     private static func stableContent(_ summary: [String: Any]) throws -> Data {
         var stable = summary
-        for key in ["id", "handle", "history", "viewKey", "photos", "folder", "photoRevisions", "followed"] {
+        for key in ["id", "handle", "history", "viewKey", "photos", "folder", "photoRevisions", "followed", "looks"] {
             stable.removeValue(forKey: key)
         }
         // The sites the template may reach change its pictures (a map draws its tiles or not), so previews drawn before the
@@ -135,7 +135,8 @@ struct PreviewCache {
         return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
     }
 
-    private static func summary(base: URL) async throws -> [String: Any] {
+    /// The book summary, from the document service.
+    static func summary(base: URL) async throws -> [String: Any] {
         guard let secret = ServiceURL.secret(base),
               let url = URL(string: base.absoluteString + "__imageflow/bridge/currentProject") else {
             throw EditorError("The document service URL has no session.")

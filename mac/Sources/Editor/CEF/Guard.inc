@@ -24,6 +24,7 @@ struct IFGuardHandler {
   IFNavigationRule rule = nil;
   IFRequestRule access = nil;
   IFPageNotices *notices = nil;
+  IFHiddenPageDelegate *server = nil;
   void (^loaded)(void) = nil;
 };
 
@@ -49,8 +50,12 @@ T *IFMakeGuardHandler(IFNavigationRule rule, IFPageNotices *notices = nil) {
   return &handler->api;
 }
 
+/// What the app answers itself (EditorContext.inc).
+bool IFIsServed(NSString *url);
+cef_resource_handler_t *IFMakeServedResponse(IFHiddenPageDelegate *server);
+
 /// Cancels every request, and every redirect, that the rule does not allow. Called on CEF's IO thread.
-cef_resource_request_handler_t *IFMakeResourceFilter(IFRequestRule access) {
+cef_resource_request_handler_t *IFMakeResourceFilter(IFRequestRule access, IFHiddenPageDelegate *server = nil) {
   auto *filter = IFMakeGuardHandler<cef_resource_request_handler_t>(nil);
   IFGuardOf<cef_resource_request_handler_t>(filter)->access = access;
   filter->on_before_resource_load = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
@@ -64,6 +69,17 @@ cef_resource_request_handler_t *IFMakeResourceFilter(IFRequestRule access) {
     IFRelease(browser);
     return allowed ? RV_CONTINUE : RV_CANCEL;
   };
+  if (server) {
+    IFGuardOf<cef_resource_request_handler_t>(filter)->server = server;
+    filter->get_resource_handler = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                      cef_request_t *request) -> cef_resource_handler_t * {
+      NSString *url = IFStringFromUserFree(request->get_url(request));
+      IFRelease(request);
+      IFRelease(frame);
+      IFRelease(browser);
+      return IFIsServed(url) ? IFMakeServedResponse(IFGuardOf<cef_resource_request_handler_t>(self)->server) : nullptr;
+    };
+  }
   // A redirect is a request of its own; this also stops it where Chromium does not ask again.
   filter->on_resource_redirect = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                                     cef_request_t *request, cef_response_t *response, cef_string_t *target) {
@@ -81,17 +97,25 @@ cef_resource_request_handler_t *IFMakeResourceFilter(IFRequestRule access) {
 }
 
 /// `access` may be nil: then the pages' own security policies alone say what they load.
-cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, IFRequestRule access, IFPageNotices *notices) {
+cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, IFRequestRule access, IFPageNotices *notices, IFHiddenPageDelegate *server) {
   auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule, notices);
   IFGuardOf<cef_request_handler_t>(request)->access = access;
+  IFGuardOf<cef_request_handler_t>(request)->server = server;
   if (access) {
     request->get_resource_request_handler = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
-                                               cef_request_t *request, int, int, const cef_string_t *,
+                                               cef_request_t *request, int navigation, int, const cef_string_t *initiator,
                                                int *) -> cef_resource_request_handler_t * {
+      auto *handler = IFGuardOf<cef_request_handler_t>(self);
+      NSString *url = IFStringFromUserFree(request->get_url(request));
+      NSString *from = initiator && initiator->str ? [NSString stringWithCharacters:(const unichar *)initiator->str length:initiator->length] : @"";
       IFRelease(request);
       IFRelease(frame);
       IFRelease(browser);
-      return IFMakeResourceFilter(IFGuardOf<cef_request_handler_t>(self)->access);
+      // The frames of the template have no business with what is around them.
+      if (handler->server && !navigation && [url hasPrefix:@"https://editor/"] && ![from isEqualToString:@"https://editor"]) {
+        return IFMakeResourceFilter(^BOOL(NSString *) { return NO; });
+      }
+      return IFMakeResourceFilter(handler->access, handler->server);
     };
   }
   request->on_render_process_terminated = [](cef_request_handler_t *self, cef_browser_t *browser,

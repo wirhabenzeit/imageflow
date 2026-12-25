@@ -21,18 +21,6 @@ final class ServiceRestartTests: XCTestCase {
         XCTAssertFalse(supervisor.isReconnecting)
     }
 
-    func testAServiceThatIsReplacedDidNotDie() {
-        var supervisor = ServiceSupervisor()
-        XCTAssertFalse(supervisor.replace(), "the book never opened")
-        supervisor.opened()
-        for _ in 0..<5 {
-            XCTAssertTrue(supervisor.replace())
-            XCTAssertFalse(supervisor.replace(), "it is being replaced already")
-            supervisor.opened()
-        }
-        XCTAssertEqual(supervisor.died(at: 1, closing: false), .restart)
-    }
-
     func testDeathsOlderThanTheWindowAreForgotten() {
         var supervisor = ServiceSupervisor()
         supervisor.opened()

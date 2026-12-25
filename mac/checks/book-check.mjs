@@ -57,8 +57,8 @@ class App {
     const env = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_FAKE_PHOTOS: join(home, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(home, 'cache'),
       IMAGEFLOW_SERVICE_USER_DATA: join(home, 'user') };
     if (!swift) env.IMAGEFLOW_BOOK = folder;
-    this.child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', home, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
-      '--use-mock-keychain', '--disable-background-networking', ...(swift ? ['--swift-document', '--user-data', join(home, 'data'), '--copies', join(home, 'copies'), '--book', folder] : []),
+    this.child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', home,
+      '--use-mock-keychain', '--disable-background-networking', ...(swift ? ['--user-data', join(home, 'data'), '--copies', join(home, 'copies'), '--book', folder] : ['--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs')]),
       '-ApplePersistenceIgnoreState', 'YES'], { env, stdio: ['pipe', 'ignore', 'pipe'] });
     this.exited = new Promise(done => this.child.on('exit', done));
     createInterface({ input: this.child.stderr }).on('line', line => {

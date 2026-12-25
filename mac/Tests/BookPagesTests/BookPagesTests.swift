@@ -104,7 +104,7 @@ final class BookPagesTests: XCTestCase {
         XCTAssertEqual(summary.object("followed")?.number("order"), 3)
         XCTAssertEqual(summary.array("sheets")?.strings, ["one"])
         // The app's own, and what the service adds to it.
-        for name in ["viewKey", "handle", "network", "sheets", "history", "followed"] { summary[name] = nil; before[name] = nil }
+        for name in ["viewKey", "looks", "handle", "network", "sheets", "history", "followed"] { summary[name] = nil; before[name] = nil }
         XCTAssertEqual(differences(.object(summary), .object(before)), [])
         XCTAssertEqual(book.template.fontNames, Set(golden.object("fonts")!.array("names")!.strings))
     }

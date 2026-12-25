@@ -124,7 +124,10 @@ final class DocumentSync {
             default: isAnew = false
             }
             // Whoever gets a synced book trusts its template (docs/decisions/0012), so only one that the user trusts is sent.
-            if await !isTrusted() { guard await ask(.trust(name)) == 0 else { return } }
+            if await !isTrusted() {
+                guard await ask(.trust(name)) == 0 else { return }
+                try await session.trustTemplate([], hash: nil)
+            }
             // Should it not be sent before the app ends, the next launch goes on.
             let syncedBefore = syncs
             await note(true)
@@ -256,10 +259,7 @@ final class DocumentSync {
         }
     }
     private var name: String { document?.displayName ?? "" }
-    private func isTrusted() async -> Bool {
-        guard let approvals = await session.approvals, let all = (try? JSONSerialization.jsonObject(with: approvals)) as? [String: Any] else { return false }
-        return (all["trust:book"] as? [String: Any])?["path"] as? String == "trusted"
-    }
+    private func isTrusted() async -> Bool { TemplateTrust(await session.approvals).isTrusted }
 
     /// The number of the button. The last one for a sheet that was taken down, and in a book whose window is gone.
     private func ask(_ question: SyncQuestion) async -> Int { await question.ask(on: document?.book?.window) }

@@ -14,6 +14,10 @@ final class SwiftPages {
     static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
 
     let server: BookPageServer
+    /// The hidden pages in which the previews, the Book check and the print are drawn.
+    let host: HiddenPageHost
+    private let page: EditorPage
+    let sites: ReachableSites
     /// Names the open book in the addresses of its photos.
     let scope = UUID().uuidString.lowercased()
     /// The sites the template may reach.
@@ -24,14 +28,31 @@ final class SwiftPages {
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
     private let own = OwnFiles()
     private var compiled: (file: URL, template: PageTemplate)?
+    /// The revisions the book has had since pages were made last, for whose pages an editor may ask.
+    private var passed: [(number: Int, revision: String)] = []
     private var made: (number: Int, changes: Int, book: PageBook)?
     private var making: Task<PageBook, Error>?
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate) {
-        (self.queue, self.pictures, self.template) = (queue, pictures, template)
-        server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store)
+    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost) {
+        (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
+        // The live page shows an edit, and asks for its pages, before they are made.
+        server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10))
+        page = EditorPage(server, scope: scope) { [weak declarations] in
+            guard let declarations else { throw BookError.closed }
+            return try await declarations.answerForBook()
+        }
     }
-    func end() { server.close(scope: scope) }
+    func end() {
+        host.closeAll()
+        server.close(scope: scope)
+    }
+
+    /// What the live page and its frames ask for.
+    var editor: EditorAnswer {
+        { [page] url, upload in TestPages.changed(url, await page.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }).map(HiddenPageResponse.init)) }
+    }
+    /// The book is this one now.
+    func passed(_ number: Int, _ revision: String) { passed.append((number, revision)) }
 
     /// Another picture, linked file or template is there.
     func changed() { changes += 1 }
@@ -56,7 +77,9 @@ final class SwiftPages {
         if let made, made.number == content.number, made.changes == changes, content.template === compiled?.template { return made.book }
         let id = made?.number == content.number ? UUID().uuidString.lowercased() : content.book.revision.id, scope = scope, own = own
         let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: id, scope: scope, files: own) }.value
-        server.add(book)
+        let number = content.number
+        server.add(book, alsoFor: passed.filter { $0.number <= number }.map(\.revision))
+        passed.removeAll { $0.number <= number }
         made = (content.number, changes, book)
         return book
     }
@@ -69,6 +92,15 @@ final class SwiftPages {
         let sheets = try await queue.sheets().list.rows.map(\.id.text)
         return PageContent(book: follower.snapshot, pictures: pictures, linked: linked, template: template, network: network, sheets: sheets, number: follower.number,
                            undo: follower.history.undo, redo: follower.history.redo)
+    }
+    /// The book as it is now, for one Book check. `end` it when that is done.
+    func forCheck() async throws -> (book: PageBook, end: () -> Void) {
+        var content = try await content()
+        content.isForCheck = true
+        let scope = scope, own = own, all = content
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
+        server.add(book)
+        return (book, { [server] in server.remove(book.id) })
     }
     /// The book as it is now, for one print: with the originals of its photos that can be had. `end` it when the PDF is made.
     func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
@@ -105,7 +137,9 @@ final class SwiftPages {
         let fontNames: Set<String>
         /// How many photos are printed from their originals.
         let originals: Int
-        private let pages: SwiftPages, folder: URL, number: Int, changes: Int
+        /// Goes with the copy.
+        let folder: URL
+        private let pages: SwiftPages, number: Int, changes: Int
         fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int) {
             (self.pages, self.book, self.folder, self.changes) = (pages, book, folder, changes)
             (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)

@@ -33,24 +33,15 @@ extension BookWindowController {
         assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
-        editing.follower.onMoved = { [weak self] in Task { await self?.bookMoved() } }
-        editing.follower.onProblem = { [weak self] message in
+        editing.drawings.onProblem = { [weak self] message in
             guard let self, !self.coordinator.isClosing else { return }
             self.report(message)
             NSSound.beep()
         }
-        editing.follower.onMended = { [weak self] message in
+        editing.drawings.onMended = { [weak self] message in
             guard let self, !self.coordinator.isClosing, self.status.stringValue == message else { return }
             self.report("Loaded the book as it changed on disk.")
         }
-    }
-
-    /// A new service opens the book where it is now, and the window goes on with that one as after a crash, but without a word about it.
-    private func bookMoved() async {
-        _ = await settlePage(always: true)
-        guard !coordinator.isClosing, supervisor.replace() else { return }
-        isFollowingMove = true
-        serviceEnded(message: "The book is at another place.")
     }
 
     // MARK: The page
@@ -220,13 +211,6 @@ extension BookWindowController {
             return select(requested)
         }
         beginPreviewPass(previewURLs, first: requested)
-    }
-    /// Another service has opened the book: every sheet is drawn again.
-    func showAgain(_ sheets: ShownSheets?) {
-        if let sheets { show(sheets) }
-        guard var drawing = editing?.panels.drawing else { return }
-        (drawing.followsEdit, drawing.redraw) = (false, nil)
-        show(drawing)
     }
 
     /// Draws the sheets that are out of date once edits pause: a slider makes many.
@@ -426,20 +410,6 @@ extension BookWindowController {
         }
     }
 
-    /// Has the disk and the service get the book as it is, as an export and the book check need. Otherwise says why not, which the user has been told.
-    func bringServiceUpToDate() async -> String? {
-        guard let editing else { return nil }
-        if let problem = await settle() { return problem }
-        var problem: String?
-        do {
-            try await editing.queue.saveNow(within: 30)
-            // With an older book the PDF would not be what is on the screen.
-            if await !editing.follower.shows(await editing.session.current.number) { problem = editing.follower.problem }
-        } catch { problem = error.localizedDescription }
-        if let problem {
-            report(problem)
-            NSSound.beep()
-        }
-        return problem
-    }
+    /// Enters what is being typed, as an export and the Book check need. Otherwise says why not, which the user has been told.
+    func settleForJob() async -> String? { await settle() }
 }

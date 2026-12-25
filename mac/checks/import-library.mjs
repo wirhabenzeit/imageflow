@@ -43,7 +43,7 @@ try {
   const pending = new Map(), home = join(work, 'run');
   let next = 1;
   await mkdir(home);
-  child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document',
+  child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
     '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
   { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });

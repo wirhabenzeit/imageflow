@@ -57,7 +57,7 @@ module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowSyncSetup ImageFlowSy
 imports=()
 for name in ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
-# Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
+# Books are documents of the app. The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.
 document_types='<key>CFBundleDocumentTypes</key><array><dict>
 <key>CFBundleTypeName</key><string>ImageFlow Book</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Alternate</string>
@@ -106,6 +106,9 @@ editor_app() {
   if [[ ! -f dist/index.html ]]; then echo "mac/build.sh: the app has no editor (no dist/index.html; run npm run build)" >&2; return; fi
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
+  # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
+  cp mac/service/page-host.generated.js "$1/Resources/editor/page-host.js"
+  cp mac/service/editor-bridge.js mac/service/live-editor.mjs "$1/Resources/editor/"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/App/BookSites.swift).
 own_templates() {

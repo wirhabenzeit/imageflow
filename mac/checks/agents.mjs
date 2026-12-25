@@ -66,7 +66,7 @@ class App {
   async start(...books) {
     const place = join(work, 'app-' + ++apps);
     await mkdir(place);
-    this.child = spawn(executable, ['--work', place, '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--swift-document', '--user-data', userData,
+    this.child = spawn(executable, ['--work', place, '--user-data', userData,
       '--copies', copies, '--use-mock-keychain', '--disable-background-networking', ...books.flatMap(one => ['--book', one]), '-ApplePersistenceIgnoreState', 'YES'],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
     running.add(this);

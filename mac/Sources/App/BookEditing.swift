@@ -19,8 +19,8 @@ final class BookEditing: DocumentHistory {
     private let marked: (PageMarks) -> Void
     /// Hears what the live page calls the sheets.
     private let named: (PageNames) -> Void
-    /// Keeps the document service up to date, as long as there is one.
-    let follower: ServiceFollower
+    /// Its drawings, made anew after each change.
+    let drawings: LocalDrawings
     /// What the asset strip shows.
     let assets: StripAssets
     /// Those of Apple Photos and Lightroom Classic, and those that are files; nil where the app could not set up its libraries.
@@ -61,26 +61,28 @@ final class BookEditing: DocumentHistory {
                                     packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
-        pages = SwiftPages(queue, pictures, template)
         declarations = parts.declarations
-        // Before there is a service to show the book.
+        // Before there is a window to show the book.
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
-        follower = ServiceFollower(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures)
-        let panels = SwiftPanels(queue, pictures, declarations, sites, follower)
+        pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages)
+        drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
+        let panels = SwiftPanels(queue, pictures, declarations, sites, drawings)
         self.panels = panels
         marked = { [weak panels] in panels?.take($0) }
         named = { [weak panels] in panels?.take($0) }
         assets = StripAssets(queue, pictures)
-        declarations.onTemplate = { [assets, sites, weak panels, weak pages] in
-            pages?.changed()
+        declarations.onTemplate = { [assets, sites, weak panels, weak drawings] in
+            drawings?.templateChanged()
             sites.lookSoon()
             assets.templateChanged()
             panels?.templateChanged()
         }
         self.isCopy = isCopy
-        follower.pageHas = { [weak self] in await self?.pageHas($0) }
+        drawings.pageHas = { [weak self] in await self?.pageHas($0) }
+        // A page that shows an edit already draws only what else is new (editor-bridge.js).
+        drawings.onBook = { [weak self] in self?.page?.post(AppEventBookChanged.self, $0) }
         following = Task { [weak self, books = queue.follow()] in
             for await book in books { await self?.follow(book) }
             self?.settle(all: true)
@@ -90,7 +92,7 @@ final class BookEditing: DocumentHistory {
     /// The window is closed.
     func end() {
         following?.cancel()
-        follower.stop()
+        drawings.stop()
         pictures?.close()
         pages.end()
         declarations.end()
@@ -302,10 +304,13 @@ final class BookEditing: DocumentHistory {
 struct BookParts {
     let rules: SwiftBookRules
     let declarations: TemplatePages
+    /// For all that shows the book, and not only its template.
+    let pages: HiddenPageHost
 
     @MainActor
     init(_ engine: HiddenPageProviding) {
         declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
+        pages = engine.makeHiddenPages()
     }
 }

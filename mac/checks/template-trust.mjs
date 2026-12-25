@@ -12,7 +12,7 @@
 //     must not show the previews the untrusted launch drew, which have no map tiles.
 //  4. A disposable copy of that book (`IMAGEFLOW_BOOK`) is another folder: it asks again, and its answer is kept in its own
 //     workspace, so the desktop app's store holds exactly what it did and the copy's work folder takes the rest away.
-//  5. The same for books that the app edits itself (`--swift-document`), where the app asks and keeps the answer: swift-trust.mjs.
+//  5. The same for books that the app edits itself, where the app asks and keeps the answer: swift-trust.mjs.
 //
 // Usage: npm run build && bash mac/build.sh && node mac/checks/template-trust.mjs [--only service|swift] (opens windows; the Mac must be unlocked).
 // HOME is a temporary folder: neither the app nor its service touches the account's own ImageFlow folder.
@@ -62,7 +62,7 @@ async function launch(label, { copy = false } = {}) {
   if (copy) env.IMAGEFLOW_BOOK = book;
   else Object.assign(env, { IMAGEFLOW_EDIT: book, IMAGEFLOW_EDIT_LAUNCH: '1' });
   const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'),
-    ['--work', join(dir, label, 'work'), '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
+    ['--work', join(dir, label, 'work'), '--document-service', '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
       '--use-mock-keychain', '--disable-background-networking'],
     { env, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
   const exited = new Promise((done) => child.once('exit', done));

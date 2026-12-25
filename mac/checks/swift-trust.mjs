@@ -1,7 +1,5 @@
-// The part of template-trust.mjs about books that the app edits itself (`--swift-document`): the app asks, keeps the answer and holds the pages of the template to it, and the
-// document service has no part in that. The template of the check asks two sites for something wherever it is drawn, a server of the check's own on this Mac that counts who gets
-// through. The service is started through a script that takes the security policies off its pages, and serves them a script for workers: what is refused in the editor is refused by
-// the app itself. Besides `fetch` the template tries every other way out,
+// The part of template-trust.mjs about books that the app edits itself: the app asks, keeps the answer and holds the pages of the template to it. The template of the check asks two sites for something wherever it is drawn, a server of the check's own on this Mac that counts who gets
+// through. The app is told to take the security policies off its pages, and to serve them a script for workers (`IMAGEFLOW_TEST_PROBE`): what is refused is refused by its filter. Besides `fetch` the template tries every other way out,
 // of which the app's request filter hears only some. Names that are looked up are read from Chromium's own log.
 // Nothing here reaches the internet: no other name is resolved.
 import assert from 'node:assert/strict';
@@ -14,7 +12,6 @@ import { createServer as createPlainServer } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
 
 async function until(what, read, test = Boolean, seconds = 40) {
   let value;
@@ -51,22 +48,8 @@ for (const site of ['${site}', '${other}']) {
   try { new WebTransport(site + '/?where=' + kind).ready.catch(() => {}); } catch {}
 }
 `;
-  const service = join(root, 'service.mjs');
-  await writeFile(service, `import { Server, ServerResponse } from 'node:http';
-const { emit } = Server.prototype;
-Server.prototype.emit = function (name, request, response) {
-  if (name !== 'request' || !/\\/template\\/probe\\.js\\?/.test(request.url)) return emit.apply(this, arguments);
-  response.writeHead(200, { 'content-type': 'text/javascript' });
-  response.end(${JSON.stringify(inWorker)});
-  return true;
-};
-const { writeHead } = ServerResponse.prototype;
-ServerResponse.prototype.writeHead = function (status, headers) {
-  return writeHead.call(this, status, Object.fromEntries(Object.entries(headers ?? {}).filter(([name]) => name.toLowerCase() !== 'content-security-policy')));
-};
-process.argv[1] = ${JSON.stringify(resolve('mac/service/worker.mjs'))};
-await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).href)});
-`);
+  const probeScript = join(root, 'probe.js');
+  await writeFile(probeScript, inWorker);
 
   const probe = `
 {
@@ -115,13 +98,14 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
   };
 
   const children = [];
+  // Chromium keeps pages from servers on this Mac, as the sites of this check are.
   async function launch(name, data, ...books) {
     const work = join(root, 'work ' + name), log = [], waiting = new Map();
     await mkdir(work);
-    const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', work, '--node', process.execPath, '--service', service, '--swift-document', '--user-data', data,
-      '--use-mock-keychain', '--log-net-log=' + join(root, 'net ' + name + '.json'), '--disable-background-networking', '--ignore-certificate-errors', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE broadcasthost , EXCLUDE 127.0.0.1',
+    const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', work, '--user-data', data,
+      '--use-mock-keychain', '--log-net-log=' + join(root, 'net ' + name + '.json'), '--disable-background-networking', '--ignore-certificate-errors', '--disable-features=LocalNetworkAccessChecks', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE broadcasthost , EXCLUDE 127.0.0.1',
       ...books.flatMap(book => ['--book', book]), '-ApplePersistenceIgnoreState', 'YES'],
-    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(root, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(root, 'service') }, stdio: ['pipe', 'ignore', 'pipe'] });
+    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(root, 'cache'), IMAGEFLOW_TEST_PROBE: probeScript }, stdio: ['pipe', 'ignore', 'pipe'] });
     children.push(child);
     child.stdin.on('error', () => {});
     let next = 0;
@@ -156,18 +140,12 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
       shown: book => until('the page of ' + book, async () => (await request({ cmd: 'state' })).documents.find(one => one.book === book)?.page && await inWindow(book, { cmd: 'sidebar', op: 'state' }),
         state => state && state.ready && state.rendered && state.aligned, 90),
       refused: async book => (await inWindow(book, { cmd: 'refusals' })).refusals.filter(one => one.kind === 'request').map(one => new URL(one.url).origin),
-      /** Waits until the template has tried every way out: what its workers ask for is refused by name. */
+      /** Waits until the template has tried every way out: what its workers ask for is refused by name. A service worker never comes to be, since the app answers only what a page asks for. */
       async tried(book) {
         const { refusals } = await until('the workers have asked', () => inWindow(book, { cmd: 'refusals' }),
-          state => ['service', 'shared', 'module'].every(kind => state.refusals.some(one => one.url === other + '/?where=' + kind)));
-        assert.ok(refusals);
+          state => ['shared', 'module'].every(kind => state.refusals.some(one => one.url === other + '/?where=' + kind)));
         await sleep(4000);
-      },
-      /** `body` while the document service does nothing. */
-      async alone(book, body) {
-        const { pid } = await inWindow(book, { cmd: 'service' });
-        process.kill(pid, 'SIGSTOP');
-        try { return await body(); } finally { process.kill(pid, 'SIGCONT'); }
+        assert.ok(!refusals.some(one => one.url.endsWith('=service')));
       },
       async quit() {
         await request({ cmd: 'quit' }).catch(() => {});
@@ -199,26 +177,24 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     await until('the filter refuses both sites', () => first.refused('Asked'), refused => refused.includes(site) && refused.includes(other));
     await first.tried('Asked');
     assert.deepEqual([hits, strays, [...greeted]], [[], [], []], 'nothing reached a site');
-    note('Swift: the book opens and is drawn under the question; the editor refuses its sites also to service, shared and module workers, to sockets, WebTransport, WebRTC and preconnects');
+    note('Swift: the book opens and is drawn under the question; the editor refuses its sites also to shared and module workers, to sockets, WebTransport, WebRTC and preconnects, and lets no service worker be');
 
-    // Trusted without the service. Nothing else changes, so the pages have to be drawn again for the answer alone.
+    // Trusted. Nothing else changes, so the pages have to be drawn again for the answer alone.
     await until('the previews', () => first.passes(), passes => passes === 1, 60);
-    await first.alone('Asked', async () => {
-      await first.answer('Asked', true);
-      await until('the sites', () => first.sites('Asked'), sites => sites.join() === site);
-      const kept = await until('the record', () => record('Asked'), value => value['trust:book']);
-      assert.deepEqual([kept['trust:book'], kept['network:' + site].path], [{ path: 'trusted' }, site]);
-      assert.match(kept['network:' + site].hash, /^[0-9a-f]{64}$/);
-      await sleep(1000);
-      assert.equal((await first.trust('Asked')).asking, false, 'what was looked at before the answer does not ask again');
-    });
+    await first.answer('Asked', true);
+    await until('the sites', () => first.sites('Asked'), sites => sites.join() === site);
+    const kept = await until('the record', () => record('Asked'), value => value['trust:book']);
+    assert.deepEqual([kept['trust:book'], kept['network:' + site].path], [{ path: 'trusted' }, site]);
+    assert.match(kept['network:' + site].hash, /^[0-9a-f]{64}$/);
+    await sleep(1000);
+    assert.equal((await first.trust('Asked')).asking, false, 'what was looked at before the answer does not ask again');
     await reached(0);
     await until('the previews drawn with the site', () => first.passes(), passes => passes === 2);
     await until('a worker reaches the site', () => got(0, 'site', 'module'));
     await sleep(4000);
     // No socket: a policy that names an `https:` site allows none there, and neither does the proxy.
     assert.deepEqual([[...new Set(hits.map(one => one.site + ' ' + one.where))].sort(), strays, [...greeted]], [['site editor', 'site hidden', 'site module'], [], ['site.localhost']], 'only the declared site, and only by a page and its workers');
-    note('Swift: Trust This Book was kept without the document service; then the editor and all previews were drawn again with the site, and reached no other');
+    note('Swift: Trust This Book was kept; then the editor and all previews were drawn again with the site, and reached no other');
 
     // Closed and opened again in the same app.
     await first.close('Asked');
@@ -233,15 +209,13 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     await until('the sites of an own template', () => first.sites('Own'), sites => sites.length === 2);
     assert.equal((await first.trust('Own')).asking, false);
     await first.question('Declined', [site]);
-    await first.alone('Declined', async () => {
-      await first.answer('Declined', false);
-      await sleep(500);
-      assert.equal((await first.trust('Declined')).asking, false);
-      assert.deepEqual(await record('Declined'), {}, 'Not Now is not kept');
-      await change(declined, code => code + '\n// Changed.\n');
-      await first.question('Declined', [site]);
-      await first.answer('Declined', false);
-    });
+    await first.answer('Declined', false);
+    await sleep(500);
+    assert.equal((await first.trust('Declined')).asking, false);
+    assert.deepEqual(await record('Declined'), {}, 'Not Now is not kept');
+    await change(declined, code => code + '\n// Changed.\n');
+    await first.question('Declined', [site]);
+    await first.answer('Declined', false);
     await first.close('Declined');
     await first.request({ cmd: 'open', paths: [declined] });
     await first.question('Declined', [site]);
@@ -255,7 +229,7 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
     const looked = await lookups('first');
     assert.ok(looked.has('site.localhost'), [...looked].join());
     assert.deepEqual([...looked].filter(name => /^(other|connected|looked-up)\.|^broadcasthost/.test(name)), [], 'names that were looked up');
-    note('Swift: opened again, the trusted book asked nothing; the declined one did, and without the document service also after a change of its template; a template of ImageFlow’s own asks nothing until it is changed');
+    note('Swift: opened again, the trusted book asked nothing; the declined one did, and also after a change of its template; a template of ImageFlow’s own asks nothing until it is changed');
 
     // Another launch, and a template that wants more.
     from = hits.length;
