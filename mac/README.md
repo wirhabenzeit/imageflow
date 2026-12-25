@@ -193,6 +193,7 @@ After `npm run build`, run from the repository root on an unlocked Mac.
 ```sh
 node mac/run.mjs
 node mac/checks/assets.mjs
+node mac/checks/asset-panel.mjs
 node mac/checks/import.mjs
 node mac/checks/import-files.mjs
 node mac/checks/sidebar.mjs
@@ -607,6 +608,9 @@ Lightroom Classic, and a file Locate… and Locate Folder….
 
 A tile that is dragged has a pasteboard type of its own (`AssetKind.pasteboardType`), and the canvas takes it (`CanvasDrops.swift`), as the view of the live editor registers for no drag. On the sheet that is edited the page says what is under the
 pointer and places it (`AssetDragBridge`); on another sheet the drop waits until that sheet is in the editor (`BookWindowController+Drops.swift`).
+
+Its top edge is dragged to make it taller, from 120 points to half the canvas column (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
+is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetStripView.fitBar`). `checks/asset-panel.mjs` holds all of this.
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
 

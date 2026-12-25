@@ -195,8 +195,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         static let headingBand: CGFloat = 18
         /// The narrowest a photo tile gets, as a fraction of its height.
         static let photoAspect: CGFloat = 0.8
-        static let textAspect: CGFloat = 1.7
-        static let fileAspect: CGFloat = 0.85
+        /// A text card is as wide at every height, as Electron's: a taller one shows more of the text.
+        static let textWidth: CGFloat = 220
+        static let fileSpacing: CGFloat = 6
         static let sideInset: CGFloat = 10
         static let tileSpacing: CGFloat = 10
         /// What separates one group's tiles from the next, as Electron's grouped strip gaps them.
@@ -1196,7 +1197,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         case (.photo(let photo), let photoItem as AssetPhotoItem):
             photoItem.configure(photo: photo, at: index, selected: selected, detail: detail)
         case (.text(let text), let textItem as AssetTextItem):
-            textItem.configure(text: text, at: index, selected: selected, showState: showsStates, onEdit: editHandler(for: text))
+            textItem.configure(text: text, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, showState: showsStates, onEdit: editHandler(for: text))
         case (.file(let file), let fileItem as AssetFileItem):
             fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, showState: showsStates)
         default:
@@ -1271,9 +1272,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let height = tileHeight
         switch asset(at: indexPath) {
         case .file:
-            return NSSize(width: (height * Metrics.fileAspect).rounded(), height: height)
+            return NSSize(width: AssetFileItem.size.width, height: min(height, AssetFileItem.size.height))
         case .text, nil:
-            return NSSize(width: (height * Metrics.textAspect).rounded(), height: height)
+            return NSSize(width: Metrics.textWidth, height: height)
         case .photo(let photo)?:
             // A photo tile takes its picture's shape and fills it edge to edge (C-1), within sane bounds.
             let aspect = CGFloat(min(2.2, max(0.6, photo.aspectRatio ?? 1.4)))
@@ -1285,6 +1286,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                         insetForSectionAt section: Int) -> NSEdgeInsets {
         let band = !compact && sections[safe: section]?.label != nil ? Metrics.headingBand : 0
         let vertical = compact ? Metrics.compactInset : 0
+        if activeTab == .file {
+            // What whole rows leave is kept free at the end: the layout would put it between the rows.
+            let row = AssetFileItem.size.height + Metrics.fileSpacing, rows = max(1, ((tileHeight + Metrics.fileSpacing) / row).rounded(.down))
+            let rest = max(0, tileHeight - (rows * row - Metrics.fileSpacing)), top = compact ? (rest / 2).rounded(.down) : 0
+            return NSEdgeInsets(top: vertical + top, left: Metrics.sideInset, bottom: vertical + rest - top, right: Metrics.sideInset)
+        }
         // Grouped runs sit apart, as Electron's grouped strip gaps them; the edges keep the strip's inset.
         let leading = sections[safe: section]?.label == nil || section == 0 ? Metrics.sideInset : Metrics.groupSpacing
         let trailing = section == sections.count - 1 ? Metrics.sideInset : 8
@@ -1294,6 +1301,23 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         minimumLineSpacingForSectionAt section: Int) -> CGFloat {
         Metrics.tileSpacing
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        minimumInteritemSpacingForSectionAt section: Int) -> CGFloat {
+        activeTab == .file ? Metrics.fileSpacing : Metrics.tileSpacing
+    }
+
+    /// The parts of the text and file cards in sight, by asset, in their card's coordinates; for checks.
+    var cardParts: [String: [(name: String, text: String, frame: NSRect)]] {
+        layoutSubtreeIfNeeded()
+        var cards: [String: [(name: String, text: String, frame: NSRect)]] = [:]
+        for item in collectionView.visibleItems() {
+            guard let id = item.view.identifier?.rawValue, let parts = (item as? AssetTextItem)?.parts ?? (item as? AssetFileItem)?.parts else { continue }
+            item.view.layoutSubtreeIfNeeded()
+            cards[id] = parts.map { ($0.name, $0.text, $0.view.frame) }
+        }
+        return cards
     }
 
     // MARK: - Keyboard
@@ -1525,13 +1549,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             items.append(AssetMenuItem("Show Capture Time", state: options.showCaptureTime) { [weak self] in
                 self?.updateView { $0.showCaptureTime.toggle() }
             })
-            // The badge for where a photo comes from shows only while the book's assets come from several
-            // sources, so the toggle is offered only then (C-2, C-9).
-            if multipleSources {
-                items.append(AssetMenuItem("Show Source Indicators", state: options.showSourceIndicators) { [weak self] in
-                    self?.updateView { $0.showSourceIndicators.toggle() }
-                })
-            }
         case .text:
             items.append(assetMenuHeader("Sort Texts By"))
             let sorts: [(String, AssetViewOptions.TextSort)] = [("Name", .name), ("Import Order", .importOrder)]
@@ -1541,6 +1558,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                 })
             }
         case .file: break
+        }
+        // The badge for where an asset comes from shows only while the tab's assets come from several sources, so the
+        // toggle is offered only then (C-2, C-9).
+        if multipleSources, activeTab != .file {
+            if activeTab == .text { items.append(.separator()) }
+            items.append(AssetMenuItem("Show Source Indicators", state: options.showSourceIndicators) { [weak self] in
+                self?.updateView { $0.showSourceIndicators.toggle() }
+            })
         }
         return items
     }

@@ -1,0 +1,259 @@
+// The asset panel's own surfaces, on a copy of the starter book with more texts and files, two photos of Lightroom Classic and two of Apple Photos:
+//  - the header at a wide and a narrow window: every control inside, none over another, none cut; a control without its title has an icon with a tooltip;
+//  - the panel's edge: dragged, the tiles follow, the canvas keeps its zoom and what is in its middle, as when the window is resized, and the height is there again when the book is opened again;
+//  - the cards of Texts and Files: one headline, no part over another, the pencil always there;
+//  - where a photo comes from, with the libraries connected, and with Lightroom gone and Photos denied.
+// Both libraries are stand-ins (tests/lightroom-fake.ts, FakePhotosLibrary): neither Lightroom nor the Photos library is asked anything.
+// Usage: npm run build && bash mac/build.sh && node mac/checks/asset-panel.mjs [--app path/to/ImageFlow.app] (opens a window; a locked screen is enough)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { copySample } from '../../desktop/sample-book.mjs';
+
+const at = process.argv.indexOf('--app');
+const bundle = resolve(at > 0 ? process.argv[at + 1] : '.build/mac/ImageFlow.app');
+const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-asset-panel-')));
+const home = join(work, 'home'), copies = join(work, 'copies'), folder = join(copies, 'Panel.imageflow'), user = join(work, 'user'), library = join(work, 'photos.json');
+for (const path of [home, copies, user, join(work, 'elsewhere')]) await mkdir(path);
+
+// The book: texts whose first line is their name, in each of the ways to say it, and files of each kind.
+await copySample(resolve('sample/starter'), folder);
+const project = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
+const body = 'We left early and drove along the lake for hours, stopping whenever the light changed. '.repeat(12).trim();
+const long = 'The very long day on which we crossed two passes, lost the map and found the shepherds again';
+for (const [id, name, text] of [
+  ['heading', 'Kegety.md', `# Towards Kegety\n\n${body}`], ['plain', 'Karakol valley.md', `Karakol valley\n\n${body}`],
+  ['long', 'Day 14.md', `# ${long}\n\n${body}`], ['twice', 'Twice.md', `---\ntitle: Written twice\n---\n\nWritten twice\n\n${body}`], ['empty', 'Empty.md', ''],
+]) { project.texts[id] = 'texts/' + name; await writeFile(join(folder, 'texts', name), text); }
+project.texts.gone = 'texts/Gone.md';
+project.files ??= {};
+const track = 'Day 14 from Bishkek over the Kegety pass to Issyk-Kul, recorded by the bicycle computer.gpx';
+for (const [id, name, text] of [['notes', 'notes.txt', 'Some notes'], ['track', track, '<gpx/>']]) { project.files[id] = 'files/' + name; await writeFile(join(folder, 'files', name), text); }
+await copyFile(resolve('sample/shared/photos/segla.jpg'), join(folder, 'files/map.jpg'));
+Object.assign(project.files, { map: 'files/map.jpg', lost: 'files/lost.gpx' });
+await writeFile(join(folder, 'project.json'), JSON.stringify(project, null, 2) + '\n');
+
+const picked = [1, 2].map(n => ({ local: `LOCAL-ID-000${n}/L0/001`, cloud: `CLOUD-ID-000${n}:001:Ab`, filename: `ph${n}.HEIC` }));
+const photos = status => writeFile(library, JSON.stringify({ status, assets: picked.map(one => ({ ...one, color: '#d01c8b', width: 2000, height: 1500, created: 1.7e12 })) }));
+await build({ entryPoints: [resolve('tests/lightroom-fake.ts')], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: join(resolve('.build/unit'), 'lightroom-fake.mjs'), logLevel: 'error' });
+const { FakeLightroom, uuid } = await import(pathToFileURL(resolve('.build/unit/lightroom-fake.mjs')));
+const lightroom = new FakeLightroom(join(user, 'lightroom-bridge.json'), '1.3.1');
+for (let n = 0; n < 2; n++) lightroom.add(n, { color: n ? '#406080' : '#e0d0b0' });
+
+async function until(what, read, seconds = 60) {
+  let last;
+  for (const end = Date.now() + seconds * 1000; ;) {
+    const value = await read(found => { last = found; });
+    if (value) return value;
+    if (Date.now() > end) throw new Error('Not in time: ' + what + (last === undefined ? '' : ' ' + JSON.stringify(last)));
+    await sleep(100);
+  }
+}
+
+let child, log = '', next = 0;
+const pending = new Map();
+function start() {
+  child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', join(work, 'run'), '--user-data', join(work, 'data'), '--copies', copies, '--book', folder,
+    '--use-mock-keychain', '--disable-background-networking', '-ApplePersistenceIgnoreState', 'YES'],
+  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: library },
+    stdio: ['pipe', 'ignore', 'pipe'] });
+  createInterface({ input: child.stderr }).on('line', line => {
+    if (!line.startsWith('TEST ')) { log += line + '\n'; return; }
+    const reply = JSON.parse(line.slice(5));
+    pending.get(reply.id)?.(reply);
+    pending.delete(reply.id);
+  });
+}
+const request = command => new Promise((done, fail) => {
+  const id = ++next, timer = setTimeout(() => fail(new Error('No answer to ' + JSON.stringify(command))), 30000);
+  pending.set(id, reply => { clearTimeout(timer); if (reply.error) fail(new Error(reply.error)); else done(reply); });
+  child.stdin.write(JSON.stringify({ ...command, id }) + '\n');
+});
+const tell = command => request({ cmd: 'window', book: 'Panel', command });
+const assets = (op, more) => tell({ cmd: 'assets', op, ...more });
+const drag = async extent => { await tell({ cmd: 'panels', op: 'drag', panel: 'assets', extent }); return assets('state'); };
+const canvas = () => tell({ cmd: 'zoom', op: 'state' });
+const shown = () => until('the book', async () => {
+  const document = (await request({ cmd: 'state' })).documents[0];
+  if (document?.sheets.some(sheet => sheet.buttons.includes('Not Now'))) await request({ cmd: 'press', title: 'Not Now' });
+  return document?.page && (await tell({ cmd: 'sidebar', op: 'state' })).ready;
+});
+const aligned = () => until('the live sheet lies on its place', async see => { const state = await tell({ cmd: 'sidebar', op: 'state' }); see(state); return state.ready && state.rendered && state.aligned; });
+
+let failed = 0;
+async function step(name, run) {
+  try { await run(); console.log('ok   ' + name); } catch (error) { failed++; console.log('FAIL ' + name + '\n     ' + error.message.split('\n').slice(0, 6).join('\n     ')); }
+}
+const overlap = ([ax, ay, aw, ah], [bx, by, bw, bh]) => Math.min(ax + aw, bx + bw) - Math.max(ax, bx) > 0.5 && Math.min(ay + ah, by + bh) - Math.max(ay, by) > 0.5;
+function apart(parts, what) {
+  parts.forEach((one, index) => parts.slice(index + 1).forEach(other => assert.ok(!overlap(one.frame, other.frame), `${what}: ${one.name} ${one.frame} lies over ${other.name} ${other.frame}`)));
+}
+const smallest = 120, usual = 164;
+
+try {
+  await photos('authorized');
+  start();
+  await shown();
+  await until('the bridge', () => readFile(join(user, 'lightroom-bridge.json')).then(() => true, () => false));
+  await lightroom.connect();
+  lightroom.selection = [uuid(0), uuid(1)];
+  await tell({ cmd: 'import', op: 'lightroom' });
+  await until('the question', async () => (await tell({ cmd: 'import', op: 'sheet' })).texts.some(text => text.includes('Import 2')));
+  await tell({ cmd: 'import', op: 'sheet', press: 'Import' });
+  await tell({ cmd: 'import', op: 'picked', ids: picked.map(one => one.local) });
+  await until('the pictures of both libraries', async () => { const now = await assets('state'); return now.photos === 13 && Object.values(now.thumbnails).every(Boolean); });
+
+  await step('libraries connected: the Filter popover names both, and no tile complains', async () => {
+    const open = await assets('popover', { do: 'open' });
+    for (const name of ['In Book', 'Lightroom Classic', 'Apple Photos']) assert.ok(open.menu.includes(name), name + ' in ' + open.menu.join(' | '));
+    await assets('popover', { do: 'close' });
+    const from = Object.values(open.providers);
+    assert.equal(from.filter(one => one === 'lightroom').length, 2);
+    assert.equal(from.filter(one => one === 'photos').length, 2);
+    assert.ok(Object.values(open.badges).flat().includes('source'), 'a badge says where a photo is from');
+    for (const [id, one] of Object.entries(open.providers)) if (one === 'lightroom' || one === 'photos') assert.ok([null, 'available'].includes(open.sourceStates[id]), id + ' is ' + open.sourceStates[id]);
+  });
+
+  for (const [width, wide] of [[1440, true], [880, false]]) {
+    await step(`the header in a window of ${width} points`, async () => {
+      await tell({ cmd: 'surface', window: [width, 900] });
+      for (const tab of ['photo', 'text', 'file']) {
+        for (const chips of [false, true]) {
+          await assets('tab', { tab });
+          const { bar, tiles, chips: names } = await assets('filter', { placement: chips ? 'unused' : 'all' });
+          assert.ok(bar.controls, 'the header tells its controls');
+          const what = `${tab}${chips ? ' with a filter' : ''}`, controls = bar.controls, listed = controls.map(one => one.name);
+          const expected = ['Tabs', 'Search', 'Filter', ...(tab === 'file' ? [] : ['View']), ...(tab === 'text' ? ['New Text'] : []), 'Import'];
+          assert.deepEqual(listed.filter(name => name !== 'Chip'), expected, what);
+          if (chips) assert.ok(names.length, what + ': the filter is set');
+          for (const { name, title, toolTip, isCut, frame: [x, , w] } of controls) {
+            assert.ok(!isCut && !/…$/.test(title.replace('Import…', '')), `${what}: ${name} is cut: ${title}`);
+            assert.ok(x >= 0 && x + w <= bar.width, `${what}: ${name} ends at ${x + w}`);
+            assert.ok(title || toolTip, `${what}: ${name} has neither title nor tooltip`);
+            if (wide) assert.ok(title, `${what}: there is room for the title of ${name}`);
+          }
+          apart(controls, what);
+          assert.ok(tiles);
+        }
+        await assets('filter', { placement: 'all' });
+      }
+    });
+  }
+  await tell({ cmd: 'surface', window: [1440, 900] });
+  await assets('tab', { tab: 'photo' });
+
+  await step('the edge is dragged: the tiles follow, and the canvas keeps its zoom and place', async () => {
+    const start = await drag(usual);
+    assert.ok(Math.abs(start.stripHeight - usual) < 1, 'the usual height: ' + start.stripHeight);
+    // The second place is one that a drag pushes the edited sheet out of.
+    for (const [zoom, down] of [[1.5, 200], [1.5, 400], [1, 0]]) {
+      await tell({ cmd: 'surface', zoom, scroll: [0, down] });
+      await aligned();
+      const middle = async () => { const { magnification, visible: [x, y, w, h] } = await canvas(); return [magnification, x + w / 2, y + h / 2]; };
+      const before = await middle(), selected = (await tell({ cmd: 'sidebar', op: 'state' })).selection;
+      for (const extent of [220, 300, 380, 300, 180, smallest, 160, usual]) {
+        const state = await drag(extent), now = await middle();
+        assert.ok(Math.abs(state.stripHeight - extent) < 1, `dragged to ${extent}: ${state.stripHeight}`);
+        assert.ok(Math.abs(state.tiles[0].height - start.tiles[0].height - (extent - usual)) < 1.5, `the tiles are ${state.tiles[0].height} at ${extent}`);
+        assert.ok(state.tiles.every(tile => Math.abs(tile.y - state.tiles[0].y) < 1), 'one row at ' + extent);
+        assert.ok(Math.abs(state.height + state.stripHeight - start.height - start.stripHeight) < 1.5, 'the canvas has the rest at ' + extent);
+        assert.ok(Math.abs(now[0] - before[0]) < 1e-6, `the zoom ${before[0]} became ${now[0]} at ${extent}`);
+        // A preview that is drawn may correct its sheet's proportions, and the next resize takes that up: 1.9 points here, once.
+        assert.ok(Math.abs(now[1] - before[1]) < 2.5 && Math.abs(now[2] - before[2]) < 2.5, `the canvas moved from ${before} to ${now} at ${extent}`);
+        await aligned();
+      }
+      await sleep(300);
+      assert.equal((await tell({ cmd: 'sidebar', op: 'state' })).selection, selected, 'a drag selects no other sheet');
+    }
+  });
+  await step('there is an end to it, and no control for the size of the tiles', async () => {
+    const tall = await drag(2000);
+    assert.ok(tall.stripHeight > 300 && tall.stripHeight <= tall.height + 2, `at most half: ${tall.stripHeight} of ${tall.height + tall.stripHeight}`);
+    const low = await drag(smallest - 8);
+    assert.ok(Math.abs(low.stripHeight - smallest) < 1, 'at least ' + smallest + ': ' + low.stripHeight);
+    const items = (await assets('menu', { menu: 'view' })).menu;
+    assert.ok(!items.some(title => /Thumbnails/.test(title)), items.join(' | '));
+  });
+
+  for (const height of [smallest, usual, 400]) {
+    await step(`the cards at a height of ${height}`, async () => {
+      await drag(height);
+      const names = { heading: 'Towards Kegety', plain: 'Karakol valley.md', long, twice: 'Written twice', empty: 'Empty.md' }, seen = new Set();
+      for (const tab of ['text', 'file']) {
+        await assets('tab', { tab });
+        const ids = (await assets('state')).displayedIDs;
+        for (const id of ids) {
+          const { cards, tiles } = await assets('select', { ids: [id] });
+          assert.ok(cards, 'the strip tells its cards');
+          for (const [card, parts] of Object.entries(cards)) {
+            seen.add(card);
+            const part = name => parts.find(one => one.name === name), size = tiles[0];
+            apart(parts, card);
+            for (const { name, frame: [x, y, w, h] } of parts) assert.ok(x >= 0 && y >= 0 && x + w <= size.width + 0.5 && y + h <= size.height + 0.5, `${card}: ${name} is not inside`);
+            assert.ok(part('title')?.text && part('line')?.text, card + ' has a headline and a last line');
+            if (tab === 'file') continue;
+            assert.ok(part('edit'), card + ' has the pencil');
+            if (names[card]) assert.equal(part('title').text, names[card]);
+            const excerpt = part('excerpt')?.text ?? '';
+            if (excerpt) assert.ok(!excerpt.startsWith(part('title').text), `${card} says its headline twice: ${excerpt.slice(0, 60)}`);
+            if (['heading', 'plain', 'long', 'twice'].includes(card)) assert.ok(excerpt.startsWith('We left early'), card + ' goes on after the headline: ' + excerpt.slice(0, 60));
+            if (card === 'gone') assert.match(parts.map(one => one.text).join(' '), /Missing/);
+          }
+          if (tab === 'file' && cards.lost) assert.match(cards.lost.find(one => one.name === 'line').text, /Missing/);
+        }
+        for (const id of ids) assert.ok(seen.has(id), id + ' was seen');
+      }
+      await assets('tab', { tab: 'photo' });
+    });
+  }
+
+  await step('the height is there again when the book is opened again', async () => {
+    await drag(260);
+    await tell({ cmd: 'close' }).catch(() => {});
+    await until('closed', async () => !(await request({ cmd: 'state' })).documents.length);
+    await request({ cmd: 'open', paths: [folder] });
+    await shown();
+    const again = await until('the strip', async () => { const state = await assets('state'); return state.tiles.length && state; });
+    assert.ok(Math.abs(again.stripHeight - 260) < 1, 'the height is ' + again.stripHeight);
+    await drag(usual);
+  });
+
+  // Lightroom is closed, and the access to Photos is taken away: the app is started again.
+  await photos('denied');
+  await lightroom.quit?.(true);
+  const ended = new Promise(done => child.once('exit', done));
+  await tell({ cmd: 'close' });
+  await until('closed', async () => !(await request({ cmd: 'state' })).documents.length);
+  child.kill('SIGKILL');
+  await ended;
+  start();
+  await shown();
+  await step('Lightroom gone and Photos denied: the tiles say so, and the filter still names both', async () => {
+    const state = await until('what the libraries are', async see => {
+      const now = await assets('state'), of = provider => Object.keys(now.providers).filter(id => now.providers[id] === provider).map(id => now.sourceStates[id]);
+      see([of('lightroom'), of('photos')]);
+      return of('lightroom').length === 2 && of('lightroom').every(one => one === 'offline') && of('photos').length === 2 && of('photos').every(one => one === 'denied') && now;
+    });
+    const labels = Object.values(state.badges).flat().join(' ');
+    assert.match(labels, /Offline|No access/, labels);
+    assert.ok(Object.values(state.badges).flat().includes('source'));
+    const open = await assets('popover', { do: 'open' });
+    for (const name of ['Lightroom Classic', 'Apple Photos']) assert.ok(open.menu.includes(name), name + ' in ' + open.menu.join(' | '));
+    await assets('popover', { do: 'close' });
+  });
+} catch (error) {
+  failed++;
+  console.log('FAIL ' + error.stack + '\n' + log.slice(-1500));
+} finally {
+  child?.kill('SIGKILL');
+  await lightroom.quit?.(true).catch(() => {});
+  await rm(work, { recursive: true, force: true, maxRetries: 5 });
+}
+console.log(failed ? `${failed} failed` : 'Asset panel passed.');
+process.exit(failed ? 1 : 0);

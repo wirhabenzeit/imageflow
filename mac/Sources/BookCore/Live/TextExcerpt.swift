@@ -4,6 +4,8 @@ import Foundation
 /// src/source-items.ts).
 public struct TextExcerpt: Equatable, Sendable {
     public let heading: String?, body: String, words: Int
+    /// The first line of `body`.
+    private let opening: String
 
     /// `dialect`: what the text is written in besides Markdown; one that is not known counts as none.
     public init(_ text: String, dialect: String?) {
@@ -15,14 +17,26 @@ public struct TextExcerpt: Equatable, Sendable {
         let title = source.meta.record?.string("title").map(trimmed).flatMap { $0.isEmpty ? nil : $0 }
         heading = leading ?? title
         if leading != nil { lines.removeFirst() }
+        opening = lines.first.map(Self.plain) ?? ""
         // Enough lines for what is kept.
         var start = "", rest = lines[...]
         while start.utf16.count < 3 * Self.maximum, let line = rest.popFirst() {
-            start += (start.isEmpty ? "" : " ") + Self.replaced(Self.replaced(line, #"^#{1,6}\s+"#, ""), #"^(?:>\s*)+"#, "")
+            start += (start.isEmpty ? "" : " ") + Self.unmarked(line)
         }
-        start = Self.replaced(start, #"!?\[([^\]]*)\]\([^)]*\)"#, "$1")
-        start = trimmed(Self.replaced(Self.replaced(start, #"[*_`#]|^[-+]\s"#, ""), #"\s+"#, " "))
-        self.body = String(start.prefix(Self.maximum))
+        self.body = String(Self.withoutSyntax(start).prefix(Self.maximum))
+    }
+    private static func unmarked(_ line: String) -> String { replaced(replaced(line, #"^#{1,6}\s+"#, ""), #"^(?:>\s*)+"#, "") }
+    private static func withoutSyntax(_ text: String) -> String {
+        let linked = replaced(text, #"!?\[([^\]]*)\]\([^)]*\)"#, "$1")
+        return trimmed(replaced(replaced(linked, #"[*_`#]|^[-+]\s"#, ""), #"\s+"#, " "))
+    }
+    private static func plain(_ line: String) -> String { withoutSyntax(unmarked(line)) }
+
+    /// How the text goes on below `title`: without its first line where that says the title again, or the file's name without its ending.
+    public func body(below title: String) -> String {
+        let names = [title, (title as NSString).deletingPathExtension].map(Self.plain)
+        guard !opening.isEmpty, body.hasPrefix(opening), names.contains(where: { $0.compare(opening, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) else { return body }
+        return trimmed(String(body.dropFirst(opening.count)))
     }
     private static let maximum = 4096
 

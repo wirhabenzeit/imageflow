@@ -698,7 +698,9 @@ final class TestControl {
         }
         let canvas = book.canvas
         let sheet = canvas.document.sheetFrames.first
+        let visible = canvas.contentView.bounds
         reply(["magnification": canvas.magnification, "percent": canvas.printZoom * 100, "fitted": canvas.isFitted,
+               "visible": [visible.minX, visible.minY, visible.width, visible.height],
                "approximate": canvas.displayScale.approximate, "pointsPerMM": canvas.displayScale.pointsPerMillimeter,
                "sheetWidthMM": canvas.sheetWidthMM.map { Double($0) } ?? 0,
                "sheetWidthPoints": Double((sheet?.width ?? 0) * canvas.magnification),
@@ -968,8 +970,9 @@ final class TestControl {
             "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
             "stripHeight": strip.frame.height,
             "preferredHeight": strip.preferredHeight,
-            "bar": ["height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
+            "bar": ["width": strip.barFrame.width, "height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,
+            "cards": strip.cardParts.mapValues { $0.map { ["name": $0.name, "text": $0.text, "frame": [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height]] as [String: Any] } },
             "gapMinutes": strip.viewOptions.gapMinutes,
             "showSourceIndicators": strip.viewOptions.showSourceIndicators,
             "tab": strip.activeTab.rawValue,
