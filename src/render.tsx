@@ -3589,10 +3589,13 @@ export async function startRender(root: HTMLElement) {
           if (drawing()) answer('drawing');
           else void Promise.all([settle(), afterPaint()]).then(([failed]) => answer(drawing() ? 'drawing' : failed ? 'failed' : 'drawn'));
         } else if (data?.type === 'sheet-revision') {
-          if (data.spread !== targetId || typeof data.revision !== 'string' || !data.data || typeof data.data !== 'object') return;
-          scheduleUpdate(data.revision, data.data as RenderProject);
+          if (typeof data.spread !== 'string' || typeof data.revision !== 'string' || !data.data || typeof data.data !== 'object') return;
+          // Its sheet too: the switch to it may still wait in the queue, and this replaces it.
+          scheduleUpdate(data.revision, data.data as RenderProject, data.spread);
         } else if (data?.type === 'sheet-spread') {
-          if (typeof data.spread !== 'string' || !data.spread || data.revision !== renderedRevision) return;
+          if (typeof data.spread !== 'string' || !data.spread) return;
+          // The editor waits for an answer, and loads the sheet in a new frame after this one.
+          if (data.revision !== renderedRevision) return post({ type: 'sheet-update-failed', spread: data.spread, revision: data.revision, message: 'The frame has another revision.' });
           scheduleUpdate(renderedRevision, currentBook, data.spread);
         } else if (data?.type === 'locate-owner') {
           // The host's On-this-spread list selects a box or element (the native Inspector): the frame only
