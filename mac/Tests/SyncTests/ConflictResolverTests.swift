@@ -115,6 +115,43 @@ final class ConflictResolverTests: ScheduleTestCase {
         try await assertBothHave("Mine, again")
     }
 
+    /// “Edited on this Mac” is all that a conflict says of a spread: more edits of it look the same, and were not decided about.
+    func testMoreEditsHereOfWhatWasDecidedAreAskedAbout() async throws {
+        let divergence = try await diverge(impatient, mine: { try await $0.mac.changeSpread(1) { $0["params"] = ["heading": "Mine"] } }, theirs: { try await $0.removeLastSpread() })
+        let typing = try app.mac.session.beginEdit()
+        guard case .waitsForUser = await resolver.answer(.merge(ConflictChoices(divergence, everywhere: .remote)), to: divergence) else { return XCTFail("not held back") }
+        await app.rest()
+        try await app.mac.changeSpread(1) { $0["params"] = ["heading": "Mine, and more"] }
+        try await app.save()
+        await pass(8, app)
+        typing.end()
+        let end = await resolver.goOn(userIsDone: true)
+        XCTAssertEqual(try app.mac.spreads().count, 2, "the spread is still there")
+        guard case .asks(let now, _)? = end else { return XCTFail("\(String(describing: end))") }
+        XCTAssertEqual(now.conflicts.map(\.localSummary), divergence.conflicts.map(\.localSummary))
+        XCTAssertFalse(ConflictChoices(divergence).decides(now))
+    }
+    /// The same for the other side: what another Mac sent after the user chose this one's version was never seen.
+    func testMoreEditsThereOfWhatWasDecidedAreAskedAbout() async throws {
+        for isText in [true, false] {
+            try await begin()
+            let divergence = try await diverge(mine: { if isText { try await $0.mac.write("texts/arrival.md", "Mine.\n\nTwo.\n\nThree.\n") } else { try await $0.mac.removeLastSpread() } },
+                                               theirs: { if isText { try await $0.write("texts/arrival.md", "Theirs.\n\nTwo.\n\nThree.\n") } else { try await $0.changeSpread(1) { $0["params"] = ["heading": "Theirs"] } } })
+            app.mac.store.step = { _, _ in throw SyncStoreError(.offline) }
+            guard case .waitsForStorage = await resolver.answer(.merge(ConflictChoices(divergence, everywhere: .local)), to: divergence) else { return XCTFail("no failure") }
+            await app.rest()
+            if isText { try await other.write("texts/arrival.md", "Theirs, and more.\n\nTwo.\n\nThree.\n") } else { try await other.changeSpread(1) { $0["params"] = ["heading": "Theirs, and more"] } }
+            try await inSync(other.engine.sync())
+            clock.wait(1)
+            app.mac.store.step = { _, _ in }
+            await app.scheduler.syncNow(app.id)
+            await eventually("found again") { await self.app.divergence.map { $0.id != divergence.id } == true }
+            await app.rest()
+            let end = await resolver.goOn(userIsDone: true)
+            guard case .asks? = end else { return XCTFail("\(isText): \(String(describing: end))") }
+        }
+    }
+
     func testADecisionWaitsForTheStorage() async throws {
         let divergence = try await diverge()
         app.mac.store.step = { _, _ in throw SyncStoreError(.offline) }
@@ -158,6 +195,31 @@ final class ConflictResolverTests: ScheduleTestCase {
         XCTAssertEqual(copies, made)
         XCTAssertEqual(try self.copies(app.mac), made)
         try await assertBothHave("Theirs")
+    }
+
+    /// The network goes right after the book has become the other version: that was the decision, and what the user does then is not part of it.
+    func testKeepingBothIsDoneOnceTheBookIsTheOtherVersion() async throws {
+        let divergence = try await diverge(), mac = app.mac
+        mac.store.step = { _, _ in if (try? mac.title()) == "Theirs" { throw SyncStoreError(.offline) } }
+        guard case .tookIn(let kept, _) = await resolver.answer(.keepBoth(goingOnWith: nil), to: divergence) else { return XCTFail("not taken in") }
+        XCTAssertEqual(kept.count, 1)
+        await app.rest()
+        XCTAssertEqual(try mac.title(), "Theirs")
+        let made = try copies(mac), isPending = await resolver.isPending
+        XCTAssertEqual(made.count, 1)
+        XCTAssertFalse(isPending)
+        try await app.title("Mine, later")
+        try await other.title("Theirs, later")
+        try await inSync(other.engine.sync())
+        clock.wait(1)
+        mac.store.step = { _, _ in }
+        await app.scheduler.syncNow(app.id)
+        await eventually("found") { await self.app.divergence != nil }
+        await app.rest()
+        let end = await resolver.goOn(userIsDone: true)
+        XCTAssertNil(end)
+        XCTAssertEqual(try mac.title(), "Mine, later")
+        XCTAssertEqual(try copies(mac), made)
     }
 
     /// With two versions of other Macs this one's makes room for the one that is chosen, and what that and the other differ in is the next question.

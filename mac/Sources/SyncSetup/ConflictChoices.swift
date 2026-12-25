@@ -35,20 +35,18 @@ public struct ConflictChoices: Sendable {
         if now.suggestsCopy == divergence.suggestsCopy { next.keepsCopy = keepsCopy }
         return next
     }
-    /// Whether every conflict of `now` was among those the choices are of, and looked the same.
+    /// Whether every conflict of `now` was among those the choices are of, and both versions still have there what they had then. What else has changed in them takes nothing from the choices.
     public func decides(_ now: SyncDivergence) -> Bool {
         guard case .conflicts(let conflicts) = now.reason else { return false }
         return conflicts.allSatisfy { conflict in divergence.conflicts.contains { $0.isSame(as: conflict) } }
     }
     var merge: MergeChoices { MergeChoices(byID: Dictionary(uniqueKeysWithValues: sides.map { (ExactString($0), $1) })) }
-    /// A choice for the other Mac's text or file, of which a conflict says no more than that it differs.
-    var givesUpFiles: Bool { divergence.conflicts.contains { $0.isFileConflict && sides[$0.id] == .remote } }
 }
 
 extension MergeConflict: Identifiable {}
 extension MergeConflict {
     func isSame(as other: MergeConflict) -> Bool {
-        (id, location, localSummary, remoteSummary) == (other.id, other.location, other.localSummary, other.remoteSummary)
+        !content.isEmpty && (id, content) == (other.id, other.content)
     }
     /// What the list says beside the place.
     public var badge: String? {

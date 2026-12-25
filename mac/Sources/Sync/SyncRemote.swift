@@ -53,7 +53,7 @@ public actor SyncRemote {
         return identity
     }
     /// The identity if the remote has one, without writing it.
-    private func identityIfAny() async throws -> String? {
+    public func identityIfAny() async throws -> String? {
         if let knownIdentity { return knownIdentity }
         return try await readIdentity().map(know)
     }

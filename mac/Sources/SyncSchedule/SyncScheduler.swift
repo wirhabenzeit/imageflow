@@ -9,6 +9,16 @@ public enum SyncStorage: Sendable {
     case none(reason: String)
     /// One remote for all books. `account` names whose it is, as the store does, and is only compared.
     case ready(SyncRemote, account: String?)
+    /// nil without a storage.
+    public var id: SyncStorageID? {
+        guard case .ready(let remote, let account) = self else { return nil }
+        return SyncStorageID(remote: remote, account: account)
+    }
+}
+/// Which storage the user was asked about: whatever they agreed to is only done there. The same place chosen anew is another one.
+public struct SyncStorageID: Equatable, Sendable {
+    let remote: SyncRemote, account: String?
+    public static func == (one: SyncStorageID, other: SyncStorageID) -> Bool { one.remote === other.remote && one.account == other.account }
 }
 
 /// What the scheduler hears of the Mac and of the app. The books' saves it hears from their sessions.
@@ -42,10 +52,13 @@ public struct SyncableBook: Sendable {
 public enum SyncScheduleError: Error, Equatable, LocalizedError {
     case unavailable(reason: String)
     case notOpen
+    /// The user was asked about something that is not so any more: another storage, or the book does not stand there as it did.
+    case changedMeanwhile
     public var errorDescription: String? {
         switch self {
         case .unavailable(let reason): return reason
         case .notOpen: return "The book is not open any more."
+        case .changedMeanwhile: return "The sync storage, or how this book stands there, has changed since you were asked. Nothing was done."
         }
     }
 }
@@ -72,6 +85,8 @@ public actor SyncScheduler {
     private let openClosed: @Sendable (URL) async throws -> SyncableBook
     /// Folders to sync without a window: once there is a storage and a network, and again after a failure.
     private(set) var closedFolders: Set<URL> = []
+    /// What the user has just asked for with a book that has no window (`withClosed`). It has the book open.
+    private var acting: [URL: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Ends when the syncs of the storage before have.
     private var closedBefore: Task<Void, Never>?
 
@@ -170,6 +185,7 @@ public actor SyncScheduler {
 
     /// Before the app opens a book: ends a sync that has it open without a window, and returns when the book is free.
     public func willOpen(_ folder: URL) async -> Opening {
+        await noAction(on: Self.plain(folder))
         let wasWaiting = closedFolders.remove(Self.plain(folder)) != nil
         return Opening(folder: folder, wasWaiting: wasWaiting, reservation: await closedBooks.stop(Self.plain(folder)))
     }
@@ -269,7 +285,7 @@ public actor SyncScheduler {
     public func use(_ storage: SyncStorage) {
         switch (self.storage, storage) {
         case (.none(let old), .none(let new)) where old == new: return
-        case (.ready(let old, let oldAccount), .ready(let new, let account)) where old === new && oldAccount == account: return
+        case (.ready, .ready) where self.storage.id == storage.id: return
         default: break
         }
         self.storage = storage
@@ -589,26 +605,43 @@ public actor SyncScheduler {
             await closedBooks!.sync(folder)
         }
     }
-    /// Does something with a book that has no window, as the user asks for it. Throws `alreadyOpen` for one that has.
-    func withClosed<Answer: Sendable>(_ folder: URL, _ body: @Sendable (SyncEngine) async throws -> Answer) async throws -> Answer {
-        let make = try engineMaker.get(), opening = await willOpen(folder)
-        let answer: Result<Answer, any Error>
-        do {
-            let book = try await openClosed(folder), engine = make(book, true)
-            do { answer = .success(try await body(engine)) } catch { answer = .failure(error) }
-            // Nobody has edited it here.
-            if await book.session.close() != .closed { await book.session.abandon() }
-        } catch {
-            await failedToOpen(opening, error)
-            throw error
+    /// Does something with a book that has no window, as the user asks for it. Throws `alreadyOpen` for one that has. `endsSync`: it does not sync here any more once that is done. In
+    /// every other case it goes on as before, and what waited to be sent waits on.
+    func withClosed<Answer: Sendable>(_ folder: URL, on storage: SyncStorageID, endsSync: Bool, _ body: @escaping @Sendable (SyncEngine) async throws -> Answer) async throws -> Answer {
+        let folder = Self.plain(folder), own = UUID()
+        await noAction(on: folder)
+        try check(storage)
+        let make = try engineMaker.get()
+        let task = Task { [closedBooks, openClosed] in
+            let reservation = await closedBooks!.stop(folder, forgetting: false), answer: Result<Answer, any Error>
+            do {
+                let book = try await openClosed(folder)
+                do { answer = .success(try await body(make(book, true))) } catch { answer = .failure(error) }
+                // Nobody has edited it here.
+                if await book.session.close() != .closed { await book.session.abandon() }
+            } catch { answer = .failure(error) }
+            await closedBooks!.release(reservation)
+            return answer
         }
-        await closedBooks.release(opening.reservation)
+        acting[folder] = (own, Task { _ = await task.value })
+        let answer = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if acting[folder]?.id == own { acting[folder] = nil }
+        switch answer {
+        case .success where endsSync:
+            closedFolders.remove(folder)
+            overview.closed[folder] = nil
+            tell()
+        case .success: if closedFolders.contains(folder) { syncClosed(folder, after: nil) }
+        // How far it came, only a sync can say.
+        case .failure: if closedFolders.contains(folder) || (endsSync && overview.closed[folder] != nil) { syncClosed(folder, after: nil) }
+        }
         return try answer.get()
     }
-    func forgetClosed(_ folder: URL) {
-        closedFolders.remove(Self.plain(folder))
-        overview.closed[Self.plain(folder)] = nil
-        tell()
+    private func noAction(on folder: URL) async { while let action = acting[folder] { await action.task.value; if acting[folder]?.id == action.id { acting[folder] = nil } } }
+    /// Nothing that was agreed to for one storage is done with another.
+    func check(_ asked: SyncStorageID) throws {
+        if case .none(let reason) = storage { throw SyncScheduleError.unavailable(reason: reason) }
+        guard storage.id == asked else { throw SyncScheduleError.changedMeanwhile }
     }
     /// One URL for a folder, however it was written.
     public static func plain(_ folder: URL) -> URL { URL(fileURLWithPath: folder.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: true) }

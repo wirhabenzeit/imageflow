@@ -62,6 +62,8 @@ public actor SyncEngine {
     var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
     /// The divergence found last.
     var lastDivergence: SyncDivergence?
+    /// The divergence that was decided last in a run that failed after the book, or the remote, had taken that in: there is nothing left to decide of it, though its outcome was lost.
+    public private(set) var decided: SyncDivergence.ID?
     /// Take every file of a version from the remote, also one that seems to be here.
     var stagesAll = false
 
@@ -105,11 +107,18 @@ public actor SyncEngine {
     public func stop() async throws { try await session.change(syncRecord: .stop) }
     /// Deletes the book from the remote, for every Mac, and stops its sync here. The books on the Macs stay, each with the originals it has: what is only on the remote is gone, so the
     /// app asks before, and offers `fetchOriginals`. After `deletionFailed(started: true)` it is called again to finish; when nothing was deleted, the book syncs as before.
+    ///
+    /// `after`: what the user was told before. If the remote has more by now that this Mac does not have, nothing is done (`warningOutdated`). A book whose record is of another remote is
+    /// only deleted there, as the warning said (`SyncDeletionWarning.isSyncedHere`).
     @discardableResult
-    public func deleteFromRemote() async throws -> BookTombstone {
+    public func deleteFromRemote(after warning: SyncDeletionWarning? = nil) async throws -> BookTombstone {
         try await turns.wait(for: "")
         defer { turns.end("") }
         let record = try await session.syncRecord()
+        if let warning {
+            guard try await warning.covers(deletionWarning()) else { throw SyncEngineError.warningOutdated }
+            if !warning.isSyncedHere, let bookID = await session.bookID { return try await remote.deleteBook(bookID, now: options.now()) }
+        }
         guard let remoteID = record.remoteID, record.hasHistory, let bookID = await session.bookID, try await remote.identity() == remoteID else { throw SyncEngineError.notSynced }
         // First, so that no sync after a crash takes what is left on the remote for a version to go on with.
         try await session.change(syncRecord: .stop)
@@ -159,13 +168,15 @@ public actor SyncEngine {
         case sync, resolve(SyncDivergence.ID, MergeChoices, keepingCopy: Bool), keepBoth(SyncDivergence.ID, SyncDivergence.Version.ID?)
         /// The rest of `keepBoth`: the book is this version now, as the user chose, and what else the remote has is to give way.
         case goOn(with: String)
-        /// The user has just said what is to become of the versions.
-        var isDecision: Bool {
+        /// The divergence that a decision is about.
+        var decides: SyncDivergence.ID? {
             switch self {
-            case .resolve, .keepBoth: return true
-            case .sync, .goOn: return false
+            case .resolve(let id, _, _), .keepBoth(let id, _): return id
+            case .sync, .goOn: return nil
             }
         }
+        /// The user has just said what is to become of the versions.
+        var isDecision: Bool { decides != nil }
     }
     enum Step { case again, done(SyncOutcome.Result) }
 
@@ -231,7 +242,14 @@ public actor SyncEngine {
     }
 
     private func steps(_ request: Request) async throws -> SyncOutcome {
-        var request = request, outcome = SyncOutcome()
+        var outcome = SyncOutcome()
+        do { return try await steps(request, &outcome) } catch {
+            if !outcome.pulled.isEmpty, let id = request.decides { decided = id }
+            throw error
+        }
+    }
+    private func steps(_ first: Request, _ outcome: inout SyncOutcome) async throws -> SyncOutcome {
+        var request = first
         (stagesAll, bases, joinedTexts) = (false, [:], [:])
         for _ in 0..<10 {
             try Task.checkCancellation()
@@ -327,7 +345,7 @@ public actor SyncEngine {
 
     // MARK: - Reading
 
-    private func localBook() async throws -> LocalBook {
+    func localBook() async throws -> LocalBook {
         let here = await pictures?.here() ?? SyncPicturesHere()
         let saved: SavedBook
         do { saved = try await session.savedBook(ownedFiles: LocalBook.ownedFiles) } catch BookError.unfinishedSync {

@@ -113,6 +113,8 @@ public struct BookSyncStatus: Sendable {
 
     /// Versions that were kept beside the book since it was opened, and of the originals they lack, the photos.
     public internal(set) var conflictCopies: [URL] = [], missingInCopies: [URL: [String]] = [:]
+    /// The divergence that was decided last by a request that failed only once the book had taken that in. It is not to be decided again.
+    public internal(set) var decided: SyncDivergence.ID?
     /// A pull that was given up when the book was opened. The app tells the user once, and calls `noticeWasShown`.
     public internal(set) var notice: SyncRecord.Abandoned?
 

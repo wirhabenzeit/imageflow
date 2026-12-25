@@ -93,6 +93,11 @@ final class AppSync {
 
     /// What the user calls the storage; nil while there is none.
     var place: String? { connection == nil ? nil : setting?.name }
+    /// The storage there is, for a question about it and for what is then done: taken once, before the user is asked. Throws why there is none.
+    func asked() throws -> (place: String, storage: SyncStorageID) {
+        guard let place, let storage = connection?.storage.id else { throw SyncScheduleError.unavailable(reason: problem ?? SyncConnection.notSetUp) }
+        return (place, storage)
+    }
     /// Why nothing syncs though the user chose a storage.
     var problem: String? {
         guard setting != nil, case .none(let reason)? = connection?.storage else { return nil }

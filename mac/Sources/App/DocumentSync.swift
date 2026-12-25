@@ -107,38 +107,52 @@ final class DocumentSync {
     func showSettings() { (NSApp.delegate as? DocumentAppDelegate)?.showSettings(nil) }
 
     func start() {
-        guard let place = app.place else { return showSettings() }
+        guard app.place != nil else { return showSettings() }
         attempt { [self] in
+            let (place, storage) = try app.asked()
             // One with a history begins a new one, or none.
-            var isAnew = true
+            var isAnew = true, wasDeleted = false
             switch status?.state {
             case .deleted?:
                 switch await ask(.deletedElsewhere(name)) {
-                case 0: return try await app.scheduler.turnOff(id)
-                case 1: break
+                case 0: return try await app.scheduler.turnOff(id, on: storage)
+                case 1: wasDeleted = true
                 default: return
                 }
-            case .off(.otherRemote)?, .off(.otherAccount)?: guard try await mayStartAnew(place) else { return }
+            case .off(.otherRemote)?, .off(.otherAccount)?: guard try await mayStartAnew(place, storage) else { return }
             default: isAnew = false
             }
             // Whoever gets a synced book trusts its template (docs/decisions/0012), so only one that the user trusts is sent.
             if await !isTrusted() { guard await ask(.trust(name)) == 0 else { return } }
             // Should it not be sent before the app ends, the next launch goes on.
+            let syncedBefore = syncs
             await note(true)
-            if isAnew { try await app.scheduler.startAnew(id) } else if case .off(.otherRemote) = try await app.scheduler.turnOn(id).result, try await mayStartAnew(place) {
-                try await app.scheduler.startAnew(id)
+            do {
+                if isAnew { try await app.scheduler.startAnew(id, asAnotherBook: wasDeleted, on: storage) } else if case .off(.otherRemote) = try await app.scheduler.turnOn(id, on: storage).result,
+                    try await mayStartAnew(place, storage) { try await app.scheduler.startAnew(id, asAnotherBook: false, on: storage) }
+            } catch SyncScheduleError.changedMeanwhile {
+                await note(syncedBefore)
+                throw SyncScheduleError.changedMeanwhile
             }
         }
     }
-    private func mayStartAnew(_ place: String) async throws -> Bool {
+    private func mayStartAnew(_ place: String, _ storage: SyncStorageID) async throws -> Bool {
         var otherAccount = false
         if case .off(.otherAccount)? = status?.state { otherAccount = true }
-        switch await ask(.elsewhere(name, place, otherAccount: otherAccount)) {
-        case 0: return true
-        case 1: try await app.scheduler.turnOff(id)
+        // What only the storage before has does not come along.
+        let missing = await SyncEngine.missingOriginals(of: session).count, former = missing > 0 ? await formerStorage() : nil
+        let question = SyncQuestion.elsewhere(name, place, otherAccount: otherAccount, missing: missing > 0 ? .some(missing, canFetch: former != nil) : .none)
+        switch question.buttons[await ask(question)] {
+        case SyncQuestion.startHere: return true
+        case SyncQuestion.dontSync: try await app.scheduler.turnOff(id, on: storage)
+        case SyncQuestion.originalsFirst: try await fetchOriginals(from: former)
         default: break
         }
         return false
+    }
+    private func formerStorage() async -> SyncRemote? {
+        guard let remoteID = try? await session.syncRecord().remoteID else { return nil }
+        return await SyncConnection.remote(remoteID, among: app.settings.formerSync)
     }
     private func tellOfTemplate() {
         attempt { [self] in
@@ -190,25 +204,28 @@ final class DocumentSync {
             decide(divergence, isNew: true)
         case .waitsForUser: book.report("Your choice for the conflicts is carried out once you have finished what is open in this window.")
         case .waitsForStorage(let why): book.report("Your choice for the conflicts is carried out once the book can sync again. " + why)
+        case .tookIn(let copies, let why):
+            choices = nil
+            book.report("Your choice is in the book. It is sent once the book can sync again. " + why + kept(copies))
         case .failed(let error): document?.present(error)
         case .over: break
         }
     }
 
     func stop() {
-        guard let place = app.place else { return }
+        guard app.place != nil else { return }
         attempt { [self] in
+            let (place, storage) = try app.asked()
             guard await ask(.stop(name, place)) == 0 else { return }
-            try await app.scheduler.turnOff(id)
+            try await app.scheduler.turnOff(id, on: storage)
         }
     }
-    func downloadOriginals() {
-        attempt { [self] in
-            let fetched = try await app.scheduler.fetchOriginals(id)
-            let words = fetched.placed.isEmpty && fetched.notArrived.isEmpty ? "All originals are on this Mac." : "Originals downloaded: \(fetched.placed.count)"
+    func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
+    private func fetchOriginals(from other: SyncRemote? = nil) async throws {
+        let fetched = try await app.scheduler.fetchOriginals(id, from: other)
+        let words = fetched.placed.isEmpty && fetched.notArrived.isEmpty ? "All originals are on this Mac." : "Originals downloaded: \(fetched.placed.count)"
                 + (fetched.notArrived.isEmpty ? "." : ". Not in the sync storage yet: \(fetched.notArrived.count).")
-            document?.book?.report(words)
-        }
+        document?.book?.report(words)
     }
     func cancelOriginals() { Task { await app.scheduler.cancelOriginals(id) } }
     private func attempt(_ body: @escaping () async throws -> Void) {

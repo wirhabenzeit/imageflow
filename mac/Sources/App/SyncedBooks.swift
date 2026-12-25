@@ -109,7 +109,7 @@ final class SyncedBooks {
         }
     }
     private func perform(_ action: SyncedBookRow.Action, _ row: SyncedBookRow, _ window: NSWindow) async throws {
-        guard let place = app.place else { return }
+        guard app.place != nil else { return }
         switch action {
         case .open: _ = try await open(row)
         case .showInFinder: if let folder = row.folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
@@ -117,10 +117,12 @@ final class SyncedBooks {
         case .start, .syncAgain, .resolve:
             guard let sync = try await open(row) else { return }
             if action == .resolve { sync.syncNow() } else { sync.start() }
-        case .keepHere: try await turnOff(row)
-        case .stop: if await SyncQuestion.stop(row.title, place).ask(on: window) == 0 { try await turnOff(row) }
+        case .keepHere: try await turnOff(row, app.asked().storage)
+        case .stop:
+            let (place, storage) = try app.asked()
+            if await SyncQuestion.stop(row.title, place).ask(on: window) == 0 { try await turnOff(row, storage) }
         case .forget: if let folder = row.folder { try app.settings.note(folder, syncs: false) }
-        case .delete: try await delete(row, place, window)
+        case .delete: try await delete(row, app.asked(), window)
         case .download: try await download(row, window)
         case .cancelDownload: if let id = row.bookID { downloads[id]?.task.cancel() }
         }
@@ -138,28 +140,35 @@ final class SyncedBooks {
         for _ in 0..<100 { if case .notYetKnown? = sync.status?.state { try await Task.sleep(for: .milliseconds(100)) } else { break } }
         return sync
     }
-    private func turnOff(_ row: SyncedBookRow) async throws {
-        if let sync = document(row) { return try await app.scheduler.turnOff(sync.id) }
+    private func turnOff(_ row: SyncedBookRow, _ storage: SyncStorageID) async throws {
+        if let sync = document(row) { return try await app.scheduler.turnOff(sync.id, on: storage) }
         guard let folder = row.folder else { return }
-        try await app.scheduler.turnOff(closed: folder)
+        try await app.scheduler.turnOff(closed: folder, on: storage)
         try app.settings.note(folder, syncs: false)
     }
-    private func delete(_ row: SyncedBookRow, _ place: String, _ window: NSWindow) async throws {
+    /// Asked again for as long as other Macs add to what would go.
+    private func delete(_ row: SyncedBookRow, _ asked: (place: String, storage: SyncStorageID), _ window: NSWindow) async throws {
         guard let id = row.bookID else { return }
-        var here = SyncQuestion.Here.nothing
-        if let folder = row.folder {
-            // That it cannot be told is said, too.
-            let warning = if let sync = document(row) { try? await app.scheduler.deletionWarning(sync.id) } else { try? await app.scheduler.deletionWarning(closed: folder) }
-            here = warning.map(SyncQuestion.Here.init) ?? .book(originalsNotHere: nil, versionsNotHere: 0)
+        let (place, storage) = asked
+        var again = false
+        while true {
+            // What cannot be told is not deleted either.
+            let warning = if let sync = document(row) { try await app.scheduler.deletionWarning(sync.id, on: storage) }
+                else if let folder = row.folder { try await app.scheduler.deletionWarning(closed: folder, on: storage) } else { try await app.scheduler.deletionWarning(of: id, on: storage) }
+            let question = SyncQuestion.delete(row.title, place, warning, isHere: row.folder != nil, again: again)
+            switch question.buttons[await question.ask(on: window)] {
+            case SyncQuestion.originalsFirst: return try await open(row)?.downloadOriginals() ?? ()
+            case question.buttons[0]: break
+            default: return
+            }
+            do {
+                if let sync = document(row) { return try await app.scheduler.deleteFromRemote(sync.id, after: warning, on: storage) }
+                guard let folder = row.folder else { return try await app.scheduler.deleteFromRemote(id, after: warning, on: storage) }
+                try await app.scheduler.deleteFromRemote(closed: folder, after: warning, on: storage)
+                if warning.isSyncedHere { try app.settings.note(folder, syncs: false) }
+                return
+            } catch SyncEngineError.warningOutdated { again = true }
         }
-        let question = SyncQuestion.delete(row.title, place, here), answer = await question.ask(on: window)
-        if question.buttons.count == 3, answer == 1 { return try await open(row)?.downloadOriginals() ?? () }
-        guard answer == 0 else { return }
-        if let sync = document(row) { return try await app.scheduler.deleteFromRemote(sync.id) }
-        guard let folder = row.folder else { return try await app.scheduler.deleteFromRemote(id) }
-        // One that was stopped has nothing left to turn off here.
-        do { try await app.scheduler.deleteFromRemote(closed: folder) } catch SyncEngineError.notSynced { try await app.scheduler.deleteFromRemote(id) }
-        try app.settings.note(folder, syncs: false)
     }
 
     private func download(_ row: SyncedBookRow, _ window: NSWindow) async throws {
@@ -193,7 +202,7 @@ final class SyncedBooks {
     private(set) var cleaning: String?
     /// Says what would go, and deletes it once the user has agreed.
     func cleanUp(_ window: NSWindow) {
-        guard let place = app.place, !isCleaning else { return }
+        guard app.place != nil, !isCleaning else { return }
         isCleaning = true
         say("Looking for what no book uses…")
         Task {
@@ -202,12 +211,12 @@ final class SyncedBooks {
                 onChange()
             }
             do {
-                let plan = try await app.scheduler.planCleanUp()
+                let (place, storage) = try app.asked(), plan = try await app.scheduler.planCleanUp(on: storage)
                 say(StorageWords.plan(plan))
                 guard let question = StorageWords.question(plan, place) else { return }
                 guard await question.ask(on: window) == 0 else { return say(nil) }
                 say("Cleaning up…")
-                say(StorageWords.freed(try await app.scheduler.cleanUp(plan).bytes))
+                say(StorageWords.freed(try await app.scheduler.cleanUp(plan, on: storage).bytes))
                 usage = [:]
                 look()
             } catch { say(error.localizedDescription) }

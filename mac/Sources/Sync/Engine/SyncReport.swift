@@ -92,6 +92,8 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
     case notSynced
     /// A new history cannot begin with a book that a sync left partly updated.
     case halfUpdated
+    /// The remote has something that is not on this Mac, and that the user was not told of before they said to delete it.
+    case warningOutdated
     /// The user had something open in the book for longer than `SyncEngine.Options.patience`. Nothing was changed in the book, though its own edits may be on the remote by then; trying again when it is closed helps.
     case heldBack
 
@@ -104,6 +106,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
         case .templateMissing: return "The book’s template folder is missing or empty. Put it back, and sync again. Nothing was sent."
         case .halfUpdated: return "The last sync of this book could not be finished, so it may be only partly updated. Switch back to the storage it last synced with, and sync it there first."
         case .heldBack: return "A version from another Mac waits until you have finished what is open in this book."
+        case .warningOutdated: return "Another Mac has synced this book meanwhile. Nothing was deleted."
         case .notSynced: return "This book does not sync here."
         case .versionNeeded: return "There are several versions of this book. Choose the one to go on with."
         }

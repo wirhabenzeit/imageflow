@@ -160,7 +160,8 @@ extension SyncEngine {
                 let merged = try mergeBooks(base: base, local: version, remote: next.book, texts: texts, choices: given)
                 for conflict in merged.conflicts {
                     if given.defaultSide == nil && given.byID[ExactString(conflict.id)] == nil { isDecided = false }
-                    conflicts.append(prefix.isEmpty ? conflict : conflict.named(prefix + conflict.id))
+                    let whole = conflict.between(version, next.book)
+                    conflicts.append(prefix.isEmpty ? whole : whole.named(prefix + conflict.id))
                 }
                 version = try book(of: merged)
                 _ = try version.revision()

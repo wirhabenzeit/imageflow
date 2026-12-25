@@ -91,9 +91,9 @@ final class SyncOptionsTests: ScheduleTestCase {
     func testAClosedBookIsStoppedAndDeleted() async throws {
         let (one, other) = try await pair(), app = try await running(one)
         await app.close()
-        let warning = try await app.scheduler.deletionWarning(closed: one.folder)
+        let warning = try await app.scheduler.deletionWarning(closed: one.folder, on: app.scheduler.asked)
         XCTAssertEqual(warning.originalsNotHere, [])
-        try await app.scheduler.turnOff(closed: one.folder)
+        try await app.scheduler.turnOff(closed: one.folder, on: app.scheduler.asked)
         var known = try await BookSession.known(Self.bookID, locations: one.locations)
         XCTAssertEqual(known?.record.isEnabled, false)
         XCTAssertEqual(known?.folder.resolvingSymlinksInPath().path, one.folder.resolvingSymlinksInPath().path)
@@ -102,12 +102,12 @@ final class SyncOptionsTests: ScheduleTestCase {
         // One that this Mac has open is not touched from here.
         try await app.open()
         do {
-            try await app.scheduler.turnOff(closed: one.folder)
+            try await app.scheduler.turnOff(closed: one.folder, on: app.scheduler.asked)
             XCTFail("an open book")
         } catch { XCTAssertEqual(error as? BookError, .alreadyOpen) }
-        try await inSync(app.scheduler.turnOn(app.id))
+        try await inSync(app.scheduler.turnOn(app.id, on: app.scheduler.asked))
         await app.close()
-        try await app.scheduler.deleteFromRemote(closed: one.folder)
+        try await app.scheduler.deleteFromRemote(closed: one.folder, after: app.scheduler.deletionWarning(closed: one.folder, on: app.scheduler.asked), on: app.scheduler.asked)
         let commits = try await commits(), marker = try await SyncRemote(store).deletionMarker(Self.bookID)
         XCTAssertTrue(commits.isEmpty)
         XCTAssertNotNil(marker)
@@ -117,6 +117,134 @@ final class SyncOptionsTests: ScheduleTestCase {
         guard case .deleted = try await other.engine.sync().result else { return XCTFail("not deleted for the other") }
         let none = try await BookSession.known(UUID().uuidString.lowercased(), locations: one.locations)
         XCTAssertNil(none)
+    }
+
+    /// Stopped here for weeks, while the other Mac went on: with a new photo.
+    func testTheWarningIsOfTheRemoteAsItIsNow() async throws {
+        let (one, other) = try await pair(), app = try await running(one)
+        try await app.scheduler.turnOff(app.id, on: app.scheduler.asked)
+        _ = try await add("segla", "an original", to: other)
+        try await other.title("Newer")
+        try await inSync(other.engine.sync())
+        let warning = try await app.scheduler.deletionWarning(app.id, on: app.scheduler.asked)
+        XCTAssertEqual(warning.versionsNotHere.map(\.title), ["Newer"])
+        await app.close()
+        for _ in 0..<2 {
+            let closed = try await app.scheduler.deletionWarning(closed: one.folder, on: app.scheduler.asked)
+            XCTAssertEqual(closed.versionsNotHere.map(\.title), ["Newer"])
+            XCTAssertEqual(closed.originalsOfVersions, ["segla"])
+            XCTAssertEqual(closed.originalsNotHere, [])
+        }
+    }
+    /// The other Mac syncs while the user reads the question: they are asked again, about that, too. The same for a book that is open, closed, and not on this Mac.
+    func testWhatCameAfterTheWarningIsNotDeleted() async throws {
+        let (one, other) = try await pair(), app = try await running(one), scheduler = app.scheduler, storage = await scheduler.asked
+        try await scheduler.turnOff(app.id, on: storage)
+        func newer(_ title: String) async throws {
+            clock.wait(1)
+            try await other.title(title)
+            try await inSync(other.engine.sync())
+        }
+        func isOutdated(line: UInt = #line, _ delete: () async throws -> Void) async throws {
+            do { try await delete(); XCTFail("deleted", line: line) } catch { XCTAssertEqual(error as? SyncEngineError, .warningOutdated, "\(error)", line: line) }
+            let marker = try await SyncRemote(store).deletionMarker(Self.bookID)
+            XCTAssertNil(marker, line: line)
+        }
+        let open = try await scheduler.deletionWarning(app.id, on: storage)
+        try await newer("Second")
+        try await isOutdated { try await scheduler.deleteFromRemote(app.id, after: open, on: storage) }
+        await app.close()
+        let closed = try await scheduler.deletionWarning(closed: one.folder, on: storage), away = try await scheduler.deletionWarning(of: Self.bookID, on: storage)
+        try await newer("Third")
+        try await isOutdated { try await scheduler.deleteFromRemote(closed: one.folder, after: closed, on: storage) }
+        try await isOutdated { try await scheduler.deleteFromRemote(Self.bookID, after: away, on: storage) }
+        let now = try await scheduler.deletionWarning(closed: one.folder, on: storage)
+        XCTAssertEqual(now.versionsNotHere.map(\.title), ["Third"])
+        // What cannot be read is no reason to say that all is here.
+        one.store.step = { _, _ in throw SyncStoreError(.offline) }
+        await assertThrows(.offline) { try await scheduler.deletionWarning(closed: one.folder, on: storage) }
+        await assertThrows(.offline) { try await scheduler.deletionWarning(of: Self.bookID, on: storage) }
+        one.store.step = { _, _ in }
+        try await scheduler.deleteFromRemote(closed: one.folder, after: now, on: storage)
+        let marker = try await SyncRemote(store).deletionMarker(Self.bookID)
+        XCTAssertNotNil(marker)
+    }
+    /// The user chooses another storage while they are asked. It has the same book, which nobody spoke of.
+    func testNothingIsDoneWithAnotherStorageThanTheUserWasAskedAbout() async throws {
+        let (one, _) = try await pair(), app = try await running(one), scheduler = app.scheduler, first = await scheduler.asked
+        // The same book there, from a third Mac.
+        let second = MemoryStore(), folder = try scratch().appendingPathComponent("Copy")
+        try await one.session.save()
+        try FileManager.default.copyItem(at: one.folder, to: folder)
+        let there = Mac("There", folder, try scratch(), second, clock, one.rules)
+        try await there.open()
+        try await inSync(there.engine.start())
+        let plan = try await scheduler.planCleanUp(on: first), open = try await scheduler.deletionWarning(app.id, on: first), away = try await scheduler.deletionWarning(of: Self.bookID, on: first)
+
+        await scheduler.use(.ready(SyncRemote(second), account: "one"))
+        await eventually("the other storage") { if case .off = await app.state { return true }; return false }
+        func isRefused(line: UInt = #line, _ action: () async throws -> Void) async {
+            do { try await action(); XCTFail("done", line: line) } catch { XCTAssertEqual(error as? SyncScheduleError, .changedMeanwhile, "\(error)", line: line) }
+        }
+        await isRefused { _ = try await scheduler.cleanUp(plan, on: first) }
+        await isRefused { try await scheduler.deleteFromRemote(app.id, after: open, on: first) }
+        await isRefused { try await scheduler.deleteFromRemote(Self.bookID, after: away, on: first) }
+        await isRefused { try await scheduler.turnOff(app.id, on: first) }
+        await isRefused { try await scheduler.turnOn(app.id, on: first) }
+        await isRefused { try await scheduler.startAnew(app.id, asAnotherBook: false, on: first) }
+        await app.close()
+        await isRefused { try await scheduler.deleteFromRemote(closed: one.folder, after: open, on: first) }
+        await isRefused { try await scheduler.turnOff(closed: one.folder, on: first) }
+        let marker = try await SyncRemote(second).deletionMarker(Self.bookID), known = try await BookSession.known(Self.bookID, locations: one.locations)
+        XCTAssertNil(marker)
+        XCTAssertNotNil(known?.record.lastSynced)
+        XCTAssertNotEqual(known?.record.isEnabled, false)
+
+        // Asked about that one, the book here says that it is none of its own, and still syncs where it did.
+        let now = await scheduler.asked, warning = try await scheduler.deletionWarning(closed: one.folder, on: now)
+        XCTAssertFalse(warning.isSyncedHere)
+        try await scheduler.deleteFromRemote(closed: one.folder, after: warning, on: now)
+        let gone = try await SyncRemote(second).deletionMarker(Self.bookID), kept = try await SyncRemote(store).deletionMarker(Self.bookID)
+        XCTAssertNotNil(gone)
+        XCTAssertNil(kept)
+        let after = try await BookSession.known(Self.bookID, locations: one.locations)
+        XCTAssertNotEqual(after?.record.isEnabled, false)
+        await there.session.abandon()
+    }
+    /// The user opens a book while something is done with it.
+    func testABookOpensOnceWhatIsDoneWithItHasEnded() async throws {
+        let (one, _) = try await pair(), app = try await running(one)
+        await app.close()
+        await eventually("nothing runs") { await app.closed?.isSyncing != true }
+        let gate = hold(one, "remote.json"), storage = await app.scheduler.asked
+        let warning = Task { try await app.scheduler.deletionWarning(closed: one.folder, on: storage) }
+        await eventually("it asks") { gate.count > 0 }
+        let opening = Task { await app.scheduler.willOpen(one.folder) }
+        try await Task.sleep(for: .milliseconds(50))
+        gate.open()
+        let opened = await opening.value
+        // Free from here on.
+        let session = try await one.opened().0
+        await session.abandon()
+        await app.scheduler.failedToOpen(opened, BookError.missing)
+        _ = try await warning.value
+    }
+    /// Without a network nothing is deleted, and the edit that was left to send still is.
+    func testABookThatCouldNotBeDeletedSyncsOn() async throws {
+        let (one, _) = try await pair(), app = try await running(one)
+        try await app.title("Not sent")
+        one.store.step = { _, _ in throw SyncStoreError(.offline) }
+        await app.close()
+        await eventually("it failed") { if case .waitingForNetwork? = await app.closed?.state { return await app.closed?.isSyncing == false }; return false }
+        do {
+            try await app.scheduler.deleteFromRemote(closed: one.folder, after: app.scheduler.deletionWarning(closed: one.folder, on: app.scheduler.asked), on: app.scheduler.asked)
+            XCTFail("deleted")
+        } catch {}
+        let waiting = await app.scheduler.waitingFolders
+        XCTAssertEqual(waiting.count, 1)
+        one.store.step = { _, _ in }
+        await app.scheduler.receive(.networkChanged(isOnline: true))
+        await eventually("sent") { (try? await self.commits().last?.title.text) == "Not sent" }
     }
 
     // MARK: Clean Up
@@ -132,12 +260,12 @@ final class SyncOptionsTests: ScheduleTestCase {
             for path in try FileManager.default.subpathsOfDirectory(atPath: folder.path) { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: folder.appendingPathComponent(path).path) }
         }
         try age()
-        var plan = try await app.scheduler.planCleanUp()
+        var plan = try await app.scheduler.planCleanUp(on: app.scheduler.asked)
         XCTAssertEqual(plan.books.map(\.bookID), [Self.bookID])
         XCTAssertEqual(plan.objects, 1)
         // An edit that is not sent.
         try await app.title("Not sent")
-        plan = try await app.scheduler.planCleanUp()
+        plan = try await app.scheduler.planCleanUp(on: app.scheduler.asked)
         XCTAssertEqual(plan.objects, 0)
         XCTAssertEqual(plan.skipped, [Self.bookID: .inUse])
         XCTAssertNil(StorageWords.question(plan, "Shared"))
@@ -147,17 +275,17 @@ final class SyncOptionsTests: ScheduleTestCase {
         await app.close()
         await eventually("it failed") { if case .failed? = await app.closed?.state { return true }; return false }
         one.store.step = { _, _ in }
-        plan = try await app.scheduler.planCleanUp()
+        plan = try await app.scheduler.planCleanUp(on: app.scheduler.asked)
         XCTAssertEqual(plan.objects, 0)
         XCTAssertEqual(plan.skipped, [Self.bookID: .inUse])
 
         await app.scheduler.syncClosed([one.folder])
         await eventually("sent") { if case .inSync? = await app.closed?.state { return await app.closed?.isSyncing == false }; return false }
         try age()
-        plan = try await app.scheduler.planCleanUp()
+        plan = try await app.scheduler.planCleanUp(on: app.scheduler.asked)
         XCTAssertEqual(plan.objects, 1)
         XCTAssertEqual(StorageWords.question(plan, "Shared")?.message, "Clean up “Shared”?")
-        let freed = try await app.scheduler.cleanUp(plan)
+        let freed = try await app.scheduler.cleanUp(plan, on: app.scheduler.asked)
         XCTAssertEqual(freed.bytes, 5)
         XCTAssertEqual(StorageWords.freed(freed.bytes), "Freed 5 bytes.")
     }
@@ -202,13 +330,21 @@ final class SyncOptionsTests: ScheduleTestCase {
     // MARK: Words
 
     func testWhatIsAskedBeforeABookIsDeleted() {
-        func detail(_ here: SyncQuestion.Here) -> SyncQuestion { .delete("Coast", "Shared", here) }
-        XCTAssertTrue(detail(.nothing).detail.hasSuffix("unless another Mac still has a copy, the book is deleted for good."))
-        XCTAssertEqual(detail(.nothing).buttons, ["Delete from Sync", "Cancel"])
-        XCTAssertTrue(detail(.book(originalsNotHere: 0, versionsNotHere: 0)).detail.hasSuffix("This Mac has all its originals."))
-        let some = detail(.book(originalsNotHere: 3, versionsNotHere: 1))
+        var warning = SyncDeletionWarning(remoteID: "one")
+        func question(isHere: Bool = true, again: Bool = false) -> SyncQuestion { .delete("Coast", "Shared", warning, isHere: isHere, again: again) }
+        XCTAssertTrue(question(isHere: false).detail.hasSuffix("unless another Mac still has a copy, the book is deleted for good."))
+        XCTAssertEqual(question(isHere: false).buttons, ["Delete from Sync", "Cancel"])
+        XCTAssertTrue(question().detail.hasSuffix("This Mac has the latest version and all its originals."))
+        XCTAssertTrue(question(again: true).detail.hasPrefix("Another Mac has synced this book since you were asked, and nothing was deleted yet."))
+        warning.isIncomplete = true
+        XCTAssertTrue(question().detail.hasSuffix("Not everything in “Shared” could be read: it may have more that is not on this Mac."))
+        warning.isIncomplete = false
+        (warning.versionsNotHere, warning.originalsOfVersions) = ([.init(id: "a", title: "Newer", savedAt: nil, mac: nil)], ["x", "y"])
+        XCTAssertTrue(question().detail.hasSuffix("“Shared” has a version of another Mac that is not in it, with 2 originals that are not on this Mac: it is removed, too, unless another Mac has it."))
+        XCTAssertEqual(question().buttons, ["Delete from Sync", "Cancel"], "only a sync gets those")
+        warning.originalsNotHere = ["a", "b", "c"]
+        let some = question()
         XCTAssertTrue(some.detail.contains("3 originals of this book are not on this Mac"))
-        XCTAssertTrue(some.detail.hasSuffix("A version of another Mac is not in the copy on this Mac."))
         XCTAssertEqual(some.buttons, ["Delete from Sync", "Download Originals First", "Cancel"])
         XCTAssertEqual(some.destructive, 0)
     }

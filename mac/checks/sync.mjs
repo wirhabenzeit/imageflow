@@ -355,7 +355,7 @@ try {
     await until('the sizes', async () => /in “Shared”/.test((await studio.books()).storage), 30);
     if (pictures) await studio.books({ path: join(pictures, 'synced-books.png') });
     await studio.books({ action: 'Delete from Sync…', row: bookId });
-    await studio.answerInList(/every Mac stops syncing it\. The copy on this Mac stays where it is\. This Mac has all its originals\./, 'Cancel');
+    await studio.answerInList(/every Mac stops syncing it\. The copy on this Mac stays where it is\. This Mac has the latest version and all its originals\./, 'Cancel');
     await until('the question is gone', async () => !(await studio.books()).sheets.length, 20);
     assert.ok(await versions() > 0);
     await studio.books({ action: 'Delete from Sync…', row: bookId });

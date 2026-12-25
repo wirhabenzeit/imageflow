@@ -14,8 +14,8 @@ public enum ConflictAnswer: Sendable {
 /// Carries out decisions about the divergences of one open book, and keeps a decision that cannot be carried out yet: the user has something open in the book, or the storage cannot be
 /// reached. Whoever shows the book calls `goOn` when that may have changed.
 ///
-/// A decision is about what the user has seen. When the book or the remote has changed by the time it can be carried out, it still holds if nothing else is in question; if anything is,
-/// nothing is decided, and the divergence as it is now comes back, to be asked about.
+/// A decision is about what the user has seen. When the book or the remote has changed by the time it can be carried out, choices still hold if both versions of all that is in question are
+/// what they were. Keep Both is about whole versions, so it holds only for just these. Else nothing is decided, and the divergence as it is now comes back, to be asked about.
 public actor ConflictResolver {
     public enum End: Sendable {
         /// `copies`: the versions that were kept beside the book.
@@ -26,6 +26,8 @@ public actor ConflictResolver {
         case waitsForUser
         /// The decision is kept until the storage answers again, and why it does not.
         case waitsForStorage(String)
+        /// The book has taken the decision in, and why it is not sent yet. The next sync does the rest.
+        case tookIn(copies: [URL], String)
         /// The decision could not be carried out, and is given up. The book is as it was.
         case failed(any Error)
         /// The book does not wait for a decision any more: it was closed, or how it stands is in its status.
@@ -89,14 +91,12 @@ public actor ConflictResolver {
                 switch pending.answer {
                 case .merge(let choices):
                     guard choices.decides(now) else { return ask(now, copies) }
-                    // What was typed into a text since is not in what the user saw.
-                    let keepsCopy = choices.keepsCopy || (now.id != pending.seen && choices.givesUpFiles)
-                    outcome = try await scheduler.resolve(book, now.id, choices: choices.merge, keepingCopy: keepsCopy)
+                    outcome = try await scheduler.resolve(book, now.id, choices: choices.merge, keepingCopy: choices.keepsCopy)
                 case .keepBoth(let version):
-                    guard now.versions.count < 2 || now.versions.contains(where: { $0.id == version }) else { return ask(now, copies) }
+                    guard now.id == pending.seen, now.versions.count < 2 || now.versions.contains(where: { $0.id == version }) else { return ask(now, copies) }
                     outcome = try await scheduler.keepBoth(book, now.id, goingOnWith: now.versions.count < 2 ? nil : version)
                 }
-            } catch { return await failed(error) }
+            } catch { return await failed(error, now.id, copies) }
             for copy in outcome.conflictCopies where !copies.contains(copy) { copies.append(copy) }
             switch outcome.result {
             case .diverged(let next):
@@ -117,8 +117,13 @@ public actor ConflictResolver {
         pending = nil
         return .asks(now, copies: copies)
     }
-    private func failed(_ error: any Error) async -> End {
+    private func failed(_ error: any Error, _ divergence: SyncDivergence.ID, _ copies: [URL]) async -> End {
+        let status = await scheduler.status(of: book)
         guard var pending else { return .over }
+        if let status, status.decided == divergence {
+            self.pending = nil
+            return .tookIn(copies: copies + status.conflictCopies.filter { !copies.contains($0) }, error.localizedDescription)
+        }
         switch error {
         case SyncEngineError.heldBack:
             pending.waitsForUser = true
@@ -139,7 +144,7 @@ public actor ConflictResolver {
             self.pending = nil
             return .failed(error)
         }
-        (pending.waitsForUser, pending.after) = (false, await scheduler.status(of: book)?.syncs ?? 0)
+        (pending.waitsForUser, pending.after) = (false, status?.syncs ?? 0)
         self.pending = pending
         return .waitsForStorage(error.localizedDescription)
     }

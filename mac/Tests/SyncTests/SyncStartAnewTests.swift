@@ -14,7 +14,7 @@ final class SyncStartAnewTests: ScheduleTestCase {
         try await other.engine.deleteFromRemote()
         await pass(8, app)
         guard case .deleted = await app.state else { return await XCTFail("\(app.state)") }
-        try await inSync(app.scheduler.startAnew(app.id))
+        try await inSync(app.scheduler.startAnew(app.id, asAnotherBook: true, on: app.scheduler.asked))
         await app.rest()
         let id = try await XCTUnwrapped(one.session.bookID), record = try await one.record
         XCTAssertNotEqual(id, Self.bookID)
@@ -68,13 +68,66 @@ final class SyncStartAnewTests: ScheduleTestCase {
         try await app.title("With the new one")
         await pass(60, app)
         guard case .off(.otherRemote) = await app.state else { return XCTFail("it began by itself") }
-        try await inSync(app.scheduler.startAnew(app.id))
+        try await inSync(app.scheduler.startAnew(app.id, asAnotherBook: false, on: app.scheduler.asked))
         await app.rest()
         let id = await mac.session.bookID, there = try await SyncRemote(new).commits(Self.bookID), still = try await SyncRemote(old).commits(Self.bookID)
         XCTAssertEqual(id, Self.bookID)
         XCTAssertEqual(there.map(\.parents), [[]])
         XCTAssertEqual(still.map(\.commitID).sorted(), before.map(\.commitID).sorted())
         await mac.session.abandon()
+    }
+
+    /// The originals that only the storage before has can be had from there first. Where it cannot be reached, the question says what is lost.
+    func testOriginalsComeFromTheStorageBefore() async throws {
+        let before = try scratch()
+        store = FolderStore(root: before)
+        let (one, other) = try await pair()
+        _ = try await other.export("segla", "an original")
+        try await inSync(other.engine.sync())
+        try await inSync(one.engine.sync())
+        let missing = await SyncEngine.missingOriginals(of: one.session)
+        XCTAssertTrue(missing.contains("segla"))
+        let mac = Mac("Studio", one.folder, one.locations.books, MemoryStore(), clock, one.rules)
+        await one.session.abandon()
+        let app = app(mac), settings = NativeSettings(userData: try scratch()), elsewhere = try scratch()
+        try await app.open()
+        await app.rest()
+        for next in [.folder(before), .folder(elsewhere), .iCloud] as [SyncSetting] { try settings.set(sync: next) }
+        XCTAssertEqual(settings.formerSync.map(\.name), [elsewhere.lastPathComponent, before.lastPathComponent])
+        let remoteID = try await mac.record.remoteID, found = await SyncConnection.remote(try XCTUnwrap(remoteID), among: settings.formerSync), none = await SyncConnection.remote("another", among: settings.formerSync)
+        XCTAssertNil(none)
+        XCTAssertEqual(try files(in: elsewhere), [], "nothing is written where it was looked for")
+        let fetched = try await app.scheduler.fetchOriginals(app.id, from: XCTUnwrap(found))
+        XCTAssertEqual(fetched.placed, ["segla"])
+        let left = await SyncEngine.missingOriginals(of: mac.session)
+        XCTAssertFalse(left.contains("segla"))
+        guard case .off(.otherRemote) = await app.state else { return await XCTFail("\(app.state)") }
+        await mac.session.abandon()
+
+        let can = SyncQuestion.elsewhere("Coast", "Shared", otherAccount: false, missing: .some(2, canFetch: true))
+        XCTAssertEqual(can.buttons, ["Start Syncing Here", "Download Originals First", "Don’t Sync", "Cancel"])
+        XCTAssertTrue(can.detail.hasSuffix("2 originals of this book are not on this Mac. They will not be part of the book in “Shared”, unless you download them first."))
+        let cannot = SyncQuestion.elsewhere("Coast", "Shared", otherAccount: true, missing: .some(1, canFetch: false))
+        XCTAssertEqual(cannot.buttons, ["Start Syncing Here", "Don’t Sync", "Cancel"])
+        XCTAssertTrue(cannot.detail.contains("1 original of this book is not on this Mac. It will not be part of the book in “Shared”, and cannot be downloaded"))
+        XCTAssertFalse(SyncQuestion.elsewhere("Coast", "Shared", otherAccount: false).detail.contains("original"))
+    }
+
+    /// The question was about a book that was deleted: one that only syncs elsewhere now keeps its ID, and its history.
+    func testABookThatStandsOtherwiseThanAskedStaysAsItIs() async throws {
+        let (one, other) = try await pair(), app = try await running(one), storage = await app.scheduler.asked
+        for asAnotherBook in [true, false] {
+            do { _ = try await app.scheduler.startAnew(app.id, asAnotherBook: asAnotherBook, on: storage); XCTFail("begun") } catch { XCTAssertEqual(error as? SyncScheduleError, .changedMeanwhile) }
+        }
+        try await other.engine.deleteFromRemote()
+        await pass(60, app)
+        await app.scheduler.use(.ready(SyncRemote(MemoryStore()), account: "one"))
+        await eventually("elsewhere") { if case .off(.otherRemote) = await app.state { return true }; return false }
+        let now = await app.scheduler.asked
+        do { _ = try await app.scheduler.startAnew(app.id, asAnotherBook: true, on: now); XCTFail("begun") } catch { XCTAssertEqual(error as? SyncScheduleError, .changedMeanwhile) }
+        let id = await one.session.bookID, record = try await one.record
+        XCTAssertEqual(id, Self.bookID)
+        XCTAssertNotNil(record.lastSynced)
     }
 
     func testANewHistoryDoesNotBeginWithHalfABook() async throws {
@@ -94,7 +147,7 @@ final class SyncStartAnewTests: ScheduleTestCase {
         guard case .deleted = await app.state else { return await XCTFail("\(app.state)") }
         one.store.step = { _, _ in throw SyncStoreError(.unavailable) }
         do {
-            _ = try await app.scheduler.startAnew(app.id)
+            _ = try await app.scheduler.startAnew(app.id, asAnotherBook: true, on: app.scheduler.asked)
             XCTFail("begun")
         } catch { XCTAssertEqual((error as? SyncStoreError)?.kind, .unavailable) }
         guard case .deleted = await app.state else { return await XCTFail("\(app.state)") }
@@ -103,7 +156,7 @@ final class SyncStartAnewTests: ScheduleTestCase {
         XCTAssertNotNil(record.lastSynced)
         one.store.step = { _, _ in }
         // Kept here only: it says nothing more.
-        try await app.scheduler.turnOff(app.id)
+        try await app.scheduler.turnOff(app.id, on: app.scheduler.asked)
         let status = await app.status
         guard case .off(.stopped) = status.state else { return XCTFail("\(status.state)") }
         XCTAssertNil(SyncWords(status, syncs: false, place: "Shared"))

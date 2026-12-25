@@ -23,7 +23,13 @@ public struct NativeSettings: Sendable {
 
     /// Where books sync to; nil while sync is off, as it is until the user turns it on.
     public var sync: SyncSetting? { SyncSetting(json: read()["sync"]) }
-    public func set(sync: SyncSetting?) throws { try write(sync?.json, for: "sync") }
+    public func set(sync: SyncSetting?) throws {
+        if let before = self.sync, before != sync { try write(([before] + formerSync.filter { $0 != before }).prefix(Self.mostFormer).map(\.json), for: "formerSync") }
+        try write(sync?.json, for: "sync")
+    }
+    /// Those before, the last one first: books may have originals there that this Mac does not have.
+    public var formerSync: [SyncSetting] { (read()["formerSync"] as? [Any] ?? []).compactMap(SyncSetting.init(json:)) }
+    static let mostFormer = 5
 
     /// Whether books sync by themselves, and whether their originals are downloaded without being asked for. On until the user turns it off.
     public var syncAutomatically: Bool { read()["syncAutomatically"] as? Bool ?? true }

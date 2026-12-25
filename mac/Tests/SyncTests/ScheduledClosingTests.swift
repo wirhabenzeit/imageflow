@@ -136,7 +136,7 @@ final class ScheduledClosingTests: ScheduleTestCase {
         let ended = Locked<String?>(nil)
         Task {
             do {
-                let result = try await scheduler.turnOn(id).result
+                let result = try await scheduler.turnOn(id, on: scheduler.asked).result
                 ended.change { $0 = "\(result)" }
             } catch {
                 let words = error is CancellationError ? "cancelled" : "\(error)"
@@ -167,7 +167,7 @@ final class ScheduledClosingTests: ScheduleTestCase {
         let one = try await first(), app = app(one)
         try await app.open()
         let gate = hold(one, "/snapshots/"), start = time.now, id = app.id!, scheduler = app.scheduler
-        let starting = Task { try await scheduler.turnOn(id) }
+        let starting = Task { try await scheduler.turnOn(id, on: scheduler.asked) }
         await eventually("it is being sent") { gate.count > 0 }
         let closing = Task { await scheduler.willClose(id) }
         await eventually("closing waits for it") { self.time.hasSleeper(until: start + 5) }
@@ -197,7 +197,7 @@ final class ScheduledClosingTests: ScheduleTestCase {
         await app.rest()
         var count = try await commits().count
         XCTAssertEqual(count, 0)
-        try await inSync(scheduler.turnOn(id))
+        try await inSync(scheduler.turnOn(id, on: scheduler.asked))
         count = try await SyncRemote(theirs).commits(Self.bookID).count
         XCTAssertEqual(count, 1)
         count = try await commits().count
@@ -342,7 +342,7 @@ final class ScheduledEngineTests: EngineTestCase {
         let again = await engine.moveOriginals()
         XCTAssertNil(again)
         try await inSync(other.engine.sync())
-        let missing = try await other.engine.originalsNotHere()
+        let missing = try await other.engine.deletionWarning().originalsNotHere
         XCTAssertEqual(missing, ["segla"])
         let fetched = try await other.engine.fetchOriginals()
         XCTAssertEqual(fetched.placed, ["segla"])

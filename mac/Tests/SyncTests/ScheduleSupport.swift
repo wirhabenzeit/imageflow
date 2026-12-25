@@ -49,6 +49,8 @@ final class FakeSignals: SyncSignals {
 extension SyncScheduler {
     /// How many syncs have begun.
     func runs(_ id: OpenBookID) -> Int { books[id]?.begun ?? 0 }
+    /// What a user is asked about who is asked now.
+    var asked: SyncStorageID { storage.id ?? SyncStorageID(remote: SyncRemote(MemoryStore()), account: nil) }
     var waitingFolders: Set<URL> { closedFolders }
     func plan(_ id: OpenBookID) -> SyncPlan? { books[id]?.plan }
     /// Nothing runs; and what is waited for next.

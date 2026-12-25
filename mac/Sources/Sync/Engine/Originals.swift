@@ -268,16 +268,6 @@ extension SyncEngine {
         fetched.leftError = because
         return fetched
     }
-    /// The photos, by ID, whose original belongs into the book's folder and is not there: it goes for good when the book is deleted from the remote, unless another Mac has it. As the version
-    /// last synced has it; nothing is asked of the remote but that version, if it is not known.
-    public func originalsNotHere() async throws -> [String] {
-        guard let synced = try await session.syncRecord().lastSynced, let bookID = await session.bookID else { throw SyncEngineError.notSynced }
-        let blob = try await snapshot(synced.stateDigest, of: bookID), book = await session.current.snapshot
-        let index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
-        return blob.originals.keys.filter { photo in
-            PushedFacts.place(of: index.object(photo)).map { !FileManager.default.fileExists(atPath: book.folder.appendingPathComponent($0).path) } ?? false
-        }.sorted()
-    }
     /// Whether any version of the book says that a photo had this original. The latest are read first, and each only once: what it names does not change.
     /// nil when none does of those that can be read, and there are others.
     private func isNamed(_ digest: String, _ bookID: String) async throws -> Bool? {

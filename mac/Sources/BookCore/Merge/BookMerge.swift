@@ -34,11 +34,13 @@ public struct MergeConflict: Sendable {
     public let localSummary: String, remoteSummary: String
     /// The side the merged book has.
     public let winner: MergeSide
+    /// Names what both versions have there (`between`): the summaries of two conflicts may be the same though what they are about is not. Empty until it was asked for.
+    public internal(set) var content = ""
     /// Whole files or overlapping texts, for which the app suggests keeping a copy.
     public var isFileConflict: Bool { kind == .templateFile || kind == .fileContent || kind == .textContent }
     /// The same under another ID: where several merges follow each other, each has conflicts of its own.
     public func named(_ id: String) -> MergeConflict {
-        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner)
+        MergeConflict(id: id, kind: kind, path: path, location: location, label: label, localSummary: localSummary, remoteSummary: remoteSummary, winner: winner, content: content)
     }
 }
 
