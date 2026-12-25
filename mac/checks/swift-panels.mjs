@@ -22,7 +22,48 @@ const controls = `
         'opened', 'season', { parameter: 'track', description: 'Below the control' }, 'tint', { group: 'Steps', when: { lined: true }, controls: ['steps'] }, 'lined', 'stops'] }],`;
 const rich = ['mode', 'opened', 'season', 'track', 'tint', 'lined', 'stops'];
 
-export async function checkPanels({ app, copyOf, check, until }) {
+/**
+ * The tiles of the layout picker come at once with the choice of a sheet: also while the previews of the other sheets are being drawn, and without waiting for a map.
+ * The time is the app's own (`TileClock`), from the choice to the tiles on screen.
+ */
+async function checkTiles({ app, copyOf, check, until }) {
+  // A hosted Mac takes several times as long; what the tiles must not wait for takes it longer still.
+  const most = process.env.CI ? 6000 : 1500;
+  await check('panels: the tiles of a sheet that is chosen come at once, a map later', async () => {
+    const folder = await copyOf('Tiles'), manifest = join(folder, 'project.json'), project = JSON.parse(await readFile(manifest, 'utf8'));
+    // No place that anything has drawn before.
+    for (const [id, longitude] of [['headlands', 17.2], ['road', 18.9]]) project.spreads.splice(project.spreads.findIndex(one => one.id === id), 1, { id, definition: 'map', params: { longitude, latitude: 69.3, zoom: 8 }, boxes: {} });
+    await writeFile(manifest, JSON.stringify(project, null, 2) + '\n');
+    // Changed, it is not a template of ImageFlow's own, and is not trusted here: the maps fail, on any network.
+    const index = join(folder, 'template/index.tsx');
+    await writeFile(index, await readFile(index, 'utf8') + '\n// Changed.\n');
+    await app.start(folder);
+    await app.page('Tiles');
+    const window = windowOf(command => app.request({ cmd: 'window', book: 'Tiles', command }), until), read = () => window.layouts('read');
+    const { ids } = await window.settled(), isDrawing = () => !app.log.includes('Preview pass finished');
+    const choose = async id => {
+      const sheet = ids.indexOf(id);
+      await window.sidebar('select', { sheet });
+      const state = await until('the tiles of ' + id, async () => { const state = await read(); return state.clock?.sheet === sheet && state.clock.done && state; }, 60);
+      assert.deepEqual([state.spreadId, state.renderedTileCount], [id, state.choiceCount]);
+      return state.clock;
+    };
+    const first = await choose('road'), early = isDrawing();
+    assert.ok(early, 'they do not wait for the previews of the whole book');
+    assert.ok(!first.cached && first.milliseconds < most, 'the first sheet with a map: ' + JSON.stringify(first));
+    const second = await choose('headlands');
+    assert.ok(!second.cached && second.milliseconds < most, 'another sheet with a map: ' + JSON.stringify(second));
+    await until('the tiles have what became of their maps', async () => !(await read()).owed, 60);
+    const plain = await choose('coast');
+    assert.ok(!plain.cached && plain.milliseconds < most, 'a sheet without a map: ' + JSON.stringify(plain));
+    const again = await choose('headlands');
+    assert.ok(again.cached && again.milliseconds < most, 'a sheet that was on show before: ' + JSON.stringify(again));
+    console.log('     the tiles took ' + [first, second, plain, again].map(one => one.milliseconds + ' ms').join(', '));
+    await window.settled();
+  });
+}
+
+export async function checkPanels({ app, launch, copyOf, check, until }) {
   const folder = await copyOf('Panels'), index = join(folder, 'template/index.tsx'), code = await readFile(index, 'utf8');
   const start = code.indexOf("label: 'Chapter opener',\n      parameters: {"), head = "label: 'Chapter opener',\n      parameters: {";
   assert.ok(start > 0, 'the starter has a chapter opener');
@@ -36,6 +77,14 @@ export async function checkPanels({ app, copyOf, check, until }) {
   const inspector = (what, test) => until(what, async () => { const state = await read(); return test(state) && state; });
   const keys = state => state.visibleFieldKeys.join();
   let sheets;
+
+  const other = launch();
+  await checkTiles({ app: other, copyOf, check, until });
+  // Not started when the step is left out.
+  if (other.pid) {
+    await other.request({ cmd: 'quit' });
+    await other.exited();
+  }
 
   await check('panels: the settings that the page edits are left out, its texts are listed', async () => {
     await app.start(folder);

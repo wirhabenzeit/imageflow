@@ -203,11 +203,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var layoutRenderGeneration = 0
     /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
     var renderingLayoutKey: String? { didSet { chromeChanged() } }
+    /// Times the picker's tiles from the last choice of a sheet.
+    var tileClock: TileClock?
     /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.
     var layoutPreviewRenderer: PreviewRenderer?
-    /// Whether a layout batch is being captured (or decoded): a selection change abandons it and closes the hidden
-    /// page, so drawing map previews can never hold up a handoff or a key press.
-    private var layoutPreviewBusy = false
+    /// Whether the tiles of the sheet on show are being drawn for the first time: the previews of other sheets wait for that.
+    var layoutPreviewBusy = false
     /// The picker's tiles render this many pixels wide; the cards draw them aspect-fitted.
     static let layoutTilePixelWidth = 360
 
@@ -1317,6 +1318,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if index != coordinator.requested {
             queuedClick = nil
             abandonLayoutPreviewBatch()
+            tileClock = TileClock(sheet: index)
         }
         let previous = coordinator.requested
         let effects = coordinator.select(index, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
@@ -2068,72 +2070,98 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Renders the layout previews of the sheet the picker shows: one batch page, every choice's tile. The
     /// newest state supersedes any batch still rendering; the decode runs off the main thread and its tiles
     /// paint without reloading the picker.
+    ///
+    /// The tiles of a sheet the user has just chosen come at once, before the previews of other sheets, and without the pictures that the
+    /// template would have to draw for them (`<RenderedImage>`: a map from network tiles takes seconds). Once nothing else is
+    /// going on, they are drawn again with these; by then the editor has mostly drawn the sheet's own.
     func renderLayoutPreviews(_ state: LayoutsState, sheet: Int) {
         layoutRenderGeneration += 1
         let token = layoutRenderGeneration
         let key = state.previewKey
         renderingLayoutKey = key
+        // After an edit there is no choice of a sheet to count from.
+        let isChosen = tileClock.map { !$0.isDone } ?? false
+        if LayoutPreviewCache.shared.cached(for: key) == nil {
+            if !isChosen { tileClock = TileClock(sheet: sheet) }
+            tileClock?.mark("asked")
+        }
         layoutRenderTask?.cancel()
+        // The batch this one replaces holds the previews up no more: this one may itself wait for them.
+        layoutPreviewBusy = false
         layoutRenderTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { if token == self.layoutRenderGeneration { self.layoutRenderTask = nil } }
+            defer {
+                if token == self.layoutRenderGeneration {
+                    self.layoutRenderTask = nil
+                    self.layoutPreviewBusy = false
+                    self.renderingLayoutKey = nil
+                }
+            }
             do {
-                // Layout previews share the machine with the live editor: wait until the book has settled on this
-                // sheet and nothing is being opened, saved or typed for a moment, so drawing map previews can never
-                // compete with a handoff or a key press (the same hold Electron's book view gives its previews).
-                var quietSince: TimeInterval?
-                while true {
+                let cache = LayoutPreviewCache.shared
+                if cache.cached(for: key) == nil {
+                    // Not after every key press.
+                    if !isChosen { try await self.waitUntilQuiet(on: sheet, afterPreviews: false) }
                     try Task.checkCancellation()
-                    if self.coordinator.isClosing { throw CancellationError() }
-                    if self.requested != sheet { throw CancellationError() }
-                    let now = ProcessInfo.processInfo.systemUptime
-                    let idle = self.pending == nil && self.previewTask == nil && self.active == self.requested
-                        && self.editBarState.kind == .none && !self.sidebar.busy && !self.inspector.busy
-                    if idle {
-                        if quietSince == nil { quietSince = now }
-                        if now - (quietSince ?? now) >= 0.5 { break }
-                    } else {
-                        quietSince = nil
-                    }
-                    try await Task.sleep(for: .milliseconds(60))
+                    self.layoutPreviewBusy = true
+                    self.tileClock?.mark("begun")
+                    try await self.drawLayoutPreviews(state, waitForPictures: false)
+                    self.layoutPreviewBusy = false
                 }
-                self.layoutPreviewBusy = true
-                let batch: PreviewBatchResult
-                do {
-                    batch = try await self.renderLayoutBatch(state.batchRenderURL)
-                } catch {
-                    if token == self.layoutRenderGeneration { self.layoutPreviewBusy = false }
-                    throw error
+                if cache.isOwed(key) {
+                    try await self.waitUntilQuiet(on: sheet, afterPreviews: true)
+                    try await self.drawLayoutPreviews(state, waitForPictures: true)
                 }
-                if token == self.layoutRenderGeneration { self.layoutPreviewBusy = false }
-                try Task.checkCancellation()
-                let images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: key)
-                try Task.checkCancellation()
-                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
-                // A batch the picker has already moved past (the user switched sheets) is ignored there; the
-                // marked text targets it reported refresh the On-this-spread list beside the tiles.
-                self.inspector.receiveLayoutTargets(batch.targets, for: key)
-                self.inspector.layoutPicker.applyImages(images, for: key)
-            } catch is CancellationError {
-                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
             } catch {
-                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
-                if !Task.isCancelled && !self.coordinator.isClosing {
+                if !(error is CancellationError) && !Task.isCancelled && !self.coordinator.isClosing {
                     fputs("Layout previews failed: \(error.localizedDescription)\n", stderr)
                 }
             }
         }
     }
 
+    /// Draws one batch and shows it. A batch the picker has already moved past (the user switched sheets) is ignored there; the
+    /// marked text targets it reported refresh the On-this-spread list beside the tiles.
+    private func drawLayoutPreviews(_ state: LayoutsState, waitForPictures: Bool) async throws {
+        let batch = try await renderLayoutBatch(state.batchRenderURL, waitForPictures: waitForPictures)
+        try Task.checkCancellation()
+        tileClock?.mark("pictured")
+        let images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
+        try Task.checkCancellation()
+        inspector.receiveLayoutTargets(batch.targets, for: state.previewKey)
+        inspector.layoutPicker.applyImages(images, for: state.previewKey)
+        tileClock?.finish(cached: false, page: batch.times)
+    }
+
+    /// Returns when the book has settled on this sheet and nothing is being opened, saved or typed for a moment, so that drawing
+    /// maps for the tiles never competes with a handoff or a key press (the same hold Electron's book view gives its previews).
+    private func waitUntilQuiet(on sheet: Int, afterPreviews: Bool) async throws {
+        var quietSince: TimeInterval?
+        while true {
+            try Task.checkCancellation()
+            if coordinator.isClosing || requested != sheet { throw CancellationError() }
+            let now = ProcessInfo.processInfo.systemUptime
+            let idle = pending == nil && !(afterPreviews && previewTask != nil) && active == requested
+                && editBarState.kind == .none && !sidebar.busy && !inspector.busy
+            if idle {
+                if quietSince == nil { quietSince = now }
+                if now - (quietSince ?? now) >= 0.5 { return }
+            } else {
+                quietSince = nil
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+    }
+
     /// One batch page through the picker's own preview renderer, created on demand and shared by every batch.
     /// A shutdown between creation and use closes the fresh renderer instead of leaking it.
-    private func renderLayoutBatch(_ url: String) async throws -> PreviewBatchResult {
+    private func renderLayoutBatch(_ url: String, waitForPictures: Bool) async throws -> PreviewBatchResult {
         try Task.checkCancellation()
         guard !coordinator.isClosing, let source = previewSource() else {
             throw CancellationError()
         }
         if let renderer = layoutPreviewRenderer {
-            return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
+            return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
         }
         let renderer = try await engine.makePreviewRenderer(window: window, source: source)
         if Task.isCancelled || coordinator.isClosing {
@@ -2141,22 +2169,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             throw CancellationError()
         }
         layoutPreviewRenderer = renderer
-        return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
+        return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
     }
 
-    /// Abandons the batch being captured and closes its renderer, if a batch was in flight: the page may be
-    /// drawing map tiles and must not keep the machine busy while the user moves on to another sheet.
+    /// Abandons the batch being drawn, if there is one. Its page stays for the next one: loading a page takes longer than what is left of a batch, and one
+    /// that waits for maps is told to stop (`pngBatch`).
     private func abandonLayoutPreviewBatch() {
         layoutRenderGeneration += 1
         layoutRenderTask?.cancel()
         layoutRenderTask = nil
-        renderingLayoutKey = nil
-        guard layoutPreviewBusy else { return }
         layoutPreviewBusy = false
-        if let renderer = layoutPreviewRenderer {
-            layoutPreviewRenderer = nil
-            Task { @MainActor in await renderer.close() }
-        }
+        renderingLayoutKey = nil
     }
 
     /// Closes the picker's preview renderer, if it ever needed one. Fire-and-forget on purpose: both engines'

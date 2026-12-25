@@ -827,6 +827,18 @@ final class LayoutPreviewCacheTests: XCTestCase {
         XCTAssertNotNil(cache.cached(for: "k4"))
     }
 
+    func testABatchWithoutItsMapsIsShownAndDrawnOnceMore() async {
+        let cache = LayoutPreviewCache(capacity: 1)
+        _ = await cache.decodeAndStore(["map": png()], for: "k1", isOwed: true)
+        XCTAssertNotNil(cache.cached(for: "k1"))
+        XCTAssertTrue(cache.isOwed("k1"))
+        _ = await cache.decodeAndStore(["map": png()], for: "k1")
+        XCTAssertFalse(cache.isOwed("k1"), "it has them now")
+        _ = await cache.decodeAndStore(["map": png()], for: "k1", isOwed: true)
+        _ = await cache.decodeAndStore(["a": png()], for: "k2")
+        XCTAssertFalse(cache.isOwed("k1"), "a batch that is gone is owed nothing")
+    }
+
     func testAnEmptyBatchIsNotStored() async {
         let cache = LayoutPreviewCache(capacity: 2)
         let undecodable = await cache.decodeAndStore(["a": Data([1, 2, 3])], for: "bad")

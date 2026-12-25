@@ -693,6 +693,8 @@ declare global {
     imageflowTemplateReady?: Promise<TemplateInfo>;
     imageflowRenderStatus?: RenderStatus;
     imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    // Ends the batch that runs, also while it waits for pictures.
+    imageflowStopPanelBatch?: () => void;
     imageflowRunPanelBatch?: (search: string, revisionData?: RenderProject, revisionId?: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
     imageflowRunBookStatus?: (revisionData: RenderProject, revisionId: string) => Promise<{ status: RenderStatus; sheets?: SheetMetadata[]; superseded?: true }>;
     // Set by the native app's `view=declarations` frame once the template has loaded: the sheet names of a revision.

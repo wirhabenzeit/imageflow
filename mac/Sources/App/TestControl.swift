@@ -1244,6 +1244,9 @@ final class TestControl {
             "revision": book.currentRevision ?? "",
             "status": book.status.stringValue,
         ]
+        // Whether they still lack a map, say.
+        value["owed"] = LayoutPreviewCache.shared.isOwed(state.previewKey)
+        value["clock"] = book.tileClock.map { ["sheet": $0.sheet, "done": $0.isDone, "cached": $0.isCached, "milliseconds": $0.steps.last?.at ?? 0] as [String: Any] } ?? NSNull()
         // Every tile's place as the span grid lays it out (id, span, row and frame), for the span checks.
         value["tiles"] = picker.tileFrames()
         value["aspectRatios"] = state.choices.map(\.aspectRatio)

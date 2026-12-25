@@ -93,7 +93,7 @@ private final class WebKitPreviewRenderer: PreviewRenderer {
         return try await snapshotter.sheet(url: location, pixelWidth: pixelWidth, waitForPictures: waitForPictures)
     }
 
-    func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult {
+    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
         guard let location = URL(string: url) else { throw EditorError("Invalid preview URL.") }
         return try await snapshotter.pngBatch(url: location, tilePixelWidth: tilePixelWidth)
     }

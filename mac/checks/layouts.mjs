@@ -195,6 +195,11 @@ try {
   assert.ok(Math.abs(railSpread.height - (4 + (railSpread.width - 4) / railRatios[spreadIndex])) <= 1.5,
     'a compact spread tile is its preview plus the thin 4 pt frame: ' + JSON.stringify([railSpread.height, railSpread.width, railRatios[spreadIndex]]));
   // The Map layout's preview shows the rendered map tiles, not the blank pink failed picture.
+  // The tiles come without it first.
+  for (const end = Date.now() + 90000; (await layouts('state')).owed;) {
+    assert.ok(Date.now() < end, 'the map was not drawn');
+    await sleep(150);
+  }
   const stats = await layouts('state', { tileStats: true });
   assert.ok(stats.choiceCount > 1, 'the picker has choices');
   const mapTile = stats.choices.includes('map') ? stats.tileStats.map : null;

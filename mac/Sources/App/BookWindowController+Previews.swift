@@ -162,8 +162,8 @@ extension BookWindowController {
     /// Every sheet once, one at a time.
     private func drawSheets(_ pass: PreviewPass, _ renderer: PreviewRenderer) async throws {
         while pass.completed.count < pass.urls.count {
-            // Yield to the editor during a handoff, and re-read the viewport after every capture.
-            while pending != nil { try await Task.sleep(for: .milliseconds(30)) }
+            // Yield to the editor during a handoff and to the layout picker's tiles, and re-read the viewport after every capture.
+            while pending != nil || layoutPreviewBusy { try await Task.sleep(for: .milliseconds(30)) }
             try Task.checkCancellation()
             let document = canvas.document
             let lacking = Set(document.sheets.indices.filter { !document.sheets[$0].isReadable })
