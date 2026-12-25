@@ -303,6 +303,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
 | `Sources/TemplateCompiler` | `ImageFlowTemplateCompiler`: a book's template to the bundle its pages run, without Node, and the cache of these bundles; used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
 | `Sources/BookTemplate` | `ImageFlowBookTemplate`: `BookTemplate`, the compiled template of one open book, used by the app only with `--swift-document` (see [Compiling templates in Swift](#compiling-templates-in-swift)). |
+| `Sources/BookPages` | `ImageFlowBookPages`: what the pages of an open book load, answered by the app without the document service, and the finishing of a printed PDF (see [Pages without the document service](#pages-without-the-document-service)). |
 | `Sources/Editing` | `ImageFlowEditing`: `EditQueue`, through which every edit of an open book goes, used by the app only with `--swift-document` (see [The edit queue](#the-edit-queue)). |
 | `Sources/Sync` | `ImageFlowSync`: the storage that books sync through and the engine that syncs an open book, in Swift (see [The sync storage](#the-sync-storage) and [The sync engine](#the-sync-engine)). |
 | `Sources/SyncSchedule` | `ImageFlowSyncSchedule`: when books sync, what the user can do about it, and how it stands, without any UI (see [When books sync](#when-books-sync)). |
@@ -602,18 +603,36 @@ For the 1,193 pictures of #614 that is about 1.3 s once and 0.06 s from then on.
 
 ### Print and export
 
-Print renditions (`-export`) are not made here. To give the same print as today, a Swift version needs what sharp does:
-orientation from EXIF; conversion to sRGB with lcms, with the intent and black point
-sharp sets (ColorSync's result may differ); the box's mirror, then its turn; reduction to the placement's width with libvips' lanczos3,
-never enlarging; JPEG at quality 95 with 4:4:4 chroma, or PNG with transparency; and an untagged, upright sRGB JPEG passed
-through unchanged. HEIC is decoded by macOS already, at twice the size needed. ImageIO has neither that kernel nor a
-choice of chroma sampling, so either libvips is linked, or a comparison of printed pages decides that vImage is good
-enough.
+`PictureRenditions.print` makes the renditions for print (`-export`) as sharp does for the Electron app: upright, in sRGB, mirrored and
+then turned as the box says, scaled down to the placement's width and never up, as JPEG, or as PNG with transparency. An upright
+sRGB JPEG that needs none of this is passed through. Three are made at once: a photo of 24 megapixels takes up to 0.45 GB meanwhile.
+
+The scaling is vImage's Lanczos. Against sharp's lanczos3, for three sample photos from 6000 to 1600 pixels across:
+
+| | Island | Aurora | Peaks |
+| --- | --- | --- | --- |
+| vImage, as used | 41.7 dB | 43.5 dB | 43.6 dB |
+| vImage, high quality (5 lobes) | 40.1 dB | 42.5 dB | 41.1 dB |
+| Core Graphics, high | 36.5 dB | 39.3 dB | 34.9 dB |
+
+What the JPEG then loses, and its size:
+
+| | Island | Aurora | Peaks |
+| --- | --- | --- | --- |
+| sharp, 95, 4:4:4 | 41.4 dB, 875 KB | 41.6 dB, 785 KB | 42.6 dB, 696 KB |
+| ImageIO, 0.98 (used) | 40.2 dB, 830 KB | 41.0 dB, 751 KB | 41.6 dB, 668 KB |
+| ImageIO, 1.0 | 48.9 dB, 2221 KB | 49.0 dB, 2109 KB | 49.6 dB, 1860 KB |
+
+ImageIO halves the colour resolution (4:2:0) below 1.0 and has no option for it. That is the one difference left to the Electron app's print.
+
+`OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library into a folder of the
+export. A photo that cannot be had is printed from its preview and its page marked.
 
 ### What is left
 
-With `--swift-document` the service still does: serving pictures to the page and scaling them for it, and reading and scaling the originals
-for an export (`desktop/materialized-photos.ts`). It also reads the template for the panels, in a page of its own. Take `sameContent` into sync first.
+With `--swift-document` the service still does, until the app shows its own pages
+([Pages without the document service](#pages-without-the-document-service)): serving pictures to the page and scaling them for it, and reading and
+scaling the originals for an export (`desktop/materialized-photos.ts`). It also reads the template for the panels, in a page of its own. Take `sameContent` into sync first.
 
 ## Compiling templates in Swift
 
@@ -731,6 +750,33 @@ document service. `DeclarationsPage` (`Sources/BookTemplate/`) answers each requ
 - What is wrong is said in the status bar. In the Book check it is `template-declaration-invalid` or `template-id-mismatch` for each problem of the declarations, `template-load-failed` for a template that throws or does not
   finish, and `template-page-failed` when the page itself failed, which is tried again at the next question.
 - Without the helper in the app bundle there is no compiled bundle here and so there are no declarations: such a book is shown, but edits are refused with the reason.
+
+## Pages without the document service
+
+`ImageFlowBookPages` answers what the pages of a book load, so that no Node process has to. So far it is made and compared, and the pages still come from
+the service.
+
+- `PageBook` is a book as its pages know it, made anew after each edit and then never changed: `data` is what `renderData` of `desktop/project.ts` gives, `summary` what
+  `projectSummary` gives. Left out are the state `not-downloaded` and the apps a source opens in.
+- `BookPageServer` answers `https://render/…` with the addresses of the render server: the built app, the data, the photos (`photo`, `thumb`, `proof-photo`, turned
+  and at a width), the template and the pictures it draws. Nothing listens on a port. The address of a photo stays the same from edit to edit for as long as the picture does.
+- `FontFile` reads which characters a font has and its PostScript names, from WOFF2 too, without Core Text.
+- `SwiftPages` (in the app) makes the `PageBook` of an open book. `forPrint` makes the copy for an export, with the originals; `PrintCopy.checkIsCurrent` refuses the PDF
+  when the book was changed meanwhile.
+
+The Book check and the print come from the page that drew the book, in place of a second program that reads its status:
+
+- `window.imageflowCheckReport()` (`src/check-report.ts`) gives the findings as `desktop/check.ts` does, which calls the same functions. The lines of the template are missing: the
+  Electron app finds them with a source map in Node.
+- `window.imageflowPreparePrint()` (`src/print-plan.ts`) marks the pages with unavailable originals and says what the PDF has to be. `PrintedBook.finish` then checks the pages'
+  number and size, the fonts and the transparency, and sets the boxes; `PrintedBook.save` puts the PDF in place in one step. `desktop/export-pdf.ts` goes by the same plan. The mark is
+  a picture without transparency, so that it brings neither a font nor anything a format forbids.
+- PDFKit writes the PDF. It keeps every stream of a Chromium PDF byte for byte (photos, fonts, contents), and leaves out a crop or bleed box that is the whole page, which is what a
+  missing one means.
+
+Tests: `BookPagesTests` compares a small book with what the TypeScript gives for it (`Fixtures/book.json`, made anew with `node mac/Tests/BookPagesTests/Generator/generate.mjs`).
+`node mac/checks/book-pages.mjs` opens the samples in the app and compares all of data and summary with the running service, value by value, before and after an edit; `--book PATH
+--user-data PATH` does so with a copy of a real book and prints only sizes and counts. A book of 43 sheets and 1,193 photos has no differences and is made in about 0.2 s.
 
 ## When the document service stops
 

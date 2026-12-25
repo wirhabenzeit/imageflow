@@ -5,7 +5,7 @@ public struct LinkedDocument: Equatable, Sendable {
     /// nil while it can be read, else why not.
     public var problem: String?
     public var state: PictureReport.State
-    /// Of a text that can be read.
+    /// Of one that can be read.
     public var contents: Data?
     /// Of what is in the file.
     public internal(set) var digest: String?
@@ -355,7 +355,7 @@ actor BookFileSources {
                     isAway.insert(key)
                     continue
                 }
-                next = LinkedDocument(state: .available, contents: own.source.kind == .markdown ? contents : nil, digest: PictureHash.sha256(contents), stamp: stamp)
+                next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), stamp: stamp)
                 if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
             }
             guard sources[key] == own.source else { continue }

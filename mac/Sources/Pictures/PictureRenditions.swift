@@ -5,7 +5,7 @@ import ImageIO
 /// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
 /// previews, made by ImageIO. The folder, file names, keys and sizes are those of desktop/photos.ts and
 /// desktop/rendition-cache.ts (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
-/// app is there at once. Print renditions (`-export`) are not made here; see mac/README.md.
+/// app is there at once. So are those for print (`-export`, `PrintRendition`).
 final class PictureRenditions: @unchecked Sendable {
     static let maximumBytes = 512 * 1024 * 1024
     private static let quality = 0.86
@@ -83,6 +83,8 @@ final class PictureRenditions: @unchecked Sendable {
     let folder: URL
     let atOnce: Int
     private let work: PictureWorkQueue
+    /// Whole originals, each of some hundred megabytes while it is drawn.
+    private let printing = PictureWorkQueue(atOnce: 3)
     private let lock = NSLock()
     private var making: [String: (job: UInt64, task: Task<URL, Error>)] = [:]
 
@@ -97,8 +99,8 @@ final class PictureRenditions: @unchecked Sendable {
     }
 
     /// One that was made before, without waiting.
-    func stored(_ source: Source, _ kind: Kind, turn: Turn = Turn()) -> URL? {
-        let name = Self.name(source.current, kind, turn)
+    func stored(_ source: Source, _ kind: Kind, turn: Turn = Turn()) -> URL? { stored(Self.name(source.current, kind, turn)) }
+    private func stored(_ name: String) -> URL? {
         for type in ["jpg", "png"] {
             let file = folder.appendingPathComponent(name + "." + type)
             guard let info = FileStamp(file), info.isFile else { continue }
@@ -125,14 +127,33 @@ final class PictureRenditions: @unchecked Sendable {
     }
 
     private func rendition(of source: Source, _ kind: Kind, _ turn: Turn, _ priority: PictureWorkQueue.Priority) async throws -> URL {
-        if let file = stored(source, kind, turn: turn) { return file }
         let name = Self.name(source, kind, turn)
+        return try await made(name, on: work, priority) { try self.make(source, kind, turn, name) }
+    }
+
+    /// For print: the picture turned, in sRGB, `width` pixels across where it has more; the file itself where that is just this.
+    func print(_ source: Source, width: Int?, turn: Turn = Turn()) async throws -> URL {
+        let source = source.current
+        guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
+        guard let image = CGImageSourceCreateWithURL(source.file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(image, CGImageSourceGetPrimaryImageIndex(image), nil) as? [CFString: Any], let stored = PicturePreview.pixelSize(image) else {
+            throw Failure(source.file.lastPathComponent + " is not a picture macOS can read.")
+        }
+        let lies = properties[kCGImagePropertyOrientation] as? Int ?? 1 >= 5
+        let width = PrintRendition.scaled(lies ? (stored.height, stored.width) : stored, turn, to: width)
+        if width == nil, turn.isUpright, PrintRendition.isUsable(asItIs: properties, type: CGImageSourceGetType(image) as String?) { return source.file }
+        let name = source.key + "-export" + (width.map { "-\($0)" } ?? "") + turn.suffix
+        return try await made(name, on: printing, 1) { try self.makePrint(source, width, turn, name) }
+    }
+
+    private func made(_ name: String, on work: PictureWorkQueue, _ priority: PictureWorkQueue.Priority, _ make: @escaping @Sendable () throws -> URL) async throws -> URL {
+        if let file = stored(name) { return file }
         let task: Task<URL, Error> = lock.withLock {
             if let own = making[name] { work.raise(own.job, to: priority); return own.task }
             let job = work.newID()
             let task = Task { [self] in
                 defer { lock.withLock { _ = making.removeValue(forKey: name) } }
-                return try await work.run(id: job, priority: priority) { try self.make(source, kind, turn, name) }
+                return try await work.run(id: job, priority: priority, make)
             }
             making[name] = (job, task)
             return task
@@ -166,8 +187,23 @@ final class PictureRenditions: @unchecked Sendable {
               CGImageSourceGetStatus(image) == .statusComplete, let decoded = PicturePreview.decode(image, at: kind.edge) else {
             throw Failure(source.file.lastPathComponent + " is not a picture macOS can read.")
         }
-        let transparent = ![.none, .noneSkipFirst, .noneSkipLast].contains(decoded.alphaInfo)
-        let data = try PicturePreview.encode(try Self.drawn(decoded, turn, transparent: transparent), as: transparent ? .png : .jpeg, quality: Self.quality)
+        let transparent = Self.isTransparent(decoded)
+        return try write(PicturePreview.encode(try Self.drawn(decoded, turn, transparent: transparent), as: transparent ? .png : .jpeg, quality: Self.quality), of: source, name, transparent)
+    }
+    private func makePrint(_ source: Source, _ width: Int?, _ turn: Turn, _ name: String) throws -> URL {
+        guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
+        guard let image = CGImageSourceCreateWithURL(source.file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetStatus(image) == .statusComplete, let decoded = PicturePreview.decode(image, at: nil) else {
+            throw Failure(source.file.lastPathComponent + " is not a picture macOS can read.")
+        }
+        let transparent = Self.isTransparent(decoded)
+        var drawn = try Self.drawn(decoded, turn, transparent: transparent)
+        if let width { drawn = try PrintRendition.scale(drawn, to: width, transparent: transparent) }
+        return try write(PicturePreview.encode(drawn, as: transparent ? .png : .jpeg, quality: PrintRendition.quality), of: source, name, transparent)
+    }
+    private static func isTransparent(_ image: CGImage) -> Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) }
+
+    private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool) throws -> URL {
         guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
         let staging = folder.appendingPathComponent(".render-" + UUID().uuidString.lowercased() + ".tmp")
         let file = folder.appendingPathComponent(name + (transparent ? ".png" : ".jpg"))

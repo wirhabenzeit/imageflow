@@ -164,6 +164,11 @@ final class DocumentPictures {
         (known, changes) = (nil, changes + 1)
         onStripChange?()
     }
+    /// Every picture as the pages of the book draw it.
+    func forPages() async -> [String: PagePicture] { await own.forPages() }
+    func printOriginals(of ids: Set<String>, into folder: URL, progress: @escaping @Sendable (Int, Int) -> Void) async -> [String: PrintOriginal] {
+        await own.printOriginals(of: ids, into: folder, progress: progress)
+    }
     /// The linked texts and parameter files, by key.
     func linked() async -> [String: LinkedDocument] { await own.linked() }
     /// What these files would be in the book, as it is now (`FileImport`).

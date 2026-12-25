@@ -1,0 +1,137 @@
+import Foundation
+import ImageFlowBook
+import ImageFlowBookPages
+import ImageFlowBookTemplate
+import ImageFlowEditing
+import ImageFlowPictures
+import ImageFlowTemplateCompiler
+
+/// The pages of an open book as the app itself answers them, without the document service: the book as it is now, made anew after each change.
+@MainActor
+final class SwiftPages {
+    /// What the pages of all books keep of their maps.
+    private static let store = PageStore()
+    static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
+
+    let server: BookPageServer
+    /// Names the open book in the addresses of its photos.
+    let scope = UUID().uuidString.lowercased()
+    /// The sites the template may reach.
+    var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
+    /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
+    private var changes = 0
+
+    private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
+    private let own = OwnFiles()
+    private var compiled: (file: URL, template: PageTemplate)?
+    private var made: (number: Int, changes: Int, book: PageBook)?
+    private var making: Task<PageBook, Error>?
+
+    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate) {
+        (self.queue, self.pictures, self.template) = (queue, pictures, template)
+        server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store)
+    }
+    func end() { server.close(scope: scope) }
+
+    /// Another picture, linked file or template is there.
+    func changed() { changes += 1 }
+
+    /// Why there are no pages: the template cannot be compiled, in words for the user.
+    struct NoTemplate: LocalizedError { let errorDescription: String? }
+
+    /// The book as it is now, whose pages are answered when this returns. One after the other: of two that ask at once the second gets the book of the first.
+    func current() async throws -> PageBook {
+        let before = making
+        let task = Task { [weak self] in
+            _ = try? await before?.value
+            guard let self else { throw BookError.closed }
+            return try await self.make()
+        }
+        making = task
+        return try await task.value
+    }
+
+    private func make() async throws -> PageBook {
+        let changes = changes, content = try await content()
+        if let made, made.number == content.number, made.changes == changes, content.template === compiled?.template { return made.book }
+        let id = made?.number == content.number ? UUID().uuidString.lowercased() : content.book.revision.id, scope = scope, own = own
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: id, scope: scope, files: own) }.value
+        server.add(book)
+        made = (content.number, changes, book)
+        return book
+    }
+
+    /// All that the pages of the book are made from.
+    func content() async throws -> PageContent {
+        let template = try await compiledTemplate(), follower = await queue.current()
+        let pictures = await pictures?.forPages() ?? [:], linked = await self.pictures?.linked() ?? [:]
+        // Of the same book or a later one: an edit in between has everything made again.
+        let sheets = try await queue.sheets().list.rows.map(\.id.text)
+        return PageContent(book: follower.snapshot, pictures: pictures, linked: linked, template: template, network: network, sheets: sheets, number: follower.number,
+                           undo: follower.history.undo, redo: follower.history.redo)
+    }
+    /// The book as it is now, for one print: with the originals of its photos that can be had. `end` it when the PDF is made.
+    func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-print-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            let changes = changes
+            var content = try await content()
+            let named = Self.photos(named: content.book.project, of: Set(content.pictures.keys))
+            content.originals = await pictures?.printOriginals(of: named, into: folder, progress: progress)
+                .mapValues { PageContent.Original($0.source, width: $0.width, height: $0.height) } ?? [:]
+            try Task.checkCancellation()
+            let scope = scope, own = own, all = content
+            let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
+            server.add(book)
+            return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+    /// Every photo whose ID is in the text of the book: those that are placed, with the few that only a caption or a parameter names.
+    private static func photos(named project: Data, of ids: Set<String>) -> Set<String> {
+        let words = project.split { byte in !(byte == 45 || byte == 95 || (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)) }
+        return ids.intersection(words.lazy.map { String(decoding: $0, as: UTF8.self) })
+    }
+
+    struct Changed: LocalizedError { let errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
+
+    @MainActor
+    final class PrintCopy {
+        let book: PageBook
+        /// The PostScript names of the template's fonts (`PrintedBook.finish`).
+        let fontNames: Set<String>
+        /// How many photos are printed from their originals.
+        let originals: Int
+        private let pages: SwiftPages, folder: URL, number: Int, changes: Int
+        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int) {
+            (self.pages, self.book, self.folder, self.changes) = (pages, book, folder, changes)
+            (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)
+        }
+        /// Throws when the book was changed since: the PDF would show another one than the window.
+        func checkIsCurrent() async throws {
+            guard await pages.queue.current().number == number, pages.changes == changes else {
+                throw Changed()
+            }
+        }
+        func end() {
+            pages.server.remove(book.id)
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    private func compiledTemplate() async throws -> PageTemplate {
+        switch await template.current() {
+        case .bundle(let file):
+            if let compiled, compiled.file == file { return compiled.template }
+            guard let read = await Task.detached(priority: .userInitiated, operation: { PageTemplate(file: file) }).value else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
+            compiled = (file, read)
+            return read
+        case .fault(let error): throw NoTemplate(errorDescription: error.message)
+        case .failure(let failure): throw NoTemplate(errorDescription: failure.localizedDescription)
+        case .unavailable(let why): throw NoTemplate(errorDescription: why)
+        }
+    }
+}

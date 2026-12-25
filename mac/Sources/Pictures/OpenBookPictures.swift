@@ -140,6 +140,23 @@ public final class OpenBookPictures: Sendable {
         }
     }
 
+    /// The files of the photos that are files and were found, by ID.
+    func originals() async -> [String: URL] { await files.originals }
+    /// Those of these pictures that are in a library.
+    func library(_ ids: [String]) -> [PictureReference] {
+        let asked = Set(ids)
+        return references.lock.withLock { references.all }.filter { asked.contains($0.id) }
+    }
+    /// See `PictureProvider.originals`.
+    func makeOriginals(of all: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
+        await pictures.originals(of: all, staging: staging, deliver: deliver)
+    }
+    /// The library of each picture that is in one.
+    func providers() -> [String: PictureProviderKind] {
+        let all: [PictureReference] = references.lock.withLock { references.all }
+        return Dictionary(all.map { ($0.id, $0.locator.provider) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Every picture as a list shows it. The thumbnails that are not on disk yet are made, and told of (`OpenBookEvent.thumbnails`).
     public func details() async -> [String: PictureDetails] {
         let reports = await reports(), originals = await files.originals

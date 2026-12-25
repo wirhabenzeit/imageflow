@@ -1,0 +1,162 @@
+import CryptoKit
+import Foundation
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowPictures
+
+/// Everything the pages of a book are drawn from, at one moment.
+public struct PageContent: Sendable {
+    /// An original for print, with its own size, by which it is laid out: the pixels that are printed.
+    public struct Original: Sendable {
+        public let source: PictureSource, width: Int, height: Int
+        public init(_ source: PictureSource, width: Int, height: Int) { (self.source, self.width, self.height) = (source, width, height) }
+    }
+    public var book: BookSnapshot
+    public var pictures: [String: PagePicture]
+    /// The linked texts and parameter files, by key.
+    public var linked: [String: LinkedDocument]
+    public var template: PageTemplate
+    /// The sites the template may reach.
+    public var network: [String]
+    /// The IDs of the sheets, the cover first where there is one.
+    public var sheets: [String]
+    /// Orders the states of one open book (`FollowerBook.number`).
+    public var number: Int
+    public var undo: String?, redo: String?
+    /// Another one has every picture loaded again, also those that failed.
+    public var epoch = 0
+    /// For print only: the originals that are here. Any other photo is printed from its preview, and marked.
+    public var originals: [String: Original]?
+
+    public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int,
+                undo: String? = nil, redo: String? = nil) {
+        (self.book, self.pictures, self.linked, self.template, self.network, self.sheets, self.number, self.undo, self.redo) = (book, pictures, linked, template, network, sheets, number, undo, redo)
+    }
+}
+
+/// A book as its pages load it: `RenderProject` and `ProjectSummary` of src/desktop.ts. It never changes; an edit makes another one.
+public final class PageBook: Sendable {
+    /// Part of the address of its pages.
+    public let id: String
+    /// What a page draws the book from (`renderData` of desktop/project.ts).
+    public let data: Data
+    /// What the editor knows of it (`projectSummary`); empty of a book for print.
+    public let summary: Data
+    public let network: [String]
+    public let isForPrint: Bool
+    let template: PageTemplate
+    let pictures: [String: PictureSource]
+    let folder: URL
+    let scope: String
+
+    /// What the pages of this app do without (`setHostWithout` in mac/service/context.ts).
+    private static let without = ["picker-components"]
+
+    /// Not for the main thread. `scope` names the open book in the addresses of its photos, which stay the same from edit to edit. Throws what is wrong with the two files.
+    public init(_ content: PageContent, id: String, scope: String, files: OwnFiles) throws {
+        let isForPrint = content.originals != nil, book = content.book
+        let manifests = try BookSchema.load(project: [UInt8](book.project), photos: [UInt8](book.photos))
+        let sources = PageSources(manifests, content, files)
+        (self.id, self.scope, self.isForPrint, network, template, folder) = (id, scope, isForPrint, content.network, content.template, book.folder)
+        let project = JSONText.compact(Value(.object(manifests.project))), texts = Self.text(.record(sources.texts)), statuses = Self.text(.record(sources.statuses))
+        let origin = BookPageServer.origin, base = origin + "/render/" + id, network = JSON.list(content.network.map(JSON.string))
+
+        var drawn: [String: PictureSource] = [:], photos: [(String, JSON)] = [], thumbs: [(String, JSON)] = [], keys: [(String, JSON)] = []
+        var dates: [(String, JSON)] = [], sizes: [(String, JSON)] = [], provided: [(String, JSON)] = [], marks: [(String, JSON)] = []
+        for (photo, entry) in manifests.photos.entries {
+            guard let picture = content.pictures[photo], let fact = picture.report.fact.flatMap({ try? JSONParser.parse($0) })?.object else { continue }
+            let given = fact.object("provided")
+            if let date = Self.date(fact, picture.report.modified) { dates.append((photo, date)) }
+            sizes.append((photo, .record(["width", "height"].compactMap { key in fact[key].map { (key, $0) } })))
+            if let given { provided.append((photo, .object(given))) }
+            if let own = picture.marks.flatMap({ try? JSONParser.parse($0) }) { marks.append((photo, own)) }
+            let original = content.originals?[photo]
+            guard picture.report.state != .pending, let source = original?.source ?? picture.preview else { continue }
+            drawn[photo] = source
+            var fields: [(String, JSON)] = [("width", original.map { .number(Double($0.width)) } ?? fact["width"] ?? .null), ("height", original.map { .number(Double($0.height)) } ?? fact["height"] ?? .null)]
+            // What the book itself says of it counts, also where that is nothing.
+            for key in ["caption", "title", "credit", "altText"] { if let value = entry.object?[key] ?? given?[key] { fields.append((key, value)) } }
+            for key in ["captured", "location", "camera"] { if let value = fact[key] { fields.append((key, value)) } }
+            let place = origin + "/render/photos/" + scope + "/\(content.epoch)-" + source.key
+            fields.append(("src", .string((isForPrint ? base : place) + "/photo/" + photo)))
+            photos.append((photo, .record(fields)))
+            thumbs.append((photo, .string(place + "/thumb/" + photo)))
+            keys.append((photo, .string(source.key)))
+        }
+        pictures = drawn
+
+        data = Self.object([
+            ("project", project), ("mode", Self.text(.string(isForPrint ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
+            ("photos", Self.text(.record(photos))), ("texts", texts), ("files", Self.text(.record(sources.files))), ("sources", statuses),
+            ("template", Self.text(Self.template(content.template, base: base))),
+        ])
+        guard !isForPrint else { summary = Data(); return }
+        var known: [(String, [UInt8])] = [
+            ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),
+            ("photoIndex", Self.text(.object(manifests.photos))), ("photos", Self.text(.record(thumbs))), ("photoRevisions", Self.text(.record(keys))),
+            ("photoDates", Self.text(.record(dates))), ("photoSizes", Self.text(.record(sizes))), ("texts", texts), ("sources", statuses),
+            ("handle", Self.text(.string(scope))), ("network", Self.text(network)), ("sheets", Self.text(.list(content.sheets.map(JSON.string)))),
+            ("history", Self.text(.record([("undo", content.undo), ("redo", content.redo)].compactMap { key, label in label.map { (key, .string($0)) } }))),
+            ("followed", Self.text(.record([("revision", .string(book.revision.id)), ("order", .number(Double(content.number)))]))),
+        ]
+        if !provided.isEmpty { known.append(("photoProvided", Self.text(.record(provided)))) }
+        if !marks.isEmpty { known.append(("photoExtra", Self.text(.record(marks)))) }
+        if let hash = content.template.hash { known.append(("templateHash", Self.text(.string(hash)))) }
+        summary = Self.object(known)
+    }
+
+    private static func template(_ template: PageTemplate, base: String) -> JSON {
+        let bundle = template.bundle
+        // Named by the template and not by the book: the pages of later books load the same module, styles and pictures.
+        let base = (template.hash.map { BookPageServer.origin + "/render/" + $0 } ?? base) + "/template/"
+        func texts(_ all: [String: String]) -> JSON { .record(all.sorted { $0.key < $1.key }.map { ($0.key, .string($0.value)) }) }
+        var fields: [(String, JSON)] = [("script", .string(base + "template.js"))]
+        if bundle.files["template.css"] != nil { fields.append(("css", .string(base + "template.css"))) }
+        fields.append(("assets", texts(bundle.urls.mapValues { base + $0 })))
+        if !bundle.warnings.isEmpty { fields.append(("warnings", .list(bundle.warnings.map(JSON.string)))) }
+        fields.append(("fonts", .record(template.fonts.map { font in
+            (font.file, .list(font.ranges.map { .list([.number(Double($0.lowerBound)), .number(Double($0.upperBound))]) }))
+        })))
+        if let hash = template.hash { fields.append(("hash", .string(hash))) }
+        fields.append(("pictureScopes", texts(bundle.pictureScopes)))
+        return .record(fields)
+    }
+
+    /// `photoDate`: when it was taken, else when its file was last changed.
+    private static func date(_ fact: JObject, _ modified: Date?) -> JSON? {
+        if let captured = fact.object("captured"), let time = captured.string("dateTime") { return .record([("captured", .string(time + (captured.string("offset") ?? "")))]) }
+        guard let modified else { return nil }
+        return .record([("captured", .string(iso(modified))), ("capturedEstimated", .bool(true))])
+    }
+    /// As JavaScript's `toISOString`.
+    private static func iso(_ date: Date) -> String {
+        let all = Int64((date.timeIntervalSince1970 * 1000).rounded()), thousandths = ((all % 1000) + 1000) % 1000
+        return Date(timeIntervalSince1970: Double((all - thousandths) / 1000)).formatted(.iso8601).dropLast() + String(format: ".%03dZ", thousandths)
+    }
+    /// What the editor keeps the view of this book under.
+    private static func viewKey(_ book: BookSnapshot) -> String {
+        SHA256.hash(data: Data((book.bookID ?? book.folder.path).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func text(_ value: JSON) -> [UInt8] { JSONText.compact(Value(value)) }
+    private static func object(_ fields: [(String, [UInt8])]) -> Data {
+        var out = Data("{".utf8)
+        for (at, (key, value)) in fields.enumerated() { out.append(contentsOf: "\(at > 0 ? "," : "")\"\(key)\":".utf8); out.append(contentsOf: value) }
+        out.append(UInt8(ascii: "}"))
+        return out
+    }
+}
+
+/// The parameter files in the folders of books, which the session keeps no contents of: read when they are others.
+public final class OwnFiles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [URL: (stamp: FileStamp, contents: Data)] = [:]
+    public init() {}
+    func contents(of file: URL, _ stamp: FileStamp) -> Data? {
+        let before: (stamp: FileStamp, contents: Data)? = lock.withLock { known[file] }
+        if let before, before.stamp == stamp { return before.contents }
+        guard let contents = try? Data(contentsOf: file) else { return nil }
+        lock.withLock { known[file] = (stamp, contents) }
+        return contents
+    }
+}

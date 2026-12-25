@@ -27,6 +27,8 @@ final class BookEditing: DocumentHistory {
     let pictures: DocumentPictures?
     /// The template, compiled.
     let template: BookTemplate
+    /// The pages that show the book, as the app answers them itself.
+    let pages: SwiftPages
     /// What it declares.
     let declarations: TemplatePages
     /// The state of the book is that of a disposable copy.
@@ -57,6 +59,7 @@ final class BookEditing: DocumentHistory {
                                     packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
+        pages = SwiftPages(queue, pictures, template)
         declarations = parts.declarations
         // Before there is a service to show the book.
         Task { await template.follow() }
@@ -67,7 +70,8 @@ final class BookEditing: DocumentHistory {
         marked = { [weak panels] in panels?.take($0) }
         named = { [weak panels] in panels?.take($0) }
         assets = StripAssets(queue, pictures)
-        declarations.onTemplate = { [assets, weak panels] in
+        declarations.onTemplate = { [assets, weak panels, weak pages] in
+            pages?.changed()
             assets.templateChanged()
             panels?.templateChanged()
         }
@@ -84,6 +88,7 @@ final class BookEditing: DocumentHistory {
         following?.cancel()
         follower.stop()
         pictures?.close()
+        pages.end()
         declarations.end()
         Task { [template] in await template.end() }
         settle(all: true)
