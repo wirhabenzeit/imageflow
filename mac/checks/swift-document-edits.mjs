@@ -277,6 +277,28 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await edit('redo', () => menu('redoBook:'));
     assert.deepEqual(await project(), after.saved);
   });
+  await check('edits: an edit right after a sheet was selected, before the page shows it', async () => {
+    const start = await project(), { ids } = await window.settled(), [text] = Object.keys(start.texts ?? {});
+    const sheets = [ids.indexOf('.cover'), (await window.findParameter()).sheet].filter(sheet => sheet >= 0);
+    // What the page was told by its frames, for when it waits in vain.
+    await window.evaluate(`(window.__told = [], window.addEventListener('message', ({ data }) => /^sheet-(ready|update-failed)$/.test(data?.type) && window.__told.push([data.type, data.spread, data.revision])), 'true')`);
+    for (const sheet of sheets) for (const from of ['the Inspector', ...(text ? ['elsewhere'] : [])]) {
+      await window.select(sheet ? sheet - 1 : 1);
+      await window.sidebar('select', { sheet });
+      const { number } = await state(), what = 'an edit from ' + from + ' while ' + ids[sheet] + ' is being shown';
+      if (from === 'elsewhere') await tell({ cmd: 'writeText', id: text, text: 'Written while ' + ids[sheet] + ' is being shown.\n' });
+      else {
+        const field = await until('its fields in the Inspector', async () => { const now = await window.inspector('state'); return now.spreadId === ids[sheet] && now.fields.find(({ isText, options }) => isText || options?.length > 1); }, 10);
+        await window.inspector('set', { key: field.key, value: field.isText ? 'Zz' : field.options.find(option => option !== field.value) });
+      }
+      await until(what, async () => { const now = await state(); return now.number > number && now.isCurrent && !now.dirty.length; }, 20)
+        .catch(async error => { throw new Error(error.message + ' ' + JSON.stringify([(await state()).dirty, await window.evaluate(`JSON.stringify([...document.querySelectorAll('iframe.canvas-live-frame')].map(one => ({ ...one.dataset })))`), await window.evaluate('JSON.stringify(window.__told.slice(-6))')])); });
+      await agreed(what);
+      assert.ok((await window.watched()).at(-1).id.endsWith(' ' + ids[sheet]), 'the page shows the sheet that was selected');
+      await edit('undo of ' + what, () => menu('undoBook:'));
+      assert.deepEqual(await project(), start);
+    }
+  });
   await check('edits: a parameter of the whole document', async () => {
     const { documentValues } = await window.inspector('state');
     const key = Object.keys(documentValues ?? {}).find(key => typeof documentValues[key] === 'boolean');
