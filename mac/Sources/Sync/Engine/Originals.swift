@@ -55,7 +55,7 @@ extension SyncEngine {
         await sendLostPreviews(local, blob, tip, &outcome)
         await sendLostCover(local, tip, &outcome)
         do {
-            let fetched = try await fetch(only: nil, olderOnly: true, progress: nil)
+            let fetched = try await fetch(.older, only: nil, progress: nil)
             outcome.replacedOriginals = fetched.placed
             if let because = fetched.leftError { outcome.leftError = because }
         } catch { outcome.leftError = error }
@@ -186,16 +186,20 @@ extension SyncEngine {
     /// It does not hold up a sync, and may be asked for again for one photo while it runs for all. Throws when the remote cannot be asked at all; what fails for one
     /// photo is in the answer.
     public func fetchOriginals(of photos: Set<String>? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws -> FetchedOriginals {
-        try await fetch(only: photos, olderOnly: false, progress: progress)
+        try await fetch(.all, only: photos, progress: progress)
     }
+    /// Only those whose file is not here, from a remote that the book does not sync with any more: nothing is written there, and no file here is replaced.
+    public func fetchMissingOriginals(progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws -> FetchedOriginals { try await fetch(.missing, only: nil, progress: progress) }
 
-    private func fetch(only photos: Set<String>?, olderOnly: Bool, progress: (@Sendable (SyncProgress) async -> Void)?) async throws -> FetchedOriginals {
+    /// Those whose file is not here, those of which this Mac has an older version, or both.
+    private enum Wanted { case all, older, missing }
+    private func fetch(_ which: Wanted, only photos: Set<String>?, progress: (@Sendable (SyncProgress) async -> Void)?) async throws -> FetchedOriginals {
         if !unnoted.isEmpty { try await note([:]) }
         let record = try await session.syncRecord()
         guard let synced = record.lastSynced, let remoteID = record.remoteID, let bookID = await session.bookID else { throw SyncEngineError.notSynced }
         func isOlder(_ photo: String) -> Bool { synced.localDigests[photo].map { $0 != synced.photoDigests[photo] } ?? false }
-        if olderOnly, !synced.localDigests.keys.contains(where: isOlder) { return FetchedOriginals() }
-        guard try await remote.identity() == remoteID else { throw SyncEngineError.notSynced }
+        if which == .older, !synced.localDigests.keys.contains(where: isOlder) { return FetchedOriginals() }
+        guard try await (which == .missing ? remote.identityIfAny() : remote.identity()) == remoteID else { throw SyncEngineError.notSynced }
         let blob = try await snapshot(synced.stateDigest, of: bookID), book = await session.current.snapshot
         let index = try JSONParser.parse(Array(book.photos)).object ?? JObject()
         var wanted: [String: ToFetch] = [:], fetched = FetchedOriginals()
@@ -204,9 +208,9 @@ extension SyncEngine {
             var older: String?
             if (try? FileManager.default.attributesOfItem(atPath: book.folder.appendingPathComponent(path).path)) != nil {
                 // What is there and is not the version this Mac last synced is its own, and goes up with the next sync.
-                guard isOlder(photo), synced.photoDigests[photo] == original.digest else { continue }
+                guard which != .missing, isOlder(photo), synced.photoDigests[photo] == original.digest else { continue }
                 older = synced.localDigests[photo]
-            } else if olderOnly { continue }
+            } else if which == .older { continue }
             wanted[original.digest, default: ToFetch(original: original, places: [])].places.append((photo, path, older))
         }
         guard !wanted.isEmpty else { return fetched }

@@ -91,7 +91,7 @@ public actor ConflictResolver {
                 switch pending.answer {
                 case .merge(let choices):
                     guard choices.decides(now) else { return ask(now, copies) }
-                    outcome = try await scheduler.resolve(book, now.id, choices: choices.merge, keepingCopy: choices.keepsCopy)
+                    outcome = try await scheduler.resolve(book, now.id, choices: choices.merge(for: now), keepingCopy: choices.keepsCopy)
                 case .keepBoth(let version):
                     guard now.id == pending.seen, now.versions.count < 2 || now.versions.contains(where: { $0.id == version }) else { return ask(now, copies) }
                     outcome = try await scheduler.keepBoth(book, now.id, goingOnWith: now.versions.count < 2 ? nil : version)
@@ -102,6 +102,8 @@ public actor ConflictResolver {
             case .diverged(let next):
                 // It was done: what is left is between the version the book has now and the others of the remote.
                 if case .keepBoth = pending.answer, !outcome.pulled.isEmpty { return ask(next, copies) }
+                // Nothing has changed: there is more to decide than was, or something else than what was seen.
+                if next.id == now.id { return ask(next, copies) }
                 now = next
             case .inSync:
                 self.pending = nil

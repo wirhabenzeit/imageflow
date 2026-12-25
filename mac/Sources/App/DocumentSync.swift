@@ -222,7 +222,7 @@ final class DocumentSync {
     }
     func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
     private func fetchOriginals(from other: SyncRemote? = nil) async throws {
-        let fetched = try await app.scheduler.fetchOriginals(id, from: other)
+        let fetched = if let other { try await app.scheduler.fetchMissingOriginals(id, from: other) } else { try await app.scheduler.fetchOriginals(id) }
         let words = fetched.placed.isEmpty && fetched.notArrived.isEmpty ? "All originals are on this Mac." : "Originals downloaded: \(fetched.placed.count)"
                 + (fetched.notArrived.isEmpty ? "." : ". Not in the sync storage yet: \(fetched.notArrived.count).")
         document?.book?.report(words)

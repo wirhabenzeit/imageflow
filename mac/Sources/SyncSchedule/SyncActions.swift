@@ -152,13 +152,18 @@ extension SyncScheduler {
     }
 
     /// Gets originals that this Mac lacks, of these photos or of the whole book. Beside any sync. The progress is in the status, and the end of the asking task ends it.
-    /// `from`: another storage than there is now, which the book synced with before. `SyncEngineError.notSynced` when it is not that one.
-    public func fetchOriginals(_ id: OpenBookID, of photos: Set<String>? = nil, from other: SyncRemote? = nil) async throws -> FetchedOriginals {
+    public func fetchOriginals(_ id: OpenBookID, of photos: Set<String>? = nil) async throws -> FetchedOriginals { try await fetch(id, of: photos, from: nil) }
+    /// The same from the storage that the book synced with before there was another. It is only read, and no file here is replaced. `SyncEngineError.notSynced` when it is not that one.
+    public func fetchMissingOriginals(_ id: OpenBookID, from other: SyncRemote) async throws -> FetchedOriginals { try await fetch(id, of: nil, from: other) }
+    private func fetch(_ id: OpenBookID, of photos: Set<String>?, from other: SyncRemote?) async throws -> FetchedOriginals {
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
         guard let engine = other.map({ SyncEngine(book.book.session, $0, pictures: book.book.pictures, options: .init(mac: mac)) }) ?? book.engine else {
             throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "")
         }
-        let own = UUID(), fetch = Task { [weak self] in try await engine.fetchOriginals(of: photos) { progress in await self?.fetching(progress, id, own) } }
+        let own = UUID(), fetch = Task { [weak self] in
+            let show: @Sendable (SyncProgress) async -> Void = { progress in await self?.fetching(progress, id, own) }
+            return try await other == nil ? engine.fetchOriginals(of: photos, progress: show) : engine.fetchMissingOriginals(progress: show)
+        }
         book.fetches[own] = fetch
         defer {
             book.fetches[own] = nil

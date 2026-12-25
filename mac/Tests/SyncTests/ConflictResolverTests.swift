@@ -152,6 +152,72 @@ final class ConflictResolverTests: ScheduleTestCase {
         }
     }
 
+    private func texts(_ paths: [String: String]) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: ["project": ["texts": paths]]), as: UTF8.self) }
+    private var others: [String: String] { ["notebook": "texts/notebook.md", "return": "texts/return.md"] }
+    private func edit(_ mac: Mac, _ words: String, in path: String = "texts/arrival.md") async throws { try await mac.write(path, words + "\n\nTwo.\n\nThree.\n") }
+    private func place(text: String, in spread: Int, of mac: Mac) async throws { try await mac.changeSpread(spread) { $0["boxes"] = ["hero": ["text": text, "params": [:] as [String: Any]] as [String: Any]] } }
+    /// The user goes on at work, with a decision that then waits, and is asked again when they have finished.
+    private func assertAsksAfter(_ choices: ConflictChoices, line: UInt = #line, _ work: () async throws -> Void) async throws -> SyncDivergence {
+        let typing = try app.mac.session.beginEdit(), end = await resolver.answer(.merge(choices), to: choices.divergence)
+        guard case .waitsForUser = end else { XCTFail("not held back: \(end)", line: line); return choices.divergence }
+        await app.rest()
+        try await work()
+        try await app.save()
+        await pass(8, app)
+        typing.end()
+        let next = await resolver.goOn(userIsDone: true)
+        guard case .asks(let now, _)? = next else {
+            XCTFail("\(String(describing: next))", line: line)
+            return choices.divergence
+        }
+        return now
+    }
+
+    /// The conflict is about whether the book has the text. What is in it goes, too, and is in no summary.
+    func testATextThatIsWrittenOnIsNotDeletedByAnOldDecision() async throws {
+        let divergence = try await diverge(impatient, mine: { try await self.place(text: "arrival", in: 1, of: $0.mac) }, theirs: { try await $0.edit(self.texts(self.others)) })
+        XCTAssertEqual(divergence.conflicts.map(\.id), ["text-ref:texts/arrival/referenced"])
+        XCTAssertTrue(divergence.suggestsCopy)
+        let now = try await assertAsksAfter(ConflictChoices(divergence, everywhere: .remote)) { try await self.edit(self.app.mac, "Written on.") }
+        XCTAssertTrue(try app.mac.text("texts/arrival.md").hasPrefix("Written on."))
+        XCTAssertEqual(now.conflicts.map(\.id), divergence.conflicts.map(\.id))
+    }
+    /// Both gave the text another file.
+    func testATextWithTwoSourcesIsNotDroppedByAnOldDecision() async throws {
+        func move(_ mac: Mac, to path: String) async throws {
+            let project = ["texts": self.others.merging(["arrival": path]) { $1 }], change: [String: Any] = ["project": project, "texts": [path: "From \(path)\n"]]
+            try await mac.edit(String(decoding: JSONSerialization.data(withJSONObject: change), as: UTF8.self))
+        }
+        let divergence = try await diverge(impatient, mine: { try await move($0.mac, to: "texts/mine.md") }, theirs: { try await move($0, to: "texts/theirs.md") })
+        XCTAssertEqual(divergence.conflicts.map(\.id), ["text-ref:texts/arrival"])
+        XCTAssertTrue(divergence.suggestsCopy)
+        _ = try await assertAsksAfter(ConflictChoices(divergence, everywhere: .remote)) { try await self.edit(self.app.mac, "Written on.", in: "texts/mine.md") }
+        XCTAssertTrue(try app.mac.text("texts/mine.md").hasPrefix("Written on."))
+    }
+    /// That the text is gone on the other Mac is only a question once its box is to stay. What is answered then holds for what was seen then.
+    func testADecisionThatFollowsFromAnotherIsCheckedToo() async throws {
+        for isText in [true, false] {
+            try await begin()
+            let first = try await diverge(impatient, mine: { try await self.place(text: "arrival", in: 0, of: $0.mac) }, theirs: {
+                try await $0.changeSpread(0) { $0["boxes"] = ["hero": ["photo": "peaks", "params": [:] as [String: Any]] as [String: Any]] }
+                try await $0.edit(self.texts(self.others))
+            })
+            XCTAssertFalse(first.conflicts.contains { $0.path.last == "referenced" })
+            guard case .asks(let both, _) = await resolver.answer(.merge(ConflictChoices(first, everywhere: .local)), to: first) else { return XCTFail("not asked") }
+            let gone = try XCTUnwrap(both.conflicts.first { $0.path.last == "referenced" })
+            var choices = ConflictChoices(both, everywhere: .local)
+            choices.choose(.remote, for: gone.id)
+            // The text itself; or the rest of the book, which only the second question is about.
+            let now = try await assertAsksAfter(choices) { if isText { try await self.edit(self.app.mac, "Written on.") } else { try await self.app.mac.title("Another") } }
+            XCTAssertNotNil(try? app.mac.text("texts/arrival.md"), "\(isText)")
+            if !isText { XCTAssertTrue(now.conflicts.contains { $0.id == gone.id }, "found as it was merged") }
+            // Answered anew, it is done: also with an answer to something that another answer takes out of question.
+            guard case .inSync = await resolver.answer(.merge(ConflictChoices(now, everywhere: .remote)), to: now) else { return XCTFail("not in sync") }
+            try await inSync(other.engine.sync())
+            try await assertSame(app.mac, other)
+        }
+    }
+
     func testADecisionWaitsForTheStorage() async throws {
         let divergence = try await diverge()
         app.mac.store.step = { _, _ in throw SyncStoreError(.offline) }

@@ -169,6 +169,41 @@ final class SyncOptionsTests: ScheduleTestCase {
         let marker = try await SyncRemote(store).deletionMarker(Self.bookID)
         XCTAssertNotNil(marker)
     }
+    /// The file of the newer version has only partly arrived in a synced folder. It would be deleted with the others.
+    func testAVersionThatCannotBeReadIsSaid() async throws {
+        let (one, other) = try await pair(), app = try await running(one), scheduler = app.scheduler, storage = await scheduler.asked
+        try await scheduler.turnOff(app.id, on: storage)
+        await app.close()
+        let before = try await scheduler.deletionWarning(closed: one.folder, on: storage), away = try await scheduler.deletionWarning(of: Self.bookID, on: storage)
+        XCTAssertFalse(before.isIncomplete || away.isIncomplete)
+        let old = try await commits()
+        try await other.title("Newer")
+        try await inSync(other.engine.sync())
+        func damage(_ commits: [CommitHeader]) async throws {
+            for commit in commits {
+                let key = try RemoteKey.commit(Self.bookID, commit.commitID), bytes = try await XCTUnwrapped(store.get(key))
+                try await store.delete([key])
+                _ = try await store.putIfAbsent(key, .bytes(bytes.prefix(bytes.count / 2)))
+            }
+        }
+        let all = try await commits()
+        try await damage(all.filter { new in !old.contains { $0.commitID == new.commitID } })
+        for warning in [try await scheduler.deletionWarning(closed: one.folder, on: storage), try await scheduler.deletionWarning(of: Self.bookID, on: storage)] {
+            XCTAssertTrue(warning.isIncomplete)
+            for isHere in [true, false] {
+                let words = SyncQuestion.delete("Coast", "Shared", warning, isHere: isHere).detail
+                XCTAssertTrue(words.contains("could be read"), words)
+                XCTAssertFalse(words.contains("latest version"), words)
+            }
+        }
+        for delete in [{ try await scheduler.deleteFromRemote(closed: one.folder, after: before, on: storage) }, { try await scheduler.deleteFromRemote(Self.bookID, after: away, on: storage) }] {
+            do { try await delete(); XCTFail("deleted") } catch { XCTAssertEqual(error as? SyncEngineError, .warningOutdated, "\(error)") }
+        }
+        // None at all.
+        try await damage(old)
+        let none = try await scheduler.deletionWarning(of: Self.bookID, on: storage)
+        XCTAssertTrue(none.isIncomplete)
+    }
     /// The user chooses another storage while they are asked. It has the same book, which nobody spoke of.
     func testNothingIsDoneWithAnotherStorageThanTheUserWasAskedAbout() async throws {
         let (one, _) = try await pair(), app = try await running(one), scheduler = app.scheduler, first = await scheduler.asked

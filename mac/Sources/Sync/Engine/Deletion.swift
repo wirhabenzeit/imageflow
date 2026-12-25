@@ -10,6 +10,8 @@ public struct SyncDeletionWarning: Sendable {
     public internal(set) var versionsNotHere: [SyncDivergence.Version] = []
     /// The photos of those versions, by ID, whose original this Mac does not have. It gets them only once it has synced.
     public internal(set) var originalsOfVersions: [String] = []
+    /// The versions, by commit, that the remote lists and that cannot be read: their files are damaged, or have not all arrived.
+    var unread: Set<String> = []
     /// Something of the book on the remote cannot be read, or has not arrived: there may be more than is said here.
     public internal(set) var isIncomplete = false
     /// Whether this Mac syncs, or synced, the book with this remote. Else its own book has no part in the deletion.
@@ -22,7 +24,16 @@ public struct SyncDeletionWarning: Sendable {
     func covers(_ now: SyncDeletionWarning) -> Bool {
         func holds(_ said: [String], _ all: [String]) -> Bool { Set(said).isSuperset(of: all) }
         return remoteID == now.remoteID && isSyncedHere == now.isSyncedHere && holds(versionsNotHere.map(\.id), now.versionsNotHere.map(\.id)) && holds(originalsNotHere, now.originalsNotHere)
-            && holds(originalsOfVersions, now.originalsOfVersions) && (isIncomplete || !now.isIncomplete)
+            && holds(originalsOfVersions, now.originalsOfVersions) && unread.isSuperset(of: now.unread) && (isIncomplete || !now.isIncomplete)
+    }
+}
+
+private extension SyncDeletionWarning {
+    /// `commits`: those that can be read. The deletion takes all that the remote lists.
+    mutating func look(for commits: [CommitHeader], of bookID: String, on remote: SyncRemote) async throws {
+        let listed = try await remote.objects(bookID, in: .snapshots)
+        unread = try SyncRemote.unread(commits, listed, bookID)
+        if try !SyncRemote.isWhole(commits, listed, bookID) { isIncomplete = true }
     }
 }
 
@@ -47,7 +58,7 @@ extension SyncEngine {
             warning.originalsNotHere = (last?.originals.keys ?? []).filter { isMissing($0, index) }.sorted()
         }
         let tips = CommitHeader.tips(of: commits)
-        if Self.isArriving(tips, commits) { warning.isIncomplete = true }
+        try await warning.look(for: commits, of: bookID, on: remote)
         var others: Set<String> = []
         for tip in tips {
             if let synced, tip.commitID == synced.commitId || history.isAncestor(ExactString(tip.commitID), of: ExactString(synced.commitId)) { continue }
@@ -70,7 +81,9 @@ extension SyncEngine {
     /// Of a book that this Mac does not have: all of its versions are news here.
     public static func deletionWarning(of bookID: String, on remote: SyncRemote) async throws -> SyncDeletionWarning {
         var warning = SyncDeletionWarning(remoteID: try await remote.identity())
-        warning.versionsNotHere = try await remote.tips(bookID).map { .init(id: $0.commitID, title: $0.title.text, savedAt: SyncTime.date($0.createdAt), mac: nil) }
+        let commits = try await remote.commits(bookID)
+        try await warning.look(for: commits, of: bookID, on: remote)
+        warning.versionsNotHere = CommitHeader.tips(of: commits).map { .init(id: $0.commitID, title: $0.title.text, savedAt: SyncTime.date($0.createdAt), mac: nil) }
         return warning
     }
     public static func delete(_ bookID: String, from remote: SyncRemote, after warning: SyncDeletionWarning, now: Date) async throws {

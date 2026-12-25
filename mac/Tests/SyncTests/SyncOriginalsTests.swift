@@ -155,6 +155,32 @@ final class SyncOriginalsTests: EngineTestCase {
         XCTAssertEqual(try other.originalText("segla"), "second")
     }
 
+    /// The book is to go on with another storage. From the one before it takes what is not here, and leaves both as they are otherwise.
+    func testMissingOriginalsAreOnlyRead() async throws {
+        let (one, other, first) = try await pair(having: "first")
+        _ = try await one.export("segla", "second")
+        _ = try await one.export("shore", "a shore")
+        _ = cut(one, .before, "/originals/")
+        try await inSync(one.engine.sync())
+        try await inSync(other.engine.sync())
+        XCTAssertEqual(try other.originalText("segla"), "first")
+        try await one.open()
+        try await inSync(one.engine.sync())
+        // This Mac's older one is nowhere else.
+        try await store.delete([key(first)])
+        try await other.open()
+        _ = other.store.requests()
+        let fetched = try await other.engine.fetchMissingOriginals()
+        XCTAssertEqual(fetched.placed, ["shore"])
+        XCTAssertEqual(try other.originalText("segla"), "first")
+        XCTAssertEqual(other.store.requests().filter { $0.hasPrefix("put") || $0.hasPrefix("delete") }, [])
+        // Else it would have gone up, and been replaced.
+        try await other.engine.fetchOriginals()
+        XCTAssertEqual(try other.originalText("segla"), "second")
+        let isThere = try await isOnRemote(first)
+        XCTAssertTrue(isThere)
+    }
+
     /// Both exported one: the later sync goes on with its own, and neither is lost.
     func testThisMacsOwnFileIsNeverReplaced() async throws {
         let (one, other, _) = try await pair(having: "first")

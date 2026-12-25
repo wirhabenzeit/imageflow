@@ -69,7 +69,7 @@ public struct SyncDivergence: Sendable, Identifiable {
     public let mac: String?, savedAt: Date?
     /// When the version was sent that both began with.
     public let commonVersionAt: Date?
-    /// Whole files or overlapping texts are among the conflicts, so a copy of this Mac's version is worth keeping.
+    /// Whole files or overlapping texts are among the conflicts, or a text or file of this Mac may leave the book, so a copy of this Mac's version is worth keeping.
     public internal(set) var suggestsCopy: Bool
 
     public var conflicts: [MergeConflict] { if case .conflicts(let all) = reason { return all }; return [] }

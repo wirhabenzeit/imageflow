@@ -97,7 +97,7 @@ final class SyncStartAnewTests: ScheduleTestCase {
         let remoteID = try await mac.record.remoteID, found = await SyncConnection.remote(try XCTUnwrap(remoteID), among: settings.formerSync), none = await SyncConnection.remote("another", among: settings.formerSync)
         XCTAssertNil(none)
         XCTAssertEqual(try files(in: elsewhere), [], "nothing is written where it was looked for")
-        let fetched = try await app.scheduler.fetchOriginals(app.id, from: XCTUnwrap(found))
+        let fetched = try await app.scheduler.fetchMissingOriginals(app.id, from: XCTUnwrap(found))
         XCTAssertEqual(fetched.placed, ["segla"])
         let left = await SyncEngine.missingOriginals(of: mac.session)
         XCTAssertFalse(left.contains("segla"))

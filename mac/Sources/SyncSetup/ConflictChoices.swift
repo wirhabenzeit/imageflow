@@ -35,12 +35,20 @@ public struct ConflictChoices: Sendable {
         if now.suggestsCopy == divergence.suggestsCopy { next.keepsCopy = keepsCopy }
         return next
     }
-    /// Whether every conflict of `now` was among those the choices are of, and both versions still have there what they had then. What else has changed in them takes nothing from the choices.
+    /// Whether nothing speaks against the choices yet. Some conflicts only come up because of a choice, and are not in a divergence that was found without: those `merge(for:)` has the
+    /// engine look at, as it merges.
+    ///
+    /// Every conflict of `now` was among those the choices are of, and both versions still have there what they had then; or it is the very same. What else has changed in them takes nothing from the choices.
     public func decides(_ now: SyncDivergence) -> Bool {
         guard case .conflicts(let conflicts) = now.reason else { return false }
-        return conflicts.allSatisfy { conflict in divergence.conflicts.contains { $0.isSame(as: conflict) } }
+        return now.id == divergence.id || conflicts.allSatisfy { conflict in divergence.conflicts.contains { $0.isSame(as: conflict) } }
     }
-    var merge: MergeChoices { MergeChoices(byID: Dictionary(uniqueKeysWithValues: sides.map { (ExactString($0), $1) })) }
+    /// For the engine. If `now` is another divergence than the choices are of, each holds only for what it was about.
+    func merge(for now: SyncDivergence) -> MergeChoices {
+        var merge = MergeChoices(byID: Dictionary(uniqueKeysWithValues: sides.map { (ExactString($0), $1) }))
+        if now.id != divergence.id { merge.seen = Dictionary(divergence.conflicts.map { (ExactString($0.id), $0.content) }) { first, _ in first } }
+        return merge
+    }
 }
 
 extension MergeConflict: Identifiable {}

@@ -54,10 +54,9 @@ public struct SyncQuestion: Equatable, Sendable {
             }
             if own == 1 { detail += " 1 original of this book is not on this Mac: it is removed with it, unless another Mac has it." }
             if own > 1 { detail += " \(own) originals of this book are not on this Mac: they are removed with it, unless another Mac has them." }
-            if warning.isIncomplete {
-                detail += " Not everything in “\(place)” could be read: it may have more that is not on this Mac."
-            } else if own + versions + others == 0 { detail += " This Mac has the latest version and all its originals." }
+            if !warning.isIncomplete, own + versions + others == 0 { detail += " This Mac has the latest version and all its originals." }
         }
+        if warning.isIncomplete { detail += " Not everything in “\(place)” could be read: it may have more that is not on this Mac." }
         // Get them first, or delete.
         return SyncQuestion(message: "Delete “\(name)” from sync?", detail: detail, buttons: ["Delete from Sync"] + (own > 0 ? [originalsFirst] : []) + ["Cancel"], destructive: 0)
     }
