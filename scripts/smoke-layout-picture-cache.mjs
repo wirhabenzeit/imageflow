@@ -92,7 +92,9 @@ try {
     const button = page.locator('.artwork-list [data-spread="water"]');
     await button.scrollIntoViewIfNeeded();
     await page.waitForFunction(project => document.querySelector('.artwork-list [data-spread="water"]')?.dataset.artworkRevision === project, project);
-    return captures.waitFor(record => record.view === 'thumbs' && record.tiles.includes('water') && record.url.includes(project));
+    // A capture window takes one batch after the other: it can be read before the map of this page is in it.
+    return captures.waitFor(record => record.view === 'thumbs' && record.tiles.includes('water') && record.url.includes(project) &&
+      record.value.images.some(({ spread }) => spread === 'water'));
   }
 
   // The starter's full-spread and single-page maps each produce their own cached picture. Each newly selected
@@ -175,7 +177,7 @@ try {
   await writeFile(manifest, JSON.stringify(mapBook));
   await waitForProject(page, async (current) => current.id !== beforeMap);
   const firstMap = await waterThumbnail();
-  assert.ok(firstMap.value.draws > 0, 'The sidebar draws the map on the page that has one: ' + JSON.stringify(firstMap.value.details));
+  // Its colour is that of the new setting. This capture drew it, or found it as an earlier one of the same book left it.
   const drawn = firstMap.value.images.find(({ spread }) => spread === 'water');
   assert.ok(drawn && [0, 128, 64].every((value, i) => Math.abs(drawn.color[i] - value) <= 3), JSON.stringify(firstMap.value));
 

@@ -56,12 +56,16 @@ final class LocalDrawings {
         let books = queue.follow()
         guard let first = await books.next() else { throw BookError.closed }
         heard = first.number
+        LaunchClock.note("book asked for")
         await pictures?.firstAnswer()
+        LaunchClock.note("pictures known")
         // A page that asks for a site before the app knows that it may would show that it cannot.
         await sites.look()
+        LaunchClock.note("sites decided")
         guard !isEnded else { throw CancellationError() }
         pages.network = sites.allowed
         let book = try await pages.current()
+        LaunchClock.note("pages made")
         guard !isEnded else { throw CancellationError() }
         isOpen = true
         loads += 1

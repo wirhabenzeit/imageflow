@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // Writing to a dead document service must fail the pending command, not kill the app: a broken pipe raises
 // SIGPIPE by default, so ignore it and let the write throw instead.
 signal(SIGPIPE, SIG_IGN)
+LaunchClock.note("process")
 
 // Before anything of AppKit or CEF: agents that were connected to the Electron app start this executable as its bridge.
 HelperLaunch.becomeHelperIfAsked()
@@ -122,6 +123,7 @@ let documentEngine = engine as? any EditorEngine & HiddenPageProviding
 var startFailure: String?
 // CEF must hook NSApplication before it is first used.
 do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
+LaunchClock.note("browser engine")
 let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 if let startFailure {

@@ -86,6 +86,7 @@ final class WebKitEngine: EditorEngine {
 @MainActor
 private final class WebKitPreviewRenderer: PreviewRenderer {
     private let snapshotter: SheetSnapshotter
+    var beforePictured: (@MainActor () async -> Void)?
     init(_ snapshotter: SheetSnapshotter) { self.snapshotter = snapshotter }
 
     func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview {

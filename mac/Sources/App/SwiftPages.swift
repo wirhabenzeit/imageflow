@@ -169,6 +169,7 @@ final class SwiftPages {
             if let compiled, compiled.file == file { return compiled.template }
             guard let read = await Task.detached(priority: .userInitiated, operation: { PageTemplate(file: file) }).value else { throw NoTemplate(errorDescription: "The compiled template cannot be read.") }
             compiled = (file, read)
+            LaunchClock.note("template read")
             return read
         case .fault(let error): throw NoTemplate(errorDescription: error.message)
         case .failure(let failure): throw NoTemplate(errorDescription: failure.localizedDescription)

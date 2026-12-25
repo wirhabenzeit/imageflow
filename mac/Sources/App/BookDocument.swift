@@ -318,6 +318,7 @@ final class BookDocument: NSDocument {
         // The title has the document's menu, with Rename and Move To.
         window.titleVisibility = .visible
         addWindowController(BookDocumentWindowController(window: window))
+        LaunchClock.note("window")
     }
 
     // MARK: - Closing

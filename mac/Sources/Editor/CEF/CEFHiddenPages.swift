@@ -31,8 +31,9 @@ private final class CEFHiddenPages: HiddenPageHost {
     /// an export render one each; more than a few is a fault.
     private static let maxPages = 8
     /// The most pages the app has open for its previews, which are not the service's and must neither use up its
-    /// share nor be refused when it has. Each window has one for the sheets and one for the layout picker.
-    private static let maxViews = 4
+    /// share nor be refused when it has. A book has two for the sheets, two for those that wait for their
+    /// pictures, twice as many while one pass takes over from another, and one for the layout picker.
+    private static let maxViews = 8
 
     @MainActor
     private final class Page {
@@ -46,9 +47,8 @@ private final class CEFHiddenPages: HiddenPageHost {
         /// What the jobs in flight are told when the page is of no more use.
         var jobs: [UUID: @MainActor (HiddenPageReply) -> Void] = [:]
         var loads: [UUID: Task<Void, Never>] = [:]
-        var requests = 0
+        let requests: HiddenPageRequests
         var refusedUploads = 0
-        let maxRequests: Int
         /// Opened for printing.
         let printing: Bool
         /// Opened by the app for its previews.
@@ -56,7 +56,7 @@ private final class CEFHiddenPages: HiddenPageHost {
 
         init(_ rule: HiddenPageRule, maxRequests: Int, printing: Bool = false, isView: Bool = false) {
             self.rule = rule
-            self.maxRequests = maxRequests
+            requests = HiddenPageRequests(max: maxRequests)
             self.printing = printing
             self.isView = isView
         }
@@ -88,22 +88,23 @@ private final class CEFHiddenPages: HiddenPageHost {
     }
 
     func openView(_ id: String, url: String, network: [String], viewport: CGSize, scale: Double,
-                  load: @escaping HiddenPageLoad) -> HiddenView? {
+                  load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? {
         guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
               let rule = HiddenPageRule(url: url, network: network, storesPictures: true) else { return nil }
         // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
-        guard make(id, page, url: url, viewport: viewport, scale: scale, load: load) else { return nil }
+        guard make(id, page, url: url, viewport: viewport, scale: scale, load: load, answer: answer) else { return nil }
         return View(host: self, id: id, page: page, viewport: viewport)
     }
 
     private func make(_ id: String, _ page: Page, url: String, viewport: CGSize, scale: Double,
-                      load: @escaping HiddenPageLoad) -> Bool {
+                      load: @escaping HiddenPageLoad, answer: HiddenPageAnswer? = nil) -> Bool {
         pages[id] = page
         records?.opened(id, url: url)
         let delegate = delegate(for: id, page, load)
         delegate.viewport = viewport
         delegate.deviceScale = scale
+        if let answer { Self.answer(delegate, id, page.requests, records, answer) }
         page.native = IFHiddenPage(url: url, delegate: delegate)
         if page.native != nil { return true }
         close(id)
@@ -141,6 +142,7 @@ private final class CEFHiddenPages: HiddenPageHost {
     func close(_ id: String) {
         closed.insert(id)
         guard let page = pages.removeValue(forKey: id) else { return }
+        page.requests.end()
         fail(page, .closed)
         for load in page.loads.values { load.cancel() }
         page.native?.close()
@@ -222,7 +224,7 @@ private final class CEFHiddenPages: HiddenPageHost {
             guard !isGone, let native = page.native, page.rule.expect(url) else { return false }
             page.isLoaded = false
             page.loaded = HiddenPageJob()
-            page.requests = 0
+            page.requests.begin()
             host?.records?.navigated(id, url)
             native.load(url)
             return true
@@ -314,8 +316,7 @@ private final class CEFHiddenPages: HiddenPageHost {
 
     private func load(_ id: String, _ page: Page, _ url: String, _ upload: HiddenPageUpload?,
                       _ load: @escaping HiddenPageLoad, _ respond: @escaping IFHiddenPageRespond) {
-        page.requests += 1
-        guard pages[id] === page, page.requests <= page.maxRequests else {
+        guard pages[id] === page, page.requests.take() else {
             records?.refused(id, "request", url)
             return respond(0, nil, nil, nil)
         }
@@ -334,6 +335,31 @@ private final class CEFHiddenPages: HiddenPageHost {
                 respond(0, nil, nil, nil)
             }
             page.loads[key] = nil
+        }
+    }
+
+    /// Has the page's requests answered without the main thread.
+    private static func answer(_ delegate: IFHiddenPageDelegate, _ id: String, _ requests: HiddenPageRequests, _ records: HiddenPageRecords?, _ answer: @escaping HiddenPageAnswer) {
+        delegate.loadsAnywhere = true
+        delegate.load = { @Sendable url, body, type, respond in
+            guard requests.take() else {
+                records?.refused(id, "request", url)
+                return respond(0, nil, nil, nil)
+            }
+            let upload = body.map { HiddenPageUpload(data: $0, type: type ?? "") }
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let response = try await answer(url, upload)
+                    records?.served(id, url)
+                    switch response.body {
+                    case .data(let data): respond(Int32(response.status), response.headers, data, nil)
+                    case .file(let path): respond(Int32(response.status), response.headers, nil, path)
+                    }
+                } catch {
+                    records?.refused(id, "resource", url)
+                    respond(0, nil, nil, nil)
+                }
+            }
         }
     }
 
@@ -396,6 +422,21 @@ private final class CEFHiddenPages: HiddenPageHost {
             IFEditorCookieNames { continuation.resume(returning: $0) }
         }
         return ["pages": recorded, "editorCookies": editor, "printFolder": printFolder ?? ""]
+    }
+}
+
+/// How many requests a page has sent for the document it is at, and whether it may send another.
+private final class HiddenPageRequests: @unchecked Sendable {
+    private let lock = NSLock(), max: Int
+    private var sent = 0, isOver = false
+    init(max: Int) { self.max = max }
+    func begin() { lock.withLock { sent = 0 } }
+    func end() { lock.withLock { isOver = true } }
+    func take() -> Bool {
+        lock.withLock {
+            sent += 1
+            return !isOver && sent <= max
+        }
     }
 }
 

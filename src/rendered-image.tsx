@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { onPage, pageOf } from './page-scope';
 import type { PageSide } from './project';
 import type { CSSProperties, ReactNode } from 'react';
-import { previewPictureUrl, readPreviewPicture, savePreviewPicture } from './preview-picture';
+import { askPreviewPictures, previewPictureUrl, readPreviewPicture, savePreviewPicture } from './preview-picture';
 import { renameIds } from './svg-ids';
 
 export type RenderMode = 'preview' | 'check' | 'export';
@@ -52,6 +52,8 @@ type Settings = { mode: RenderMode; pixelRatio: number; concurrency: number; tim
   // A picture that is neither in the cache nor stood in for keeps its placeholder and is not drawn: the native app shows its
   // layout tiles at once so, and draws the missing pictures afterwards.
   restoredOnly?: boolean;
+  // A copy of each picture is kept in the size a layout preview shows it: the native app's hidden sheets make them.
+  layoutCopies?: boolean;
   // Time pictures by the clock even with a preview cache: the design proof's hidden window may draw no frames.
   wallClock?: boolean };
 export type RenderedImageFailure = { label: string; message: string; spread?: string; element?: string; page?: PageSide; timedOut: boolean };
@@ -267,6 +269,30 @@ export async function screenCopy(blob: Blob): Promise<Blob> {
   } catch { return blob; }
 }
 
+/**
+ * The copy of a picture that the layout previews show, where it is about a hundred points wide. A vector map can have ten
+ * megabytes, and a picker shows a dozen: as they are, loading them took longer than all else a preview does.
+ */
+export async function layoutCopy(blob: Blob, width: number, height: number): Promise<Blob | undefined> {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, layoutCopyEdge / Math.max(width, height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    // It covers the box, cropped to its proportions, as it does on the page.
+    const natural = { width: image.naturalWidth || width, height: image.naturalHeight || height };
+    const cover = Math.max(canvas.width / natural.width, canvas.height / natural.height);
+    const drawn = { width: natural.width * cover, height: natural.height * cover };
+    const context = canvas.getContext('2d')!;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, (canvas.width - drawn.width) / 2, (canvas.height - drawn.height) / 2, drawn.width, drawn.height);
+    return await canvas.convertToBlob({ type: 'image/webp', quality: .9 });
+  } catch { return undefined; } finally { URL.revokeObjectURL(url); }
+}
+const layoutCopyEdge = 800;
+
 // Libraries also reject with plain objects or events that carry a message.
 const messageOf = (error: unknown) => error instanceof Error ? error.message
   : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : String(error);
@@ -420,37 +446,58 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       // draws it first saves it under this key too.
       const vectorUrl = mode === 'preview' && previewCache ? await previewPictureUrl(previewCache,
         ['vector', scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex, draw.toString(), inputs ?? null, width, height]) : undefined;
+      // The picture last drawn in this layout and place, for any spread: what the layout looks like with a real map.
+      const latestUrl = mode === 'preview' && previewCache ? await previewPictureUrl(previewCache,
+        ['latest', scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex]) : undefined;
+      // A layout preview also takes the picture the book view drew at its own resolution: sharper than it needs, and free.
+      const elsewhereUrls = !settings.standIns || !previewCache || mode !== 'preview' || output === 'vector' ? []
+        : await Promise.all([2, 1].filter((ratio) => ratio !== pixelRatio).map((ratio) => previewPictureUrl(previewCache,
+          [scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex, draw.toString(), inputs ?? null, width, height, ratio])));
+      // The copies in the size of a layout preview: of this very picture, and of the latest in this layout and place.
+      const [copyUrl, latestCopyUrl] = mode === 'preview' && previewCache && (settings.standIns || settings.layoutCopies) ? await Promise.all([
+        ['copy', scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex, draw.toString(), inputs ?? null, width, height],
+        ['latest copy', scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex]].map((name) => previewPictureUrl(previewCache, name))) : [];
+      const takesLatest = settings.standIns && layoutPreview !== 'draw' && !node.closest('[data-current-layout]');
+      // The layout previews wait for all their pictures, most of which are not there: a round trip for every name takes
+      // longer than drawing the layouts does.
+      const copies = settings.standIns ? askPreviewPictures([copyUrl, takesLatest ? latestCopyUrl : undefined], controller.signal) : undefined;
+      const copy = copyUrl ? await copies?.read(copyUrl) : undefined;
+      const latestCopy = !copy && takesLatest && latestCopyUrl ? await copies?.read(latestCopyUrl) : undefined;
+      copies?.end();
+      if (controller.signal.aborted) return;
+      if ((copy ?? latestCopy) && await show((copy ?? latestCopy)!, false).catch(() => false)) {
+        node.dataset.rendered = 'ready';
+        return;
+      }
+      const asked = settings.standIns ? askPreviewPictures([cacheUrl, vectorUrl, ...elsewhereUrls, takesLatest ? latestUrl : undefined, placeUrl], controller.signal) : undefined;
+      const read = (url: string) => asked ? asked.read(url) : readPreviewPicture(url, controller.signal);
       const shared = async () => {
-        const found = vectorUrl ? await readPreviewPicture(vectorUrl, controller.signal) : undefined;
+        const found = vectorUrl ? await read(vectorUrl) : undefined;
         return found?.type === svgType ? found : undefined;
       };
-      // A layout preview also takes the picture the book view drew at its own resolution: sharper than it needs, and free.
       const drawnElsewhere = async () => {
-        if (!settings.standIns || !previewCache || mode !== 'preview' || output === 'vector') return undefined;
-        for (const ratio of [2, 1]) {
-          if (ratio === pixelRatio) continue;
-          const url = await previewPictureUrl(previewCache, [scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex, draw.toString(), inputs ?? null, width, height, ratio]);
-          const found = await readPreviewPicture(url, controller.signal);
+        for (const url of elsewhereUrls) {
+          const found = await read(url);
           if (found) return found;
         }
         return undefined;
       };
-      const cached = (cacheUrl ? await readPreviewPicture(cacheUrl, controller.signal) : undefined) ?? await shared() ?? await drawnElsewhere();
+      const cached = (cacheUrl ? await read(cacheUrl) : undefined) ?? await shared() ?? await drawnElsewhere();
+      if (cached) asked?.end();
       if (controller.signal.aborted) return;
-      // The picture last drawn in this layout and place, for any spread: what the layout looks like with a real map.
-      const latestUrl = mode === 'preview' && previewCache ? await previewPictureUrl(previewCache,
-        ['latest', scope, layout?.dataset.layout ?? spread?.dataset.spread, pictureIndex]) : undefined;
       // A layout preview shows what a layout would look like; drawing a map for each one cost about a second per
       // selected spread. Another layout than the spread's own shows the picture last drawn in that layout, from another
       // spread, or the template's stand-in; only a layout the book has not drawn yet is drawn, once.
-      if (!cached && settings.standIns && layoutPreview !== 'draw' && !node.closest('[data-current-layout]')) {
-        const latest = latestUrl ? await readPreviewPicture(latestUrl, controller.signal) : undefined;
+      if (!cached && takesLatest) {
+        const latest = latestUrl ? await read(latestUrl) : undefined;
         if (controller.signal.aborted) return;
         if (latest && await show(latest, false).catch(() => false)) {
           node.dataset.rendered = 'ready';
+          asked?.end();
           return;
         }
         if (standIn !== undefined) {
+          asked?.end();
           setStanding(true);
           img.style.display = 'none';
           vectorBox.style.display = 'none';
@@ -460,10 +507,11 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
         }
       }
       if (!cached && placeUrl && img.style.display === 'none' && vectorBox.style.display === 'none') {
-        const stale = await readPreviewPicture(placeUrl, controller.signal);
+        const stale = await read(placeUrl);
         if (stale && !controller.signal.aborted) await show(stale, false).catch(() => false);
         if (controller.signal.aborted) return;
       }
+      asked?.end();
       if (!cached && settings.restoredOnly) return;
       if (!cached) restored();
       const blob = cached ?? await slot(async () => {
@@ -500,10 +548,13 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       delete node.dataset.standIn;
       if (found.length) notes.set(node, found);
       const saved = cacheUrl || placeUrl ? await screenCopy(blob) : blob;
-      if (cacheUrl && !cached) await savePreviewPicture(cacheUrl, saved);
-      if (vectorUrl && !cached && blob.type === svgType) await savePreviewPicture(vectorUrl, saved);
-      if (placeUrl) await savePreviewPicture(placeUrl, saved);
-      if (latestUrl && !cached) await savePreviewPicture(latestUrl, saved);
+      const small = settings.layoutCopies && copyUrl ? await layoutCopy(saved, width, height) : undefined;
+      // A vector picture is found under the name for every resolution. Each name is sent the whole picture.
+      const names = blob.type === svgType && vectorUrl ? [cached ? undefined : vectorUrl, placeUrl] : [cached ? undefined : cacheUrl, placeUrl];
+      await Promise.all([
+        ...[...names, cached || small ? undefined : latestUrl].filter((url) => url !== undefined).map((url) => savePreviewPicture(url, saved)),
+        ...(small ? [copyUrl!, latestCopyUrl!].map((url) => savePreviewPicture(url, small)) : []),
+      ]);
       if (controller.signal.aborted) return;
       node.dataset.rendered = 'ready';
       node.removeAttribute('title');

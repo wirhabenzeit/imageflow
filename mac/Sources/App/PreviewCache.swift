@@ -4,7 +4,7 @@ import CryptoKit
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
 /// Each file is keyed by everything that can change its pixels: the book's content (from the document service's
 /// summary, without per-launch IDs, ports and history), the template hash, the engine, the build, the spread and
-/// its index. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
+/// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
 struct PreviewCache {
     static let width = 2400
 
@@ -61,7 +61,21 @@ struct PreviewCache {
             "index": index, "spread": spread ?? "", "width": Self.width,
         ]
         let key = Self.hash((try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys])) ?? Data())
-        return directory(identity).appendingPathComponent(String(format: "sheet-%03d-", index + 1) + key + ".png")
+        return directory(identity).appendingPathComponent(Self.prefix(index, spread) + key + ".png")
+    }
+    /// What the names of all previews of one spread begin with, wherever in the book it was and however it looked.
+    private static func prefix(_ index: Int, _ spread: String?) -> String {
+        "sheet-" + hash(Data((spread ?? "\(index + 1)").utf8)).prefix(16) + "-"
+    }
+    /// The newest previews there are of these spreads, by their index, of the book as it was before.
+    func older(_ spreads: [(index: Int, spread: String?)], identity: Identity) -> [Int: URL] {
+        let folder = directory(identity)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let found = files.filter { $0.pathExtension == "png" }.map { (url: $0, date: (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) }
+        return spreads.reduce(into: [:]) { older, sheet in
+            let prefix = Self.prefix(sheet.index, sheet.spread)
+            older[sheet.index] = found.filter { $0.url.lastPathComponent.hasPrefix(prefix) }.max { $0.date < $1.date }?.url
+        }
     }
 
     func isValid(_ url: URL) -> Bool {
@@ -77,11 +91,7 @@ struct PreviewCache {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = url(index: index, spread: spread, identity: identity)
             try png.write(to: file, options: .atomic)
-            let prefix = String(format: "sheet-%03d-", index + 1)
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name.hasPrefix(prefix) && name.hasSuffix(".png") && name != file.lastPathComponent {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-            }
+            removeOthers(of: [file], in: folder)
             return true
         } catch {
             fputs("Preview cache write failed for sheet \(index + 1): \(error.localizedDescription)\n", stderr)
@@ -89,9 +99,56 @@ struct PreviewCache {
         }
     }
 
+    /// Removes the previews of the same spreads that show them as they were before.
+    private func removeOthers(of files: [URL], in folder: URL) {
+        // What a name begins with is as long for every spread.
+        let length = Self.prefix(0, nil).count, names = Set(files.map(\.lastPathComponent)), prefixes = Set(names.map { $0.prefix(length) })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where prefixes.contains(name.prefix(length)) && name.hasSuffix(".png") && !names.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// The previews in these files, held so that they stay what they are when the window writes others in their place. Costs no more than a link for each.
+    struct Held {
+        fileprivate let files: [(index: Int, spread: String?, file: URL)], folder: URL
+    }
+    func hold(_ files: [(index: Int, spread: String?, file: URL)]) -> Held {
+        let folder = root.appendingPathComponent("held-" + UUID().uuidString, isDirectory: true)
+        return Held(files: files.enumerated().compactMap { place, sheet in
+            let held = folder.appendingPathComponent("\(place)")
+            return (try? Self.materialize(sheet.file, at: held)) == nil ? nil : (sheet.index, sheet.spread, held)
+        }, folder: folder)
+    }
+    /// Keeps them as previews of this book, those of them it lacks. Not for the main thread.
+    func keep(_ held: Held, identity: Identity?) {
+        defer { try? FileManager.default.removeItem(at: held.folder) }
+        guard let identity else { return }
+        let folder = directory(identity)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var kept: [URL] = []
+        for sheet in held.files {
+            let place = url(index: sheet.index, spread: sheet.spread, identity: identity)
+            if !isValid(place) {
+                if isValid(sheet.file) { try? Self.materialize(sheet.file, at: place) }
+                // The picture of a sheet that left the editor is as wide as it was on the display.
+                else if let png = try? Data(contentsOf: sheet.file), let canonical = try? PreviewImage.png(png, pixelWidth: Self.width) {
+                    try? canonical.write(to: place, options: .atomic)
+                }
+            }
+            if FileManager.default.fileExists(atPath: place.path) { kept.append(place) }
+        }
+        removeOthers(of: kept, in: folder)
+    }
+
     /// Removes the book's cached previews that none of `expected` names.
     func prune(_ identity: Identity, keeping expected: [URL]) {
-        let folder = directory(identity)
+        let folder = directory(identity), manager = FileManager.default
+        // What an app that ended too early held.
+        for name in (try? manager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("held-") {
+            let held = root.appendingPathComponent(name), made = (try? manager.attributesOfItem(atPath: held.path))?[.modificationDate] as? Date
+            if let made, made.timeIntervalSinceNow < -3600 { try? manager.removeItem(at: held) }
+        }
         let keep = Set(expected.map(\.lastPathComponent))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         where name.hasPrefix("sheet-") && name.hasSuffix(".png") && !keep.contains(name) {

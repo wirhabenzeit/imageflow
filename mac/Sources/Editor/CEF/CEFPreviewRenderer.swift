@@ -17,6 +17,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// Set by close(); checked by sheet() so a closed renderer stops retrying instead of spinning.
     private var closed = false
 
+    var beforePictured: (@MainActor () async -> Void)?
+
     // Serializes concurrent calls; the page is reused.
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -44,8 +46,12 @@ final class CEFPreviewRenderer: PreviewRenderer {
         // full-resolution sheet.
         let scale = Double(window.backingScaleFactor)
         let minSide = CGFloat(pixelWidth) / CGFloat(scale)
+        let begun = ProcessInfo.processInfo.systemUptime
+        var times: [String] = []
+        func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
         let shown = try await show(url, side: minSide, scale: scale)
         let view = shown.view
+        note("loaded")
 
         let started = ProcessInfo.processInfo.systemUptime
         let deadline = started + (waitForPictures ? Self.picturesBudget : Self.budget)
@@ -72,6 +78,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                           let height = (object["height"] as? NSNumber)?.doubleValue, width >= 1, height >= 1 else {
                         throw EditorError("The renderer reported invalid sheet bounds.")
                     }
+                    note("ready")
                     let pictures = (object["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawn
                     if pictures == .drawing, ProcessInfo.processInfo.systemUptime < picturesDeadline {
                         problem = "its pictures are still being drawn"
@@ -91,7 +98,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     do {
                         let png = try await view.capture(CGRect(x: x, y: y, width: shownWidth, height: height),
                                                          scale: Double(pixelWidth) / (shownWidth * scale), timeout: .seconds(30))
-                        return SheetPreview(png: try await Self.resized(png, pixelWidth: pixelWidth), pictures: pictures)
+                        note("pictured")
+                        let resized = try await Self.resized(png, pixelWidth: pixelWidth)
+                        note("sized")
+                        return SheetPreview(png: resized, pictures: pictures, times: times.joined(separator: ", ") + "; script: " + (object["times"] as? String ?? ""))
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -174,6 +184,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
                         try await Task.sleep(for: .milliseconds(20))
                         continue
                     }
+                    await beforePictured?()
+                    try requireOpen()
                     do {
                         let pngs = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
@@ -322,7 +334,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             [weak source] resource, upload in
             guard let source else { throw CancellationError() }
             return try await source.load(id, resource, upload)
-        }) else { throw EditorError("Cannot create the preview page.") }
+        }, answer: source.answer) else { throw EditorError("Cannot create the preview page.") }
         opened = true
         page = (id, view, network, scale, 0)
         try await view.loaded(timeout: .seconds(Self.budget))
@@ -386,6 +398,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
             return JSON.stringify({ state: 'navigate', href: here.href });
           }
           const deadline = Date.now() + \(timeoutMs);
+          const times = [];
+          const note = (step) => times.push(step + ' ' + Math.round(performance.now()));
           let rawStatus;
           let ready = false;
           const visibleSheet = () => [...document.querySelectorAll('.if-view-sheet .if-sheet')]
@@ -397,10 +411,14 @@ final class CEFPreviewRenderer: PreviewRenderer {
               if (status.state === 'error') return JSON.stringify({ state: 'error', message: String(status.message ?? 'unknown render error') });
               if (status.state === 'ready' && visibleSheet()) { ready = true; break; }
             }
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            // The render says when it is done; it may begin again, and is asked again then.
+            const wait = new Promise((resolve) => setTimeout(resolve, 50));
+            await (status || !window.imageflowRenderReady ? wait : Promise.race([wait, window.imageflowRenderReady]));
           }
           if (!rawStatus) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the renderer.' });
           if (!ready) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the sheet artwork.' });
+          for (const step of ['data', 'template']) for (const mark of performance.getEntriesByName('tiles.' + step)) times.push(step + ' ' + Math.round(mark.startTime));
+          note('ready');
           const drawn = window.imageflowSheetPictures;
           let failures = 0;
           if (drawn && \(picturesMs) > 0) {
@@ -408,6 +426,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             failures = await Promise.race([drawn.settle(), new Promise((resolve) => { timer = setTimeout(() => resolve(0), \(picturesMs)); })]);
             clearTimeout(timer);
           }
+          note('drawn');
           await document.fonts.ready;
           const images = [...document.images];
           await Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
@@ -415,18 +434,20 @@ final class CEFPreviewRenderer: PreviewRenderer {
             image.addEventListener('error', resolve, { once: true });
           })));
           await Promise.all(images.map((image) => typeof image.decode === 'function' ? image.decode().catch(() => {}) : Promise.resolve()));
+          note('decoded');
           await new Promise((resolve) => {
             let settled = false;
             const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
             const timer = setTimeout(finish, 250);
             requestAnimationFrame(() => requestAnimationFrame(finish));
           });
+          note('painted');
           const sheet = visibleSheet();
           if (!sheet) return JSON.stringify({ state: 'error', message: 'The rendered sheet is not visible.' });
           const rect = sheet.getBoundingClientRect();
           // None of them drawing: settle() answers at once, with the failures.
           const pictures = !drawn ? 'drawn' : drawn.drawing() ? 'drawing' : (failures || await drawn.settle()) ? 'failed' : 'drawn';
-          return JSON.stringify({ state: 'ready', pictures, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+          return JSON.stringify({ state: 'ready', pictures, times: times.join(', '), x: rect.left, y: rect.top, width: rect.width, height: rect.height });
         })()
         """
     }

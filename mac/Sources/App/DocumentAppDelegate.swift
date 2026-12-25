@@ -27,6 +27,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchClock.note("app")
         NSApp.mainMenu = DocumentMenu.withoutBook()
         do { pictures = try PictureLibraries.ofApp(work: options.work) } catch { _ = controller.presentError(error) }
         if let pictures {

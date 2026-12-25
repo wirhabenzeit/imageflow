@@ -9,7 +9,7 @@
 //     revision, and the approvals and the trust mark are in the desktop app's store (`source-access`).
 //  3. The same book opened again asks nothing and has the sites from the first revision on.
 //     Every launch shares one preview cache (the on-disk previews a reopened book shows at once): the launch after trusting
-//     must not show the previews the untrusted launch drew, which have no map tiles.
+//     must not show the previews the untrusted launch drew, which have no map tiles, but those drawn after the answer.
 //  4. A disposable copy of that book (`IMAGEFLOW_BOOK`) is another folder: it asks again, and its answer is kept in its own
 //     workspace, so the desktop app's store holds exactly what it did and the copy's work folder takes the rest away.
 //  5. The same for books that the app edits itself, where the app asks and keeps the answer: swift-trust.mjs.
@@ -18,7 +18,7 @@
 // HOME is a temporary folder: neither the app nor its service touches the account's own ImageFlow folder.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -150,6 +150,12 @@ const cached = (app) => {
   return Number(found[1]);
 };
 
+/** When each preview in the cache was drawn. A preview that is only linked to another name keeps its time. */
+async function drawnAt() {
+  const names = (await readdir(join(dir, 'cache'), { recursive: true })).filter((name) => /(^|\/)sheet-[^/]*\.png$/.test(name));
+  return Promise.all(names.map(async (name) => ({ name, time: (await stat(join(dir, 'cache', name))).mtimeMs })));
+}
+
 const results = [];
 const note = (message) => { results.push(message); console.log(message); };
 
@@ -182,6 +188,10 @@ try {
     assert.ok(cached(second) > 0, 'still untrusted, the book shows the previews the first launch drew');
     const unchanged = await second.frame();
     const revision = (await second.sidebar()).revision;
+    const passes = () => second.log().split('Preview pass finished').length - 1;
+    await second.until('the previews of before the answer', async () => passes(), (count) => count > 0);
+    const early = await drawnAt(), drawnBefore = passes(), answered = Date.now();
+    assert.ok(early.length > 0 && early.every(({ time }) => time < answered), 'the previews in the cache are those without the sites');
     await second.trust('answer', { trust: true });
     await second.until('the sites to be allowed', () => second.sites(), (sites) => sites.length === declared.length);
     assert.deepEqual([...(await second.sites())].sort(), [...declared].sort());
@@ -192,13 +202,18 @@ try {
     const approved = await stored();
     for (const site of declared) assert.ok(approved.text.includes('network:' + site), 'the approval of ' + site + ' is in the desktop app\'s store');
     assert.ok(approved.text.includes('trust:book'), 'the book is marked as trusted there');
+    await second.until('all previews to be drawn with the sites', async () => passes(), (count) => count > drawnBefore);
+    const kept = await second.until('the previews to be kept', drawnAt, (files) => files.length === early.length && files.every(({ time }) => time > answered), 20_000);
+    assert.ok(kept.every(({ name }) => !early.some((other) => other.name === name)), 'no preview keeps the name it had without the sites');
     await second.quit();
     note('Trust This Book: the sites were allowed, the frames and previews loaded again under a new revision, the store has the approvals');
 
     // 3. Opened again --------------------------------------------------------------------------------------------------------
     const third = await launch('third');
     await third.settled('the book to open again');
-    assert.equal(cached(third), 0, 'trusted, the book does not show the previews drawn before it was: they have no map tiles');
+    // Those drawn before have no map tiles. They are gone, so what it shows was drawn after the answer.
+    assert.equal(cached(third), kept.length, 'trusted, the book shows the previews drawn since');
+    assert.ok((await drawnAt()).every(({ time }) => time > answered), 'and none of those drawn before it was');
     assert.deepEqual([...(await third.sites())].sort(), [...declared].sort(), 'the sites are allowed from the first revision');
     await sleep(3000);
     assert.equal((await third.trust()).asking, false, 'a trusted book asks nothing');
@@ -206,14 +221,14 @@ try {
     note('Opened again: nothing was asked, the sites were allowed at once');
 
     // 4. A disposable copy ---------------------------------------------------------------------------------------------------
-    const kept = await stored();
+    const approvals = await stored();
     const copy = await launch('copy', { copy: true });
     await question(copy);
     await copy.settled('the copy to open under the sheet');
     assert.deepEqual(await copy.sites(), []);
     await copy.trust('answer', { trust: true });
     await copy.until('the sites to be allowed', () => copy.sites(), (sites) => sites.length === declared.length);
-    assert.deepEqual(await stored(), kept, 'the copy wrote nothing into the desktop app\'s store');
+    assert.deepEqual(await stored(), approvals, 'the copy wrote nothing into the desktop app\'s store');
     await copy.quit();
     note('A disposable copy: asked again, allowed the sites, and left the desktop app\'s store as it was');
   }

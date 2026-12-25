@@ -42,6 +42,8 @@ struct HiddenPageUpload: Sendable {
 
 /// Answers a page's request, or throws to refuse it.
 typealias HiddenPageLoad = @MainActor (String, HiddenPageUpload?) async throws -> HiddenPageResponse
+/// The same, off the main thread: a page asks for some fifty files, and the main thread is busy when most pages are drawn, while a book or another sheet opens.
+typealias HiddenPageAnswer = @Sendable (String, HiddenPageUpload?) async throws -> HiddenPageResponse
 
 /// Why a job on a hidden page gave nothing, as the reply that says so.
 struct HiddenPageFailure: LocalizedError {
@@ -65,9 +67,9 @@ protocol HiddenPageHost: AnyObject {
     /// Also for a page not opened yet, which then never is.
     func close(_ page: String)
     /// A page the app drives itself, for a preview. It reaches what `load` answers, the network origins given here,
-    /// and may store pictures. Nil if none can be made.
+    /// and may store pictures. `answer` takes the place of `load` where there is one. Nil if none can be made.
     func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double,
-                  load: @escaping HiddenPageLoad) -> HiddenView?
+                  load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView?
     /// Closes every page at once: nothing waits for what they were doing.
     func closeAll()
     /// What each page did, for the window checks. Empty unless `IMAGEFLOW_TEST_CONTROL` is set.

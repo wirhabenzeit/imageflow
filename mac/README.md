@@ -67,15 +67,22 @@ Previews run the template as well. In the CEF build each sheet preview and each 
 a render in a hidden page too (`Sources/Editor/CEF/CEFPreviewRenderer.swift`), with no cookie of the editor's and no way
 to its servers or the service's. The app drives the page, because the picture is for the app and stays in its memory;
 the service only says what may be loaded (`preparePreview`, `pageResource`, `releasePreview`), with the network rule of
-the check and export. One page is reused from render to render, navigated to each new address. Its pictures are sRGB,
+the check and export. Two pages draw sheets side by side, each navigated from one to the next, and a third draws the tiles.
+Pages of a book that Swift serves have their requests answered off the main thread (`PreviewSource.answer`). The pictures are sRGB,
 whatever the display's colour profile. `checks/previews.mjs` drives it. A sheet is ready before the pictures its
 template draws itself (`<RenderedImage>`, a map from network tiles, say): its preview shows without them at first, and
-is rendered again, waiting for them, in a second hidden page beside the first. That page starts once every visible sheet
-has a preview, so it delays none of them, and takes visible sheets first: a map that is looked at does not wait for the
+is rendered again, waiting for them, in two more hidden pages. These start once every visible sheet
+has a preview, so they delay none of them, and take visible sheets first: a map that is looked at does not wait for the
 rest of the book. While pictures of the book arrive (Lightroom, Photos) the sheets are drawn again: out of view, those
 without any preview come before those with an older one. Only a preview with all its pictures is kept for the next launch.
+
+`PreviewCache` keeps them under the content of the whole book. So whenever a pass has ended, the previews of all sheets are kept as those of the book as it is then,
+also of the sheets the last edit did not change (`keepPreviews`): the next launch draws nothing. Where the book is another one than the previews are of (it was
+changed outside the app, or the app ended before the pass did), the launch shows the newest preview it has of each spread at once, and draws them all again.
+`checks/swift-panels.mjs` holds that. The app logs when each step of the launch was done (`Launch: … at … ms`, `LaunchClock`) and what each preview took.
+
 The picture taken of a sheet as it leaves the live editor follows the same rule: the app asks the sheet's frame whether its
-pictures are drawn (`sheet-pictures`), and one that lacks some is shown for now, while the sheet waits for the second page.
+pictures are drawn (`sheet-pictures`), and one that lacks some is shown for now, while the sheet waits for those pages.
 `checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
 which load from the render server with the editor's session.
 
@@ -991,7 +998,9 @@ Windows with `--document-service` get both from the service (`service/inspector-
 - **The page says what is marked on it** (event `marks` of `src/page-protocol.ts`), since only a drawn layout knows. The Inspector leaves out the settings that are edited on the page, and lists the marked texts.
   `PageMarkMemory` keeps the answer for each layout. After a switch to a layout that the page has not drawn yet, the old settings stay, disabled, until it has, for 3 s at most.
 - **The pictures of the layout tiles** are drawn in a hidden page, a batch at a time. Until they are there the tiles keep
-  the pictures they have. The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
+  the pictures they have, also when another sheet is chosen: its choices, their labels and what a click does are there at once, a layout the last sheet had too keeps that sheet's
+  picture, and one it had not is an empty card. The new pictures replace them all in one step. Grey tiles with a symbol show only where there was nothing before, or after 2 s without
+  new pictures (`LayoutPickerView.patience`). The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
 - **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
 
 `node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app.
@@ -2211,8 +2220,8 @@ when a message changes in a way an older build would not understand.
    state.
    The render URLs answer only with the book's session cookie, named in the same reply: cookies are scoped by host, not by
    port, so each server has a name of its own.
-2. Previews come from those render URLs, one sheet at a time in a hidden page: visible sheets first, then the
-   selected one, then outwards. Sheets that still draw pictures are rendered again in a second page. Cached previews from an earlier launch show at once.
+2. Previews come from those render URLs, two at a time in hidden pages: visible sheets first, then the
+   selected one, then outwards. Sheets that still draw pictures are rendered again in pages of their own. Cached previews from an earlier launch show at once.
 3. Selecting a sheet places the editor over it. Leaving it asks the service to finish and save, captures the live
    sheet as its new preview, and opens the next sheet. Only the latest selection opens.
 4. A sidebar edit waits for the live sheet to finish, runs in the service with the editor's own `spreadOrder`,

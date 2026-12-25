@@ -18,15 +18,21 @@ extension SwiftPages: PreviewSource {
         return (url, sites.among(book.network))
     }
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await answer(url, upload) }
+    var answer: HiddenPageAnswer? { Self.answer(server) }
     func release(_ page: String) {}
 
     /// What a hidden page asks for.
     func answer(_ url: String, _ upload: HiddenPageUpload? = nil) async throws -> HiddenPageResponse {
-        let server = server, sent = upload.map { BookPageServer.Upload(type: $0.type, body: $0.data) }
+        let answer = Self.answer(server)
         // Not on the main thread: it may read or write a file.
-        let answer = await Task.detached(priority: .userInitiated) { TestPages.changed(url, await server.answer(url, upload: sent).map(HiddenPageResponse.init)) }.value
-        guard let answer else { throw EditorError("The page has no such resource.") }
-        return answer
+        return try await Task.detached(priority: .userInitiated) { try await answer(url, upload) }.value
+    }
+    private static func answer(_ server: BookPageServer) -> HiddenPageAnswer {
+        { url, upload in
+            let answer = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) })
+            guard let response = TestPages.changed(url, answer.map(HiddenPageResponse.init)) else { throw EditorError("The page has no such resource.") }
+            return response
+        }
     }
 }
 
@@ -43,6 +49,7 @@ final class ServicePreviews: PreviewSource {
         return (preview.url, preview.network)
     }
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await service.resource(page: page, url: url, upload: upload) }
+    var answer: HiddenPageAnswer? { nil }
     func release(_ page: String) { service.send(ReleasePreviewRequest(page: page)) { _ in } }
 }
 

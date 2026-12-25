@@ -15,7 +15,8 @@ import AppKit
 ///
 /// Tiles are reconfigured in place whenever the choice list keeps its IDs, so a state refresh never
 /// reloads or flashes; a tile that has painted a choice's preview keeps those pixels while the same
-/// choice's next batch decodes. The tile sizes are recomputed in `layout()`, in the very pass that draws
+/// choice's next batch decodes. On another sheet the choices, their labels and what a click does are that sheet's at
+/// once, while the tiles keep the previews of the last one until its own can replace them all in one step. The tile sizes are recomputed in `layout()`, in the very pass that draws
 /// a new inspector width, so a divider drag never wobbles.
 @MainActor
 final class LayoutPickerView: NSView, NSCollectionViewDataSource {
@@ -85,6 +86,11 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     private var layoutState = LayoutsState.empty
     /// The preview images painted on the tiles, keyed by layout choice ID.
     private var images: [String: CGImage] = [:]
+    /// What the tiles showed on the sheet before, by the same IDs, while the previews of this one are drawn. Nil when they have come, or do not come soon.
+    private var earlier: [String: CGImage]?
+    private var earlierEnds: DispatchWorkItem?
+    /// How long the previews of another sheet stand in.
+    static let patience: TimeInterval = 2
     /// The width of one grid column at the current inspector width; recomputed in layout().
     private var tileWidth: CGFloat = 0
 
@@ -176,9 +182,11 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         let sameTarget = state.spreadId == layoutState.spreadId && state.page == layoutState.page
         layoutState = state
         if let images {
+            keepEarlier(nil)
             self.images = images
         } else if !sameTarget {
-            // Another page's previews never stand in for this one's choices.
+            let shown = (earlier ?? [:]).merging(self.images) { $1 }
+            keepEarlier(shown.isEmpty ? nil : shown)
             self.images = [:]
         }
 
@@ -197,11 +205,43 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     /// spread shown (the user switched while it rendered) is ignored.
     func applyImages(_ images: [String: CGImage], for previewKey: String) {
         guard !previewKey.isEmpty, previewKey == layoutState.previewKey, !images.isEmpty else { return }
+        keepEarlier(nil)
         for (id, image) in images {
             self.images[id] = image
         }
         reconfigureVisibleItems()
     }
+
+    private func keepEarlier(_ images: [String: CGImage]?) {
+        earlierEnds?.cancel()
+        earlierEnds = nil
+        earlier = images
+        guard images != nil else { return }
+        let end = DispatchWorkItem { [weak self] in
+            self?.keepEarlier(nil)
+            self?.reconfigureVisibleItems()
+        }
+        earlierEnds = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience, execute: end)
+    }
+
+    /// What a tile shows of its choice.
+    enum Look: String {
+        case preview
+        /// The preview of the same layout on the sheet before.
+        case earlier
+        /// An empty card: the sheet before had no such layout, and the previews are about to come.
+        case empty
+        /// A grey one with a symbol: nothing is there to show.
+        case placeholder
+    }
+    private func look(of id: String) -> (look: Look, image: CGImage?) {
+        if let image = images[id] { return (.preview, image) }
+        guard let earlier else { return (.placeholder, nil) }
+        return earlier[id].map { (.earlier, $0) } ?? (.empty, nil)
+    }
+    /// What the tiles show, by the ID of their choice (checks read it).
+    var looks: [String: Look] { Dictionary(layoutState.choices.map { ($0.id, look(of: $0.id).look) }) { $1 } }
 
     /// The state last applied.
     var state: LayoutsState { layoutState }
@@ -413,8 +453,12 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
 
     private func configure(item: NSCollectionViewItem, at index: Int) {
         guard let tile = item as? LayoutTileItem, let choice = choice(at: index) else { return }
-        tile.configure(choice: choice, isCurrent: choice.id == layoutState.current, image: images[choice.id],
-                       compact: compact)
+        configure(tile, choice)
+    }
+
+    private func configure(_ tile: LayoutTileItem, _ choice: LayoutChoice) {
+        let (look, image) = look(of: choice.id)
+        tile.configure(choice: choice, isCurrent: choice.id == layoutState.current, image: image, isEmpty: look == .empty, compact: compact)
     }
 
     private func reload(keepingScroll: Bool) {
@@ -451,8 +495,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         let item = (collectionView.makeItem(withIdentifier: Self.tileItemID, for: indexPath) as? LayoutTileItem)
             ?? LayoutTileItem()
         item.onChoose = { [weak self] id in self?.onChooseLayout?(id) }
-        item.configure(choice: choice, isCurrent: choice.id == layoutState.current, image: images[choice.id],
-                       compact: compact)
+        configure(item, choice)
         return item
     }
 }
@@ -580,7 +623,7 @@ private final class LayoutTileItem: NSCollectionViewItem {
         ])
     }
 
-    func configure(choice: LayoutChoice, isCurrent: Bool, image: CGImage?, compact: Bool) {
+    func configure(choice: LayoutChoice, isCurrent: Bool, image: CGImage?, isEmpty: Bool, compact: Bool) {
         label.isHidden = compact
         if previewAboveLabel.isActive == compact {
             previewAboveLabel.isActive = !compact
@@ -594,7 +637,6 @@ private final class LayoutTileItem: NSCollectionViewItem {
         previewToBottom.constant = -inset
         preview.compact = compact
         card.compact = compact
-        let previousID = choiceID
         choiceID = choice.id
         card.isSelected = isCurrent
         card.isDimmed = !choice.allowed
@@ -607,14 +649,8 @@ private final class LayoutTileItem: NSCollectionViewItem {
         view.setAccessibilityRole(.button)
         view.setAccessibilityLabel(choice.label + (isCurrent ? ", current layout" : choice.allowed ? "" : ", not available"))
 
-        // A nil image means the choice's batch is still rendering: a tile that already shows the same
-        // choice keeps its pixels (zero flash), while one showing another choice clears to the
-        // placeholder — the old pixels never stand in for a layout they do not depict.
-        if let image {
-            preview.image = image
-        } else if previousID != choice.id {
-            preview.image = nil
-        }
+        preview.image = image
+        preview.isEmpty = isEmpty
         preview.imageFraction = choice.allowed ? 1 : 0.45
     }
 }
@@ -715,6 +751,10 @@ private final class LayoutPreviewView: NSView {
     var image: CGImage? {
         didSet { if oldValue !== image { needsDisplay = true } }
     }
+    /// Nothing is drawn, instead of the placeholder.
+    var isEmpty = false {
+        didSet { if oldValue != isEmpty { needsDisplay = true } }
+    }
     /// How opaque the artwork draws: dimmed choices paint at a fraction.
     var imageFraction: CGFloat = 1 {
         didSet { if oldValue != imageFraction { needsDisplay = true } }
@@ -744,6 +784,7 @@ private final class LayoutPreviewView: NSView {
 
     private func drawPicture() {
         guard let image else {
+            if isEmpty { return }
             NSColor.quaternaryLabelColor.withAlphaComponent(0.10).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
             let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)

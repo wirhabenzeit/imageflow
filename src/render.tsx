@@ -1815,13 +1815,15 @@ function textHtml(template: Template, book: RenderProject, source: string, compo
 }
 
 // Waits for fonts and photos so measurements and text flow see final metrics.
-async function settle(images: HTMLImageElement[]) {
+// `frames`: false where nothing is measured afterwards.
+async function settle(images: HTMLImageElement[], frames = true) {
   // A font that fails to load is reported by `fontFailures` rather than aborting the render.
   const [, decoded] = await Promise.all([
     Promise.allSettled([...document.fonts].map((font) => font.load())),
     Promise.allSettled(images.map((img) => img.decode())),
   ]);
   await document.fonts.ready;
+  if (!frames) return decoded;
   // Hidden frames may not get animation frames; the timeout keeps the render from stalling.
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -1837,9 +1839,11 @@ async function finishLayoutPreviews(root: HTMLElement, query = new URLSearchPara
   performance.mark('tiles.restored');
   const sentinel = parseSentinel(query.get('sentinel'));
   if (sentinel && window.parent === window) {
-    await (stopped ? Promise.race([settleRenderedImages(), stopped]) : settleRenderedImages());
+    // Nobody looks at the rest either.
+    if (await (stopped ? Promise.race([settleRenderedImages(), stopped.then(() => 'stopped')]) : settleRenderedImages()) === 'stopped') return;
     performance.mark('tiles.maps');
-    await settle(decodable(root));
+    // The strip is painted in the same frame as the pictures.
+    await settle(decodable(root), false);
     paintSentinel(sentinel, window.imageflowLayoutGeometry!.height);
   }
   if (sentinel || isRefit()) await afterPaint();
@@ -3231,6 +3235,8 @@ export async function startRender(root: HTMLElement) {
       const targetId = query.get('spread') ?? '';
       const isCover = targetId === coverInstance;
       if (!isCover && !book.project.spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
+      // Not in the live editor, where it would take time from whoever works there.
+      configureRenderedImages({ layoutCopies: window.parent === window });
       window.imageflowSheetPictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
       let currentBook = book;
       let renderedRevision = location.pathname.split('/')[2] ?? '';

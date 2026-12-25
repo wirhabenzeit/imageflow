@@ -183,6 +183,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var previewTask: Task<Void, Never>? { didSet { chromeChanged() } }
     /// The pass that runs, as long as it takes sheets whose pictures are still to be drawn.
     var previewPass: PreviewPass?
+    /// The sheets, by ID, whose preview lacks a picture that its template draws, or shows that one failed: not one to keep for the next launch.
+    var lackingPreviews: Set<String> = []
     var captureTask: Task<Void, Never>?
     /// The sheet whose preview file a capture wrote after the pass wrote one last.
     var capturedSheet: Int?
@@ -1458,6 +1460,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     self?.canvas.document.whenScrollEnds {
                         guard let self, live() else { return }
                         if let browser = self.browser { self.setEditorVisible(browser, true) }
+                        LaunchClock.note("live sheet")
                         self.startEditBar()
                         self.syncSelectionHint()
                         self.deliverClickIfReady()
@@ -1846,6 +1849,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     try Task.checkCancellation()
                     guard !self.coordinator.isClosing else { cancelled = true; return }
                     self.canvas.document.sheets[index] = item
+                    self.note(live.pictures, of: index)
                     if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
                     self.canvas.document.displayIfNeeded()
                 }
@@ -2171,6 +2175,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             throw CancellationError()
         }
         layoutPreviewRenderer = renderer
+        // Picturing them takes the graphics process a tenth of a second, which the sheet that is being opened would wait for.
+        renderer.beforePictured = { [weak self] in
+            let end = ProcessInfo.processInfo.systemUptime + 0.4
+            while let self, self.pending != nil || self.active != self.requested, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < end { try? await Task.sleep(for: .milliseconds(8)) }
+        }
         return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
     }
 

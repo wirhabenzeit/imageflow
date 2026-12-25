@@ -54,12 +54,75 @@ async function checkTiles({ app, copyOf, check, until }) {
     const second = await choose('headlands');
     assert.ok(!second.cached && second.milliseconds < most, 'another sheet with a map: ' + JSON.stringify(second));
     await until('the tiles have what became of their maps', async () => !(await read()).owed, 60);
-    const plain = await choose('coast');
+    // Until its own tiles are there, a sheet shows those of the last one, never grey ones.
+    const last = await read(), sheet = ids.indexOf('coast'), seen = { earlier: 0, placeholder: [] };
+    await window.sidebar('select', { sheet });
+    const plain = (await until('the tiles of coast', async () => {
+      const state = await read();
+      if (state.spreadId === 'coast') for (const [id, look] of Object.entries(state.looks)) {
+        if (look === 'earlier') seen.earlier++;
+        if (look === 'placeholder' && last.choices.includes(id)) seen.placeholder.push(id);
+      }
+      return state.clock?.sheet === sheet && state.clock.done && state;
+    }, 60, 10)).clock;
+    assert.deepEqual(seen.placeholder, [], 'tiles went grey in between');
+    if (!process.env.CI) assert.ok(seen.earlier, 'the tiles of the last sheet stayed until then');
+    assert.ok(Object.values((await read()).looks).every(look => look === 'preview'));
     assert.ok(!plain.cached && plain.milliseconds < most, 'a sheet without a map: ' + JSON.stringify(plain));
     const again = await choose('headlands');
     assert.ok(again.cached && again.milliseconds < most, 'a sheet that was on show before: ' + JSON.stringify(again));
     console.log('     the tiles took ' + [first, second, plain, again].map(one => one.milliseconds + ' ms').join(', '));
     await window.settled();
+  });
+}
+
+/**
+ * A book that is opened again shows the previews of the last time at once, whatever edit came last, and draws none again. One that was changed meanwhile shows them too,
+ * until each sheet is drawn again. The times are the app's own (`LaunchClock`).
+ */
+async function checkPreviews({ launch, copyOf, check, until }) {
+  // Some twenty times what a Mac takes that is used for work, for a hosted one is slow.
+  const most = process.env.CI ? 60_000 : 20_000;
+  await check('panels: a book that is opened again shows its previews at once', async () => {
+    const folder = await copyOf('Previews'), manifest = join(folder, 'project.json');
+    const open = async () => {
+      const app = launch();
+      await app.start(folder);
+      await app.page('Previews');
+      const passes = () => app.log.match(/^Preview pass finished: .*/gm) ?? [];
+      const drawn = count => until('the previews', () => passes().length >= count && passes().at(-1), 120);
+      const at = step => Number(new RegExp('^Launch: ' + step + ' at (\\d+) ms', 'm').exec(app.log)?.[1]);
+      const cached = () => /^Preview cache: (\d+) of (\d+) sheets cached, (\d+) as they were before/m.exec(app.log).slice(1).map(Number);
+      await until('the live sheet', () => at('live sheet'), 60);
+      // What the next launch finds is written after the last sheet is shown.
+      const quit = async () => { await new Promise(done => setTimeout(done, 1500)); await app.request({ cmd: 'quit' }); await app.exited(); };
+      return { app, drawn, at, cached, quit, window: windowOf(command => app.request({ cmd: 'window', book: 'Previews', command }), until) };
+    };
+    const first = await open(), { ids } = await first.window.settled();
+    assert.match(await first.drawn(1), / 0 failures/);
+    assert.ok(first.at('first preview') < most && first.at('live sheet') < most && first.at('previews') < 3 * most, first.app.log);
+    await first.window.sidebar('delete', { sheet: ids.length - 2 });
+    await first.drawn(2);
+    const count = ids.length - 1;
+    await first.quit();
+
+    const second = await open();
+    assert.match(await second.drawn(1), /all cached/);
+    assert.deepEqual(second.cached(), [count, count, 0]);
+    assert.ok(second.at('previews') < most && second.at('live sheet') < most, second.app.log);
+    await second.quit();
+
+    const project = JSON.parse(await readFile(manifest, 'utf8'));
+    [project.spreads[1], project.spreads[2]] = [project.spreads[2], project.spreads[1]];
+    await writeFile(manifest, JSON.stringify(project, null, 2) + '\n');
+    const third = await open();
+    assert.deepEqual(third.cached(), [0, count, count]);
+    assert.match(await third.drawn(1), new RegExp(': ' + count + ' sheets, 0 failures'));
+    console.log('     first preview, live sheet and all previews: ' + [first, second, third].map(one => ['first preview', 'live sheet', 'previews'].map(one.at).join(', ')).join('; ') + ' ms');
+    await third.quit();
+    const fourth = await open();
+    assert.deepEqual(fourth.cached(), [count, count, 0]);
+    await fourth.quit();
   });
 }
 
@@ -85,6 +148,7 @@ export async function checkPanels({ app, launch, copyOf, check, until }) {
     await other.request({ cmd: 'quit' });
     await other.exited();
   }
+  await checkPreviews({ launch, copyOf, check, until });
 
   await check('panels: the settings that the page edits are left out, its texts are listed', async () => {
     await app.start(folder);

@@ -37,12 +37,12 @@ async function check(name, body) {
   try { await body(); passed += 1; console.log('ok   ' + name); }
   catch (error) { failures.push(name); console.log('FAIL ' + name + '\n     ' + String(error.stack ?? error).split('\n').slice(0, 6).join('\n     ')); }
 }
-async function until(what, read, seconds = 15) {
+async function until(what, read, seconds = 15, pause = 50) {
   for (const end = Date.now() + seconds * 1000; ;) {
     const value = await read();
     if (value) return value;
     if (Date.now() > end) throw new Error('Not within ' + seconds + ' s: ' + what);
-    await sleep(50);
+    await sleep(pause);
   }
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };

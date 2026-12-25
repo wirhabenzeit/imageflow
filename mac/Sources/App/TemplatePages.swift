@@ -133,13 +133,19 @@ final class TemplatePages: TemplateDeclarationsSource {
             guard self.book?.template === book.template else { continue }
             let bundle: URL
             switch outcome {
-            case .bundle(let file): bundle = file
+            case .bundle(let file):
+                bundle = file
+                LaunchClock.note("template compiled")
             case .fault(let error): throw error
             case .failure(let failure): throw failure
             case .unavailable(let why): throw NoCompiler(why: why)
             }
             let reading = reading(bundle, templateID)
-            do { return (bundle, try await reading.task.value.declarations) } catch {
+            do {
+                let declarations = try await reading.task.value.declarations
+                LaunchClock.note("declarations")
+                return (bundle, declarations)
+            } catch {
                 // The template changed meanwhile, or the window was closed.
                 guard self.reading?.id == reading.id else { continue }
                 if !(error is TemplateDeclarationFault) { self.reading?.isToRepeat = true }
