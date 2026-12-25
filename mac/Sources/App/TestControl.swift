@@ -162,7 +162,7 @@ final class TestControl {
             // A turn of the wheel at a place of the window (from its lower left), by the way of a real one: past the app's monitors to the view there.
             if command["op"] as? String == "places" {
                 func rect(_ view: NSView) -> [Double] { let place = view.convert(view.bounds, to: nil); return [place.minX, place.minY, place.width, place.height] }
-                return reply(["panel": rect(book.assetStrip), "canvas": rect(book.canvas)])
+                return reply(["panel": rect(book.assetStrip), "canvas": rect(book.canvas), "turns": book.canvas.wheelTurns])
             }
             guard let x = command["x"] as? Double, let y = command["y"] as? Double,
                   let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(command["dy"] as? Double ?? 0),

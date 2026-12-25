@@ -219,13 +219,13 @@ try {
     // The live sheet is larger than the canvas, so that it goes on behind the panel.
     await tell({ cmd: 'surface', zoom: 1.5, scroll: [0, 200] });
     await aligned();
-    const place = async () => (await canvas()).visible.map(value => Math.round(value));
+    const turns = async () => (await tell({ cmd: 'wheel', op: 'places' })).turns;
     for (const [tab, extent] of [['file', smallest], ['file', 400], ['photo', usual]]) {
       await assets('tab', { tab });
       const { tiles, stripHeight } = await drag(extent);
       assert.ok(tiles.length > 1 && tiles.every(tile => Math.abs(tile.y - tiles[0].y) < 1 && tile.height > stripHeight - 60), `${tab}: one row of whole height at ${extent}`);
     }
-    const { panel, canvas: around } = await tell({ cmd: 'wheel', op: 'places' }), [left, bottom, width, height] = panel, x = left + width / 2, before = await place();
+    const { panel, canvas: around } = await tell({ cmd: 'wheel', op: 'places' }), [left, bottom, width, height] = panel, x = left + width / 2, before = await turns();
     for (const [where, y] of [['the header', bottom + height - 6], ['the gap below it', bottom + height - 36], ['the tiles', bottom + 60], ['the edge below them', bottom + 3]]) {
       const from = (await assets('state')).scrolledBy;
       await tell({ cmd: 'wheel', x, y, dx: -60 });
@@ -234,11 +234,11 @@ try {
       await tell({ cmd: 'wheel', x, y, dy: -60 });
       await sleep(200);
       assert.equal((await assets('state')).scrolledBy, there, where + ': up and down does nothing');
-      assert.deepEqual(await place(), before, where + ': the canvas moved');
+      assert.equal(await turns(), before, where + ': the canvas got it');
       await tell({ cmd: 'wheel', x, y, dx: 1000 });
     }
     await tell({ cmd: 'wheel', x: around[0] + around[2] / 2, y: around[1] + around[3] / 2, dy: -60 });
-    await until('the wheel over the canvas scrolls it', async () => String(await place()) !== String(before), 3);
+    assert.equal(await turns(), before + 1, 'over the canvas it is the canvas’s');
   });
 
   await step('no tooltip or description names a place of the app on the disk', async () => {

@@ -39,11 +39,14 @@ enum SheetEdge {
             let xs = [whole.minX, whole.minX + corner, whole.maxX - corner], widths = [corner, whole.width - 2 * corner, corner]
             let ys = [whole.minY, whole.minY + corner, whole.maxY - corner], heights = [corner, whole.height - 2 * corner, corner]
             for (column, row, image) in pieces {
-                let place = CGRect(x: xs[column], y: ys[row], width: widths[column], height: heights[row])
+                let wanted = context.convertToDeviceSpace(CGRect(x: xs[column], y: ys[row], width: widths[column], height: heights[row]))
+                // Whole pixels: two pieces that meet inside of one would show a seam.
+                let (left, right, top, bottom) = (wanted.minX.rounded(), wanted.maxX.rounded(), wanted.minY.rounded(), wanted.maxY.rounded())
+                let place = context.convertToUserSpace(CGRect(x: left, y: top, width: right - left, height: bottom - top))
                 guard place.intersects(dirty) else { continue }
                 context.saveGState()
-                // Two pieces that meet between two pixels would show a seam.
-                context.setShouldAntialias(false)
+                // A side is a few pixels made long: interpolated it would fade out towards its ends.
+                context.interpolationQuality = .none
                 context.translateBy(x: place.minX, y: place.maxY)
                 context.scaleBy(x: 1, y: -1)
                 context.draw(image, in: CGRect(origin: .zero, size: place.size))
