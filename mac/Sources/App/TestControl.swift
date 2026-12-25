@@ -41,6 +41,7 @@ import ScreenCaptureKit
 ///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
+///   {"cmd":"hiddenPages","op":"brief"}  makes an editor browser and closes it while Chromium still creates it
 ///   {"cmd":"hiddenPages","op":"probe","files":{url: {headers, body}},"url":…,"script":…,"timeoutMs":…}  runs a
 ///                                                                       script in a hidden page served from `files`
 ///
@@ -334,6 +335,13 @@ final class TestControl {
     }
 
     private func hiddenPages(_ command: [String: Any], _ book: BookWindowController) async {
+        if command["op"] as? String == "brief" {
+            // Closed in the turn that made it, so before Chromium has made its browser.
+            guard let view = book.engine.makeEditorView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), url: "about:blank", renderURL: nil,
+                                                        channel: PageChannel()) else { return reply(["error": "no browser was made"]) }
+            book.engine.closeEditorView(view)
+            return reply(["closed": true])
+        }
         guard let pages = book.service.pages else { return reply(["error": "this engine has no hidden pages"]) }
         guard command["op"] as? String == "probe" else { return reply(await pages.record()) }
         let files = command["files"] as? [String: [String: Any]] ?? [:]
