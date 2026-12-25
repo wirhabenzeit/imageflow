@@ -49,6 +49,7 @@
   int _lastMessage;
   BOOL _creating;  // the browser was asked for and has not arrived
   BOOL _closing;
+  BOOL _closeSent;  // CEF was told to close the browser
   BOOL _closed;
   BOOL _committed;
   void (^_printed)(BOOL);  // the print in flight
@@ -64,7 +65,8 @@ NSMutableSet<IFHiddenPage *> *gHiddenPages = nil;
 
 // Chromium calls the handlers below from the middle of its own work on a browser. Closing that browser, or letting go
 // of the last reference to its request context, from inside such a call pulls the browser out from under Chromium and
-// crashes the app (checks/hidden-pages.mjs: the unserved document and the killed renderer). Both wait for the call to
+// crashes the app (checks/hidden-pages.mjs: the unserved document, the killed renderer and the browser closed while
+// it is created). Both wait for the call to
 // return: they run in a later turn of the main queue.
 void IFHPAfterCallback(dispatch_block_t work) {
   dispatch_async(dispatch_get_main_queue(), work);
@@ -543,9 +545,10 @@ struct IFHPLifeSpan : IFHPObject<IFHPLifeSpan, cef_life_span_handler_t> {
       }
       page->_browser = browser;  // the callback's reference
       page->_creating = NO;
+      // Closed while it was being created. CEF is not done with that until this returns.
+      if (page->_closing) return IFHPAfterCallback(^{ [page close]; });
       cef_browser_host_t *host = browser->get_host(browser);
-      if (page->_closing) host->close_browser(host, 1);
-      else host->set_audio_muted(host, 1);
+      host->set_audio_muted(host, 1);
       IFHPRelease(host);
     };
     cef.do_close = [](cef_life_span_handler_t *, cef_browser_t *browser) -> int {
@@ -877,7 +880,8 @@ void IFHPVisit(cef_cookie_manager_t *manager, void (^completion)(NSArray<NSStrin
   IFHPRelease(manager);
 }
 
-/// Closing CEF closes the pages with the other browsers, without waiting for what they were doing.
+/// Closing CEF closes the pages with the other browsers, without waiting for what they were doing. Called until none is
+/// left: one whose browser was still being created can be closed only when that has arrived.
 void IFCloseHiddenPages() {
   for (IFHiddenPage *page in [gHiddenPages copy]) [page close];
 }
@@ -1016,11 +1020,16 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
   if (done) done(NO);
 }
 
+/// Called again for a page that was closed while its browser was being created, once that has arrived.
 - (void)close {
-  if (_closing || _closed) return;
-  _closing = YES;
-  [self abandonPrint];
+  if (_closed || _closeSent) return;
+  if (!_closing) {
+    _closing = YES;
+    [self abandonPrint];
+  }
   if (_browser) {
+    if (!gCEFInitialized) return;
+    _closeSent = YES;
     cef_browser_host_t *host = _browser->get_host(_browser);
     host->close_browser(host, 1);
     IFHPRelease(host);

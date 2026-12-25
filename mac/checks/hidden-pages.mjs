@@ -3,6 +3,7 @@
 // - the declarations and sheet names read there are those the service's Playwright reader returns for the same book;
 // - a page of the check's own reaches nothing outside what it is given: no network, navigation, popup, socket,
 //   worker, download or dialog, and it shares no cookie with the editor or with another page;
+// - a browser closed while Chromium still creates it does not take the app down;
 // - a page that loops is ended at its deadline, and one whose renderer is killed at once, with its process;
 // - a template that loops while its declarations are read fails there, the editor stays responsive, and repaired it
 //   is read again.
@@ -262,6 +263,11 @@ try {
   const unserved = await probe('"never"', { files: {} });
   assert.equal(unserved.failure, 'failed');
   assert.match(unserved.message, /did not load/);
+
+  // A browser closed while Chromium still creates it, as on quitting right after opening a book, used to take the app down.
+  for (let n = 0; n < 3; n++) assert.equal((await request({ cmd: 'hiddenPages', op: 'brief' })).closed, true);
+  await sleep(500);
+  assert.equal((await probe('"still here"')).value, 'still here');
 
   // A page that loops is ended at its deadline, its process with it; one whose renderer is killed, at once.
   const busy = () => renderers().filter(({ cpu }) => cpu > 50);
