@@ -71,7 +71,7 @@ NSTimer *gPumpTimer = nil;
 bool gPumpActive = false;
 bool gReentrancyDetected = false;
 const int32_t kIFTimerDelayPlaceholder = INT_MAX;
-const int64_t kIFMaxTimerDelay = 1000 / 30;  // 30 fps
+const int64_t kIFMaxTimerDelay = 8;  // 120 fps while active; drops to kIFIdleTimerDelay when quiet
 // CEF does not ask for all work: a frame that is due, for example, is only found by looking. But what leads to such work
 // asks, or comes from the app (IFPumpExpectWork). So the pump looks at 30 fps until it has been quiet for a moment, then seldom.
 const int64_t kIFIdleTimerDelay = 250;
@@ -1617,6 +1617,15 @@ void IFCloseBrowser(NSView *view) {
     box.devTools = nil;
   }
   // Close only this browser's box, leaving the window and the other browsers alive.
+  if ([view isKindOfClass:IFSurface.class]) {
+    IFSurface *surface = (IFSurface *)view;
+    [surface.buffers removeAllObjects];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    surface.layer.contents = nil;
+    surface.part.contents = nil;
+    [CATransaction commit];
+  }
   IFRequestCloseForBox(box);
   if (view.superview) {
     [view removeFromSuperview];

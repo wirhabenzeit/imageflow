@@ -241,12 +241,13 @@ static void IFSettleSurface(IFSurface *surface) {
 
 static void IFAwaitPause(IFSurface *surface) {
   surface.settling = YES;
-  const double left = surface.zoomedAt + 0.06 - CACurrentMediaTime();
+  const double pause = 0.025;
+  const double left = surface.zoomedAt + pause - CACurrentMediaTime();
   __weak IFSurface *weak = surface;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, std::max(0., left) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     IFSurface *surface = weak;
     if (!surface) return;
-    if (surface.zoomedAt + 0.06 - CACurrentMediaTime() > 1e-3) return IFAwaitPause(surface);
+    if (surface.zoomedAt + pause - CACurrentMediaTime() > 1e-3) return IFAwaitPause(surface);
     surface.settling = NO;
     IFSettleSurface(surface);
   });

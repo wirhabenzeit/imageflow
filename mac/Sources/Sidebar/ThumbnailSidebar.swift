@@ -54,6 +54,24 @@ final class SidebarThumbnailStore {
     private var waiters: [UUID: [(CGImage?) -> Void]] = [:]
     private var failed = Set<UUID>()
 
+    func evict(itemIDs: Set<UUID>) {
+        guard !itemIDs.isEmpty else { return }
+        for id in itemIDs {
+            images.removeValue(forKey: id)
+            if let cost = costs.removeValue(forKey: id) { totalCost -= cost }
+            failed.remove(id)
+        }
+        recency.removeAll { itemIDs.contains($0) }
+    }
+
+    func clear() {
+        images.removeAll()
+        costs.removeAll()
+        recency.removeAll()
+        failed.removeAll()
+        totalCost = 0
+    }
+
     func cachedImage(for id: UUID) -> CGImage? {
         guard let image = images[id] else { return nil }
         touch(id)

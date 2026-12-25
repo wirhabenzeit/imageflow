@@ -34,6 +34,14 @@ final class AssetThumbnailCache {
         self.maxEntries = max(1, maxEntries)
     }
 
+    func clear() {
+        images.removeAll()
+        costs.removeAll()
+        recency.removeAll()
+        failed.removeAll()
+        totalCost = 0
+    }
+
     func cachedImage(for path: String) -> CGImage? {
         guard let image = images[path] else { return nil }
         touch(path)

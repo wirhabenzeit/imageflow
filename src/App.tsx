@@ -3347,7 +3347,7 @@ export function App() {
                 pendingMove.current = top && source ? { spread: top.spread, box: top.id, page: top.page, kind, source, x: event.clientX, y: event.clientY } : undefined;
               }}
               >
-              {tileIds.map((id) => {
+              {(embeddedMode ? tileIds.filter((id) => id === (liveSpread ?? selectedSheetId)) : tileIds).map((id) => {
                 const isCover = id === coverInstance;
                 const level = spreadIssues.get(id);
                 const at = spreadIndices.get(id) ?? -1;
@@ -3357,7 +3357,7 @@ export function App() {
                 const ratio = sheet && sheetHeight ? sheet.width / sheetHeight : format ? format.spreadWidth / format.height : 1;
                 const isSelectedSheet = id === selectedSheetId;
                 const isLive = liveSpread === id && (!isCover || !!coverDefinition);
-                return <div key={id} data-canvas-spread={id} data-artwork-revision={canvasPictures?.get(id)?.revision}
+                return <div key={embeddedMode ? 'embedded-live-sheet' : id} data-canvas-spread={id} data-artwork-revision={canvasPictures?.get(id)?.revision}
                   className={'canvas-sheet' + (isCover ? ' canvas-sheet-cover' : '') + (isCover && !coverDefinition ? ' canvas-sheet-cover-unset' : '')}>
                   <div data-canvas-spread={id} className={'sheet-label' + (spreadSelected && id === (coverActive ? coverInstance : outlined) ? ' selected' : '')}>
                     {level && <span className={'issue-dot issue-' + level} />}<span className="sheet-label-name" title={displayedLabel}>{displayedLabel}</span>

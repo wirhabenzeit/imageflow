@@ -241,18 +241,18 @@ try {
 
   // Its first preview takes its page a while, so that the user is on the sheet, and off it again, before.
   const source = await readFile(join(book, 'template/index.tsx'), 'utf8');
-  await writeFile(join(book, 'template/index.tsx'), source.replace(/inputs=\{\d\}/, 'inputs={[3, ctx.params.shade]}')
-    .replace("label: 'Late', render: () =>", "label: 'Late', parameters: { shade: p.string({ label: 'Shade', default: 'plain' }) }, render: ctx =>")
-    .replace('/picture.png\'', "/picture.png?' + ctx.params.shade") + `
-{
-  const page = globalThis as any;
-  const query = new URLSearchParams(page.location?.search);
-  if (page.document && page.top === page && query.get('view') === 'sheet' && query.get('spread') === 'late') {
-    const until = page.performance.now() + 4000;
-    while (page.performance.now() < until);
-  }
-}
-`);
+  await writeFile(join(book, 'template/index.tsx'), 'let slowed = false;\n' + source.replace(/inputs=\{\d\}/, 'inputs={[3, ctx.params.shade]}')
+    .replace("label: 'Late', render: () => <Spread>", `label: 'Late', parameters: { shade: p.string({ label: 'Shade', default: 'plain' }) }, render: ctx => {
+      const page = globalThis as any;
+      const query = new URLSearchParams(page.location?.search);
+      if (!slowed && page.document && page.top === page && query.get('view') === 'sheet') {
+        slowed = true;
+        const until = page.performance.now() + 4000;
+        while (page.performance.now() < until);
+      }
+      return <Spread>`)
+    .replace('/picture.png\'', "/picture.png?' + ctx.params.shade")
+    .replace('</Spread> }) }) });', '</Spread>; } }) }) });'));
   broken = false;
   await leftEarly(false, only === 'left');
   await leftEarly(true, true);
