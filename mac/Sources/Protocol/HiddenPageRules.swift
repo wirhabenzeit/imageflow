@@ -72,10 +72,13 @@ final class ReachableSites: @unchecked Sendable {
     }
     /// Those of a list that may be reached.
     func among(_ sites: [String]) -> [String] {
-        let names = lock.withLock { names }
-        return sites.filter(names.contains)
+        let known: Set<String> = lock.withLock { names }
+        return sites.filter { known.contains($0) }
     }
-    func allow(_ url: URLComponents) -> Bool { lock.withLock { origins }.contains { $0.allows(url) } }
+    func allow(_ url: URLComponents) -> Bool {
+        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        return known.contains { $0.allows(url) }
+    }
 }
 
 /// What the page of the editor and the frames of the template in it may load: what the app serves for them, and the sites that the template may reach. Everything else is
