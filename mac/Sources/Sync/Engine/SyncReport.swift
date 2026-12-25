@@ -90,6 +90,8 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
     case copyDiffers(URL)
     /// Asked for originals of a book that never synced on this Mac, or syncs with another remote.
     case notSynced
+    /// The user had something open in the book for longer than `SyncEngine.Options.patience`. Nothing was changed in the book, though its own edits may be on the remote by then; trying again when it is closed helps.
+    case heldBack
 
     public var errorDescription: String? {
         switch self {
@@ -98,6 +100,7 @@ public enum SyncEngineError: Error, Equatable, LocalizedError {
         case .refused: return "The synced version could not be put in place. The book was not changed."
         case .copyDiffers(let copy): return "The copy “\(copy.lastPathComponent)” does not hold the same as the book. The book was not changed."
         case .templateMissing: return "The book’s template folder is missing or empty. Put it back, and sync again. Nothing was sent."
+        case .heldBack: return "A version from another Mac waits until you have finished what is open in this book."
         case .notSynced: return "This book does not sync here."
         case .versionNeeded: return "There are several versions of this book. Choose the one to go on with."
         }

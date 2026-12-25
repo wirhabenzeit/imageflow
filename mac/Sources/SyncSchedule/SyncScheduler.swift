@@ -25,6 +25,8 @@ public enum SyncSignal: Sendable {
     case remoteChanged
     /// An agent has finished changing this book, and its changes are saved.
     case agentFinished(OpenBookID)
+    /// The user has nothing open in this book any more that a version of another Mac would wait for.
+    case userFinished(OpenBookID)
 }
 public protocol SyncSignals: Sendable {
     /// Asked for once.
@@ -59,7 +61,7 @@ public actor SyncScheduler {
     var books: [OpenBookID: Book] = [:]
     var overview = SyncOverview()
     var isOnline = true, isQuitting = false
-    /// Whose remote each book synced with, by its ID. For as long as the app runs: `sync.json` does not say.
+    /// Whose remote each book synced with, by its ID, for as long as the app runs. `sync.json` says it of books that began to sync with an account (`SyncRecord.account`).
     var accounts: [String: String] = [:]
     private var overviewListeners: [UUID: AsyncStream<SyncOverview>.Continuation] = [:]
     private var listening: [Task<Void, Never>] = []
@@ -101,12 +103,16 @@ public actor SyncScheduler {
 
     /// Makes what syncs a book with the storage there is now.
     private var engineMaker: Result<@Sendable (SyncableBook, _ movesOriginals: Bool) -> SyncEngine, any Error> {
-        guard case .ready(let remote, _) = storage else { return .failure(SyncScheduleError.unavailable(reason: overview.unavailable ?? "")) }
+        guard case .ready(let remote, let account) = storage else { return .failure(SyncScheduleError.unavailable(reason: overview.unavailable ?? "")) }
         var options = SyncEngine.Options(mac: mac)
         options.now = clock.date
+        options.account = account
+        let patience = Duration.seconds(timing.heldBack)
         return .success { [options] book, movesOriginals in
             var options = options
             options.movesOriginals = movesOriginals
+            // Without a window nobody has anything open.
+            if !movesOriginals { options.patience = patience }
             return SyncEngine(book.session, remote, pictures: book.pictures, options: options)
         }
     }
@@ -129,7 +135,11 @@ public actor SyncScheduler {
         var fetches: [UUID: Task<FetchedOriginals, any Error>] = [:]
         /// How many of the user's requests are under way, during which nothing begins by itself.
         var requests = 0
-        var isClosing = false, isAllSent = false
+        /// Those that send or take in versions: they end with the storage and the window, as `run` does.
+        var asked: [UUID: Task<Void, Never>] = [:]
+        var isClosing = false
+        /// The book that the remote had whole, as this one was about to close. Whatever it is by then that is not this is left to send.
+        var sent: BookRevision?
         var listeners: [UUID: AsyncStream<BookSyncStatus>.Continuation] = [:]
 
         init(_ id: OpenBookID, _ book: SyncableBook, _ reservation: ClosedBookSyncs.Reservation, _ timing: SyncTiming) {
@@ -138,8 +148,10 @@ public actor SyncScheduler {
         }
         /// Cancels what runs, and has it end before anything else begins.
         func cutOff() {
-            let running = [before, run, originals, following].compactMap { $0 }
+            let running = [before, run, originals, following].compactMap { $0 } + asked.values
             for task in [run, originals, following, timer] { task?.cancel() }
+            for task in asked.values { task.cancel() }
+            asked = [:]
             for fetch in fetches.values { fetch.cancel() }
             before = Task { for task in running { await task.value } }
             (run, originals, following, timer) = (nil, nil, nil, nil)
@@ -180,34 +192,48 @@ public actor SyncScheduler {
     }
 
     /// Before the app closes a book: sends what was edited last, if that takes no longer than `SyncTiming.closing`, and ends the book's syncs. What is left goes on after `closed`.
-    public func willClose(_ id: OpenBookID) async {
-        guard let book = books[id], !book.isClosing else { return }
+    /// True when there was something to wait for, during which the user may have gone on. False at once for a book that does not sync.
+    @discardableResult public func willClose(_ id: OpenBookID) async -> Bool {
+        guard let book = books[id], !book.isClosing else { return false }
         book.isClosing = true
         book.timer?.cancel()
-        let (run, engine, before) = (book.run, book.engine, book.before), canSend: Bool
-        if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell }
-        guard let engine, canSend else { return book.cutOff() }
-        let sent = Shared(false), last = Task {
+        let (run, asked, engine, before, session) = (book.run, Array(book.asked.values), book.engine, book.before, book.book.session), canSend: Bool
+        // What the user has just asked for, such as the first upload, says itself how it ends.
+        if !asked.isEmpty { canSend = true } else if case .diverged = book.status.state { canSend = false } else { canSend = book.plan.isWell }
+        guard let engine, canSend else {
+            book.cutOff()
+            return false
+        }
+        let sent = Shared<BookRevision?>(nil), last = Task {
             await before?.value
             await run?.value
-            if await book.book.session.question != nil { return }
-            if (try? await engine.hasEdits()) != false { guard case .inSync? = try? await engine.sync().result else { return } }
-            if let moved = await engine.moveOriginals(), moved.originalsLeft > 0 || moved.leftError != nil { return }
-            sent.set(true)
+            for one in asked { await one.value }
+            if await session.question != nil { return }
+            var revision = await session.current.snapshot.revision
+            if (try? await engine.hasEdits()) != false {
+                guard !Task.isCancelled, case .inSync? = try? await engine.sync().result else { return }
+                // The sync may have changed the book, and so may the user since.
+                revision = await session.current.snapshot.revision
+                guard (try? await engine.hasEdits()) == false else { return }
+            }
+            _ = await engine.moveOriginals()
+            if await engine.hasSentOriginals { sent.set(revision) }
         }
         let isInTime = await clock.within(timing.closing) { await last.value }
         if !isInTime { last.cancel() }
-        book.isAllSent = sent.value && book.originals == nil && book.status.originalsLeft == 0
+        book.sent = sent.value
         book.cutOff()
         let ending = book.before
         book.before = Task { await ending?.value; await last.value }
         change(book)
+        return true
     }
     /// The book was not closed after all: the user cancelled, or it could not be saved.
     public func closeWasCancelled(_ id: OpenBookID) {
         guard let book = books[id], book.isClosing else { return }
-        book.isClosing = false
-        // The storage has changed meanwhile.
+        (book.isClosing, book.sent) = (false, nil)
+        // The storage has changed meanwhile, or a start was cut off: how the book syncs is looked up again.
+        if case .notYetKnown = book.status.state, book.plan.isStopped { book.engine = nil }
         guard book.engine != nil else { Task { await connect(book) }; return }
         book.plan.wasCutOff()
         follow(book)
@@ -217,7 +243,7 @@ public actor SyncScheduler {
     /// The session is closed and has let go of the folder. What is left to send goes without a window.
     public func closed(_ id: OpenBookID) async {
         guard let book = books.removeValue(forKey: id) else { return }
-        let folder = await book.book.session.current.snapshot.folder
+        let last = await book.book.session.current.snapshot, folder = last.folder
         book.cutOff()
         book.saves?.cancel()
         for listener in book.listeners.values { listener.finish() }
@@ -226,7 +252,7 @@ public actor SyncScheduler {
         // Without the user nothing comes of a sync. What needs them is shown on.
         case .off: break
         case .deleted, .needsUpdate, .question, .diverged, .templateMissing: overview.closed[Self.plain(folder)] = book.status
-        default: if !book.isAllSent { closedFolders.insert(Self.plain(folder)) }
+        default: if book.sent != last.revision { closedFolders.insert(Self.plain(folder)) }
         }
         tell()
         await closedBooks.release(book.reservation)
@@ -272,7 +298,9 @@ public actor SyncScheduler {
         case (.success(let make), .ready(_, let account)):
             book.engine = make(book.book, false)
             follow(book)
-            if let account, let known = bookID.flatMap({ accounts[$0] }), known != account {
+            // A start that never came to a version binds the book to nobody.
+            let recorded = record?.lastSynced == nil && record?.abandoned == nil ? nil : record?.account
+            if let account, let known = bookID.flatMap({ accounts[$0] }) ?? recorded, known != account {
                 book.status.state = .off(.otherAccount)
                 book.plan.stop()
             } else if let question {
@@ -328,6 +356,10 @@ public actor SyncScheduler {
             if isOnline { resume() }
         case .remoteChanged: for book in books.values { book.plan.remoteChanged(now) }
         case .agentFinished(let id): books[id]?.plan.agentFinished(now)
+        case .userFinished(let id):
+            guard let book = books[id] else { return }
+            // A sync that is under way may just be giving up.
+            if case .waitingForUser = book.status.state { book.plan.opened() } else if book.run != nil { book.plan.opened() }
         }
         for book in books.values { schedule(book) }
     }
@@ -435,6 +467,10 @@ public actor SyncScheduler {
         if error is CancellationError, book.requests > 0 || book.isClosing { return book.plan.wasCutOff() }
         let state = BookSyncState(error)
         switch state {
+        case .waitingForUser:
+            // No failure. It is tried again when the user has finished (`userFinished`), and now and then.
+            book.plan.succeeded(now)
+            book.plan.isSlow = true
         case .needsUpdate, .deleted, .off: book.plan.stop()
         case .storageFull: book.plan.hasNoRoom(now)
         default: book.plan.failed(now, retryAfter: retryAfter)

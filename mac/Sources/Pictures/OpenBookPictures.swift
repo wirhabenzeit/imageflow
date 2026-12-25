@@ -91,6 +91,19 @@ public final class OpenBookPictures: Sendable {
         async let ofFiles = self.files(are: files, at: place, isSame: files == before.files && place == before.seen?.place)
         return await ofLibraries.union(ofFiles)
     }
+    /// A synced version has been put in place, and with it other facts (`assets-meta.json`): those of pictures the book had are shown by them now. Called before `follow` is given the
+    /// book that came with them. Returns the pictures that are others than before.
+    @discardableResult
+    public func take(facts file: Data?) async -> Set<String> {
+        let others = facts.take(PictureFactJournal.read(file))
+        guard !others.isEmpty else { return [] }
+        let before = await reports(others)
+        // Only what has become another picture asks its library or its file again.
+        async let ofLibraries: Void = pictures.retry(others)
+        async let ofFiles: Void = files.retry()
+        _ = await (ofLibraries, ofFiles)
+        return Set(await reports(others).filter { before[$0.key] != $0.value }.keys)
+    }
     private func libraries(have now: [PictureReference], before: [PictureReference]) async -> Set<String> {
         guard now != before else { return [] }
         references.lock.withLock { references.all = now }

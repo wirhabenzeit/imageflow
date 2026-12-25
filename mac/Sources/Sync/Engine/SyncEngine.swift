@@ -19,10 +19,14 @@ public actor SyncEngine {
     public struct Options: Sendable {
         /// This Mac, as the user knows it: it is written beside originals that it is the first to send.
         public var mac: String?
+        /// Whose remote it is, for the record of a book that begins to sync (`SyncRecord.account`).
+        public var account: String?
         public var now: @Sendable () -> Date = { Date() }
         /// Whether `sync` and the others move the originals, too, before they return. Else they return once the book has synced, and `moveOriginals` does the rest, which can take
         /// hours: whoever schedules syncs can have the next edit synced meanwhile.
         public var movesOriginals = true
+        /// How long a version waits for what the user has open, before `SyncEngineError.heldBack`; nil for as long as it takes.
+        public var patience: Duration?
         public init(mac: String? = nil) { self.mac = mac }
     }
     let session: BookSession, remote: SyncRemote, pictures: (any SyncPictures)?, options: Options
@@ -38,6 +42,8 @@ public actor SyncEngine {
     /// What `finished` leaves for when the next sync may begin (`moveOriginals`).
     var originalsDue: (local: LocalBook, blob: StateBlob, tip: CommitHeader)?
     var isMovingOriginals = false, fetching = 0
+    /// Whether a sync of this engine got as far as the originals, and none of the version last synced were left. Until then nobody knows: some may be left from an earlier launch.
+    public private(set) var hasSentOriginals = false
     /// What the latest version names and the remote lacks, while this Mac has others in their place: previews, by the digest of the picture, and the cover. The next sync names those.
     var lostPreviews: [String: String] = [:], lostCover: String?
     /// The commit after which previews that are stored may be others than the version names (`checkPreviews`): the one last synced when that was looked at last. Previews that this Mac
@@ -72,7 +78,7 @@ public actor SyncEngine {
     public func start() async throws -> SyncOutcome {
         let record = try await session.syncRecord(), identity = try await remote.identity()
         guard record.remoteID == identity || !record.hasHistory else { return SyncOutcome(.off(.otherRemote)) }
-        try await session.change(syncRecord: .start(remoteID: identity))
+        try await session.change(syncRecord: .start(remoteID: identity, account: options.account))
         return try await run(.sync)
     }
     /// The book no longer syncs on this Mac. It stays as it is, on the remote too, and `start` goes on from here.
@@ -88,7 +94,7 @@ public actor SyncEngine {
         // First, so that no sync after a crash takes what is left on the remote for a version to go on with.
         try await session.change(syncRecord: .stop)
         do { return try await remote.deleteBook(bookID, now: options.now()) } catch SyncRemoteError.deletionFailed(started: false, let reason) {
-            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID)) }
+            if record.isEnabled != false { try await session.change(syncRecord: .start(remoteID: remoteID, account: record.account)) }
             throw SyncRemoteError.deletionFailed(started: false, reason: reason)
         }
     }
@@ -148,6 +154,7 @@ public actor SyncEngine {
         guard options.movesOriginals, let due else { return outcome }
         originalsDue = nil
         await moveOriginals(due.local, due.blob, due.tip, &outcome)
+        noteOriginals(outcome)
         status.outcome = outcome
         tell()
         return outcome
@@ -159,6 +166,7 @@ public actor SyncEngine {
         originalsDue = nil
         var moved = SyncOutcome()
         await moveOriginals(due.local, due.blob, due.tip, &moved)
+        noteOriginals(moved)
         if var outcome = status.outcome {
             (outcome.originalsLeft, outcome.replacedOriginals) = (moved.originalsLeft, moved.replacedOriginals)
             if let error = moved.leftError { outcome.leftError = error }
@@ -166,6 +174,10 @@ public actor SyncEngine {
         }
         tell()
         return moved
+    }
+    private func noteOriginals(_ moved: SyncOutcome) {
+        // A later version may have come meanwhile.
+        hasSentOriginals = originalsDue == nil && moved.originalsLeft == 0 && moved.leftError == nil && !Task.isCancelled
     }
     /// Whether the book has changed on this Mac since its last sync, or never synced: asks nothing of the remote.
     public func hasEdits() async throws -> Bool {
@@ -190,6 +202,7 @@ public actor SyncEngine {
             let outcome = try await steps(request)
             (status.outcome, status.error) = (outcome, nil)
             if case .diverged(let divergence) = outcome.result { lastDivergence = divergence } else { lastDivergence = nil }
+            if originalsDue != nil { hasSentOriginals = false }
             return (outcome, originalsDue)
         } catch {
             if !(error is CancellationError) { status.error = error }
@@ -222,7 +235,10 @@ public actor SyncEngine {
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
-        guard try await remote.identity() == remoteID else { return .done(.off(.otherRemote)) }
+        guard try await remote.identity() == remoteID else {
+            // Of a start elsewhere that never came to a version, nothing is there.
+            return .done(.off(record.hasHistory ? .otherRemote : .neverStarted))
+        }
         if let question = await session.question { return .done(.question(question)) }
 
         let local = try await localBook()

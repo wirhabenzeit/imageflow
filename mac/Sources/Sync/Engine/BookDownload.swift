@@ -26,10 +26,10 @@ public struct BookDownload: Sendable {
             }
         }
     }
-    let remote: SyncRemote, locations: BookLocations, staging: URL
+    let remote: SyncRemote, account: String?, locations: BookLocations, staging: URL
 
     /// `staging`: a folder of the app's own, for what is downloaded before there is a book. It is kept when a download fails, so that the next one goes on with it.
-    public init(from remote: SyncRemote, locations: BookLocations, staging: URL) { (self.remote, self.locations, self.staging) = (remote, locations, staging) }
+    public init(from remote: SyncRemote, account: String? = nil, locations: BookLocations, staging: URL) { (self.remote, self.account, self.locations, self.staging) = (remote, account, locations, staging) }
 
     /// A name for the folder of a book with this title, without what a file name cannot have (`downloadName`).
     public static func name(for title: String) -> String {
@@ -77,7 +77,7 @@ public struct BookDownload: Sendable {
         for (id, digest) in PushedFacts.digests(blob.facts) { record.photoDigests[id.text] = digest }
         let book = DownloadedBook(id: bookID, project: Data(JSONText.file(manifests.project)), photos: Data(JSONText.file(manifests.photos)),
                                   facts: facts.isEmpty ? nil : Data(JSONText.file(JObject([("version", .number(1)), ("assets", .object(facts))]))),
-                                  files: files, staged: own, remoteID: remoteID, record: record)
+                                  files: files, staged: own, remoteID: remoteID, account: account, record: record)
         try Task.checkCancellation()
         try await book.make(at: folder, locations: locations, ownedFiles: LocalBook.ownedFiles) { saved in
             guard try LocalBook.state(saved).revision == revision else { throw Failure.differs }

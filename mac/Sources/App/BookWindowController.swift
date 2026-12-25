@@ -52,11 +52,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var editBarActions: EditBarActions?
     /// The last the connected page said of each.
     private var pageBar: EditBarState?
-    private(set) var pageEditing: PageEditing?
+    private(set) var pageEditing: PageEditing? { didSet { sync?.lookAtWork() } }
     /// Text is being typed in the page: ⌘Z is about that.
-    private(set) var pageTyping = false
+    private(set) var pageTyping = false { didSet { sync?.lookAtWork() } }
     /// The page has edits the app has not answered, or has not even been asked for.
-    private(set) var pageHasEdits = false
+    private(set) var pageHasEdits = false { didSet { sync?.lookAtWork() } }
+    /// A sheet of the sidebar or a tile of the strip is being dragged.
+    private(set) var isDraggingInList = false { didSet { sync?.lookAtWork() } }
+    /// With `--swift-document`: the book's sync.
+    weak var sync: DocumentSync?
+    func syncChanged() { chromeChanged() }
     var pageHasEditor: Bool { pageEditing != nil || editBarState.kind != .none }
     /// The bar follows the page: the editor is live on a sheet.
     private var editBarFollows = false
@@ -226,6 +231,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // constrains that pane's divider.
         inspector = InspectorController(self)
         sidebar = SidebarController(self)
+        sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         connectEditing()
     }
 
@@ -450,13 +456,19 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// through the queued book-change path (runBookChange), the dialogs — the Import… panel, the locate
     /// pickers, the Photos picker, the Lightroom questions — shown here.
     private func connectAssetStrip() {
-        assetStrip.onDragBegin = { [weak self] _, _ in self?.dragBridge.begin() }
+        assetStrip.onDragBegin = { [weak self] _, _ in
+            self?.isDraggingInList = true
+            self?.dragBridge.begin()
+        }
         assetStrip.onDragMove = { [weak self] kind, id, point in
             self?.dragBridge.moved(kind: kind, id: id, screen: point)
         }
         assetStrip.onDragEnd = { [weak self] kind, id, point in
             guard let self else { return }
-            Task { @MainActor in _ = await self.dragBridge.ended(kind: kind, id: id, screen: point) }
+            Task { @MainActor in
+                _ = await self.dragBridge.ended(kind: kind, id: id, screen: point)
+                self.isDraggingInList = false
+            }
         }
         assetStrip.onPlace = { [weak self] kind, ids in self?.placeAssets(kind: kind, ids: ids) }
         assetStrip.canPlace = { [weak self] in self?.editorShowsSheet ?? false }
@@ -663,6 +675,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if editing != nil {
             Task {
+                await sync?.holdBack()
                 if let problem = await bringServiceUpToDate() { return completion(.failure(ServiceFailure(message: problem))) }
                 sent(ask(ExportBookRequest(surface: surface), then: completion))
             }

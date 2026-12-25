@@ -85,6 +85,8 @@ public enum SyncRefusal: Error, Equatable, Sendable {
     case otherBook
     /// The version is not what it says: its state revision is another one, or its record or a path has no valid form.
     case invalid(String)
+    /// The user had something open for as long as the caller would wait.
+    case heldBack
 }
 
 /// What came of `BookSession.takeIn`.
@@ -160,6 +162,19 @@ final class OpenEdits: @unchecked Sendable {
             return open.isEmpty
         }
         if !isEmpty { try await call.answer() }
+    }
+    /// The same, and throws `SyncRefusal.heldBack` when one is open still at `end`.
+    func ended(by end: ContinuousClock.Instant?) async throws {
+        guard let end, !isEmpty else { return try await ended() }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await self.ended() }
+            group.addTask {
+                try await Task.sleep(until: end, clock: .continuous)
+                throw SyncRefusal.heldBack
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
     }
     func giveUp() {
         let all = lock.withLock { () -> [RulesCall<Void>] in

@@ -161,6 +161,17 @@ final class PictureFactJournal: PictureFactStore, @unchecked Sendable {
             }
         }
     }
+    /// The book's file has these now, which came from elsewhere, and they count from here on. What was learned here and is not in the file yet stays. Says which are others.
+    func take(_ recorded: [String: PictureFact]) -> Set<String> {
+        lock.withLock {
+            let others = recorded.filter { due[$0.key] == nil && facts[$0.key] != $0.value }
+            for (id, fact) in others {
+                gone[id] = nil
+                keep(fact, id)
+            }
+            return Set(others.keys)
+        }
+    }
     private func note(_ fact: PictureFact?, _ id: String) {
         due[id] = .some(fact)
         guard writing == nil else { return }

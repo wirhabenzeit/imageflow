@@ -249,7 +249,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private var pendingDrag: DragContext?
-    private var activeDrag: DragContext?
+    private var activeDrag: DragContext? {
+        didSet { if (oldValue == nil) != (activeDrag == nil) { onDragging?(activeDrag != nil) } }
+    }
+    /// A sheet is being dragged, or not any more.
+    var onDragging: ((Bool) -> Void)?
     private var draggingSession: NSDraggingSession?
     private var currentDropTarget: SidebarDropTarget?
     private var dragPointerWindow: NSPoint?

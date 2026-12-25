@@ -66,10 +66,13 @@ final class BookDocumentController: NSDocumentController {
     }
 
     private func open(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
-        let (session, parts) = try await session(folder, setup)
+        let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup) }
         // The same folder by another way (a second mount of its disk, say).
-        if let open = books.first(where: { $0.session === session }) { return open }
-        let document = await BookDocument.make(session, parts, setup)
+        if let open = books.first(where: { $0.session === session }) {
+            await setup.sync.scheduler.failedToOpen(opening, CancellationError())
+            return open
+        }
+        let document = await BookDocument.make(session, parts, setup, opening)
         addDocument(document)
         return document
     }
@@ -145,27 +148,49 @@ final class BookDocumentController: NSDocumentController {
     func quit() async -> Bool {
         isQuitting = true
         let limit = setup?.patience ?? 10
-        // Before a session refuses edits: a page may have one to make.
-        for document in books where document.closing == nil {
-            guard await document.settle() else {
-                isQuitting = false
-                openWaiting()
-                return false
-            }
-        }
-        let closings = books.compactMap(\.closing).map { closing in { await closing.value } }
-        var folders: [ObjectIdentifier: URL] = [:]
-        let quits = await ClosingBooks.closeAll(after: closings, within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
-            let unsaved = await BookSession.closeAll(within: limit)
-            for one in unsaved { folders[ObjectIdentifier(one.session)] = await one.session.current.snapshot.folder }
-            return unsaved.map { ClosingBooks.Unsaved($0.session, $0.reason) }
-        }, asking: { session in
-            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
-        })
-        if !quits {
+        // Those that are closing already see to themselves, unless that is cancelled. No other closing begins from here on.
+        let open = books.filter { $0.closing == nil }, closings = books.compactMap(\.closing).map { closing in { await closing.value } }
+        var hasWaited = false
+        func goOn() async {
+            for document in open { await document.closeWasCancelled() }
             isQuitting = false
             openWaiting()
         }
+        // Before a session refuses edits: a page may have one to make.
+        func settle(_ documents: [BookDocument]) async -> Bool {
+            for document in documents {
+                if hasWaited { document.takesInput = false }
+                guard await document.settle() else { return false }
+            }
+            return true
+        }
+        let isReady = await ClosingBooks.prepare(after: closings, settle: { isLast in
+            hasWaited = isLast
+            return await settle(open)
+        }) {
+            // All at once, within the time that sync may take.
+            await withTaskGroup(of: Bool.self) { group in
+                for sync in open.compactMap(\.sync) { group.addTask { await sync.willClose() } }
+                return await group.reduce(false) { $0 || $1 }
+            }
+        }
+        guard isReady else {
+            await goOn()
+            return false
+        }
+        var folders: [ObjectIdentifier: URL] = [:]
+        let quits = await ClosingBooks.closeAll(within: limit, closeAll: { () async -> [ClosingBooks.Unsaved<BookSession>] in
+            let unsaved = await BookSession.closeAll(within: limit)
+            // The user is asked now, and may go on in the other windows until then.
+            if !unsaved.isEmpty { for document in open { document.takesInput = true } }
+            for one in unsaved { folders[ObjectIdentifier(one.session)] = await one.session.current.snapshot.folder }
+            return unsaved.map { ClosingBooks.Unsaved($0.session, $0.reason) }
+        }, settle: { givenUp in
+            await settle(self.books.filter { document in !givenUp.contains { $0 === document.session } })
+        }, asking: { session in
+            self.books.first { $0.session === session }?.questions ?? UnsavedSheet(folder: folders[ObjectIdentifier(session)]!)
+        })
+        if !quits { await goOn() }
         return quits
     }
 }

@@ -8,9 +8,9 @@ public struct DownloadedBook: Sendable {
     public let facts: Data?
     /// The digest of each text, file and template file, by its path in the book. `staged` has each under its digest.
     public let files: [String: String], staged: URL
-    public let remoteID: String, record: SyncedRecord
-    public init(id: String, project: Data, photos: Data, facts: Data?, files: [String: String], staged: URL, remoteID: String, record: SyncedRecord) {
-        (self.id, self.project, self.photos, self.facts, self.files, self.staged, self.remoteID, self.record) = (id, project, photos, facts, files, staged, remoteID, record)
+    public let remoteID: String, account: String?, record: SyncedRecord
+    public init(id: String, project: Data, photos: Data, facts: Data?, files: [String: String], staged: URL, remoteID: String, account: String? = nil, record: SyncedRecord) {
+        (self.id, self.project, self.photos, self.facts, self.files, self.staged, self.remoteID, self.account, self.record) = (id, project, photos, facts, files, staged, remoteID, account, record)
     }
 
     /// Makes the book at `url`, where nothing is yet. It is made in a hidden folder beside that, with all the state it will have on this Mac, its sync record among it, and
@@ -38,7 +38,7 @@ public struct DownloadedBook: Sendable {
         do {
             let (state, lock) = try BookClaim.beginDownload(id, at: target, in: hidden, locations) { state in
                 try BookClaim.put(Data(#"{"trust:book":{"path":"trusted"}}"#.utf8), state.path, BookClaim.approvals)
-                try SyncRecord.apply(.start(remoteID: remoteID), in: state)
+                try SyncRecord.apply(.start(remoteID: remoteID, account: account), in: state)
                 try SyncRecord.apply(.synced(record), in: state)
             }
             made = state

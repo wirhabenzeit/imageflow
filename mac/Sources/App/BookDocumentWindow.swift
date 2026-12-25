@@ -18,6 +18,19 @@ final class BookDocumentWindow: NSWindow {
         if let menuBar { NSApp.mainMenu = menuBar }
     }
 
+    /// A field is being typed in from here on, or not any more.
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        defer { document?.sync?.focusChanged() }
+        return super.makeFirstResponder(responder)
+    }
+
+    /// Keys and clicks that come while the book closes would be lost with the window.
+    override func sendEvent(_ event: NSEvent) {
+        let isInput = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+        if isInput, document?.takesInput == false { return }
+        super.sendEvent(event)
+    }
+
     /// The text that is being typed: a text view has no `undo:` of its own, the window acts for it.
     private var typing: NSTextView? { firstResponder as? NSTextView }
 
@@ -98,12 +111,28 @@ enum DocumentMenu {
         file.insertItem(.separator(), at: 0)
         fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w"), ("Save", #selector(NSDocument.save(_:)), "s"),
                     ("Rename…", #selector(NSDocument.rename(_:)), ""), ("Move To…", #selector(NSDocument.move(_:)), "")])
+        file.addItem(.separator())
+        file.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = sync()
         // After Edit, as in the Electron app; the messages about packages name this path.
         let book = NSMenu(title: "Book"), template = NSMenu(title: "Template"), item = NSMenuItem(title: "Book", action: nil, keyEquivalent: "")
         template.addItem(withTitle: "Rebuild Template Dependencies", action: #selector(BookDocument.rebuildTemplateDependencies(_:)), keyEquivalent: "")
         book.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
         item.submenu = book
         menu.insertItem(item, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
+    }
+
+    /// As the Electron app's.
+    @MainActor
+    private static func sync() -> NSMenu {
+        let menu = NSMenu(title: "Sync")
+        menu.addItem(withTitle: "Sync Now", action: #selector(BookDocument.syncNow(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Download Originals", action: #selector(BookDocument.downloadOriginals(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Start Syncing", action: #selector(BookDocument.startSyncing(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Set Up Sync…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: "")
+        return menu
     }
 
     /// The menu bar while no book is open.

@@ -14,7 +14,8 @@ public struct SyncDeletionWarning: Sendable {
 /// What the user asks for. Each of these ends or waits for a sync that is under way, and none begins by itself meanwhile. What fails throws, for the app to say; how the book stands
 /// is in its status.
 extension SyncScheduler {
-    private func perform<Answer: Sendable>(_ id: OpenBookID, cuttingOff: Bool = false, _ body: (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
+    /// `endsWithBook`: it is cancelled when the storage becomes another one, and as the book closes, if it takes too long then. Whoever asked gets a `CancellationError`.
+    private func perform<Answer: Sendable>(_ id: OpenBookID, cuttingOff: Bool = false, endsWithBook: Bool = false, _ body: @escaping (Book, SyncEngine) async throws -> Answer) async throws -> Answer {
         guard let book = books[id], !book.isClosing else { throw SyncScheduleError.notOpen }
         guard let engine = book.engine else { throw SyncScheduleError.unavailable(reason: overview.unavailable ?? "") }
         book.requests += 1
@@ -31,22 +32,33 @@ extension SyncScheduler {
             book.cutOff()
             follow(book)
         }
-        await book.before?.value
-        await book.run?.value
-        return try await body(book, engine)
+        // Those of now: what cuts this off is itself waited for by what comes next.
+        let (before, run, own) = (book.before, book.run, UUID())
+        let task = Task {
+            await before?.value
+            await run?.value
+            try Task.checkCancellation()
+            guard book.engine === engine else { throw CancellationError() }
+            return try await body(book, engine)
+        }
+        if endsWithBook { book.asked[own] = Task { await withTaskCancellationHandler { _ = await task.result } onCancel: { task.cancel() } } }
+        defer { book.asked[own] = nil }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     /// The same, for what ends like a sync.
     private func sync(_ id: OpenBookID, cuttingOff: Bool = false, _ body: @escaping @Sendable (SyncEngine) async throws -> SyncOutcome) async throws -> SyncOutcome {
-        try await perform(id, cuttingOff: cuttingOff) { book, engine in
+        try await perform(id, cuttingOff: cuttingOff, endsWithBook: true) { book, engine in
             do {
                 let outcome = try await body(engine)
                 guard book.engine === engine, !book.isClosing else { return outcome }
                 // It ends what had stopped the book, too.
                 book.plan.asked()
                 book.plan.wasDone()
-                take(outcome, book)
+                self.take(outcome, book)
                 return outcome
             } catch {
+                // Its storage or its window has gone meanwhile, and nobody is to be told of what that broke.
+                guard book.engine === engine, !book.isClosing else { throw CancellationError() }
                 book.plan.wasCutOff()
                 throw error
             }
@@ -70,7 +82,16 @@ extension SyncScheduler {
 
     /// The book syncs from now on, on this Mac. `off(.otherRemote)` for one that has its history with other storage: nothing is done then.
     @discardableResult
-    public func turnOn(_ id: OpenBookID) async throws -> SyncOutcome { try await sync(id, cuttingOff: true) { try await $0.start() } }
+    public func turnOn(_ id: OpenBookID) async throws -> SyncOutcome {
+        let book = books[id], engine = book?.engine
+        // It is no longer off: if the book closes now, the rest goes without a window.
+        if engine != nil, book?.isClosing == false { book?.status.state = .notYetKnown }
+        do { return try await sync(id, cuttingOff: true) { try await $0.start() } } catch {
+            // Whether it has begun is in the book's record. Where it has, it goes on by itself.
+            if let book, let engine, books[id] === book, book.engine === engine, !book.isClosing { await connect(book) }
+            throw error
+        }
+    }
     /// It does not any more, on this Mac. The book stays here and on the remote.
     public func turnOff(_ id: OpenBookID) async throws {
         try await perform(id, cuttingOff: true) { book, engine in
@@ -153,10 +174,15 @@ extension SyncScheduler {
     /// Makes a book of one that is only on the remote, at `folder`, and the app opens it like any other. `staging` is a folder of the app's own that outlives a failure, after which the
     /// same call goes on. The errors are those of `BookDownload`.
     public func download(_ bookID: String, to folder: URL, staging: URL, previews: (any SyncPictures)? = nil, progress: (@Sendable (SyncProgress) async -> Void)? = nil) async throws {
-        try await BookDownload(from: remote(), locations: locations, staging: staging).download(bookID, to: folder, previews: previews, progress: progress)
+        var account: String?
+        if case .ready(_, let own) = storage { account = own }
+        try await BookDownload(from: remote(), account: account, locations: locations, staging: staging).download(bookID, to: folder, previews: previews, progress: progress)
     }
     /// `SyncRepair.fetchLostFiles`, for a book that did not open. True when it opens now. Called before `failedToOpen`, or between a `willOpen` and its end.
-    public func fetchLostFiles(of folder: URL) async throws -> Bool { try await SyncEngine.fetchLostFiles(of: folder, locations: locations, from: remote()) }
+    /// `locations`: where the state of this book is, if not where that of the others is.
+    public func fetchLostFiles(of folder: URL, locations own: BookLocations? = nil) async throws -> Bool {
+        try await SyncEngine.fetchLostFiles(of: folder, locations: own ?? locations, from: remote())
+    }
 
     /// Deletes nothing.
     public func planCleanUp() async throws -> CleanUpPlan { try await remote().planCleanUp() }

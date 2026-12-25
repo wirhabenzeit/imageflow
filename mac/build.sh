@@ -15,11 +15,11 @@ modules=.build/mac-modules
 module_flags=(-O -whole-module-optimization -target arm64-apple-macosx15.0 -parse-as-library)
 compiler="$(swiftc --version 2>/dev/null)"
 module() {
-  # $1 name, $2 folder of its sources, $3… the modules it imports
-  local name=$1 sources=$2 out="$modules/$1" digest file below
+  # $1 name, $2 folder of its sources (`folder!name`: without what is in folder/name), $3… the modules it imports
+  local name=$1 sources=${2%%!*} without=${2#*!} out="$modules/$1" digest file below
   shift 2
   local files=() uses=()
-  while IFS= read -r file; do files+=("$file"); done < <(find "$sources" -name '*.swift' | LC_ALL=C sort)
+  while IFS= read -r file; do files+=("$file"); done < <(find "$sources" -name '*.swift' ! -path "$sources/$without/*" | LC_ALL=C sort)
   for below in "$@"; do uses+=(-I "$modules/$below"); done
   digest="$({ echo "$compiler" "${module_flags[@]}"; shasum -a 256 "${files[@]}"; for below in "$@"; do cat "$modules/$below/digest"; done; } | shasum -a 256)"
   [[ "$(cat "$out/digest" 2>/dev/null)" == "$digest" && -f "$out/lib$name.a" && -f "$out/$name.swiftmodule" ]] && return
@@ -45,11 +45,16 @@ wait $rules; wait $document; wait $pictures; wait $compiling; wait $agents
 module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules & editing=$!
 module ImageFlowBookTemplate mac/Sources/BookTemplate ImageFlowBook ImageFlowBookCore ImageFlowTemplateCompiler & template=$!
 module ImageFlowAgentLink mac/Sources/AgentLink ImageFlowAgents ImageFlowBookCore & link=$!
-wait $editing; wait $template; wait $link
+module ImageFlowSync 'mac/Sources/Sync!CloudKit' ImageFlowBook ImageFlowBookCore ImageFlowBookRules & sync=$!
+wait $editing; wait $template; wait $link; wait $sync
+module ImageFlowSyncCloudKit mac/Sources/Sync/CloudKit ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules & cloud=$!
+module ImageFlowSyncSchedule mac/Sources/SyncSchedule ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowPictures & schedule=$!
+wait $cloud; wait $schedule
+module ImageFlowSyncSetup mac/Sources/SyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowPictures & setup=$!
 module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowTemplateCompiler & tools=$!
-wait $tools
+wait $tools; wait $setup
 imports=()
-for name in ImageFlowAgentLink ImageFlowAgentTools ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgentTools ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 # Books are documents of the app (`--swift-document`). The type is the Electron app's (scripts/package-mac.mjs). Until this app replaces that one it only
 # imports the type and ranks behind it: as an owner a build of a checkout could be what a book opens in from the Finder.

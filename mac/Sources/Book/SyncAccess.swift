@@ -55,13 +55,15 @@ public struct SyncRecord: Equatable, Sendable {
         public let atOpen: Bool?
     }
     public var remoteID: String?, isEnabled: Bool?
+    /// Whose remote it is, where the storage has accounts (`SyncStorage.ready`). Electron does not write it.
+    public var account: String?
     public var startsWith: String?
     public var lastSynced: SyncedRecord?
     public var abandoned: Abandoned?
 
     public enum Change: Sendable {
-        /// The book syncs with this remote from now on.
-        case start(remoteID: String)
+        /// The book syncs with this remote from now on, which is this account's.
+        case start(remoteID: String, account: String? = nil)
         /// It does not sync on this Mac. What it last synced stays known.
         case stop
         /// The book, as it is or was, is this version on the remote.
@@ -78,7 +80,7 @@ public struct SyncRecord: Equatable, Sendable {
             let commitId: String, bookId: String?, bookStateRevision: String, stateDigest: String
             let photoDigests: [String: String], localDigests: [String: String]?, localKeys: [String: String]?
         }
-        struct File: Decodable { let version: Int, remoteId: String?, enabled: Bool?, startWith: String?, lastSynced: Synced?, abandoned: Abandoned? }
+        struct File: Decodable { let version: Int, remoteId: String?, account: String?, enabled: Bool?, startWith: String?, lastSynced: Synced?, abandoned: Abandoned? }
         if let version = JSONObject(bytes)?.number("version"), version > 1 {
             throw BookError.unreadable(file: "sync.json", reason: "A newer version of ImageFlow wrote this book’s sync record.")
         }
@@ -88,16 +90,18 @@ public struct SyncRecord: Equatable, Sendable {
                          localDigests: $0.localDigests ?? [:], localKeys: $0.localKeys ?? [:], localProps: PullPlan.marks(of: bytes, in: state))
         }
         if let synced, !synced.isWellFormed { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
-        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned)
+        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, account: file.account, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned)
     }
 
     /// The disk has the change when this returns; when it throws, there is the old record or the new one.
     static func apply(_ change: Change, in state: StateFolder) throws {
         let file = try state.bytes(PullPlan.recordName)
         switch change {
-        case .start(let remoteID):
-            let enabled = try PullPlan.changing(file, setting: ("enabled", Data("true".utf8)), removing: ["startWith"])
-            try PullPlan.store(PullPlan.changing(enabled, setting: ("remoteId", JSONObject.quoted(remoteID)), removing: []), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .start(let remoteID, let account):
+            var record = try PullPlan.changing(file, setting: ("enabled", Data("true".utf8)), removing: ["startWith", "account"])
+            record = try PullPlan.changing(record, setting: ("remoteId", JSONObject.quoted(remoteID)), removing: [])
+            if let account { record = try PullPlan.changing(record, setting: ("account", JSONObject.quoted(account)), removing: []) }
+            try PullPlan.store(record, marks: PullPlan.marks(of: file, in: state), in: state)
         case .stop:
             try PullPlan.store(PullPlan.changing(file, setting: ("enabled", Data("false".utf8)), removing: ["startWith"]), marks: PullPlan.marks(of: file, in: state), in: state)
         case .synced(let record):

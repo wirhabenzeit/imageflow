@@ -18,6 +18,8 @@ public enum BookEvent: Equatable, Sendable {
     case reloaded(BookRevision, paths: [String])
     /// The session keeps its own version until `resolve`; what is on disk stays there.
     case conflict(OutsideChange)
+    /// A synced version has put other facts of its pictures into `assets-meta.json`.
+    case pictureFacts
     /// A reported conflict is gone: the files came back as they were, or can be read again.
     case conflictEnded
     /// The book folder was renamed or moved, and the session with it.
@@ -1747,14 +1749,17 @@ public actor BookSession {
     ///
     /// Throws only `CancellationError`, and then nothing was changed. The task can be cancelled up to the marker. While the session waits for the user
     /// or a queue it ends at once; behind a save that runs, or a file that is being copied, it ends after that.
-    public func takeIn(_ version: StagedVersion) async throws -> SyncTaken {
+    ///
+    /// `patience`: how long it waits for what the user has open, and then answers `heldBack`; nil for as long as it takes.
+    public func takeIn(_ version: StagedVersion, patience: Duration? = nil) async throws -> SyncTaken {
         guard access == .edit else { return .refused(.book(.readOnly)) }
         guard !takesIn else { return .refused(.book(.busy)) }
         takesIn = true
         defer { takesIn = false }
         var tries = 0
+        let end = patience.map { ContinuousClock.now + $0 }
         while true {
-            do { try await quiet() } catch let error as BookError { return .refused(.book(error)) }
+            do { try await quiet(until: end) } catch let error as BookError { return .refused(.book(error)) } catch let refusal as SyncRefusal { return .refused(refusal) }
             await files.enter(self)
             defer { files.leave() }
             try Task.checkCancellation()
@@ -1776,11 +1781,11 @@ public actor BookSession {
     private var isQuiet: Bool { openEdits.isEmpty && edits.count == 0 && !queues.isBusy }
 
     /// Returns when it is quiet. That can be over right after: it counts only when looked at with a turn in `edits`.
-    private func quiet() async throws {
+    private func quiet(until end: ContinuousClock.Instant?) async throws {
         while true {
             try Task.checkCancellation()
             guard !closed, closing == 0 else { throw BookError.closed }
-            try await openEdits.ended()
+            try await openEdits.ended(by: end)
             let waits = queues.all
             if !waits.isEmpty {
                 // Given up when the book closes, since these edits then wait for that.
@@ -1883,6 +1888,7 @@ public actor BookSession {
             return .answer(.unfinished(BookError.saving(error, folder.lastPathComponent)))
         case .finished(let resources, let modified):
             let paths = tookIn(ready.documents, resources, modified)
+            if !ready.plan.facts.isEmpty { say(.pictureFacts) }
             await noteHome()
             return .answer(.applied(snapshot, paths: paths))
         }
@@ -1937,6 +1943,7 @@ public actor BookSession {
             }
             (pull, pullFailures) = (nil, 0)
             _ = tookIn(documents, resources, modified)
+            if !plan.facts.isEmpty { say(.pictureFacts) }
             // Last, as in `take`: what is begun from here on is of the new book.
             openEdits.letGo()
         } catch {

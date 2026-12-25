@@ -3,6 +3,7 @@ import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowPictures
+import ImageFlowSyncSchedule
 
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
@@ -14,6 +15,7 @@ struct DocumentSetup {
     let areCopies: Bool
     /// Apple Photos, Lightroom Classic and the previews, one set for all books.
     let pictures: PictureLibraries?
+    let sync: AppSync
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
 }
@@ -58,6 +60,7 @@ final class BookDocument: NSDocument {
     private static let agentReference = AgentReference(skills: resources.appendingPathComponent("skills"), agents: resources.appendingPathComponent("agents"))
     private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self), Self.agentReference)
     private(set) var editing: BookEditing!
+    private(set) var sync: DocumentSync?
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
@@ -66,10 +69,9 @@ final class BookDocument: NSDocument {
     var history: DocumentHistory?
     private var following: [Task<Void, Never>] = []
 
-    /// The document of an open session. `current` is the session's.
-    static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup) async -> BookDocument {
-        let folder = await session.current.snapshot.folder
-        let facts = await Task.detached { try? Data(contentsOf: folder.appendingPathComponent(DocumentPictures.factsFile)) }.value
+    /// The document of an open session, which syncs from here on if the book does. `opening`: as `AppSync.opening` gave it.
+    static func make(_ session: BookSession, _ parts: BookParts, _ setup: DocumentSetup, _ opening: SyncScheduler.Opening) async -> BookDocument {
+        let facts = await DocumentPictures.facts(in: session.current.snapshot.folder)
         let document = BookDocument(), editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: setup.pictures, facts: facts)
         (document.session, document.setup, document.editing, document.history) = (session, setup, editing, editing)
         // Before AppKit registers the document as a file presenter: otherwise it is asked to save while the session saves.
@@ -80,6 +82,7 @@ final class BookDocument: NSDocument {
         document.hasUndoManager = false
         document.show(current)
         document.follow()
+        document.sync = await DocumentSync.begin(setup.sync, document, opening)
         return document
     }
 
@@ -231,6 +234,7 @@ final class BookDocument: NSDocument {
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
+        if let offered = offersSync(item.action) { return offered }
         guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }
         return offer.isEnabled
@@ -240,6 +244,24 @@ final class BookDocument: NSDocument {
 
     func undo() { if history?.canUndo == true { history?.undo() } else { NSSound.beep() } }
     func redo() { if history?.canRedo == true { history?.redo() } else { NSSound.beep() } }
+
+    // MARK: File → Sync
+
+    @objc func syncNow(_ sender: Any?) { sync?.syncNow() }
+    @objc func downloadOriginals(_ sender: Any?) { sync?.downloadOriginals() }
+    @objc func startSyncing(_ sender: Any?) { sync?.start() }
+    @objc func stopSyncing(_ sender: Any?) { sync?.stop() }
+    /// nil for a command that is not of this menu.
+    private func offersSync(_ action: Selector?) -> Bool? {
+        let offers = book == nil ? nil : sync?.offers
+        switch action {
+        case #selector(syncNow(_:)): return offers?.syncNow ?? false
+        case #selector(downloadOriginals(_:)): return offers?.downloadOriginals ?? false
+        case #selector(startSyncing(_:)): return offers?.start ?? false
+        case #selector(stopSyncing(_:)): return offers?.stop ?? false
+        default: return nil
+        }
+    }
 
     override func duplicate(_ sender: Any?) { AppKitRefusals.note() }
     override func duplicate() throws -> NSDocument { throw AppKitRefusals.note() }
@@ -277,6 +299,7 @@ final class BookDocument: NSDocument {
         let options = LaunchOptions(work: work, node: setup.options.node, service: setup.options.service)
         let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
         self.book = book
+        book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
         book.window.isRestorable = false
@@ -296,6 +319,13 @@ final class BookDocument: NSDocument {
     /// The answer to a request to close, while the session saves and the user is asked. Quitting waits for it.
     private(set) var closing: Task<Bool, Never>?
     lazy var questions = UnsavedSheet(self)
+    /// False while what the user does would come too late: from when its text is entered for the last time until its session has closed, or did not. Its window then takes no keys and
+    /// no clicks. Sheets on it do. Always true for a book whose closing waited for nothing.
+    var takesInput = true
+    func closeWasCancelled() async {
+        takesInput = true
+        await sync?.closeWasCancelled()
+    }
 
     /// AppKit asks before it closes the document, and does so when it is told true. Not `super`, which knows no edits and closes at once.
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
@@ -309,8 +339,16 @@ final class BookDocument: NSDocument {
         let (session, limit) = (session!, setup.patience)
         let task = Task {
             // Before the session refuses edits: the page may have one to make.
-            guard await self.settle() else { return false }
-            return await ClosingBooks.close(session, within: limit, asking: self.questions)
+            var may = await ClosingBooks.prepare(settle: { isLast in
+                if isLast { self.takesInput = false }
+                return await self.settle()
+            }) {
+                // What was edited last is sent, if that does not take long.
+                await self.sync?.willClose() ?? false
+            }
+            if may { may = await ClosingBooks.close(session, within: limit, asking: self.questions) }
+            if !may { await self.closeWasCancelled() }
+            return may
         }
         closing = task
         Task {
@@ -339,7 +377,10 @@ final class BookDocument: NSDocument {
         book = nil
         // It is closed already, unless AppKit closed the document unasked. What is unsaved then keeps the session going: it is found again when the book is
         // opened or the app quits.
-        let session = session!
-        Task { await session.close(within: 1) }
+        let (session, sync) = (session!, sync)
+        Task {
+            await session.close(within: 1)
+            await sync?.closed()
+        }
     }
 }

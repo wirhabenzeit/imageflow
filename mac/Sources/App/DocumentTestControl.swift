@@ -9,7 +9,7 @@ import ImageFlowEditing
 ///
 ///   {"cmd":"state"}                              every document, and what AppKit was refused
 ///   {"cmd":"open","paths":[…]}                   asks for all of them at once, and answers when all are answered
-///   {"cmd":"edit","book":…,"append":…}           an edit of the book: adds to its title
+///   {"cmd":"edit","book":…,"append":…}           an edit of the book: adds to its title, or makes these "operations"
 ///   {"cmd":"window","book":…,"command":{…}}      a command of `TestControl` for the window of the book
 ///   {"cmd":"editing","book":…}                   what the window shows, and when the page last took a change
 ///   {"cmd":"save","book":…}                      ⌘S, answered with what the document tells AppKit: "saved", "cancelled" or the error
@@ -24,6 +24,8 @@ import ImageFlowEditing
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
+///   {"cmd":"syncSettings","choose":"Folder","folder":…}  a choice of Settings → Sync, if there is one; answers what the window says, and saves a picture of it to "path"
+///   {"cmd":"sync","book":…,"click":true}         what the window shows of the book's sync, and whether a synced version would wait for the user; clicks on it first, and saves a picture of the status bar to "path"
 ///   {"cmd":"print","path":…}                     the Finder's Print
 ///   {"cmd":"quit"}                               Quit in the app menu
 @MainActor
@@ -76,9 +78,12 @@ final class DocumentTestControl {
             guard let editing = try document(command).book?.editing else { throw EditorError("No window") }
             let project = await editing.session.current.snapshot.documents["project.json"] ?? Data()
             let title = ((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["title"] as? String ?? "") + " " + text("append")
-            let edit = EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))
+            var edits = [EditOperation(Record(JObject([("op", .string("set_title")), ("title", .string(title))])))]
+            if let operations = command["operations"] as? [Any] {
+                edits = try operations.map { EditOperation(Record(try JSONParser.parse(JSONSerialization.data(withJSONObject: $0)).object ?? JObject())) }
+            }
             // Not through the window: a check makes edits the user could not at that moment. One of the window may still be on its way (`.apply`).
-            if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations([edit]), label: "Add Line", ifStale: .apply)) {
+            if case .refused(let refusal) = await editing.queue.request(EditRequest(basedOn: await editing.session.current.snapshot.revision, edit: .operations(edits), label: "Add Line", ifStale: .apply)) {
                 throw EditorError(refusal.message)
             }
         case "save":
@@ -121,12 +126,27 @@ final class DocumentTestControl {
             app.showSettings(nil)
             guard let content = app.settings.window?.contentView, let toggle = Self.all(NSSwitch.self, in: content).first else { throw EditorError("No switch") }
             if let on = command["on"] as? Bool, on != (toggle.state == .on) { toggle.performClick(nil) }
-            if !text("path").isEmpty, let picture = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                // Drawn here: the window server draws nothing new while the screen is locked.
-                content.cacheDisplay(in: content.bounds, to: picture)
-                try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: text("path")))
-            }
+            if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
             return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": toggle.state == .on, "texts": Self.texts(content), "clients": app.agents.clients.map(\.name)]
+        case "syncSettings":
+            guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
+            app.showSettings(nil)
+            guard let content = app.settings.window?.contentView else { throw EditorError("No settings") }
+            if let title = command["choose"] as? String {
+                SettingsWindow.folder = (command["folder"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
+                guard let button = Self.buttons(content).first(where: { $0.title == title }) else { throw EditorError("No choice " + title) }
+                button.performClick(nil)
+            }
+            if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
+            return ["texts": Self.texts(content), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title), "place": app.sync.place ?? NSNull(), "keepsAwake": app.sync.keepsAwake,
+                    "enabled": Self.buttons(content).filter(\.isEnabled).map(\.title), "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }]
+        case "sync":
+            guard let book = try document(command).book, let sync = book.sync else { throw EditorError("No window") }
+            if command["click"] as? Bool == true { book.statusBar.clickSync() }
+            if !text("path").isEmpty { try Self.draw(book.statusBar, to: text("path")) }
+            let words = sync.words
+            return ["label": words?.label ?? NSNull(), "detail": words?.detail ?? NSNull(), "shown": book.statusBar.syncTitle, "isBusy": words?.isBusy ?? false, "holds": sync.isHoldingBack,
+                    "transfer": words?.transfer?.text ?? NSNull(), "lastSynced": sync.status?.lastSynced?.timeIntervalSince1970 ?? 0, "cover": await book.syncCover()?.count ?? 0]
         case "print":
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.isForPrinting = true
@@ -227,6 +247,19 @@ final class DocumentTestControl {
     private static func buttons(_ view: NSView?) -> [NSButton] {
         guard let view else { return [] }
         return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons($0) }
+    }
+    /// Drawn here: the window server draws nothing new while the screen is locked.
+    private static func draw(_ view: NSView, to path: String) throws {
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds), let context = NSGraphicsContext(bitmapImageRep: picture) else { throw EditorError("No picture") }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSColor.windowBackgroundColor.setFill()
+            view.bounds.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        view.cacheDisplay(in: view.bounds, to: picture)
+        try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
     private static func texts(_ view: NSView?) -> [String] {
         guard let view else { return [] }

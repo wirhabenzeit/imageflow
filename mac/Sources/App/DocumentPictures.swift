@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowEditing
 import ImageFlowPictures
+import ImageFlowSyncSchedule
 
 extension PictureLibraries {
     /// The libraries of the app, for all its books. The previews and the plugin's bridge file are where 1.0 keeps them; checks name another folder for both,
@@ -22,7 +23,7 @@ extension PictureLibraries {
 /// them is written into it.
 @MainActor
 final class DocumentPictures {
-    static let factsFile = "assets-meta.json"
+    nonisolated static let factsFile = "assets-meta.json"
 
     let libraries: PictureLibraries
     /// These are others than they were, or shown differently.
@@ -90,12 +91,29 @@ final class DocumentPictures {
                     guard let self, !Task.isCancelled else { return }
                     switch event {
                     case .moved, .found: await follow()
+                    case .pictureFacts: await takeFacts()
                     default: break
                     }
                 }
             },
         ]
     }
+    /// A synced version brought facts of its pictures.
+    private func takeFacts() async {
+        let before = turn
+        let task = Task { [weak self, own, session] in
+            await before?.value
+            let facts = await Self.facts(in: session.current.snapshot.folder), changed = await own.take(facts: facts)
+            self?.told(changed)
+        }
+        turn = task
+        await task.value
+    }
+    static func facts(in folder: URL) async -> Data? { await Task.detached { try? Data(contentsOf: folder.appendingPathComponent(factsFile)) }.value }
+
+    /// For the engine that syncs the book. `cover`: as `AppPictures` has it.
+    func forSync(cover: @escaping @Sendable () async -> Data?) -> AppPictures { AppPictures(own, cover: cover) }
+
     /// One at a time, each with the latest book.
     private func follow() async {
         let before = turn
@@ -121,7 +139,7 @@ final class DocumentPictures {
     private let session: BookSession
     private var latest: FollowerBook?
     private var place: PicturesPlace?
-    private static func place(of session: BookSession) async -> PicturesPlace {
+    static func place(of session: BookSession) async -> PicturesPlace {
         // One that is open read-only has no id, and keeps nothing.
         let state = await session.bookID == nil ? nil : session.stateFolder
         return await PicturesPlace(folder: session.current.snapshot.folder, approvals: session.approvals, state: state)

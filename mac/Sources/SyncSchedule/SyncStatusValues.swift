@@ -39,6 +39,8 @@ public enum BookSyncState: Sendable {
     case diverged(SyncDivergence)
     /// On another Mac, from sync. The book here stays. nil when it is not known when.
     case deleted(at: Date?)
+    /// A version of another Mac waits until the user has finished what is open in the book. Edits made here are sent after it.
+    case waitingForUser
     /// The remote lacks a version this Mac knows of: the files of another Mac are still arriving, or it was put back from a backup.
     case remoteBehind
     /// A synced version is only partly in place, and why.
@@ -52,7 +54,7 @@ public enum BookSyncState: Sendable {
         switch self {
         case .signInNeeded, .storageFull, .needsUpdate, .question, .diverged, .deleted, .stuck, .templateMissing: return true
         case .off(let why): return why == .otherRemote || why == .otherAccount
-        case .unavailable, .notYetKnown, .inSync, .waitingForNetwork, .remoteBehind, .failed: return false
+        case .unavailable, .notYetKnown, .inSync, .waitingForNetwork, .waitingForUser, .remoteBehind, .failed: return false
         }
     }
 
@@ -68,6 +70,7 @@ public enum BookSyncState: Sendable {
             }
         case SyncRemoteError.newerFormat, SyncFormatError.newer: self = .needsUpdate
         case SyncRemoteError.bookDeleted: self = .deleted(at: nil)
+        case SyncEngineError.heldBack: self = .waitingForUser
         case SyncEngineError.templateMissing: self = .templateMissing
         default: self = .failed(error.localizedDescription)
         }
@@ -141,6 +144,8 @@ public struct SyncOverview: Sendable {
         /// Also when no book syncs.
         case idle
     }
+    /// Before the scheduler has said anything.
+    public init() {}
     public internal(set) var unavailable: String?
     public internal(set) var open: [OpenBookID: BookSyncStatus] = [:]
     /// Books that synced, sync or wait to without being open, by the folder they were given with.

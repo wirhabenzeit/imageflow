@@ -446,7 +446,12 @@ try {
     // The page has the whole book again, as after any change of its files, and follows the next edit.
     await until('the window has the new files', async () => (await shown()).isCurrent, 20);
     assert.equal((await apply([heading('coast', 'After the import')])).result.structuredContent.committed, true);
-    await isShown();
+    // A page that is still loading has the edit from the book it loads, and takes no change. So the page itself is asked.
+    await until('the page has the edit', async () => {
+      const script = "window.imageflow ? window.imageflow.currentProject().then(one => one.value.project.spreads.find(one => one.id === 'coast').params.heading) : null";
+      const { result } = await app.request({ cmd: 'window', book: 'Agents', command: { cmd: 'eval', script } }).catch(() => ({}));
+      return result?.includes('After the import') && (await shown()).isCurrent;
+    }, 40);
   });
   await check('what needs a rendered page says that it is not there yet, and wrong arguments what is wrong', async () => {
     assert.equal(code(await call(claude, 'inspect_book', { project: first.project, view: 'elements', spread: 'coast' })), 'TOOL_NOT_AVAILABLE');
