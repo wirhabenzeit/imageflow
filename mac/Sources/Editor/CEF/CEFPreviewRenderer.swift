@@ -49,9 +49,16 @@ final class CEFPreviewRenderer: PreviewRenderer {
         let begun = ProcessInfo.processInfo.systemUptime
         var times: [String] = []
         func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
-        let shown = try await show(url, side: minSide, scale: scale)
-        let view = shown.view
-        note("loaded")
+        var reused = try await reusable(url, side: minSide, scale: scale)
+        var isReusing = reused != nil
+        var shown: (view: HiddenView, url: String)
+        if let reused {
+            shown = reused
+        } else {
+            shown = try await show(url, side: minSide, scale: scale)
+            note("loaded")
+        }
+        var view = shown.view
 
         let started = ProcessInfo.processInfo.systemUptime
         let deadline = started + (waitForPictures ? Self.picturesBudget : Self.budget)
@@ -64,15 +71,30 @@ final class CEFPreviewRenderer: PreviewRenderer {
             let remaining = max(500, Int((deadline - now) * 1000))
             let timeoutMs = min(remaining, 30000)
             let picturesMs = min(max(0, Int((picturesDeadline - now) * 1000)), timeoutMs / 2)
-            let reply = await view.evaluate(Self.readyScript(url: shown.url, timeoutMs: timeoutMs, picturesMs: picturesMs),
+            let reply = await view.evaluate(Self.readyScript(url: shown.url, timeoutMs: timeoutMs, picturesMs: picturesMs, reusing: isReusing),
                                             timeout: .milliseconds(timeoutMs + Self.grace))
+            let wasReusing = isReusing
+            isReusing = false
             if let failure = reply.failure {
                 try requirePage(view, failure, reply.message)
                 problem = reply.message ?? failure
+                if wasReusing {
+                    reused = nil
+                    shown = try await show(url, side: minSide, scale: scale)
+                    view = shown.view
+                    continue
+                }
             } else if let object = reply.value.flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }),
                       let state = object["state"] as? String {
                 if state == "error" { throw EditorError(object["message"] as? String ?? "The sheet failed to render.") }
+                if state == "navigate", wasReusing {
+                    reused = nil
+                    shown = try await show(url, side: minSide, scale: scale)
+                    view = shown.view
+                    continue
+                }
                 if state == "ready" {
+                    page?.batches += 1
                     guard let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
                           let width = (object["width"] as? NSNumber)?.doubleValue,
                           let height = (object["height"] as? NSNumber)?.doubleValue, width >= 1, height >= 1 else {
@@ -92,7 +114,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     if Self.grow(view, toFitWidth: fits ? view.viewport.width : x + width, height: y + height) {
                         // A portrait (or oversized) sheet exceeded the viewport; let the resize
                         // settle, then re-measure before capturing.
-                        try await Task.sleep(for: .milliseconds(50))
+                        try await Task.sleep(for: .milliseconds(25))
                         continue
                     }
                     do {
@@ -112,7 +134,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             } else {
                 problem = "unreadable renderer response"
             }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(25))
         }
         throw EditorError("Timed out preparing the sheet preview: \(problem)")
     }
@@ -187,9 +209,9 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     await beforePictured?()
                     try requireOpen()
                     do {
-                        let pngs = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
+                        let images = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
-                        return PreviewBatchResult(pngs: pngs, targets: targets, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
+                        return PreviewBatchResult(pngs: [:], images: images, targets: targets, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -237,7 +259,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// renders (its layout ID, or `"__blank__"`). Picturing each tile by itself takes some three frames of the page for each. `bottom`: where the tiles end and the strip
     /// is, without which the picture is older than the tiles.
     private func captureTiles(_ tiles: [PreviewTile], above bottom: CGFloat, _ sentinel: PreviewSentinel, in view: HiddenView, scale: Double,
-                              tilePixelWidth: Int) async throws -> [String: Data] {
+                              tilePixelWidth: Int) async throws -> [String: CGImage] {
         var parts: [(rect: CGRect, tiles: [PreviewTile])] = []
         for tile in tiles.sorted(by: { $0.rect.minY < $1.rect.minY }) {
             if let last = parts.last, tile.rect.maxY - last.rect.minY <= Self.maxCaptureHeight { parts[parts.count - 1] = (last.rect.union(tile.rect), last.tiles + [tile]) }
@@ -245,7 +267,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
         }
         let strip = CGRect(x: 0, y: bottom, width: PreviewSentinel.cell * Double(PreviewSentinel.cells), height: PreviewSentinel.height)
         parts[parts.count - 1].rect = parts[parts.count - 1].rect.union(strip)
-        var pngs: [String: Data] = [:]
+        var images: [String: CGImage] = [:]
         // The part with the strip first: once it is there, so is everything above.
         for (index, part) in parts.enumerated().reversed() {
             let rect = part.rect.integral, strip = index == parts.count - 1 ? strip : nil
@@ -253,19 +275,19 @@ final class CEFPreviewRenderer: PreviewRenderer {
                 try requireOpen()
                 let png = try await finishing { try await view.capture(rect, scale: 1, timeout: .seconds(30)) }
                 if let found = try await Self.tiles(part.tiles, in: png, of: rect, strip, sentinel, pixelWidth: tilePixelWidth) {
-                    pngs.merge(found) { $1 }
+                    images.merge(found) { $1 }
                     break
                 }
                 guard attempt < 20 else { throw EditorError("The layout previews were not painted.") }
                 try await Task.sleep(for: .milliseconds(20 * (attempt + 1)))
             }
         }
-        return pngs
+        return images
     }
 
     /// Off the main thread. Nil when the strip is not in the image.
     nonisolated private static func tiles(_ tiles: [PreviewTile], in png: Data, of rect: CGRect, _ strip: CGRect?, _ sentinel: PreviewSentinel,
-                                          pixelWidth: Int) async throws -> [String: Data]? {
+                                          pixelWidth: Int) async throws -> [String: CGImage]? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
             throw EditorError("The snapshot was not a PNG image.")
@@ -276,12 +298,12 @@ final class CEFPreviewRenderer: PreviewRenderer {
             return CGRect(x: left, y: top, width: ((part.maxX - rect.minX) * scale).rounded() - left, height: ((part.maxY - rect.minY) * scale).rounded() - top)
         }
         if let strip, !sentinel.isIn(image, at: pixels(strip)) { return nil }
-        return try await withThrowingTaskGroup(of: (String, Data).self) { group in
+        return try await withThrowingTaskGroup(of: (String, CGImage).self) { group in
             for tile in tiles {
                 let place = pixels(tile.rect)
                 group.addTask {
                     guard let part = image.cropping(to: place) else { throw EditorError("A layout preview is outside its page.") }
-                    return (tile.id, try PreviewImage.png(part, pixelWidth: pixelWidth))
+                    return (tile.id, try PreviewImage.resized(part, pixelWidth: pixelWidth))
                 }
             }
             return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
@@ -387,10 +409,19 @@ final class CEFPreviewRenderer: PreviewRenderer {
 
     /// Waits until the page shows `url`'s sheet with fonts and images decoded, and up to `picturesMs` for the pictures its
     /// template draws, and returns its bounds and what became of those pictures.
-    private static func readyScript(url: String, timeoutMs: Int, picturesMs: Int) -> String {
+    private static func readyScript(url: String, timeoutMs: Int, picturesMs: Int, reusing: Bool = false) -> String {
         """
         (async () => {
           const expected = new URL(\(PreviewImage.jsonLiteral(url)));
+          if (\(reusing)) {
+            const run = window.imageflowRunSheetPreview;
+            if (!run || location.origin !== expected.origin || location.pathname !== expected.pathname ||
+                expected.searchParams.get('view') !== 'sheet') {
+              return JSON.stringify({ state: 'navigate', href: location.href });
+            }
+            const ok = await run(expected.search);
+            if (!ok) return JSON.stringify({ state: 'navigate', href: location.href });
+          }
           const here = new URL(location.href);
           if (here.origin !== expected.origin || here.pathname !== expected.pathname ||
               here.searchParams.get('view') !== expected.searchParams.get('view') ||
@@ -402,7 +433,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
           const note = (step) => times.push(step + ' ' + Math.round(performance.now()));
           let rawStatus;
           let ready = false;
-          const visibleSheet = () => [...document.querySelectorAll('.if-view-sheet .if-sheet')]
+          const visibleSheet = () => [...document.querySelectorAll('.if-view-sheet .if-sheet, .if-view-sheet .if-cover-sheet')]
             .find((node) => !node.closest('[hidden]') && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0);
           while (Date.now() < deadline) {
             const status = window.imageflowRenderStatus;
@@ -412,7 +443,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
               if (status.state === 'ready' && visibleSheet()) { ready = true; break; }
             }
             // The render says when it is done; it may begin again, and is asked again then.
-            const wait = new Promise((resolve) => setTimeout(resolve, 50));
+            const wait = new Promise((resolve) => setTimeout(resolve, 10));
             await (status || !window.imageflowRenderReady ? wait : Promise.race([wait, window.imageflowRenderReady]));
           }
           if (!rawStatus) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the renderer.' });

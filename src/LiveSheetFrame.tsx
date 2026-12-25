@@ -19,8 +19,8 @@ type FrameState = {
   metadataRevision?: string;
   // The last data reconciled into this frame, used to decide whether the next edit can update it in place.
   data?: RenderProject;
-  // A newer revision sent into this warm frame, ready to become current once the frame reports it ready.
-  pending?: { revision: string; data: RenderProject };
+  // A newer revision or spread sent into this warm frame, ready to become current once the frame reports it ready.
+  pending?: { revision: string; spread?: string; data?: RenderProject };
 };
 
 type SheetState = { frames: Record<string, FrameState>; shownId?: string; targetId?: string };
@@ -157,7 +157,7 @@ export function LiveSheetFrame({
     if (data.type === 'sheet-names') return onNames?.(data.names, data.revision);
     if (data.type === 'sheet-geometry') {
       const revision = typeof data.revision === 'string' ? data.revision : frame.revision;
-      if (frame.pending && revision !== frame.pending.revision) return;
+      if (frame.pending && (revision !== frame.pending.revision || (frame.pending.spread && data.spread !== frame.pending.spread))) return;
       const element = event.source as Window;
       if (latestCrop.current) element.postMessage({ type: 'crop-preview', ...latestCrop.current }, origin);
       element.postMessage({ type: 'busy', busy: latestBusy.current }, origin);
@@ -205,7 +205,9 @@ export function LiveSheetFrame({
     const revision = typeof data.revision === 'string' ? data.revision : frame.revision;
     if (frame.pending) {
       if (revision !== frame.pending.revision) return;
-      const updated: FrameState = { ...frame, pending: undefined, loaded: true, ready: true, revision, data: frame.pending.data };
+      if (frame.pending.spread && data.spread !== frame.pending.spread) return;
+      const nextSpread = frame.pending.spread ?? frame.spread;
+      const updated: FrameState = { ...frame, spread: nextSpread, pending: undefined, loaded: true, ready: true, revision, data: frame.pending.data ?? frame.data };
       const isTarget = current.targetId === id;
       const shownId = isTarget && !updated.hiding ? id : current.shownId;
       const frames = { ...current.frames, [id]: updated };
@@ -282,7 +284,23 @@ export function LiveSheetFrame({
       }
       commit({ frames, shownId, targetId: id });
     };
-    if (previous.bookKey !== bookKey || previous.spread !== spread) {
+    if (previous.bookKey !== bookKey) {
+      forceFresh.current = false;
+      replaceFresh(false);
+      void fetchData(project);
+      return;
+    }
+    if (previous.spread !== spread) {
+      const activeId = current.targetId;
+      const active = activeId ? current.frames[activeId] : undefined;
+      if (!reloaded && previous.project === project && activeId && active?.loaded && active.bookKey === bookKey && active.revision === project) {
+        const pending = { revision: project, spread, data: active.data };
+        const frames = { ...current.frames, [activeId]: { ...active, spread, ready: false, pending } };
+        // Hide the frame until the new spread reports ready so the previous spread cannot flash in its place.
+        commit({ ...current, frames, shownId: undefined });
+        refs.current.get(activeId)?.contentWindow?.postMessage({ type: 'sheet-spread', spread, revision: project }, origin);
+        return;
+      }
       forceFresh.current = false;
       replaceFresh(false);
       void fetchData(project);

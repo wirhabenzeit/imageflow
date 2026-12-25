@@ -3172,6 +3172,11 @@ export async function startRender(root: HTMLElement) {
         if (myRun !== batchRun) return;
         // Standalone captures discard findings: validate structure, flow text into place and skip the checks and
         // measurements that only build the findings the book view already reports.
+        // A warm frame reused across spreads may keep a container DOM node (matched by React key) that was
+        // hidden as a text-chain neighbour on the previous spread; unhide all containers before layout/validation.
+        for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
+          container.hidden = false;
+        }
         const containers = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].filter(({ dataset }) => dataset.spread !== coverInstance);
         const validated = new Map(visible.map(({ spread }, n) =>
           [spread.id, validateSpread(containers[n], spread, template, format, spread.id, [], [], undefined, undefined, false)] as const));
@@ -3232,14 +3237,50 @@ export async function startRender(root: HTMLElement) {
     // Ordinary edits of the same book and template arrive as `sheet-revision` messages and reconcile the same React
     // root in place, keeping the loaded template module, warm memoize() caches, fonts and unchanged pictures.
     if (book.mode === 'edit' && query.get('view') === 'sheet') {
-      const targetId = query.get('spread') ?? '';
-      const isCover = targetId === coverInstance;
+      let targetId = query.get('spread') ?? '';
+      let isCover = targetId === coverInstance;
       if (!isCover && !book.project.spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
       // Not in the live editor, where it would take time from whoever works there.
       configureRenderedImages({ layoutCopies: window.parent === window });
       window.imageflowSheetPictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
+      // Allows hidden preview renderers (CEFPreviewRenderer.sheet) to switch spreads in-place without
+      // reloading HTML, React, fonts, or the template bundle on every sheet of a book.
+      (window as unknown as { imageflowRunSheetPreview?: (search: string) => Promise<boolean> }).imageflowRunSheetPreview = async (search: string) => {
+        const next = new URLSearchParams(search).get('spread') ?? '';
+        if (!next) return false;
+        window.imageflowRenderStatus = undefined;
+        await new Promise<void>((resolve) => {
+          const request = ++latestUpdate;
+          updateQueue = updateQueue.then(async () => {
+            if (request !== latestUpdate) return resolve();
+            try {
+              await applySheet(currentBook, renderedRevision, true, next);
+              fitSheet();
+              await afterPaint();
+            } catch (error) {
+              const message = error instanceof Error ? error.message : 'The sheet could not be rendered.';
+              window.imageflowRenderStatus = { state: 'error', message };
+            }
+            resolve();
+          });
+        });
+        return true;
+      };
       let currentBook = book;
       let renderedRevision = location.pathname.split('/')[2] ?? '';
+      // Cached book-level layout metadata for the current (book, revision) so in-place spread switches
+      // do not recompute pageSequence, textAssignments, bookIndex, and pageTitles across every spread.
+      let cachedBookMeta: {
+        book: RenderProject;
+        revision: string;
+        sequence: ReturnType<typeof pageSequence>;
+        chains: ReturnType<typeof textAssignments>['chains'];
+        coverTexts: ReturnType<typeof textAssignments>['cover'];
+        positions: ReturnType<typeof textAssignments>['positions'];
+        baseIndex: ReturnType<typeof bookIndex>;
+        unnamed: Map<string, unknown>;
+        sheetTitles: Record<string, string>;
+      } | undefined;
       let targetSheet: HTMLElement | undefined;
       let currentLaid: LaidSheet | undefined;
       let hidden: HTMLElement[] = [];
@@ -3296,8 +3337,17 @@ export async function startRender(root: HTMLElement) {
         requestAnimationFrame(() => { measuring = false; fitSheet(); });
       };
 
-      const applySheet = async (nextBook: RenderProject, revisionId: string, isUpdate: boolean) => {
-        completeCover(nextBook);
+      const applySheet = async (nextBook: RenderProject, revisionId: string, isUpdate: boolean, nextSpread?: string) => {
+        if (nextSpread !== undefined && nextSpread !== targetId) {
+          targetId = nextSpread;
+          isCover = targetId === coverInstance;
+          if (!isCover && !nextBook.project.spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
+          try {
+            history.replaceState(null, '', location.pathname + '?view=sheet&spread=' + encodeURIComponent(targetId));
+          } catch {}
+        }
+        const sameBook = isUpdate && cachedBookMeta && cachedBookMeta.book === nextBook && cachedBookMeta.revision === revisionId;
+        if (!sameBook) completeCover(nextBook);
         currentBook = nextBook;
         nextBook.view = frameView('sheet');
         setTemplateFiles(nextBook.files);
@@ -3313,16 +3363,32 @@ export async function startRender(root: HTMLElement) {
           standIns: false,
         });
         const { spreads } = nextBook.project;
-        const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-        const { chains, cover: coverTexts, positions } = textAssignments(nextBook, template);
         const lookups = new Map<string, AnchorLookup>();
-        const index = { ...bookIndex(nextBook, template, sequence), lookups };
-        // The native app lists all sheets by these names, so they do not wait for this one's fonts and pictures. One that
-        // its layout fails to name is not among them; it still fails this sheet, below.
-        const unnamed = new Map<string, unknown>();
-        const sheetTitles = pageTitles(nextBook, template, sequence, index, positions, (spread, error) => unnamed.set(spread, error));
-        post({ type: 'sheet-names', revision: revisionId, names: Object.fromEntries(spreads.filter(({ id }) => !unnamed.has(id))
-          .map((spread) => [spread.id, sheetTitles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition])) });
+        let sequence: ReturnType<typeof pageSequence>;
+        let chains: ReturnType<typeof textAssignments>['chains'];
+        let coverTexts: ReturnType<typeof textAssignments>['cover'];
+        let positions: ReturnType<typeof textAssignments>['positions'];
+        let baseIndex: ReturnType<typeof bookIndex>;
+        let unnamed: Map<string, unknown>;
+        let sheetTitles: Record<string, string>;
+        if (sameBook && cachedBookMeta) {
+          ({ sequence, chains, coverTexts, positions, baseIndex, unnamed, sheetTitles } = cachedBookMeta);
+        } else {
+          sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
+          const assigned = textAssignments(nextBook, template);
+          chains = assigned.chains;
+          coverTexts = assigned.cover;
+          positions = assigned.positions;
+          baseIndex = bookIndex(nextBook, template, sequence);
+          unnamed = new Map<string, unknown>();
+          sheetTitles = pageTitles(nextBook, template, sequence, { ...baseIndex, lookups }, positions, (spread, error) => unnamed.set(spread, error));
+          cachedBookMeta = { book: nextBook, revision: revisionId, sequence, chains, coverTexts, positions, baseIndex, unnamed, sheetTitles };
+          // The native app lists all sheets by these names, so they do not wait for this one's fonts and pictures. One that
+          // its layout fails to name is not among them; it still fails this sheet, below.
+          post({ type: 'sheet-names', revision: revisionId, names: Object.fromEntries(spreads.filter(({ id }) => !unnamed.has(id))
+            .map((spread) => [spread.id, sheetTitles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition])) });
+        }
+        const index = { ...baseIndex, lookups };
         const activeChains = [...chains].filter(([, chain]) => chain.some((target) => target.spread === targetId));
         const needed = new Set<string>(isCover ? [] : [targetId]);
         for (const [, chain] of activeChains) for (const target of chain) needed.add(target.spread);
@@ -3391,6 +3457,11 @@ export async function startRender(root: HTMLElement) {
             sheetWarnings.push(...found.warnings);
           }
         }
+        // A warm frame reused across spreads may keep a container DOM node (matched by React key) that was
+        // hidden as a text-chain neighbour on the previous spread; unhide all containers before layout/validation.
+        for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
+          container.hidden = false;
+        }
         const containers = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].filter(({ dataset }) => dataset.spread !== coverInstance);
         const validated = new Map(visible.map(({ spread, i }, n) =>
           [spread.id, validateSpread(containers[n], spread, template, format, whereSheet[i],
@@ -3435,7 +3506,7 @@ export async function startRender(root: HTMLElement) {
         };
         window.imageflowRenderStatus = sheetStatus;
         for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
-          if (container.dataset.spread !== targetId) container.hidden = true;
+          container.hidden = container.dataset.spread !== targetId;
         }
         const nextSheet = isCover ? coverContainer?.querySelector<HTMLElement>('.if-cover-sheet') : validated.get(targetId)?.sheet;
         if (!nextSheet) throw new Error('Sheet did not render.');
@@ -3473,22 +3544,23 @@ export async function startRender(root: HTMLElement) {
 
       let latestUpdate = 0;
       let updateQueue: Promise<void> = Promise.resolve();
-      const scheduleUpdate = (revisionId: string, data: RenderProject) => {
+      const scheduleUpdate = (revisionId: string, data: RenderProject, nextSpread?: string) => {
         const request = ++latestUpdate;
         updateQueue = updateQueue.then(async () => {
           if (request !== latestUpdate) return;
+          const spreadId = nextSpread ?? targetId;
           try {
-            await applySheet(data, revisionId, true);
+            await applySheet(data, revisionId, true, spreadId);
             if (request !== latestUpdate) return;
             fitSheet();
             await afterPaint();
             if (request !== latestUpdate) return;
-            post({ type: 'sheet-ready', spread: targetId, revision: revisionId });
+            post({ type: 'sheet-ready', spread: spreadId, revision: revisionId });
             publish(window.imageflowRenderStatus!);
           } catch (error) {
             if (request !== latestUpdate) return;
             const message = error instanceof Error ? error.message : 'The sheet could not be rendered.';
-            post({ type: 'sheet-update-failed', spread: targetId, revision: revisionId, message });
+            post({ type: 'sheet-update-failed', spread: spreadId, revision: revisionId, message });
           }
         });
       };
@@ -3519,6 +3591,9 @@ export async function startRender(root: HTMLElement) {
         } else if (data?.type === 'sheet-revision') {
           if (data.spread !== targetId || typeof data.revision !== 'string' || !data.data || typeof data.data !== 'object') return;
           scheduleUpdate(data.revision, data.data as RenderProject);
+        } else if (data?.type === 'sheet-spread') {
+          if (typeof data.spread !== 'string' || !data.spread || data.revision !== renderedRevision) return;
+          scheduleUpdate(renderedRevision, currentBook, data.spread);
         } else if (data?.type === 'locate-owner') {
           // The host's On-this-spread list selects a box or element (the native Inspector): the frame only
           // names where it is drawn, in its own viewport's CSS pixels, and the app's own click handling opens

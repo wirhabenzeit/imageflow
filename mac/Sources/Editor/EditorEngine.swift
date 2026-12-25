@@ -101,8 +101,9 @@ enum PreviewImage {
         return try png(image, pixelWidth: pixelWidth)
     }
 
-    /// An image as a PNG `pixelWidth` wide, keeping its aspect ratio.
-    static func png(_ image: CGImage, pixelWidth: Int) throws -> Data {
+    /// Scales (or copies) an image into a tightly backed `CGImage` `pixelWidth` wide, keeping its aspect ratio.
+    /// Always draws into a fresh context so a `CGImage.cropping(to:)` slice never retains the full capture buffer.
+    static func resized(_ image: CGImage, pixelWidth: Int) throws -> CGImage {
         let height = max(1, Int((Double(pixelWidth) * Double(image.height) / Double(image.width)).rounded()))
         // Some image color spaces (for example HDR/HLG) are not valid for a plain 8-bit RGBA
         // context; fall back to sRGB if creation fails with the image's own space.
@@ -121,8 +122,16 @@ enum PreviewImage {
         }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: pixelWidth, height: height))
-        guard let resized = context.makeImage(),
-              let png = NSBitmapImageRep(cgImage: resized).representation(using: .png, properties: [:]) else {
+        guard let resized = context.makeImage() else {
+            throw EditorError("Could not resize the preview image.")
+        }
+        return resized
+    }
+
+    /// An image as a PNG `pixelWidth` wide, keeping its aspect ratio.
+    static func png(_ image: CGImage, pixelWidth: Int) throws -> Data {
+        let resized = try self.resized(image, pixelWidth: pixelWidth)
+        guard let png = NSBitmapImageRep(cgImage: resized).representation(using: .png, properties: [:]) else {
             throw EditorError("Could not encode the preview image.")
         }
         return png
@@ -155,10 +164,11 @@ struct LayoutPreviewTarget: Equatable {
     let y: Double
 }
 
-/// What one batch layout preview capture produces: each choice's PNG, and the text targets of every
+/// What one batch layout preview capture produces: each choice's PNG (or already-decoded CGImage), and the text targets of every
 /// layout the page rendered.
 struct PreviewBatchResult {
     let pngs: [String: Data]
+    var images: [String: CGImage]? = nil
     let targets: [LayoutPreviewTarget]
     /// Some tiles lack a picture that their template draws.
     var isOwed = false

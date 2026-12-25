@@ -39,6 +39,23 @@ final class SheetImageCache {
         buckets.first { CGFloat($0) >= max(1, width) } ?? buckets[buckets.count - 1]
     }
 
+    /// Evicts cached images for the given sheet IDs (e.g. when a book window closes).
+    func evict(itemIDs: Set<UUID>) {
+        guard !itemIDs.isEmpty else { return }
+        retainedItemIDs.subtract(itemIDs)
+        for key in images.keys where itemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
+            images.removeValue(forKey: key)
+            lastUse.removeValue(forKey: key)
+        }
+    }
+
+    /// Drops all cached images when no book windows remain open.
+    func clear() {
+        retainedItemIDs.removeAll()
+        images.removeAll()
+        lastUse.removeAll()
+    }
+
     /// Keeps the images of these sheets (and pinned ones) and evicts every other.
     func retain(itemIDs: Set<UUID>) {
         retainedItemIDs = itemIDs

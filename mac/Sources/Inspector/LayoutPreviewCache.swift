@@ -29,6 +29,12 @@ final class LayoutPreviewCache {
         self.capacity = max(1, capacity)
     }
 
+    func clear() {
+        batches.removeAll()
+        order.removeAll()
+        owed.removeAll()
+    }
+
     /// The spread's decoded tiles, marked recently used; nil when none are cached.
     func cached(for previewKey: String) -> [String: CGImage]? {
         guard let images = batches[previewKey] else { return nil }
@@ -37,6 +43,16 @@ final class LayoutPreviewCache {
     }
 
     func isOwed(_ previewKey: String) -> Bool { owed.contains(previewKey) }
+
+    /// Stores already-decoded tiles directly under `previewKey` without an intermediate PNG round-trip.
+    @discardableResult
+    func storeImages(_ images: [String: CGImage], for previewKey: String, isOwed: Bool = false) -> [String: CGImage] {
+        if !images.isEmpty, !previewKey.isEmpty {
+            store(images, for: previewKey)
+            if isOwed { owed.insert(previewKey) } else { owed.remove(previewKey) }
+        }
+        return images
+    }
 
     /// Decodes the captured PNGs off the main thread, stores the batch under `previewKey`, and returns
     /// the decoded tiles keyed like the PNGs. Tiles that fail to decode are dropped; a batch in which
@@ -47,11 +63,7 @@ final class LayoutPreviewCache {
                 continuation.resume(returning: pngs.compactMapValues { Self.decode($0) })
             }
         }
-        if !images.isEmpty, !previewKey.isEmpty {
-            store(images, for: previewKey)
-            if isOwed { owed.insert(previewKey) } else { owed.remove(previewKey) }
-        }
-        return images
+        return storeImages(images, for: previewKey, isOwed: isOwed)
     }
 
     private func store(_ images: [String: CGImage], for previewKey: String) {

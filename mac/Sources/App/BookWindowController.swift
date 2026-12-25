@@ -2154,7 +2154,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let batch = try await renderLayoutBatch(state.batchRenderURL, waitForPictures: waitForPictures)
         try Task.checkCancellation()
         tileClock?.mark("pictured")
-        let images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
+        let images: [String: CGImage]
+        if let decoded = batch.images {
+            images = LayoutPreviewCache.shared.storeImages(decoded, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
+        } else {
+            images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
+        }
         try Task.checkCancellation()
         inspector.receiveLayoutTargets(batch.targets, for: state.previewKey)
         inspector.layoutPicker.applyImages(images, for: state.previewKey)
@@ -2374,6 +2379,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         close()
         if let browser { engine.closeEditorView(browser) }
         browser = nil
+        let sheetIDs = Set(canvas.document.sheets.map(\.id))
+        canvas.document.sheets = []
+        SheetImageCache.shared.evict(itemIDs: sheetIDs)
+        SidebarThumbnailStore.shared.evict(itemIDs: sheetIDs)
+        let openBooks = (NSDocumentController.shared as? BookDocumentController)?.books.filter { $0.book !== self }.count ?? 0
+        if openBooks == 0 {
+            SheetImageCache.shared.clear()
+            SidebarThumbnailStore.shared.clear()
+            AssetThumbnailCache.shared.clear()
+            LayoutPreviewCache.shared.clear()
+        }
         let (service, directory) = (service, directory)
         Task {
             await service?.waitForExit()
