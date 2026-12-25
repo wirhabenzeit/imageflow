@@ -283,6 +283,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 - (void)evaluateJavaScript:(NSString *)expression completion:(void (^)(NSString *, NSString *))completion;
 - (void)captureX:(double)x y:(double)y width:(double)width height:(double)height scale:(double)scale completion:(void (^)(NSData *, NSString *))completion;
 - (void)installPageFunction;
+- (NSString *)sendMethod:(NSString *)method params:(NSDictionary *)params pending:(IFCefDevToolsPending *)pending;
 - (void)postText:(NSString *)text context:(int)context completion:(void (^)(NSString *))completion;
 - (void)handleResult:(int)messageID success:(BOOL)success data:(NSData *)data;
 - (void)handlePageCall:(NSData *)params;
@@ -756,6 +757,7 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString, cef_reque
     IFCefBrowserBox *box = loadedBox;
     if (!box || box.closed || box.closeRequested || !box.browser) return;
     if (!box.devTools) box.devTools = [[IFCefDevToolsState alloc] initWithBox:box];
+    IFSurfaceLoaded(box.container);
     [box.devTools installPageFunction];
   });
   client->client.get_load_handler = [](cef_client_t *self) {
@@ -1640,15 +1642,27 @@ void IFClickBrowser(NSView *view, int x, int y) {
   cef_browser_host_t *host = box.browser->get_host(box.browser);
   if (!host) return;
   IFPumpExpectWork();
-  cef_mouse_event_t event{};
-  event.x = x;
-  event.y = y;
+  cef_mouse_event_t event = IFMouseAt(view, x, y, 0);
   host->set_focus(host, 1);
   event.modifiers = EVENTFLAG_LEFT_MOUSE_BUTTON;
   host->send_mouse_click_event(host, &event, MBT_LEFT, 0, 1);
   event.modifiers = 0;
   host->send_mouse_click_event(host, &event, MBT_LEFT, 1, 1);
   host->base.release(&host->base);
+}
+
+/// For the surface: a method whose result nobody waits for.
+static void IFDevTools(NSView *view, NSString *method, NSDictionary *params) {
+  if (!gCEFInitialized || gCEFStopping) return;
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (!box || box.closed || box.closeRequested || !box.browser) return;
+  if (!box.devTools) box.devTools = [[IFCefDevToolsState alloc] initWithBox:box];
+  IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
+  pending.doneCompletion = ^(NSString *error) {
+    if (error) fprintf(stderr, "ImageFlow: %s: %s\n", method.UTF8String, error.UTF8String);
+  };
+  NSString *error = [box.devTools sendMethod:method params:params pending:pending];
+  if (error) pending.doneCompletion(error);
 }
 
 void IFCEFEvaluateJavaScript(NSView *view, const char *expression,

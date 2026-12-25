@@ -306,7 +306,7 @@ final class SheetSnapshotter {
                 switch PreviewBatch.answer(raw as? String) {
                 case .failed(let message):
                     throw SheetSnapshotError.renderError(message)
-                case .ready(let measured, let foundTargets):
+                case .ready(let measured, let foundTargets, _):
                     let content = measured.reduce(CGRect.null) { $0.union($1.rect) }
                     if content.maxY > web.bounds.height - 0.5 {
                         resize(window: window, webView: web, width: width, height: Int(ceil(content.maxY)) + 8)

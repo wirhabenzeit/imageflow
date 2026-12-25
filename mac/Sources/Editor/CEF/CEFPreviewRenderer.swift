@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 /// The page reported that the sheet cannot render; anything else (a document still loading) is retried.
 private struct RenderFailure: Error { let message: String }
@@ -12,7 +13,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// Its backing scale is the page's, so a preview's text and hairlines are drawn for the display it is shown on.
     private let window: NSWindow
     /// The page in use, with what it was opened with: another origin list or display needs another page.
-    private var page: (id: String, view: HiddenView, network: [String], scale: Double)?
+    private var page: (id: String, view: HiddenView, network: [String], scale: Double, batches: Int)?
     /// Set by close(); checked by sheet() so a closed renderer stops retrying instead of spinning.
     private var closed = false
 
@@ -108,52 +109,83 @@ final class CEFPreviewRenderer: PreviewRenderer {
 
     /// Captures the tiles of one batch layout page (`?view=layouts&spread=…`), each a PNG
     /// `tilePixelWidth` wide keyed by the choice it renders: the layout's ID, or `"__blank__"` for the
-    /// blank page a full facing sheet can split off. The hidden page is reused like sheet()'s; the render
-    /// draws its tiles in a four-column grid sized by the viewport, so the viewport only ever grows.
-    func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult {
+    /// blank page a full facing sheet can split off. The page stays, and draws the next batch without being loaded again;
+    /// the render draws its tiles in a four-column grid sized by the viewport, so the viewport only ever grows.
+    ///
+    /// The user goes from sheet to sheet faster than a page loads. So a cancelled batch ends its step first, which is short, instead of closing the
+    /// page; only one that waits for pictures is told to stop.
+    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
         await acquire()
         defer { release() }
         try requireOpen()
 
-        let scale = Double(window.backingScaleFactor)
+        let scale = Double(window.backingScaleFactor), begun = ProcessInfo.processInfo.systemUptime
+        var times: [String] = []
+        func note(_ step: String) { times.append("\(step) \(Int((ProcessInfo.processInfo.systemUptime - begun) * 1000))") }
         let side = PreviewBatch.viewportWidth(tilePixelWidth: tilePixelWidth, backingScale: scale)
-        let shown = try await show(url, side: side, scale: scale)
-        let view = shown.view
+        let sentinel = PreviewSentinel(), address = sentinel.address(url, restoredOnly: !waitForPictures)
+        var reused = try await reusable(address, side: side, scale: scale)
+        var isReusing = reused != nil
 
-        let deadline = ProcessInfo.processInfo.systemUptime + Self.budget
+        let deadline = begun + Self.budget
         var problem = "the renderer did not respond"
         while ProcessInfo.processInfo.systemUptime < deadline {
             try requireOpen()
-            let remaining = max(500, Int((deadline - ProcessInfo.processInfo.systemUptime) * 1000))
-            let timeoutMs = min(remaining, 30000)
-            let reply = await view.evaluate(PreviewBatch.readyScript(url: shown.url, timeoutMs: timeoutMs),
-                                            timeout: .milliseconds(timeoutMs + Self.grace))
+            let shown: (view: HiddenView, url: String)
+            if let reused { shown = reused } else {
+                shown = try await finishing { try await self.show(address, side: side, scale: scale) }
+                reused = shown
+                note("loaded")
+                try requireOpen()
+            }
+            let view = shown.view, remaining = max(500, Int((deadline - ProcessInfo.processInfo.systemUptime) * 1000))
+            let timeoutMs = isReusing ? remaining : min(remaining, 30000)
+            let script = PreviewBatch.readyScript(url: shown.url, timeoutMs: timeoutMs, reusing: isReusing, isPainted: true)
+            let reply = await withTaskCancellationHandler {
+                await Task { await view.evaluate(script, timeout: .milliseconds(timeoutMs + Self.grace)) }.value
+            } onCancel: {
+                guard waitForPictures else { return }
+                Task { @MainActor in await self.stopWaiting(view) }
+            }
+            // Drawn once, a batch is only measured again.
+            let wasReusing = isReusing
+            isReusing = false
             if let failure = reply.failure {
                 try requirePage(view, failure, reply.message)
                 problem = reply.message ?? failure
+                // It may not have begun.
+                if wasReusing { reused = nil }
             } else {
                 switch PreviewBatch.answer(reply.value) {
                 case .failed(let message):
+                    // What a batch that failed leaves on the page is not drawn over.
+                    discard()
                     throw EditorError(message)
-                case .ready(let tiles, let targets):
+                case .ready(let tiles, let targets, let drawn):
+                    page?.batches += 1
+                    note("drawn")
+                    try requireOpen()
                     // The page clips at its viewport (only the visible viewport is pictured), so grow
                     // the view until every tile is inside it. Growth does not move the grid — nothing in the
                     // batch page observes resizes — it only reveals more of it, but the tiles are measured
                     // again anyway so the capture always matches what is drawn now.
-                    let content = tiles.reduce(CGRect.null) { $0.union($1.rect) }
-                    if Self.grow(view, toFitWidth: content.maxX, height: content.maxY) {
-                        try await Task.sleep(for: .milliseconds(50))
+                    let content = tiles.reduce(CGRect(origin: .zero, size: drawn.size)) { $0.union($1.rect) }
+                    if Self.grow(view, toFitWidth: content.maxX, height: content.maxY + PreviewSentinel.height) {
+                        try await Task.sleep(for: .milliseconds(20))
                         continue
                     }
                     do {
-                        let pngs = try await captureTiles(tiles, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
-                        return PreviewBatchResult(pngs: pngs, targets: targets)
+                        let pngs = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
+                        note("pictured")
+                        return PreviewBatchResult(pngs: pngs, targets: targets, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
                     }
                 case .rendering:
                     problem = "the layout previews are still rendering"
+                    // The page cannot draw this one, whose template is another: it is loaded again.
+                    if wasReusing { reused = nil; continue }
                 }
             }
             try await Task.sleep(for: .milliseconds(50))
@@ -161,19 +193,87 @@ final class CEFPreviewRenderer: PreviewRenderer {
         throw EditorError("Timed out preparing the layout previews: \(problem)")
     }
 
-    /// Captures each measured tile as a PNG `tilePixelWidth` wide, keyed by the choice it renders (its
-    /// layout ID, or `"__blank__"`). Cancellation and close land between tiles, so a batch a spread
-    /// switch has already superseded stops mid-way instead of capturing the rest.
-    private func captureTiles(_ tiles: [PreviewTile], in view: HiddenView, scale: Double,
+    /// The page as the last batch left it, if it can draw another one, and the batch's address there.
+    private func reusable(_ url: String, side: CGFloat, scale: Double) async throws -> (view: HiddenView, url: String)? {
+        guard let current = page, !current.view.isGone, current.scale == scale, (1..<Self.maxBatches).contains(current.batches) else { return nil }
+        let preview = try await source.prepare(current.id, url)
+        try requireOpen()
+        guard preview.network == current.network else { return nil }
+        _ = Self.grow(current.view, toFitWidth: side, height: side)
+        return (current.view, preview.url)
+    }
+    /// A page is loaded again after this many batches: what it holds, and the requests it may send, have an end.
+    private static let maxBatches = 200
+
+    /// Does the work to its end, also when the task is cancelled meanwhile: a page is closed with a job that is cancelled.
+    private func finishing<Value: Sendable>(_ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        try await Task { try await work() }.value
+    }
+
+    /// Nobody wants the pictures any more that a batch on this page waits for.
+    private func stopWaiting(_ view: HiddenView) async {
+        guard let page, page.view === view else { return }
+        // Loading, it would not hear.
+        if page.batches == 0 { return discard() }
+        _ = await view.evaluate("window.imageflowStopPanelBatch?.()", timeout: .seconds(5))
+    }
+
+    /// The tallest part of the page that is pictured at once, in points: a surface has at most 16384 pixels.
+    private static let maxCaptureHeight: CGFloat = 3000
+
+    /// Pictures the grid, in one piece unless it is very tall, and cuts out each measured tile as a PNG `tilePixelWidth` wide, keyed by the choice it
+    /// renders (its layout ID, or `"__blank__"`). Picturing each tile by itself takes some three frames of the page for each. `bottom`: where the tiles end and the strip
+    /// is, without which the picture is older than the tiles.
+    private func captureTiles(_ tiles: [PreviewTile], above bottom: CGFloat, _ sentinel: PreviewSentinel, in view: HiddenView, scale: Double,
                               tilePixelWidth: Int) async throws -> [String: Data] {
+        var parts: [(rect: CGRect, tiles: [PreviewTile])] = []
+        for tile in tiles.sorted(by: { $0.rect.minY < $1.rect.minY }) {
+            if let last = parts.last, tile.rect.maxY - last.rect.minY <= Self.maxCaptureHeight { parts[parts.count - 1] = (last.rect.union(tile.rect), last.tiles + [tile]) }
+            else { parts.append((tile.rect, [tile])) }
+        }
+        let strip = CGRect(x: 0, y: bottom, width: PreviewSentinel.cell * Double(PreviewSentinel.cells), height: PreviewSentinel.height)
+        parts[parts.count - 1].rect = parts[parts.count - 1].rect.union(strip)
         var pngs: [String: Data] = [:]
-        for tile in tiles {
-            try requireOpen()
-            let png = try await view.capture(tile.rect, scale: Double(tilePixelWidth) / (tile.rect.width * scale),
-                                             timeout: .seconds(30))
-            pngs[tile.id] = try await Self.resized(png, pixelWidth: tilePixelWidth)
+        // The part with the strip first: once it is there, so is everything above.
+        for (index, part) in parts.enumerated().reversed() {
+            let rect = part.rect.integral, strip = index == parts.count - 1 ? strip : nil
+            for attempt in 0... {
+                try requireOpen()
+                let png = try await finishing { try await view.capture(rect, scale: 1, timeout: .seconds(30)) }
+                if let found = try await Self.tiles(part.tiles, in: png, of: rect, strip, sentinel, pixelWidth: tilePixelWidth) {
+                    pngs.merge(found) { $1 }
+                    break
+                }
+                guard attempt < 20 else { throw EditorError("The layout previews were not painted.") }
+                try await Task.sleep(for: .milliseconds(20 * (attempt + 1)))
+            }
         }
         return pngs
+    }
+
+    /// Off the main thread. Nil when the strip is not in the image.
+    nonisolated private static func tiles(_ tiles: [PreviewTile], in png: Data, of rect: CGRect, _ strip: CGRect?, _ sentinel: PreviewSentinel,
+                                          pixelWidth: Int) async throws -> [String: Data]? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            throw EditorError("The snapshot was not a PNG image.")
+        }
+        let scale = CGFloat(image.width) / rect.width
+        func pixels(_ part: CGRect) -> CGRect {
+            let left = ((part.minX - rect.minX) * scale).rounded(), top = ((part.minY - rect.minY) * scale).rounded()
+            return CGRect(x: left, y: top, width: ((part.maxX - rect.minX) * scale).rounded() - left, height: ((part.maxY - rect.minY) * scale).rounded() - top)
+        }
+        if let strip, !sentinel.isIn(image, at: pixels(strip)) { return nil }
+        return try await withThrowingTaskGroup(of: (String, Data).self) { group in
+            for tile in tiles {
+                let place = pixels(tile.rect)
+                group.addTask {
+                    guard let part = image.cropping(to: place) else { throw EditorError("A layout preview is outside its page.") }
+                    return (tile.id, try PreviewImage.png(part, pixelWidth: pixelWidth))
+                }
+            }
+            return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
+        }
     }
 
     func close() async {
@@ -204,6 +304,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             try requireOpen()
             _ = Self.grow(current.view, toFitWidth: side, height: side)
             if preview.network == current.network, current.view.navigate(to: preview.url) {
+                page?.batches = 0
                 try await current.view.loaded(timeout: .seconds(Self.budget))
                 return (current.view, preview.url)
             }
@@ -223,7 +324,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
             return try await source.load(id, resource, upload)
         }) else { throw EditorError("Cannot create the preview page.") }
         opened = true
-        page = (id, view, network, scale)
+        page = (id, view, network, scale, 0)
         try await view.loaded(timeout: .seconds(Self.budget))
         return (view, preview.url)
     }

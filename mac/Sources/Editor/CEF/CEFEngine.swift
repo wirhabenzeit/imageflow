@@ -97,6 +97,9 @@ final class CEFEngine: EditorEngine {
               abs(rect.width - view.bounds.width) <= 1, abs(rect.height - view.bounds.height) <= 1 else {
             throw EditorError("The live sheet does not fill the editor view.")
         }
+        // Zoomed in far, the browser paints only a part of the sheet.
+        await withCheckedContinuation { ready in IFSurfaceHoldWhole(view) { ready.resume() } }
+        defer { IFSurfaceReleaseWhole(view) }
         return try await capture(view, .zero, scale: 1)
     }
 

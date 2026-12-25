@@ -47,9 +47,17 @@ final class CanvasScrollView: NSScrollView {
         observations.forEach(NotificationCenter.default.removeObserver)
     }
 
+    /// The grey around the sheets, as in Electron (`--canvas-surface` of src/theme.css). The system's colour for this is as light as a
+    /// page on newer systems, so a page with a light background had no visible edge.
+    static let surface = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x1e / 255, green: 0x1e / 255, blue: 0x1e / 255, alpha: 1)
+            : NSColor(srgbRed: 0xde / 255, green: 0xde / 255, blue: 0xde / 255, alpha: 1)
+    }
+
     private func configure() {
         drawsBackground = true
-        backgroundColor = .underPageBackgroundColor
+        backgroundColor = Self.surface
         borderType = .noBorder
         hasVerticalScroller = true
         hasHorizontalScroller = true

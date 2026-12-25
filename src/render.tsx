@@ -1830,15 +1830,20 @@ async function settle(images: HTMLImageElement[]) {
   return decoded;
 }
 
-async function finishLayoutPreviews(root: HTMLElement, query = new URLSearchParams(location.search)) {
+// `stopped`: resolved when nobody wants the previews any more, so that a batch does not wait for its pictures then.
+async function finishLayoutPreviews(root: HTMLElement, query = new URLSearchParams(location.search), stopped?: Promise<void>) {
+  performance.mark('tiles.laidout');
   await settleRestoredImages();
+  performance.mark('tiles.restored');
   const sentinel = parseSentinel(query.get('sentinel'));
   if (sentinel && window.parent === window) {
-    await settleRenderedImages();
+    await (stopped ? Promise.race([settleRenderedImages(), stopped]) : settleRenderedImages());
+    performance.mark('tiles.maps');
     await settle(decodable(root));
     paintSentinel(sentinel, window.imageflowLayoutGeometry!.height);
   }
   if (sentinel || isRefit()) await afterPaint();
+  performance.mark('tiles.painted');
 }
 
 type SharedPanelRender = {
@@ -1849,6 +1854,7 @@ type SharedPanelRender = {
   getError: () => unknown;
   // False once a newer batch has been asked for: the run stops at its next pause and leaves the page to that batch.
   current: () => boolean;
+  stopped: Promise<void>;
 };
 
 // Renders one spread in every layout of the template, carrying its content over the way switching layouts does.
@@ -1905,6 +1911,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   try {
     flushSync(() => react.render(renderPreviewList({ requested: previewRequested })));
     if (renderError()) throw renderError();
+    performance.mark('tiles.react');
     const needed = format.facingPages ? previews.filter(({ definition, targetPage, crop, planned }) => {
       if (!targetPage || !crop || !previewRequested.has(definition + ':' + crop)) return false;
       const other = targetPage === 'left' ? 'right' : 'left';
@@ -1964,7 +1971,9 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   } finally {
     pauseRenderedImages(false);
   }
+  performance.mark('tiles.facing');
   await settle(decodable(root));
+  performance.mark('tiles.photos');
   if (shared && !shared.current()) return;
   const containers = root.querySelectorAll<HTMLElement>('.if-spread-container');
   const sheets = previews.map(({ definition, spread, crop }, n) => {
@@ -1997,7 +2006,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   });
   if (offerBlank) sheets.push({ spread: '__blank__', sheet: containers[containers.length - 1].querySelector<HTMLElement>('.if-sheet')! });
   layoutBook(root, sheets, 'layouts', format);
-  await finishLayoutPreviews(root, shared?.query);
+  await finishLayoutPreviews(root, shared?.query, shared?.stopped);
   if (shared && !shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: anchors.anchors });
 }
@@ -2703,7 +2712,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   const sheets = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].map((container) =>
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
-  await finishLayoutPreviews(root, shared?.query);
+  await finishLayoutPreviews(root, shared?.query, shared?.stopped);
   if (shared && !shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
 }
@@ -2922,6 +2931,7 @@ export async function startRender(root: HTMLElement) {
       };
     }
     step('data');
+    performance.mark('tiles.data');
     document.title = book.project.title;
     const base = document.createElement('base');
     base.href = new URL('./', book.template.script).href;
@@ -2977,6 +2987,7 @@ export async function startRender(root: HTMLElement) {
     const format = resolveFormat(template.format);
     const query = new URLSearchParams(location.search);
     step('template');
+    performance.mark('tiles.template');
     // The editor's panels need only the template's declarations (layout names, settings), not the rendered book: its
     // book view tells them now, so they fill in while the spreads still render.
     window.imageflowTemplate = info;
@@ -3049,6 +3060,7 @@ export async function startRender(root: HTMLElement) {
       let renderError: unknown;
       const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
       let batchRun = 0;
+      let stopBatch = () => {};
       // The batch the page is running. The app returns a cancelled capture's window to its pool at once, while that
       // batch may still be waiting for fonts or pictures; a new batch waits for it, so two never share the root.
       let running: Promise<unknown> = Promise.resolve();
@@ -3073,7 +3085,8 @@ export async function startRender(root: HTMLElement) {
         });
       };
 
-      const runPanelBatch = async (batchQuery: URLSearchParams, navigate: boolean, myRun: number) => {
+      const runPanelBatch = async (batchQuery: URLSearchParams, navigate: boolean, myRun: number, stopped: Promise<void>) => {
+        configureRenderedImages({ restoredOnly: batchQuery.get('pictures') === 'restored' });
         if (navigate) {
           resetRenderReady();
           window.imageflowLayoutGeometry = undefined;
@@ -3090,7 +3103,7 @@ export async function startRender(root: HTMLElement) {
         root.removeAttribute('style');
         if (panelView === 'layouts') {
           const shared: SharedPanelRender = { react, sequence, index: baseIndex, query: batchQuery, getError: () => renderError,
-            current: () => myRun === batchRun };
+            current: () => myRun === batchRun, stopped };
           const spreadId = batchQuery.get('spread') ?? '';
           if (spreadId === coverInstance) {
             await renderCoverLayouts(root, book, template, info!, sequence, shared);
@@ -3174,7 +3187,7 @@ export async function startRender(root: HTMLElement) {
         const coverDrawn = coverContainer?.querySelector<HTMLElement>('.if-cover-sheet');
         if (covered && coverDrawn) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width, heightMm: covered.cover.geometry.sheet.height });
         layoutBook(root, laidOut, panelView, format, undefined, true);
-        await finishLayoutPreviews(root, batchQuery);
+        await finishLayoutPreviews(root, batchQuery, stopped);
         if (myRun !== batchRun) return;
         publish({ state: 'ready', template: info!, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: baseIndex.anchors });
       };
@@ -3182,14 +3195,17 @@ export async function startRender(root: HTMLElement) {
       const startPanelBatch = (batchQuery: URLSearchParams, navigate: boolean, revisionData?: RenderProject, revisionId?: string) => {
         // Counted before waiting, so the batch still running stops at its next pause instead of finishing.
         const myRun = ++batchRun;
+        stopBatch();
+        const stopped = new Promise<void>((resolve) => { stopBatch = resolve; });
         const run = running.then(() => {
           if (myRun !== batchRun) return undefined;
           if (revisionData) updatePanelBook(revisionData, revisionId ?? '');
-          return runPanelBatch(batchQuery, navigate, myRun);
+          return runPanelBatch(batchQuery, navigate, myRun, stopped);
         });
         running = run.catch(() => {});
         return { run, myRun };
       };
+      window.imageflowStopPanelBatch = () => { batchRun++; stopBatch(); };
       window.imageflowRunPanelBatch = async (search: string, revisionData?: RenderProject, revisionId?: string) => {
         const { run, myRun } = startPanelBatch(new URLSearchParams(search), true, revisionData, revisionId);
         try {

@@ -36,7 +36,8 @@ static NSString *IFStringFromUserFree(cef_string_userfree_t string) {
 @property(nonatomic, strong) NSCursor *cursor;
 @property(nonatomic) BOOL popupVisible;
 @property(nonatomic) BOOL popupPainted;
-@property(nonatomic) cef_rect_t popupRect;
+@property(nonatomic) cef_rect_t popupRect;    // Where it is shown, in the page's layout.
+@property(nonatomic) cef_rect_t popupPlace;   // Where the browser has it, in its own view.
 @property(nonatomic) NSUInteger popupShows;
 @property(nonatomic) NSUInteger popupPaints;
 @property(nonatomic) NSSize popupPixels;
@@ -271,17 +272,11 @@ int IFSurfaceMouseButton(NSView *view, NSEvent *event, uint32_t *flags) {
   IFSurface *surface = _surface;
   CALayer *host = surface.layer;
   if (!_popupLayer || !host) return;
-  const NSSize layout = surface.layoutSize;
-  const CGSize bounds = host.bounds.size.width >= 1 && host.bounds.size.height >= 1
-      ? host.bounds.size : CGSizeMake(layout.width, layout.height);
-  const double kx = bounds.width / std::max(layout.width, 1.), ky = bounds.height / std::max(layout.height, 1.);
   const cef_rect_t rect = _popupRect;
-  const BOOL flipped = host.isGeometryFlipped;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _popupLayer.geometryFlipped = flipped;
-  _popupLayer.frame = CGRectMake(rect.x * kx, flipped ? rect.y * ky : bounds.height - (rect.y + rect.height) * ky,
-                                 rect.width * kx, rect.height * ky);
+  _popupLayer.geometryFlipped = host.isGeometryFlipped;
+  _popupLayer.frame = IFLayerRect(surface, NSMakeRect(rect.x, rect.y, rect.width, rect.height));
   _popupLayer.hidden = !(_popupVisible && _popupPainted);
   [CATransaction commit];
 }
@@ -398,6 +393,15 @@ int IFSurfaceMouseButton(NSView *view, NSEvent *event, uint32_t *flags) {
 }
 @end
 
+static bool IFMouseInPopup(NSView *view, double x, double y, cef_mouse_event_t *mouse) {
+  IFSurfaceInput *input = objc_getAssociatedObject(view, &kIFInputKey);
+  const cef_rect_t shown = input.popupRect, place = input.popupPlace;
+  if (!input.popupVisible || !NSPointInRect(NSMakePoint(x, y), NSMakeRect(shown.x, shown.y, shown.width, shown.height))) return false;
+  mouse->x = place.x + (int)((x - shown.x) * place.width / shown.width);
+  mouse->y = place.y + (int)((y - shown.y) * place.height / shown.height);
+  return true;
+}
+
 void IFResetSurfaceInput(NSView *view) {
   IFSurfaceInput *input = objc_getAssociatedObject(view, &kIFInputKey);
   [input resetPopup];
@@ -433,10 +437,7 @@ bool IFSurfaceWheelAt(NSView *view, NSPoint point, double dx, double dy, bool pr
   const double scale = std::max(0.01, [view convertSize:NSMakeSize(1, 0) toView:nil].width);
   const double unit = (precise ? 1. : 40.) / scale;
   IFWithHost(view, ^(cef_browser_host_t *host) {
-    cef_mouse_event_t mouse{};
-    mouse.x = floor(point.x);
-    mouse.y = floor(point.y);
-    mouse.modifiers = modifiers;
+    cef_mouse_event_t mouse = IFMouseAt(view, point.x, point.y, modifiers);
     host->send_mouse_wheel_event(host, &mouse, (int)lround(dx * unit), (int)lround(dy * unit));
   });
   return true;
@@ -451,6 +452,7 @@ bool IFSurfaceHandleWheel(NSView *view, NSEvent *event) {
 
 NSString *IFSurfaceDebugState(NSView *view) {
   if (![view isKindOfClass:IFSurface.class]) return nil;
+  IFSurface *surface = (IFSurface *)view;
   IFSurfaceInput *input = IFInput(view);
   const cef_rect_t rect = input.popupRect;
   CALayer *host = view.layer;
@@ -466,11 +468,24 @@ NSString *IFSurfaceDebugState(NSView *view) {
     },
     @"menu": @{@"open": @(input.menuCallback != nullptr), @"shows": @(input.menuShows),
                @"items": input.menuLog ?: @[]},
+    @"paint": @{
+      @"steady": @(surface.paint == IFPaint::steady && !surface.settling), @"presented": @(surface.presented), @"refused": @(surface.refused),
+      @"density": @(surface.shown.density()), @"needed": @(surface.needed), @"colors": surface.watchedColors ?: @[],
+      @"part": NSStringFromRect(surface.shown.rect()), @"width": @(surface.shown.width * 2), @"height": @(surface.shown.height * 2),
+      @"covers": @(NSContainsRect(NSInsetRect(surface.shown.rect(), -0.6, -0.6),
+                                  NSIntersectionRect(view.visibleRect, (NSRect){NSZeroPoint, surface.layoutSize}))),
+    },
     @"layer": @{@"flipped": @(host.isGeometryFlipped),
                 @"bounds": @[@(host.bounds.size.width), @(host.bounds.size.height)]},
   };
   NSData *json = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
   return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+}
+
+void IFSurfaceWatch(NSView *view, double x, double y) {
+  IFSurface *surface = (IFSurface *)view;
+  surface.watched = NSMakePoint(x, y);
+  surface.watchedColors = [NSMutableArray array];
 }
 
 static NSMenuItem *IFFindItem(NSMenu *menu, NSInteger command) {
@@ -612,7 +627,8 @@ cef_context_menu_handler_t *IFMakeContextMenuHandler(IFSurface *surface) {
     IFMenuTarget *target = [[IFMenuTarget alloc] init];
     NSMutableArray *log = [NSMutableArray array];
     NSMenu *built = input ? IFBuildMenu(model, target, log, 0) : nil;
-    const NSPoint point = NSMakePoint(params->get_xcoord(params), params->get_ycoord(params));
+    NSPoint point = NSMakePoint(params->get_xcoord(params), params->get_ycoord(params));
+    if (view) point = IFLayoutRect(view, (NSRect){point, NSZeroSize}).origin;
     IFRelease(model);
     IFRelease(params);
     IFRelease(frame);
@@ -673,7 +689,15 @@ void IFInstallPopupSupport(cef_render_handler_t *render) {
     browser->base.release(&browser->base);
   };
   render->on_popup_size = [](cef_render_handler_t *self, cef_browser_t *browser, const cef_rect_t *rect) {
-    [IFInput(((IFRender *)self)->surface) setPopupRect:*rect];
+    IFSurface *view = ((IFRender *)self)->surface;
+    // Chromium makes a dropdown larger with the pinch zoom, and not with the emulation scale. Shown above its control, it
+    // keeps its lower edge there.
+    NSRect place = IFLayoutRect(view, NSMakeRect(rect->x, rect->y, rect->width, rect->height));
+    const double larger = view.raster.scale;
+    if (NSMaxY(place) <= NSMinY(view.caret) + 1) place.origin.y -= place.size.height * (larger - 1);
+    IFInput(view).popupPlace = *rect;
+    [IFInput(view) setPopupRect:{(int)lround(place.origin.x), (int)lround(place.origin.y),
+                                 (int)lround(place.size.width * larger), (int)lround(place.size.height * larger)}];
     browser->base.release(&browser->base);
   };
 }

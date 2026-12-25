@@ -202,10 +202,16 @@ Each build compiles its own `EditorPresentation.swift`. Only WebKit includes the
 zoom transform and screenshot cover.
 
 The live sheet is an AppKit view inside the scrolling document. Its bounds map mouse and drag
-coordinates into a 1200 CSS pixel wide viewport. Zoom and monitor changes select a raster scale
-in 0.5 steps from 1 to 3. The layer keeps its previous image until a matching paint arrives.
-The log identifies the paint path, dimensions and synchronous copy time for the first frame at
-each size. That time excludes the IOSurface lock, downstream compositing and display latency.
+coordinates into a 1200 CSS pixel wide viewport, whose device scale is always 2: a sheet's frame has a process of its own and
+learns of a new scale apart from its new size, so it would paint a frame laid out for the wrong width. Zoom changes only
+how Chromium paints the page (DevTools' emulation scale and the pinch zoom), which no layout sees. Up to 3 pixels
+per CSS pixel the texture shows the whole sheet, in steps of 0.5; above that it shows the part in view at the screen's own resolution,
+so its size follows the window and not the zoom, and scrolling out of the part asks for another.
+The raster follows when the zoom pauses for 60 ms. Until then, and until the new paint is there, the previous image is stretched.
+The size of a frame does not tell what it shows: after a change the page marks two corners of what it should paint, and the first frame
+without the marks after one with both in place is the next to be presented (`IFTakes` in `Surface.inc`). `checks/zoom.mjs` holds all this.
+The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
+each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
 
 The assets check exercises viewport and iframe size, layer raster width, native hit testing,
 text composition, drag selection, and crop and inline text geometry across zoom. The sidebar check
@@ -222,7 +228,7 @@ and try dead keys and candidate windows with your usual keyboard layout.
 CEF lends the IOSurface only during the paint callback, so this version
 uses a Metal blit into an app-owned IOSurface and waits for completion before returning to CEF.
 It reuses up to three surfaces per size, skipping the current image and surfaces still in use.
-A 3600 × 1818 BGRA frame alone costs about 25 MiB. Software paints and unsupported textures
+A 3600 × 1818 BGRA frame alone costs about 25 MiB, a part in a window that fills a 5K display about 40 MiB. Software paints and unsupported textures
 use a CPU copy into an immutable CGImage. Sheet changes still use the existing service readiness
 and preview capture protocol. Live editor accessibility remains incomplete.
 

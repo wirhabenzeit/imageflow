@@ -49,6 +49,9 @@ type Settings = { mode: RenderMode; pixelRatio: number; concurrency: number; tim
   pictureScopes?: Record<string, string>; templateHash?: string;
   // Layout previews: a picture not in the cache shows a stand-in instead of being drawn.
   standIns?: boolean;
+  // A picture that is neither in the cache nor stood in for keeps its placeholder and is not drawn: the native app shows its
+  // layout tiles at once so, and draws the missing pictures afterwards.
+  restoredOnly?: boolean;
   // Time pictures by the clock even with a preview cache: the design proof's hidden window may draw no frames.
   wallClock?: boolean };
 export type RenderedImageFailure = { label: string; message: string; spread?: string; element?: string; page?: PageSide; timedOut: boolean };
@@ -461,6 +464,7 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
         if (stale && !controller.signal.aborted) await show(stale, false).catch(() => false);
         if (controller.signal.aborted) return;
       }
+      if (!cached && settings.restoredOnly) return;
       if (!cached) restored();
       const blob = cached ?? await slot(async () => {
         controller.signal.throwIfAborted();
