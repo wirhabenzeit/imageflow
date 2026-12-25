@@ -673,7 +673,7 @@ final class AssetStripTests: XCTestCase {
 
     func testStripAppliesStateTabsAndFilters() {
         let (_, strip) = makeStrip()
-        XCTAssertEqual(strip.preferredHeight, 164)
+        XCTAssertEqual(strip.preferredHeight, 170)
         strip.apply(AssetState(photos: (0..<9).map { photo("p\($0)") },
                                texts: (0..<3).map { text("t\($0)") }))
         XCTAssertEqual(strip.visibleCount, 9)
@@ -1195,5 +1195,49 @@ final class ParameterInspectorTests: XCTestCase {
 
     private func allSubviews(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + allSubviews(of: $0) }
+    }
+}
+
+final class SwappedPagesTests: XCTestCase {
+    /// A sheet whose left page is red and whose right one is blue.
+    private func preview() throws -> URL {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 10, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for (x, color) in [(0, CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)), (20, CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))] {
+            context.setFillColor(color)
+            context.fill(CGRect(x: x, y: 0, width: 20, height: 10))
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("sheet.png")
+        try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:])).write(to: url)
+        return url
+    }
+    private func leftIsRed(_ image: CGImage) throws -> Bool {
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)).redComponent > 0.5
+    }
+
+    @MainActor
+    func testAStandInShowsTheHalvesExchangedAndKeepsItsPicture() async throws {
+        let url = try preview(), folder = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = SheetImageCache(), before = SheetItem(url: url)
+        await cache.prepareReplacement(before, pixelWidth: 40)
+        do {
+            let standIn = try XCTUnwrap(SheetItem(swappingPagesOf: before))
+            XCTAssertEqual(standIn.pixelSize, before.pixelSize)
+            cache.exchange(before, for: standIn)
+            XCTAssertFalse(try leftIsRed(XCTUnwrap(cache.nearestImage(for: standIn.id, bucket: 256))), "at once, from the picture there was")
+            // The sheet is drawn: its file is another. The stand-in still has the old one.
+            try Data().write(to: url, options: .atomic)
+            let fresh = SheetImageCache()
+            await fresh.prepareReplacement(standIn, pixelWidth: 40)
+            XCTAssertFalse(try leftIsRed(XCTUnwrap(fresh.nearestImage(for: standIn.id, bucket: 256))), "decoded from the file")
+            let back = try XCTUnwrap(SheetItem(swappingPagesOf: standIn))
+            await fresh.prepareReplacement(back, pixelWidth: 40)
+            XCTAssertTrue(try leftIsRed(XCTUnwrap(fresh.nearestImage(for: back.id, bucket: 256))), "swapped twice")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["sheet.png"], "no file is left behind")
+        XCTAssertNil(SheetItem(swappingPagesOf: SheetItem(url: url, placeholderSize: CGSize(width: 4, height: 1))))
     }
 }
