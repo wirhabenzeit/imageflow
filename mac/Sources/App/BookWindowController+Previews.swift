@@ -91,13 +91,15 @@ extension BookWindowController {
             throw EditorError("The book has no previews.")
         }
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil)
+        let cache = previewCache, summary = summary(of: urls[first])
+        let identity = Task.detached(priority: refreshing == nil ? .userInitiated : .utility) { () -> PreviewCache.Identity? in
+            guard let summary else { return nil }
+            return await cache.identity(summary)
+        }
         if let refreshing {
             pass.completed = Set(urls.indices).subtracting(refreshing)
         } else {
-            if let summary = summary(of: urls[first]) {
-                let cache = previewCache
-                pass.identity = await Task.detached(priority: .userInitiated) { await cache.identity(summary) }.value
-            }
+            pass.identity = await identity.value
             try Task.checkCancellation()
             // Nothing is drawn yet: from the start, with the book as it is now.
             if changedBeforeShown {
@@ -110,19 +112,34 @@ extension BookWindowController {
         previewPass = pass
         defer { if previewPass === pass { previewPass = nil } }
         if pass.completed.count == urls.count {
+            LaunchClock.note("previews")
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let newRenderer = { [engine, window] in
+        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine, window] in
             try await engine.makePreviewRenderer(window: window, source: source)
         }
         let renderer = try await newRenderer()
         do {
-            if pass.completed.isEmpty && refreshing == nil { try await drawFirst(first, pass, renderer) }
-            async let pictures: Void = drawPictures(pass, newRenderer)
-            // Leaving this scope on an error cancels the pictures and waits for their page to close.
-            try await drawSheets(pass, renderer)
-            try await pictures
+            if canvas.document.sheets.isEmpty { try await drawFirst(first, pass, renderer) }
+            // Leaving the group on an error cancels the others and waits for their pages to close.
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                pass.pagesDrawing = PreviewPass.sheetPages
+                for number in 0..<PreviewPass.sheetPages {
+                    group.addTask { @MainActor in
+                        let page = number == 0 ? renderer : try await newRenderer()
+                        do { try await self.drawSheets(pass, page) } catch {
+                            await page.close()
+                            throw error
+                        }
+                        await page.close()
+                    }
+                }
+                for _ in 0..<PreviewPass.picturePages { group.addTask { @MainActor in try await self.drawPictures(pass, newRenderer) } }
+                try await group.waitForAll()
+            }
+            LaunchClock.note("previews")
+            keepPreviews(pass, identity)
             fputs("Preview pass finished: \(urls.count) sheets, \(pass.failures) failures in \(pass.milliseconds) ms\n", stderr)
         } catch {
             // The renderer must finish closing before this pass ends, on the failing path too, so nothing the
@@ -130,7 +147,6 @@ extension BookWindowController {
             await renderer.close()
             throw error
         }
-        await renderer.close()
     }
 
     /// The first preview fixes the layout: every sheet of a book has the same format.
@@ -151,7 +167,9 @@ extension BookWindowController {
             currentRevision = ServiceURL.revision(urls[first])
         }
         showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
-        fputs("First preview: sheet \(first + 1) in \(pass.milliseconds) ms\n", stderr)
+        note(preview.pictures, of: first)
+        LaunchClock.note("first preview")
+        fputs("First preview: sheet \(first + 1) in \(pass.milliseconds) ms (\(preview.times))\n", stderr)
         select(first)
         pass.completed.insert(first)
         if pass.incomplete.contains(first) { sidebar.previewOwed(first) } else if !changed { sidebar.previewReady(first) }
@@ -159,7 +177,7 @@ extension BookWindowController {
         if changed { drawOutdatedPreviews() }
     }
 
-    /// Every sheet once, one at a time.
+    /// Every sheet once, one at a time in each page that does this.
     private func drawSheets(_ pass: PreviewPass, _ renderer: PreviewRenderer) async throws {
         while pass.completed.count < pass.urls.count {
             // Yield to the editor during a handoff and to the layout picker's tiles, and re-read the viewport after every capture.
@@ -169,14 +187,15 @@ extension BookWindowController {
             let lacking = Set(document.sheets.indices.filter { !document.sheets[$0].isReadable })
             guard let index = nextPreviewIndex(excluding: pass.completed, selected: requested,
                                                frames: document.sheetFrames, visible: document.visibleRect, lacking: lacking) else { break }
-            pass.current = index
+            pass.current.insert(index)
+            defer { pass.current.remove(index) }
             pass.completed.insert(index)
-            guard isCurrent(index, pass), pass.isRefresh || !document.sheets[index].isReadable else { continue }
+            guard isCurrent(index, pass), needsPreview(index, pass) else { continue }
             do {
                 let preview = try await renderer.sheet(url: pass.urls[index], pixelWidth: PreviewCache.width, waitForPictures: false)
                 try Task.checkCancellation()
                 // A save can land while the old revision renders.
-                guard isCurrent(index, pass), pass.isRefresh || !document.sheets[index].isReadable else { continue }
+                guard isCurrent(index, pass), needsPreview(index, pass) else { continue }
                 if preview.pictures == .drawing {
                     pass.incomplete.insert(index)
                     sidebar.previewOwed(index)
@@ -184,10 +203,15 @@ extension BookWindowController {
                     if document.sheets[index].isReadable { continue }
                 }
                 try await show(preview, at: index, pass)
+                fputs("Preview: sheet \(index + 1) at \(pass.milliseconds) ms (\(preview.times))\n", stderr)
             } catch { try failed(index, error, pass) }
         }
-        pass.current = nil
-        pass.isDrawn = true
+        pass.pagesDrawing -= 1
+    }
+
+    /// A sheet may have left the editor meanwhile, and its picture is its preview then.
+    private func needsPreview(_ index: Int, _ pass: PreviewPass) -> Bool {
+        pass.isRefresh || !canvas.document.sheets[index].isReadable || sidebar.isPreviewOwed(index)
     }
 
     /// Whether the window still shows the sheet as `pass` draws it. Spreads can come and go while a sheet is drawn, before another pass replaces this one.
@@ -206,7 +230,8 @@ extension BookWindowController {
                 let document = canvas.document
                 guard let index = nextPreviewIndex(excluding: Set(0..<max(pass.urls.count, document.sheets.count)).subtracting(pass.incomplete), selected: requested,
                                                    frames: document.sheetFrames, visible: document.visibleRect) else {
-                    if pass.isDrawn {
+                    // One that is being drawn may have to give way, and is taken up again then.
+                    if pass.isDrawn, pass.picturing == 0 {
                         if previewPass === pass { previewPass = nil }
                         break
                     }
@@ -215,6 +240,8 @@ extension BookWindowController {
                 }
                 pass.incomplete.remove(index)
                 guard isCurrent(index, pass) else { continue }
+                pass.picturing += 1
+                defer { pass.picturing -= 1 }
                 if renderer == nil { renderer = try await newRenderer() }
                 guard let page = renderer else { break }
                 // A picture can take a minute. A page that is closed answers at once, so one that waits for a sheet nobody
@@ -236,6 +263,7 @@ extension BookWindowController {
                     try Task.checkCancellation()
                     guard isCurrent(index, pass) else { continue }
                     try await show(preview, at: index, pass)
+                    fputs("Preview: sheet \(index + 1) with its pictures at \(pass.milliseconds) ms (\(preview.times))\n", stderr)
                 } catch {
                     if gaveWay, !Task.isCancelled {
                         renderer = nil
@@ -272,6 +300,8 @@ extension BookWindowController {
         try Task.checkCancellation()
         guard isCurrent(index, pass) else { return }
         document.sheets[index] = item
+        // Unless it is a capture by now.
+        if capturedSheet != index { note(preview.pictures, of: index) }
         // A capture of the sheet that came while this was decoded has replaced the file, and says itself what the sheet is owed.
         if capturedSheet == index { sidebar.sync() }
         else if pass.incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
@@ -285,38 +315,64 @@ extension BookWindowController {
         previewCache.store(preview.png, index: index, spread: ServiceURL.spread(pass.urls[index]), identity: identity)
     }
 
+    /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the
+    /// same in it. So the next launch shows them all, whichever edit came last.
+    private func keepPreviews(_ pass: PreviewPass, _ identity: Task<PreviewCache.Identity?, Never>) {
+        guard changesToShow.isEmpty, let ids = sidebar.state?.ids, previewURLs == pass.urls, ids.count == canvas.document.sheets.count, ids.count == pass.urls.count else { return }
+        let cache = previewCache
+        let held = cache.hold(ids.indices.filter { canvas.document.sheets[$0].isReadable && !sidebar.dirtyIDs.contains(ids[$0]) && !lackingPreviews.contains(ids[$0]) }
+            .map { ($0, ServiceURL.spread(pass.urls[$0]), previewFile($0)) })
+        Task.detached(priority: .utility) { cache.keep(held, identity: await identity.value) }
+    }
+
+    func note(_ pictures: SheetPreview.Pictures, of index: Int) {
+        guard let ids = sidebar.state?.ids, ids.indices.contains(index) else { return }
+        if pictures == .drawn { lackingPreviews.remove(ids[index]) } else { lackingPreviews.insert(ids[index]) }
+    }
+
     private func failed(_ index: Int, _ error: Error, _ pass: PreviewPass) throws {
         try Task.checkCancellation()
         pass.failures += 1
         fputs("Preview failed for sheet \(index + 1): \(error.localizedDescription)\n", stderr)
     }
 
-    /// Shows the cached previews of an earlier launch, with placeholders for the rest, and opens the first sheet.
-    /// Returns the indices that were cached.
+    /// Shows the cached previews of an earlier launch, with placeholders for the rest, and opens the first sheet. One of the book as it was before stands in for
+    /// the sheet until the pass has drawn it. Returns the indices of those that are as they should be.
     private func loadCached(_ urls: [String], first: Int, identity: PreviewCache.Identity?) -> Set<Int> {
         guard let identity else { return [] }
         let expected = urls.indices.map { previewCache.url(index: $0, spread: ServiceURL.spread(urls[$0]), identity: identity) }
-        previewCache.prune(identity, keeping: expected)
+        let valid = Set(urls.indices.filter { previewCache.isValid(expected[$0]) })
+        let older = previewCache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, ServiceURL.spread(urls[$0])) }, identity: identity)
+        previewCache.prune(identity, keeping: expected + older.values)
         var cached: [Int: SheetItem] = [:]
-        for index in urls.indices where previewCache.isValid(expected[index]) {
+        for index in urls.indices {
+            guard let file = valid.contains(index) ? expected[index] : older[index] else { continue }
             let destination = previewFile(index)
-            guard (try? PreviewCache.materialize(expected[index], at: destination)) != nil else { continue }
+            guard (try? PreviewCache.materialize(file, at: destination)) != nil else { continue }
             let item = SheetItem(url: destination)
-            if item.isReadable { cached[index] = item }
+            // One of another format is no picture of this book.
+            if item.isReadable, valid.contains(index) || hasFormat(item) { cached[index] = item }
         }
-        fputs("Preview cache: \(cached.count) of \(urls.count) sheets cached\n", stderr)
+        let current = valid.intersection(cached.keys), outdated = Set(cached.keys).subtracting(current)
+        LaunchClock.note("cached previews")
+        fputs("Preview cache: \(current.count) of \(urls.count) sheets cached, \(outdated.count) as they were before\n", stderr)
         guard !cached.isEmpty else { return [] }
         let reference = cached[first] ?? cached.keys.sorted().compactMap { cached[$0] }.first
         let size = reference?.pixelSize ?? CGSize(width: PreviewCache.width, height: 1600)
         previewURLs = urls
         currentRevision = ServiceURL.revision(urls[first])
         showItems(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
+        if let ids = sidebar.state?.ids { sidebar.markDirty(Set(outdated.filter(ids.indices.contains).map { ids[$0] })) }
         select(first)
-        return Set(cached.keys)
+        return current
+    }
+    private func hasFormat(_ item: SheetItem) -> Bool {
+        guard let info = shownSheets?.info, let width = info.sheetWidthMM, let height = info.sheetHeightMM, width > 0, item.pixelSize.width > 0 else { return false }
+        return abs(item.pixelSize.height / item.pixelSize.width - height / width) < 0.01
     }
 }
 
-/// What the two pages of a preview pass share.
+/// What the pages of a preview pass share.
 @MainActor
 final class PreviewPass {
     let urls: [String]
@@ -326,10 +382,14 @@ final class PreviewPass {
     var completed: Set<Int> = []
     /// Those shown without the pictures their template draws, whose turn to be rendered with them has not come.
     var incomplete: Set<Int> = []
-    /// The sheet being rendered for the first time.
-    var current: Int?
+    /// The sheets being rendered for the first time.
+    var current: Set<Int> = []
+    /// How many pages still render sheets for the first time, and how many are waiting for a sheet's pictures.
+    var pagesDrawing = 1, picturing = 0
     /// Every sheet was rendered once: `incomplete` gets no more.
-    var isDrawn = false
+    var isDrawn: Bool { pagesDrawing == 0 }
+    /// How many pages draw at once. On a book of 43 sheets with 14 maps, on a Mac with 12 cores, one of each took 19 s, two of each 13 s, and three of each 12 s.
+    static let sheetPages = 2, picturePages = 2
     var failures = 0
     private let started = ProcessInfo.processInfo.systemUptime
     var milliseconds: Int { Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
@@ -341,7 +401,7 @@ final class PreviewPass {
     }
     /// Whether a visible sheet has not been rendered once.
     func lacksVisible(_ document: SheetDocumentView) -> Bool {
-        !isDrawn && visible(document).contains { $0 == current || !completed.contains($0) }
+        !isDrawn && visible(document).contains { current.contains($0) || !completed.contains($0) }
     }
     /// Whether the pictures of a visible sheet wait for those of this one, which is out of view.
     func isEclipsed(_ index: Int, _ document: SheetDocumentView) -> Bool {

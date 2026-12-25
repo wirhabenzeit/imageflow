@@ -525,6 +525,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// finishes first, then the document service commits the switch.
     func perform(_ definition: String) {
         let state = layoutPicker.state
+        // Another sheet is chosen, whose layouts are not on show yet.
+        guard stateSheet == book.requested else { return }
         queue(.layout(definition: definition), sheet: stateSheet, spread: state.spreadId, page: state.page)
     }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ensurePreviewPictureScope, PreviewPictureCache, respondPreviewPicture } from '../desktop/preview-picture-cache';
 import type { PictureSession } from '../desktop/preview-picture-cache';
-import { previewPictureUrl } from '../src/preview-picture';
+import { askPreviewPictures, previewPictureUrl } from '../src/preview-picture';
 
 const get = (cache: PreviewPictureCache, key: string, scope = 'template + permission') =>
   cache.respond(new Request('https://cache.test/picture'), scope, key);
@@ -109,4 +109,25 @@ test('warm revisions accept picture and place cache requests after /data without
 
   assert.equal((await respondPreviewPicture(session, request('PUT', [4, 5]), 'place', hash)).status, 204);
   assert.equal((await respondPreviewPicture(session, request('GET'), 'place', hash))?.status, 200);
+});
+
+test('a page that asks for several pictures at once waits for no miss, and is sent only what it reads', async () => {
+  const pictures: Record<string, string> = { '/b': 'second', '/c': 'third' }, asked: string[] = [], cut: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, { signal }: RequestInit) => {
+    asked.push(url);
+    signal!.addEventListener('abort', () => cut.push(url));
+    if (url === '/broken') throw new TypeError('failed');
+    return url in pictures ? new Response(pictures[url]) : new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const answers = askPreviewPictures(['/a', '/b', undefined, '/broken', '/c'], new AbortController().signal);
+    assert.deepEqual(asked, ['/a', '/b', '/broken', '/c'], 'before anything is read');
+    assert.equal(await answers.read('/a'), undefined);
+    assert.equal(await answers.read('/broken'), undefined);
+    assert.equal(await (await answers.read('/b'))!.text(), 'second');
+    answers.end();
+    assert.deepEqual(cut, ['/c']);
+    assert.equal(await answers.read('/c'), undefined);
+  } finally { globalThis.fetch = real; }
 });

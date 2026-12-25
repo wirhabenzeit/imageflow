@@ -16,6 +16,27 @@ export async function readPreviewPicture(url: string, signal: AbortSignal) {
   } catch { return undefined; }
 }
 
+/**
+ * Asks for all of `urls` at once, for a page that shows many pictures and has few of them: one after the other, each miss
+ * takes a round trip. Returns what reads one of them, as `readPreviewPicture` does; only what is read is sent in full.
+ */
+export function askPreviewPictures(urls: (string | undefined)[], signal: AbortSignal) {
+  const asked = new Map(urls.filter((url) => url !== undefined).map((url) => {
+    const unwanted = new AbortController();
+    const answer = fetch(url, { signal: AbortSignal.any([signal, unwanted.signal, AbortSignal.timeout(5000)]), cache: 'no-store' }).catch(() => undefined);
+    return [url, { answer, unwanted }] as const;
+  }));
+  return {
+    async read(url: string) {
+      const response = await asked.get(url)?.answer;
+      asked.delete(url);
+      try { return response?.ok ? await response.blob() : undefined; } catch { return undefined; }
+    },
+    /** The rest is not needed. */
+    end() { for (const { unwanted } of asked.values()) unwanted.abort(); asked.clear(); },
+  };
+}
+
 export async function savePreviewPicture(url: string, blob: Blob) {
   // Sent as bytes, not as a Blob: the native app's preview pages cannot read a Blob body (Chromium keeps it apart
   // from the request).

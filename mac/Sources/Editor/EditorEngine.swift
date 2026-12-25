@@ -50,6 +50,8 @@ protocol PreviewSource: AnyObject {
     /// The page is about to show the render at `url`: its address there, and the sites it may reach.
     func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String])
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
+    /// What answers in place of `load`, where that needs nothing of the main thread.
+    var answer: HiddenPageAnswer? { get }
     /// The page is closed, or never was.
     func release(_ page: String)
     /// For an engine that loads renders from where the editor's page is: the session the render origin requires.
@@ -67,6 +69,8 @@ protocol PreviewRenderer: AnyObject {
     /// with the marked text targets the layouts draw. Without `waitForPictures`, a picture the template draws (a map) that is not kept
     /// from before is left out, and the result says so (`isOwed`), where the engine can do that. A batch whose task is cancelled ends soon.
     func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult
+    /// Returns when a batch that is drawn may be pictured.
+    var beforePictured: (@MainActor () async -> Void)? { get set }
     func close() async
 }
 
@@ -83,6 +87,8 @@ struct SheetPreview {
 
     let png: Data
     let pictures: Pictures
+    /// What the time went into, for the log.
+    var times = ""
 }
 
 enum PreviewImage {

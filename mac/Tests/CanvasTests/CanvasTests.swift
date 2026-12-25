@@ -780,7 +780,7 @@ final class LayoutPickerTests: XCTestCase {
         XCTAssertEqual(picker.renderedTileCount, 2)
     }
 
-    func testAnotherSheetsStateNeverStandsInForTheNewChoices() {
+    func testAnotherSheetsTilesNeverCountAsThoseOfTheNewChoices() {
         let (_, picker) = makePicker()
         picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"),
                      images: ["a": image(), "b": image()])
@@ -789,6 +789,34 @@ final class LayoutPickerTests: XCTestCase {
         XCTAssertEqual(picker.state.spreadId, "dunes")
         XCTAssertEqual(picker.state.choices.map(\.id), ["x"])
         XCTAssertEqual(picker.renderedTileCount, 0, "another page's previews do not depict these choices")
+        XCTAssertEqual(picker.looks, ["x": .empty])
+    }
+
+    func testTheTilesOfTheLastSheetStayUntilThoseOfTheNextReplaceThemAll() {
+        let (_, picker) = makePicker()
+        picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"), images: nil)
+        XCTAssertEqual(picker.looks, ["a": .placeholder, "b": .placeholder], "nothing was there to keep")
+        picker.applyImages(["a": image(), "b": image()], for: "k1")
+        picker.apply(state(choices: [choice("a"), choice("b"), choice("c")], current: "b", previewKey: "k2", spreadId: "dunes"), images: nil)
+        XCTAssertEqual(picker.state.current, "b")
+        XCTAssertEqual(picker.looks, ["a": .earlier, "b": .earlier, "c": .empty])
+        XCTAssertEqual(picker.renderedTileCount, 0, "they are not the previews of this sheet")
+        // Two sheets on, before any preview came: still those that were on show.
+        picker.apply(state(choices: [choice("a"), choice("c")], current: "a", previewKey: "k3", spreadId: "coves"), images: nil)
+        XCTAssertEqual(picker.looks, ["a": .earlier, "c": .empty])
+        picker.applyImages(["a": image()], for: "k2")
+        XCTAssertEqual(picker.looks, ["a": .earlier, "c": .empty], "of a sheet that is left")
+        picker.applyImages(["a": image()], for: "k3")
+        XCTAssertEqual(picker.looks, ["a": .preview, "c": .placeholder], "all at once: one that could not be drawn says so")
+    }
+
+    func testTilesOfAnotherSheetDoNotStayForLong() {
+        let (_, picker) = makePicker()
+        picker.apply(state(choices: [choice("a")], current: "a", previewKey: "k1"), images: ["a": image()])
+        picker.apply(state(choices: [choice("a")], current: "a", previewKey: "k2", spreadId: "dunes"), images: nil)
+        XCTAssertEqual(picker.looks, ["a": .earlier])
+        RunLoop.main.run(until: Date().addingTimeInterval(LayoutPickerView.patience + 0.2))
+        XCTAssertEqual(picker.looks, ["a": .placeholder])
     }
 }
 

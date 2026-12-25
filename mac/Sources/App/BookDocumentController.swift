@@ -93,7 +93,9 @@ final class BookDocumentController: NSDocumentController {
             await setup.sync.scheduler.failedToOpen(opening, CancellationError())
             return open
         }
+        LaunchClock.note("book read")
         let document = await BookDocument.make(session, parts, setup, opening)
+        LaunchClock.note("document")
         addDocument(document)
         return document
     }
