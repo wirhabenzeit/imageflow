@@ -682,7 +682,8 @@ cef_keyboard_handler_t *IFMakeKeyboardHandler(IFSurface *surface) {
                          os_event;
     NSEvent *native = command ? (__bridge NSEvent *)os_event : nil;
     IFRelease(browser);
-    if (!native) return 0;
+    // ⌘ pressed by itself arrives as a change of modifiers, which no menu item answers.
+    if (!native || native.type != NSEventTypeKeyDown) return 0;
     __weak IFSurface *weak = IFSurfaceOf(self);
     dispatch_async(dispatch_get_main_queue(), ^{
       IFSurface *view = weak;
