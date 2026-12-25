@@ -968,7 +968,7 @@ final class TestControl {
             "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
             "stripHeight": strip.frame.height,
             "preferredHeight": strip.preferredHeight,
-            "bar": ["height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth],
+            "bar": ["height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth, "controls": Self.barControls(strip)],
             "badges": strip.tileBadgeTexts,
             "gapMinutes": strip.viewOptions.gapMinutes,
             "showSourceIndicators": strip.viewOptions.showSourceIndicators,
@@ -1196,6 +1196,10 @@ final class TestControl {
         view.cacheDisplay(in: bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return false }
         return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+
+    private static func barControls(_ strip: AssetStripView) -> [[String: Any]] {
+        strip.barControls.map { ["name": $0.name, "title": $0.title, "toolTip": $0.toolTip ?? "", "isCut": $0.isCut, "frame": [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height]] }
     }
 
     /// A menu's titles in order, a submenu's as "Parent > Child", a checked item's with a leading "✓ " and a

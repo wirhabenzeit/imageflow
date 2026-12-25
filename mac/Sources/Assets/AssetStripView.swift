@@ -185,6 +185,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     private enum Metrics {
         static let barHeight: CGFloat = 30
+        static let barInset: CGFloat = 12
+        static let barSpacing: CGFloat = 8
+        static let searchWidth: CGFloat = 140
         /// Room for the horizontal overlay scroller below the tiles, so it never covers them.
         static let scrollerInset: CGFloat = 13
         static let compactInset: CGFloat = 4
@@ -343,6 +346,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// the book" or "Link to the originals", changing while Option is held.
     private let dropHint = NSTextField(labelWithString: "")
     private var barHeightConstraint: NSLayoutConstraint!
+    private var searchWidthConstraint: NSLayoutConstraint!
+    private let leadingControls = NSStackView(), trailingControls = NSStackView()
+    /// What the bar gave up for its width, and the width and content it was last fitted to.
+    private var barFit = BarFit.full
+    private var fittedBar = ""
     /// The height the tile sizes were computed for; a change invalidates the layout.
     private var laidOutHeight: CGFloat = 0
     /// The strip's own height at its last layout.
@@ -435,22 +443,25 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         importButton.controlSize = .small
         importButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         importButton.setButtonType(.momentaryPushIn)
+        importButton.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+        importButton.imagePosition = .noImage
         importButton.target = self
         importButton.action = #selector(importPressed)
         importButton.toolTip = "Import photos, Markdown texts and other files into this book"
         importButton.setAccessibilityLabel("Import")
 
-        // Tabs and search on the left, the filter chips beside them; the pull-downs and the strip's own
-        // buttons (New Text on the Texts tab, Import… on every one) after them.
-        let leading = NSStackView(views: [segmentedControl, searchField, chipStack, filterButton, viewButton,
-                                           newTextButton, importButton])
-        leading.orientation = .horizontal
-        leading.alignment = .centerY
-        leading.spacing = 8
-        leading.setHuggingPriority(.defaultLow, for: .horizontal)
-        leading.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        leading.translatesAutoresizingMaskIntoConstraints = false
-        barView.addSubview(leading)
+        // As Electron's bar: the tabs at the left (and the search, which only its Files tab has), what opens or adds something at the
+        // right, and the filter's chips in the space between.
+        for (stack, views) in [(leadingControls, [segmentedControl, searchField, chipStack]),
+                               (trailingControls, [filterButton, viewButton, newTextButton, importButton])] {
+            stack.setViews(views, in: .leading)
+            stack.orientation = .horizontal
+            stack.alignment = .centerY
+            stack.spacing = Metrics.barSpacing
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            barView.addSubview(stack)
+        }
+
         configureCollection()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
@@ -478,6 +489,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         dropHint.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dropHint)
 
+        searchWidthConstraint = searchField.widthAnchor.constraint(equalToConstant: Metrics.searchWidth)
         barHeightConstraint = barView.heightAnchor.constraint(equalToConstant: Metrics.barHeight)
         NSLayoutConstraint.activate([
             backgroundView.topAnchor.constraint(equalTo: topAnchor),
@@ -495,11 +507,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             barView.trailingAnchor.constraint(equalTo: trailingAnchor),
             barHeightConstraint,
 
-            leading.leadingAnchor.constraint(equalTo: barView.leadingAnchor, constant: 12),
-            leading.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
-            leading.trailingAnchor.constraint(lessThanOrEqualTo: barView.trailingAnchor, constant: -12),
-            searchField.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            leadingControls.leadingAnchor.constraint(equalTo: barView.leadingAnchor, constant: Metrics.barInset),
+            leadingControls.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
+            trailingControls.trailingAnchor.constraint(equalTo: barView.trailingAnchor, constant: -Metrics.barInset),
+            trailingControls.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
+            searchWidthConstraint,
 
             scrollView.topAnchor.constraint(equalTo: barView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -514,11 +526,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             dropHint.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: Metrics.sideInset),
             dropHint.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5)
         ])
-        // The search field takes what the bar can spare, up to its maximum.
-        let preferredSearch = searchField.widthAnchor.constraint(equalToConstant: 180)
-        preferredSearch.priority = .defaultLow
-        preferredSearch.isActive = true
-
         setAccessibilityLabel("Asset strip")
         // Files from Finder or Photos.app land here: the strip is the drop destination. Its own tiles drag out
         // with string tokens, which never match the file type, so an internal drag passes through untouched.
@@ -599,6 +606,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
     /// staying there, and the grouped strip's headings draw where the tiles now sit.
     override func layout() {
+        fitBar()
         let anchor = leftmostTile()
         super.layout()
         let height = scrollView.bounds.height
@@ -626,6 +634,74 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let clip = scrollView.contentView, most = max(0, collectionView.frame.width - clip.bounds.width)
         clip.scroll(to: NSPoint(x: min(most, max(0, frame.minX + anchor.past * frame.width)), y: clip.bounds.minY))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    // MARK: - The bar in a narrow window
+
+    /// What the bar gives up as it narrows, one after the other: nothing is ever cut off or shortened to dots. A button without its
+    /// title keeps its symbol and its tooltip.
+    private enum BarFit: Int, CaseIterable {
+        case full, smallSearch, symbols, withoutChips, withoutCounts, tight
+    }
+
+    private func fitBar() {
+        guard !compact, bounds.width > 0 else { return }
+        let content = "\(bounds.width)|\(activeTab)|\(tabLabels(counts: true))|\(chipTitles)|\(!searchText.isEmpty)"
+        guard content != fittedBar else { return }
+        fittedBar = content
+        for fit in BarFit.allCases {
+            show(fit)
+            let needed = 2 * Metrics.barInset + leadingControls.fittingSize.width + leadingControls.spacing + trailingControls.fittingSize.width
+            if needed <= bounds.width { break }
+        }
+    }
+
+    private func show(_ fit: BarFit) {
+        barFit = fit
+        func past(_ step: BarFit) -> Bool { fit.rawValue >= step.rawValue }
+        for button in [filterButton, newTextButton, importButton] { button.imagePosition = past(.symbols) ? .imageOnly : button === importButton ? .noImage : .imageLeading }
+        (viewButton.cell as? NSPopUpButtonCell)?.imagePosition = past(.symbols) ? .imageOnly : .imageLeading
+        viewButton.imagePosition = past(.symbols) ? .imageOnly : .imageLeading
+        chipStack.isHidden = past(.withoutChips) || chipStack.arrangedSubviews.isEmpty
+        for (index, label) in tabLabels(counts: !past(.withoutCounts)).enumerated() where index < segmentedControl.segmentCount {
+            segmentedControl.setLabel(label, forSegment: index)
+        }
+        // Room for the glass and what is typed, or in the end for little more than the glass.
+        searchWidthConstraint.constant = past(.tight) ? 34 : past(.smallSearch) ? 80 : Metrics.searchWidth
+        searchField.placeholderString = past(.tight) ? "" : "Search"
+        for stack in [leadingControls, trailingControls] { stack.spacing = past(.withoutCounts) ? 4 : Metrics.barSpacing }
+    }
+
+    /// The tabs' labels: plain totals, or shown/total while a search or filter narrows the list (C-6).
+    private func tabLabels(counts: Bool) -> [String] {
+        func label(_ name: String, _ kind: AssetKind, _ shown: Int, _ total: Int) -> String {
+            guard counts else { return name }
+            return (filters[kind] ?? .all).isActive || !searchText.isEmpty ? "\(name) \(shown)/\(total)" : "\(name) \(total)"
+        }
+        return [label("Photos", .photo, shownPhotoCount, state.photos.count), label("Texts", .text, shownTextCount, state.texts.count)]
+            + (state.offersFiles ? [label("Files", .file, shownFileCount, state.fileList.count)] : [])
+    }
+
+    /// One control of the bar as it stands, for checks.
+    struct BarControl {
+        let name: String
+        /// What it says; empty for one that shows its symbol alone.
+        let title: String
+        let toolTip: String?
+        /// In the strip's coordinates.
+        let frame: NSRect
+        /// Narrower than what it says.
+        let isCut: Bool
+    }
+    var barControls: [BarControl] {
+        layoutSubtreeIfNeeded()
+        let named: [(String, NSControl, String)] = [("Tabs", segmentedControl, tabTitles.joined(separator: " ")), ("Search", searchField, searchField.placeholderString ?? ""),
+            ("Filter", filterButton, filterButton.title), ("View", viewButton, viewButton.title), ("New Text", newTextButton, newTextButton.title), ("Import", importButton, importButton.title)]
+            + chipStack.arrangedSubviews.compactMap { $0 as? NSButton }.map { ("Chip", $0, $0.title) }
+        return named.filter { !$0.1.isHiddenOrHasHiddenAncestor }.map { name, control, title in
+            BarControl(name: name, title: (control as? NSButton)?.imagePosition == .imageOnly ? "" : title, toolTip: control.toolTip, frame: convert(control.bounds, from: control),
+                       isCut: control !== searchField && control.bounds.width < control.intrinsicContentSize.width - 1)
+        }
     }
 
     // MARK: - Public API
@@ -959,29 +1035,20 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         var titles = ["Photos", "Texts"]
         if state.offersFiles { titles.append("Files") }
         titles.append("Filter")
-        titles.append("View")
+        if activeTab != .file { titles.append("View") }
         if activeTab == .text { titles.append("New Text") }
         titles.append("Import…")
         return titles
     }
 
     private func refreshChrome() {
-        // Segment labels: plain totals, or shown/total while a search or filter narrows the list (C-6).
-        let photoFiltered = (filters[.photo] ?? .all).isActive || !searchText.isEmpty
-        let textFiltered = (filters[.text] ?? .all).isActive || !searchText.isEmpty
-        let fileFiltered = (filters[.file] ?? .all).isActive || !searchText.isEmpty
-        let filesOffered = state.offersFiles
-        let wantedSegments = filesOffered ? 3 : 2
+        let wantedSegments = state.offersFiles ? 3 : 2
         if segmentedControl.segmentCount != wantedSegments { segmentedControl.segmentCount = wantedSegments }
-        segmentedControl.setLabel(photoFiltered ? "Photos \(shownPhotoCount)/\(state.photos.count)" : "Photos \(state.photos.count)",
-                                  forSegment: 0)
-        segmentedControl.setLabel(textFiltered ? "Texts \(shownTextCount)/\(state.texts.count)" : "Texts \(state.texts.count)",
-                                  forSegment: 1)
-        if filesOffered {
-            segmentedControl.setLabel(fileFiltered ? "Files \(shownFileCount)/\(state.fileList.count)" : "Files \(state.fileList.count)",
-                                      forSegment: 2)
-        }
+        for (index, label) in tabLabels(counts: barFit.rawValue < BarFit.withoutCounts.rawValue).enumerated() { segmentedControl.setLabel(label, forSegment: index) }
         newTextButton.isHidden = activeTab != .text
+        // Files have one order, by name, and nothing else to choose. Electron's Files tab has no View menu either.
+        viewButton.isHidden = activeTab == .file
+        needsLayout = true
 
         // The Filter button fills and takes the accent colour while a filter is in effect, with its summary
         // as the tooltip; the chips of what is in effect sit in the bar beside it (C-8).
@@ -1019,8 +1086,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             button.widthAnchor.constraint(equalToConstant: ceil(button.frame.width) + 6).isActive = true
             chipStack.addArrangedSubview(button)
         }
-        chipStack.invalidateIntrinsicContentSize()
-        chipStack.superview?.needsLayout = true
+        chipStack.isHidden = barFit.rawValue >= BarFit.withoutChips.rawValue || chipStack.arrangedSubviews.isEmpty
     }
 
     private func syncSegmented() {
@@ -1474,8 +1540,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                     self?.updateView { $0.textSort = sort }
                 })
             }
-        case .file:
-            items.append(assetMenuHeader("Files sort by name"))
+        case .file: break
         }
         return items
     }

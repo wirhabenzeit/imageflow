@@ -227,8 +227,8 @@ final class AssetCountBadge: NSView {
 }
 
 /// Where an asset comes from, one small mark (C-2): a book for the package, a chain for a linked file,
-/// "Lr" for Lightroom Classic, a flower for Apple Photos — the marks SourceBadge.tsx draws where the
-/// app's own icon is missing.
+/// and for a photo of Lightroom Classic or Apple Photos that app's own icon, or "Lr" and a flower where the app is not on this
+/// Mac (SourceBadge.tsx).
 @MainActor
 final class AssetSourceBadge: NSView {
     enum Origin: String {
@@ -270,8 +270,32 @@ final class AssetSourceBadge: NSView {
 
     private var origin: Origin = .package
 
+    /// The icons of the apps on this Mac, asked for once.
+    static let appIcons: [Origin: NSImage] = {
+        var icons: [Origin: NSImage] = [:]
+        // Lightroom Classic where its installer puts it, as desktop/main.ts looks for it.
+        let apps = [(Origin.lightroom, "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app"), (.photos, "/System/Applications/Photos.app")]
+        for (origin, path) in apps where FileManager.default.fileExists(atPath: path) { icons[origin] = NSWorkspace.shared.icon(forFile: path) }
+        return icons
+    }()
+    /// Whether the marks stand in for the apps' icons, for tests.
+    var drawsMarks = false
+    /// What the badge shows, as an image for a button.
+    static func image(for provider: String, size: CGFloat = 14) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let badge = AssetSourceBadge(frame: rect)
+            badge.origin = Origin(provider: provider)
+            badge.draw(rect)
+            return true
+        }
+    }
+
     override func draw(_ rect: NSRect) {
         let bounds = self.bounds
+        if !drawsMarks, let icon = Self.appIcons[origin] {
+            icon.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            return
+        }
         switch origin {
         case .lightroom:
             NSColor(calibratedRed: 0, green: 0.12, blue: 0.21, alpha: 1).setFill()
@@ -293,7 +317,8 @@ final class AssetSourceBadge: NSView {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .foregroundColor: color
         ]
-        (text as NSString).draw(in: bounds, withAttributes: attributes)
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attributes)
     }
 
     private func drawSymbol(named name: String, color: NSColor) {
@@ -309,18 +334,14 @@ final class AssetSourceBadge: NSView {
     /// Apple Photos' flower: six petals around the centre, as SourceBadge.tsx outlines it.
     private func drawFlower(color: NSColor) {
         color.setStroke()
-        let saved = NSGraphicsContext.current
         for step in 0..<6 {
-            NSGraphicsContext.current = saved
-            let transform = NSAffineTransform()
-            transform.translateX(by: bounds.midX, yBy: bounds.midY)
-            transform.rotate(byDegrees: CGFloat(step) * 60)
-            transform.concat()
-            let petal = NSBezierPath(ovalIn: NSRect(x: -1.5, y: 1.5, width: 3, height: 4.5))
-            petal.lineWidth = 1.1
+            let petal = NSBezierPath(ovalIn: NSRect(x: -1.4, y: 0.7, width: 2.8, height: 4.2)), turn = NSAffineTransform()
+            turn.translateX(by: bounds.midX, yBy: bounds.midY)
+            turn.rotate(byDegrees: CGFloat(step) * 60)
+            petal.transform(using: turn as AffineTransform)
+            petal.lineWidth = 0.9
             petal.stroke()
         }
-        NSGraphicsContext.current = saved
     }
 }
 
