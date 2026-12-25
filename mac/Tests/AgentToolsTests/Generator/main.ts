@@ -1,5 +1,5 @@
-// Calls of `apply_book_changes` and `list_book_checkpoints`, one after another (calls.ts). Those of `import_sources` and `rename_source` are in sources.ts, those that only read
-// in inspect.ts.
+// Calls of `apply_book_changes` and `list_book_checkpoints`, one after another (calls.ts). Those of `import_sources` and `rename_source` are in sources.ts, those of
+// `resolve_sync_conflicts` in sync.ts, those that only read in inspect.ts.
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import type { Json } from '../../BookCoreTests/Generator/shared';
 import { recordCalls } from './calls';
 import { inspectFixtures } from './inspect';
 import { sourceCalls } from './sources';
+import { syncCalls } from './sync';
 
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-agent-cases-')));
 try {
@@ -59,7 +60,7 @@ try {
   ];
   const fingerprints = requests.map((args) => ({ args, fingerprint: requestFingerprint('apply_book_changes', { ...args, project: 'p', idempotencyKey: 'k', dryRun: false }) }));
   const text = JSON.stringify({ project: starter.project, photos: starter.photos, template: starter.template, steps, fingerprints }, null, 1) + '\n';
-  for (const [name, content] of Object.entries({ 'calls.json': text, 'sources.json': await sourceCalls(await within('sources')), ...await inspectFixtures() })) {
+  for (const [name, content] of Object.entries({ 'calls.json': text, 'sources.json': await sourceCalls(await within('sources')), 'sync.json': await syncCalls(await within('sync')), ...await inspectFixtures() })) {
     const file = 'mac/Tests/AgentToolsTests/Fixtures/' + name;
     if (process.argv.includes('--check')) {
       if (await readFile(file, 'utf8').catch(() => '') !== content) throw new Error(file + ' is out of date. Run `node mac/Tests/AgentToolsTests/Generator/generate.mjs` and commit the result.');

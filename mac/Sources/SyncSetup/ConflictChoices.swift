@@ -28,6 +28,9 @@ public struct ConflictChoices: Sendable {
         return all.count == 1 ? all.first : nil
     }
 
+    /// Whether a text or file of this Mac leaves the book with these choices, or gives way to another.
+    public var givesUpContent: Bool { divergence.conflicts.contains { ($0.isFileConflict || $0.givesUpFile) && sides[$0.id] == .remote } }
+
     /// The same choices for the divergence as it is now. What was not there before, or was something else, begins as in `init`.
     public func carried(to now: SyncDivergence) -> ConflictChoices {
         var next = ConflictChoices(now)

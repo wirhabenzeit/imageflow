@@ -54,6 +54,15 @@ extension SyncEngine {
         outcome.pushed.append(header.commitID)
     }
 
+    /// What `settleSent` would make of a commit that this Mac sent and does not know of, without doing it: `synced`, what the book has synced last then, or how the sync begins.
+    func lookAtSent(_ remoteID: String, _ synced: SyncedRecord?, _ commits: [CommitHeader], _ tips: [CommitHeader], _ local: LocalBook) async throws -> SyncedRecord? {
+        guard let file = try await session.sentNote(), let note = try? JSONDecoder().decode(SentNote.self, from: file), note.version == 1, note.remoteID == remoteID, note.previous == synced?.commitId,
+              let header = try? CommitHeader.read(stored: note.commit), header.bookID == local.id else { return synced }
+        if commits.contains(where: { $0.commitID == header.commitID }) { return note.record ?? synced }
+        guard Set(tips.map(\.commitID)) == Set(header.parents) else { return synced }
+        // It is sent again, or the book as it is now: both follow all that the remote has. A joined version comes back as one to take in, or to decide about.
+        throw WouldWrite(look: note.record == nil ? .settlesFirst : .sends)
+    }
     /// Finds out what became of a commit that this Mac sent, or was about to, and does not know of. True when it is there now.
     func settleSent(_ remoteID: String, _ synced: SyncedRecord?, _ commits: [CommitHeader], _ tips: [CommitHeader], _ local: LocalBook, _ request: Request, _ outcome: inout SyncOutcome) async throws -> Bool {
         guard let file = try await session.sentNote() else { return false }
@@ -213,6 +222,7 @@ extension SyncEngine {
 
     /// The book itself has synced. Previews of pictures that are only elsewhere come down, and the originals follow (`moveOriginals`). What fails is tried again with the next sync.
     func finished(_ local: LocalBook, _ blob: StateBlob, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async -> Step {
+        syncedState = local.saved.revision
         await fetchPreviews(local, blob, &outcome)
         originalsDue = (local, blob, tip)
         return .done(.inSync)

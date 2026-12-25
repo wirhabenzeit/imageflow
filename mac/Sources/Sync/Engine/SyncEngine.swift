@@ -62,6 +62,8 @@ public actor SyncEngine {
     var bases: [[String]: BookVersion] = [:], joinedTexts: [String: Data] = [:]
     /// The divergence found last.
     var lastDivergence: SyncDivergence?
+    /// The state of the session that is the version last synced, as far as this engine has compared them.
+    var syncedState: BookRevision?
     /// The divergence that was decided last in a run that failed after the book, or the remote, had taken that in: there is nothing left to decide of it, though its outcome was lost.
     public private(set) var decided: SyncDivergence.ID?
     /// Take every file of a version from the remote, also one that seems to be here.
@@ -97,7 +99,7 @@ public actor SyncEngine {
             defer { turns.end("") }
             do { try await session.change(syncRecord: .startAnew(remoteID: identity, account: options.account)) } catch BookError.unfinishedSync { throw SyncEngineError.halfUpdated }
             if asAnotherBook { try await session.becomeAnotherBook() }
-            (lastDivergence, originalsDue, hasSentOriginals) = (nil, nil, false)
+            (lastDivergence, syncedState, originalsDue, hasSentOriginals) = (nil, nil, nil, false)
             (lostPreviews, lostCover, previewsCheckedAt, rightPreviews, checkedPreviews) = ([:], nil, nil, [], [:])
             (unnoted, namedOriginals, searched) = ([:], [], [])
         }
@@ -168,11 +170,16 @@ public actor SyncEngine {
         case sync, resolve(SyncDivergence.ID, MergeChoices, keepingCopy: Bool), keepBoth(SyncDivergence.ID, SyncDivergence.Version.ID?)
         /// The rest of `keepBoth`: the book is this version now, as the user chose, and what else the remote has is to give way.
         case goOn(with: String)
+        /// Says what a sync would do (`look`).
+        case look
+        var isLook: Bool { if case .look = self { return true }; return false }
+        /// Nothing was decided yet.
+        var asksOnly: Bool { if case .sync = self { return true }; return isLook }
         /// The divergence that a decision is about.
         var decides: SyncDivergence.ID? {
             switch self {
             case .resolve(let id, _, _), .keepBoth(let id, _): return id
-            case .sync, .goOn: return nil
+            case .sync, .goOn, .look: return nil
             }
         }
         /// The user has just said what is to become of the versions.
@@ -215,8 +222,15 @@ public actor SyncEngine {
         try await turns.wait(for: "")
         defer { turns.end("") }
         guard let synced = try await session.syncRecord().lastSynced else { return true }
-        let local = try await localBook()
-        return local.revision != synced.bookStateRevision || local.observed.areAhead(of: synced.synced)
+        let local = try await localBook(), isEdited = local.revision != synced.bookStateRevision || local.observed.areAhead(of: synced.synced)
+        if !isEdited { syncedState = local.saved.revision } else if syncedState == local.saved.revision { syncedState = nil }
+        return isEdited
+    }
+    /// Whether the book is just what was synced last, with what is not saved yet: compares nothing else, waits for no sync, and saves nothing. False also when nobody has looked since something was
+    /// done and undone.
+    public func isAsSynced() async -> Bool {
+        let now = await session.current.snapshot.revision
+        return now == syncedState
     }
     private func runInTurn(_ request: Request) async throws -> (SyncOutcome, (local: LocalBook, blob: StateBlob, tip: CommitHeader)?) {
         // One at a time: two would each send what the other sends.
@@ -268,25 +282,31 @@ public actor SyncEngine {
         throw SyncEngineError.neverAtRest
     }
 
-    private func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
-        try await writeNotes()
+    func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
+        let isLook = request.isLook
+        if !isLook { try await writeNotes() }
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
-        guard try await remote.identity() == remoteID else {
+        guard try await (isLook ? remote.readIdentityIfAny() : remote.identity()) == remoteID else {
             // Of a start elsewhere that never came to a version, nothing is there.
             return .done(.off(record.hasHistory ? .otherRemote : .neverStarted))
         }
         if let question = await session.question { return .done(.question(question)) }
 
+        // To read the book would finish it.
+        if isLook, let problem = await session.unfinishedPull {
+            if case .syncStuck(let cause) = problem { return .done(.stuck(cause)) }
+            return .done(.stuck(problem))
+        }
         let local = try await localBook()
-        let synced = record.lastSynced
+        var synced = record.lastSynced
         if previewsCheckedAt == nil { previewsCheckedAt = synced?.commitId }
         if let bookID = synced?.bookId, bookID.lowercased() != local.id { return .done(.off(.otherRemote)) }
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
         // Commits go first when a book is deleted, so without any the marker says whether it was.
         if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
-        if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
+        if isLook { synced = try await lookAtSent(remoteID, synced, commits, tips, local) } else if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
 
         if Self.isArriving(tips, commits) { return .done(.remoteBehind) }
 
@@ -295,6 +315,7 @@ public actor SyncEngine {
             guard let tip = tips.last else { return .done(.remoteBehind) }
             // It is just what the pull made of it, and what it was before is on the remote.
             if tips.count == 1, abandoned.bookStateRevision == local.revision {
+                if isLook { throw WouldWrite(look: .takes) }
                 _ = try await pull(tip, local, nil, &outcome)
                 return .again
             }
@@ -303,6 +324,14 @@ public actor SyncEngine {
         let knowsMore = synced.map { local.observed.areAhead(of: $0.synced) } ?? false
         let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, revision: local.revision,
                                          betaMergeRevision: local.state.betaMergeRevision, isAhead: knowsMore)
+        if isLook {
+            switch decision {
+            case .initialPush, .push: throw WouldWrite(look: .sends)
+            case .adopt, .fastForward: throw WouldWrite(look: .takes)
+            case .inSync: throw WouldWrite(look: .inSync)
+            case .resume, .remoteBehind, .diverged: break
+            }
+        }
         switch decision {
         case .resume: throw BookError.unfinishedSync
         case .remoteBehind: return .done(.remoteBehind)
@@ -324,7 +353,7 @@ public actor SyncEngine {
             return await finished(local, blob, tip, &outcome)
         case .diverged(let tips):
             try await checkTemplate(local, synced)
-            if try await putBackMissing(local, synced, &outcome) { return .again }
+            if isLook { if try await withMissing(local, synced) != nil { throw WouldWrite(look: .settlesFirst) } } else if try await putBackMissing(local, synced, &outcome) { return .again }
             return try await join(tips, commits, local, remoteID, synced, &request, &outcome)
         }
     }

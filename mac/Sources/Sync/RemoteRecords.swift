@@ -28,7 +28,7 @@ extension BookTombstone {
 
 public enum SyncTime {
     /// `toISOString`.
-    static func text(_ date: Date) -> String {
+    public static func text(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)

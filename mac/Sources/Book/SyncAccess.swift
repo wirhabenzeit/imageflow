@@ -11,6 +11,8 @@ public struct SavedBook: Sendable {
     public let files: [String: ContentReading], template: [String: ContentReading]
     /// `assets-meta.json` and `mirror.json`; nil where they are not there, or cannot be read. They are derived.
     public let facts: Data?, mirror: Data?
+    /// Which state of the session this is, where a session read it; nil when the disk has none of its states.
+    public internal(set) var revision: BookRevision?
 
     init(_ url: URL, _ documents: [String: Data], owned: (Data) throws -> [String]) throws {
         guard let project = documents[BookPath.project], let photos = documents[BookPath.photos] else { throw BookError.notABook("A manifest is missing.") }
