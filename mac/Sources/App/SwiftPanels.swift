@@ -16,8 +16,9 @@ final class SwiftPanels: BookPanels {
     private let queue: EditQueue
     private let pictures: DocumentPictures?
     private let declarations: TemplatePages
+    private let sites: BookSites
     private let follower: ServiceFollower
-    /// Tells the tiles of this open book from those of another: which sites its template may reach is asked for each.
+    /// Tells the tiles of this open book from those of another: what the sites give may be another thing by then.
     private let id = UUID().uuidString
 
     private var names = SheetNames()
@@ -29,8 +30,8 @@ final class SwiftPanels: BookPanels {
     /// A page that is not on show, or has no such layout, never says what is marked there.
     private static let patience = Duration.seconds(3)
 
-    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ follower: ServiceFollower) {
-        (self.queue, self.pictures, self.declarations, self.follower) = (queue, pictures, declarations, follower)
+    init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ follower: ServiceFollower) {
+        (self.queue, self.pictures, self.declarations, self.sites, self.follower) = (queue, pictures, declarations, sites, follower)
         follower.onTiles = { [weak self] in self?.onNews?(.tiles) }
         follower.onDrawing = { [weak self] in self?.onDrawing?($0) }
     }
@@ -57,7 +58,7 @@ final class SwiftPanels: BookPanels {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:], template = template
         // The service has read again what the sites give when it says so.
-        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), book, snapshot, details, linked, template, network: "\(id) \(follower.loads)") else { return nil }
+        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), book, snapshot, details, linked, template, network: sites.isAllowed ? sites.allowed + ["\(id) \(follower.loads)"] : []) else { return nil }
         let page = picker.page?.rawValue
         return PanelAnswer(state: LayoutsState(spreadId: sheet, page: page, current: picker.current, previewKey: key + (page.map { ":" + $0 } ?? ""),
                                                batchRenderURL: follower.tiles(of: sheet, page: page, in: snapshot.revision) ?? "", choices: picker.choices.map { choice in
@@ -66,10 +67,10 @@ final class SwiftPanels: BookPanels {
     }
     /// Off the main thread: the key is made of the whole index of the book.
     nonisolated private static func layouts(of sheet: ExactString, _ book: LiveBook, _ snapshot: BookSnapshot, _ details: [String: PictureDetails], _ linked: [String: LinkedDocument],
-                                            _ template: String, network: String) async -> (LayoutPicker, key: String)? {
+                                            _ template: String, network: [String]) async -> (LayoutPicker, key: String)? {
         guard let picker = book.layoutPicker(for: sheet) else { return nil }
-        let sources = book.sources(), sites = book.declaredSites
-        var known = LayoutTileSources(folder: snapshot.folder.lastPathComponent, drawing: snapshot.revision.id, templateHash: template.isEmpty ? nil : template, network: sites.isEmpty ? [] : sites + [network])
+        let sources = book.sources()
+        var known = LayoutTileSources(folder: snapshot.folder.lastPathComponent, drawing: snapshot.revision.id, templateHash: template.isEmpty ? nil : template, network: network)
         for (id, picture) in details {
             var size: (width: Double, height: Double)?
             if let width = picture.width, let height = picture.height { size = (Double(width), Double(height)) }

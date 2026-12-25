@@ -5,6 +5,25 @@ extension CEFEngine: HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }
 }
 
+extension HiddenPageProxy {
+    /// The proxy the system reaches an origin through, where its settings name one; a proxy auto-configuration file is
+    /// not run.
+    static func systemRoute(_ origin: HiddenPageOrigin) -> String? {
+        let port = origin.port.map { ":\($0)" } ?? ""
+        guard let url = URL(string: "\(origin.scheme)://\(origin.host)\(port)/"),
+              let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+              let first = (CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]])?.first,
+              let type = first[kCFProxyTypeKey as String] as? String,
+              let host = first[kCFProxyHostNameKey as String] as? String,
+              let number = first[kCFProxyPortNumberKey as String] as? Int else { return nil }
+        switch type as CFString {
+        case kCFProxyTypeHTTP, kCFProxyTypeHTTPS: return "PROXY \(host):\(number)"
+        case kCFProxyTypeSOCKS: return "SOCKS5 \(host):\(number)"
+        default: return nil
+        }
+    }
+}
+
 /// Hidden pages in the app's CEF (HiddenPage.inc): their jobs, deadlines and requests.
 @MainActor
 private final class CEFHiddenPages: HiddenPageHost {
@@ -324,7 +343,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let records = self.records
         delegate.printing = page.printing
         delegate.isView = page.isView
-        delegate.proxy = HiddenPageProxy(rule.origins, route: Self.systemRoute).preference
+        delegate.proxy = HiddenPageProxy(rule.origins, route: HiddenPageProxy.systemRoute).preference
         delegate.localNetwork = rule.origins.contains(where: \.isLocal)
         // These three come on CEF's IO thread and must not touch the host.
         delegate.access = { @Sendable url, method in
@@ -364,23 +383,6 @@ private final class CEFHiddenPages: HiddenPageHost {
         return delegate
     }
 
-    /// The proxy the system reaches an origin through, where its settings name one; a proxy auto-configuration file is
-    /// not run.
-    private nonisolated static func systemRoute(_ origin: HiddenPageOrigin) -> String? {
-        let port = origin.port.map { ":\($0)" } ?? ""
-        guard let url = URL(string: "\(origin.scheme)://\(origin.host)\(port)/"),
-              let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
-              let first = (CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]])?.first,
-              let type = first[kCFProxyTypeKey as String] as? String,
-              let host = first[kCFProxyHostNameKey as String] as? String,
-              let number = first[kCFProxyPortNumberKey as String] as? Int else { return nil }
-        switch type as CFString {
-        case kCFProxyTypeHTTP, kCFProxyTypeHTTPS: return "PROXY \(host):\(number)"
-        case kCFProxyTypeSOCKS: return "SOCKS5 \(host):\(number)"
-        default: return nil
-        }
-    }
-
     func record() async -> [String: Any] {
         var recorded = records?.all() ?? []
         for (index, entry) in recorded.enumerated() {
@@ -391,7 +393,7 @@ private final class CEFHiddenPages: HiddenPageHost {
             }
         }
         let editor: [String] = await withCheckedContinuation { continuation in
-            IFGlobalCookieNames { continuation.resume(returning: $0) }
+            IFEditorCookieNames { continuation.resume(returning: $0) }
         }
         return ["pages": recorded, "editorCookies": editor, "printFolder": printFolder ?? ""]
     }

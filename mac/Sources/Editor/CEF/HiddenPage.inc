@@ -1073,8 +1073,3 @@ NSData *IFHiddenPageImage(NSData *json) {
   id data = [result isKindOfClass:NSDictionary.class] ? result[@"data"] : nil;
   return [data isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;
 }
-
-void IFGlobalCookieNames(void (^completion)(NSArray<NSString *> *)) {
-  if (!gCEFInitialized || gCEFStopping) return completion(@[]);
-  IFHPVisit(cef_cookie_manager_get_global_manager(nullptr), completion);
-}

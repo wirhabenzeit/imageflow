@@ -1,8 +1,8 @@
 import AppKit
 
-/// The question the document service asks when a book's template declares sites it may not reach yet (ADR 0006), worded
+/// The question when a book's template declares sites it may not reach yet (ADR 0006), which `BookSites` asks, or the document service for a book of its own, worded
 /// as the Electron app words it, shown as a sheet on the book window. The book is already open without those sites; the
-/// answer goes back to the service when the user chooses, and only "Trust This Book" lets the template reach them.
+/// answer goes back to who asked when the user chooses, and only "Trust This Book" lets the template reach them.
 @MainActor
 final class BookTrustQuestion {
     static let message = "Trust this book’s template?"

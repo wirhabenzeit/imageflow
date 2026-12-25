@@ -385,6 +385,47 @@ test('a follow that fails leaves the approvals before it, and one whose approval
   assert.equal((await call('currentProject')).value.sources['markdown:notes'].state, 'unapproved');
 });
 
+test('the app decides whether the template of a followed book reaches the sites it declares, and the service asks nothing', async (t) => {
+  const fixture = await book(t), declared = ['https://tiles.example', 'https://*.maps.example'], asked: string[][] = [];
+  const templates = { ...fixture.templates, info: async () => ({ ...info, network: declared }) as TemplateInfo };
+  // An approval in what the app hands over is not the service's to act on.
+  const approvals = JSON.stringify({ 'trust:book': { path: 'trusted' }, 'network:https://tiles.example': { path: 'https://tiles.example' } });
+  const backend = await fixture.open({ templates, follow: { folder: fixture.folder, approvals }, trust: async (sites) => { asked.push(sites); return true; } });
+  fixture.cleanups.push(() => backend.close());
+  backend.setJobListener(() => {});
+  const summary = async () => ((await backend.call('currentProject', [])) as { value: { id: string; network: string[] } }).value;
+  const follow = async (request: ReturnType<typeof handed>) => await backend.call('follow', [request]) as { value?: { revision: string; reloaded: boolean }; error?: string };
+  assert.deepEqual((await summary()).network, []);
+  // Of a frame and of the template's script, which a worker made of it is held to: the same, but for who may show the frame.
+  const policies = async () => {
+    const { id } = await summary(), get = async (path: string) => ((await backend.fetchRender('http://render/render/' + id + path)) as { headers: Record<string, string> }).headers;
+    const [frame, script] = [(await get(''))['content-security-policy'], (await get('/template/template.js'))['content-security-policy']];
+    assert.ok(script && frame.startsWith(script), script);
+    return script;
+  };
+  const closed = await policies();
+  assert.match(closed, /connect-src 'self';.*worker-src 'self'$/);
+
+  const state = handed(fixture.stored);
+  assert.equal((await follow({ ...state, reachesSites: false } as typeof state)).value?.reloaded, false);
+  // The same book again, now with the sites: its pages load anew, under an address of their own.
+  const allowed = await follow({ ...state, reachesSites: true } as typeof state);
+  assert.equal(allowed.value?.reloaded, true);
+  assert.notEqual(allowed.value?.revision, state.revision);
+  assert.deepEqual((await summary()).network, declared);
+  assert.deepEqual((await follow(handed(fixture.stored))).error, undefined);
+  assert.deepEqual((await summary()).network, declared, 'they stay until the app says otherwise');
+  assert.match(await policies(), /connect-src 'self' https:\/\/tiles\.example https:\/\/\*\.maps\.example;.*worker-src 'self' blob:/);
+  // A follow that fails takes nothing along.
+  await writeFile(join(fixture.folder, 'template/index.tsx'), 'export default {{{;\n');
+  assert.ok((await follow(handed(fixture.stored, { reachesSites: false, reload: true }))).error);
+  assert.deepEqual((await summary()).network, declared);
+  await writeFile(join(fixture.folder, 'template/index.tsx'), 'export default {};\n');
+  assert.equal((await follow(handed(fixture.stored, { reachesSites: false }))).error, undefined);
+  assert.deepEqual((await summary()).network, []);
+  assert.deepEqual(asked, []);
+});
+
 test('a source handed over before the save that brings its file is read once that is there', async (t) => {
   const { folder, stored, current, follow } = await followed(t);
   const next = structuredClone(stored) as any;

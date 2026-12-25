@@ -119,6 +119,8 @@ import type { AssetPlace, AssetState, BookHistory, BookInfo, FamilyChoiceGroup, 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Same production render-frame CSP desktop/main.ts installs (non-dev value).
 const productionCsp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:";
+/** What template code may load, in a frame or in a worker. Workers are named also where the book may reach no site: scripts of its own, as before, and no `blob:`. */
+const codePolicy = (origins: readonly string[]) => renderPolicy(productionCsp, origins) + (origins.length ? '' : "; worker-src 'self'");
 // Desktop renders editor previews through the ImageIO addon and keeps sharp for print work. The bundle
 // loads that addon from the staged desktop folder (build.mjs banner); sharp remains the fallback for
 // formats ImageIO does not render and for print work. Disabling libvips' operation cache and decoding
@@ -684,6 +686,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let approvals = follow?.approvals;
   // The file the template on show was read from.
   let templateBundle = follow?.templateBundle;
+  let reachesSites = !!follow?.reachesSites;
   // The `order` of the last follow that gave one.
   let followedOrder: number | undefined;
 
@@ -721,7 +724,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
     const allowed = request.approvals !== undefined && request.approvals !== approvals;
     // Undo of a removal is a load too: what had been read of the source went with it.
-    const reloaded = !!request.reload || allowed || namesUnreadSource(before, files) || await missingFileCame(before, !!host.pictures);
+    const reachedBefore = reachesSites, reachesOthers = request.reachesSites !== undefined && request.reachesSites !== reachesSites;
+    const reloaded = !!request.reload || allowed || reachesOthers || namesUnreadSource(before, files) || await missingFileCame(before, !!host.pictures);
     if (again && !reloaded) {
       followedOrder = order ?? followedOrder;
       return { revision: activeId, ...templateOf(before), reloaded, sheets: await sheetIds(before) };
@@ -729,6 +733,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const allowedBefore = allowed ? await replaceSourceAccess(bookFolder, request.approvals) : undefined;
     // Asked for by hand, as Retry is.
     if (request.reload) retryPreviews();
+    // What a load allows the pages of its template (prepareNetwork).
+    if (reachesOthers) reachesSites = request.reachesSites!;
     let next: OpenProject;
     try {
       // A load the app did not ask for keeps the template. One it asks for without a bundle reads the folder's.
@@ -737,6 +743,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       next = reloaded ? await loadBook(bookFolder, manifests, template) : { ...withProjectFiles(before, files), manifests };
     } catch (error) {
       // The state before stays, and what it was allowed with it: the app takes `approvals` as not handed over.
+      reachesSites = reachedBefore;
       if (allowedBefore !== undefined) await replaceSourceAccess(bookFolder, allowedBefore);
       throw error;
     }
@@ -2468,7 +2475,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (!snapshot) return notFound();
     ensurePreviewPictureScope(snapshot.pictureSession);
     const origin = editorOriginValue || editorOrigin || 'http://127.0.0.1';
-    const policy = renderPolicy(productionCsp, originsFor(snapshot.book)) + '; frame-ancestors ' + origin + "; base-uri 'self'";
+    const policy = codePolicy(originsFor(snapshot.book)) + '; frame-ancestors ' + origin + "; base-uri 'self'";
     return { policy, snapshot };
   }
 
@@ -2545,6 +2552,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const backend = {
     kind: 'node',
     allowsPictureWrites: true,
+    /** For the app's own scripts, which name no book. */
+    offlinePolicy: codePolicy([]),
     bookFolder,
     workDirectory: work,
     get activeId() { return activeId; },
@@ -2852,8 +2861,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         if (!book && session.book.templateHash === id) book = session.book;
         const bytes = book?.assets.files.get(asset);
         if (!bytes) return notFound();
+        const type = assetTypes[extname(asset).toLowerCase()] ?? 'application/octet-stream';
         return result(200, Buffer.from(bytes), {
-          'content-type': assetTypes[extname(asset).toLowerCase()] ?? 'application/octet-stream',
+          'content-type': type,
+          // A worker is held to what came with its own script, not to the policy of the frame that started it.
+          ...(type.includes('javascript') ? { 'content-security-policy': codePolicy(originsFor(book!)) } : {}),
         });
       }
 
@@ -2988,6 +3000,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     try { declared = [...new Set((await loadTemplateInfo(book)).info.network ?? [])]; } catch { /* no template */ }
     const none = { hash, declared, allowed: [] as string[], pending: [] as string[] };
     if (!hash || !declared.length) return none;
+    // Of a book the app edits itself the app decides, and asks the user.
+    if (follow) return { ...none, allowed: reachesSites ? declared : [] };
     const known = await approvedNetwork(book.folder).catch((error) => {
       console.error('ImageFlow document service could not read the approved sites:', errorMessage(error));
       return [] as string[];

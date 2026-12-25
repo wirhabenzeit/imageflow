@@ -22,6 +22,7 @@ struct IFGuardHandler {
   T api{};
   std::atomic<int> refs{1};
   IFNavigationRule rule = nil;
+  IFRequestRule access = nil;
   IFPageNotices *notices = nil;
   void (^loaded)(void) = nil;
 };
@@ -48,8 +49,51 @@ T *IFMakeGuardHandler(IFNavigationRule rule, IFPageNotices *notices = nil) {
   return &handler->api;
 }
 
-cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, IFPageNotices *notices) {
+/// Cancels every request, and every redirect, that the rule does not allow. Called on CEF's IO thread.
+cef_resource_request_handler_t *IFMakeResourceFilter(IFRequestRule access) {
+  auto *filter = IFMakeGuardHandler<cef_resource_request_handler_t>(nil);
+  IFGuardOf<cef_resource_request_handler_t>(filter)->access = access;
+  filter->on_before_resource_load = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                       cef_request_t *request, cef_callback_t *callback) -> cef_return_value_t {
+    NSString *url = IFStringFromUserFree(request->get_url(request));
+    const bool allowed = IFGuardOf<cef_resource_request_handler_t>(self)->access(url);
+    if (!allowed) dispatch_async(dispatch_get_main_queue(), ^{ IFRecordRefusal(@"request", url, false); });
+    IFRelease(callback);
+    IFRelease(request);
+    IFRelease(frame);
+    IFRelease(browser);
+    return allowed ? RV_CONTINUE : RV_CANCEL;
+  };
+  // A redirect is a request of its own; this also stops it where Chromium does not ask again.
+  filter->on_resource_redirect = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                    cef_request_t *request, cef_response_t *response, cef_string_t *target) {
+    NSString *url = target ? [NSString stringWithCharacters:(const unichar *)target->str length:target->length] : @"";
+    if (!IFGuardOf<cef_resource_request_handler_t>(self)->access(url)) {
+      dispatch_async(dispatch_get_main_queue(), ^{ IFRecordRefusal(@"redirect", url, false); });
+      IFSetCefString(target, "about:blank");
+    }
+    IFRelease(response);
+    IFRelease(request);
+    IFRelease(frame);
+    IFRelease(browser);
+  };
+  return filter;
+}
+
+/// `access` may be nil: then the pages' own security policies alone say what they load.
+cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, IFRequestRule access, IFPageNotices *notices) {
   auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule, notices);
+  IFGuardOf<cef_request_handler_t>(request)->access = access;
+  if (access) {
+    request->get_resource_request_handler = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                               cef_request_t *request, int, int, const cef_string_t *,
+                                               int *) -> cef_resource_request_handler_t * {
+      IFRelease(request);
+      IFRelease(frame);
+      IFRelease(browser);
+      return IFMakeResourceFilter(IFGuardOf<cef_request_handler_t>(self)->access);
+    };
+  }
   request->on_render_process_terminated = [](cef_request_handler_t *self, cef_browser_t *browser,
                                              cef_termination_status_t status, int code, const cef_string_t *) {
     IFPageNotices *notices = IFGuardOf<cef_request_handler_t>(self)->notices;

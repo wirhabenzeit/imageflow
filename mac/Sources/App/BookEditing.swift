@@ -31,6 +31,8 @@ final class BookEditing: DocumentHistory {
     let pages: SwiftPages
     /// What it declares.
     let declarations: TemplatePages
+    /// Which sites it may reach.
+    let sites: BookSites
     /// The state of the book is that of a disposable copy.
     let isCopy: Bool
 
@@ -64,14 +66,16 @@ final class BookEditing: DocumentHistory {
         // Before there is a service to show the book.
         Task { await template.follow() }
         declarations.begin(session, template, parts.rules)
-        follower = ServiceFollower(session: session, queue: queue, declarations: parts.declarations, template: template, pictures: pictures)
-        let panels = SwiftPanels(queue, pictures, declarations, follower)
+        sites = BookSites(session, declarations)
+        follower = ServiceFollower(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures)
+        let panels = SwiftPanels(queue, pictures, declarations, sites, follower)
         self.panels = panels
         marked = { [weak panels] in panels?.take($0) }
         named = { [weak panels] in panels?.take($0) }
         assets = StripAssets(queue, pictures)
-        declarations.onTemplate = { [assets, weak panels, weak pages] in
+        declarations.onTemplate = { [assets, sites, weak panels, weak pages] in
             pages?.changed()
+            sites.lookSoon()
             assets.templateChanged()
             panels?.templateChanged()
         }
@@ -90,6 +94,7 @@ final class BookEditing: DocumentHistory {
         pictures?.close()
         pages.end()
         declarations.end()
+        sites.end()
         Task { [template] in await template.end() }
         settle(all: true)
     }

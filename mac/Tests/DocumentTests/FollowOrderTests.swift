@@ -93,6 +93,29 @@ final class FollowOrderTests: XCTestCase {
         XCTAssertEqual(try send(order), .init(number: 1, reload: false, approvals: true))
     }
 
+    func testWhatChangesWhileABookIsSentIsSentAfterIt() throws {
+        var order = FollowOrder(opened: 1)
+        order.approvalsChanged()
+        let first = try send(order)
+        order.began()
+        order.approvalsChanged()
+        order.readAgain()
+        order.took(first, drawing: "a")
+        let second = try send(order)
+        XCTAssertEqual(second, .init(number: 1, reload: true, approvals: true))
+        order.began()
+        order.took(second, drawing: "b")
+        XCTAssertEqual(order.next(), .wait)
+        // One that was refused may be taken with it.
+        order.approvalsChanged()
+        order.began()
+        order.approvalsChanged()
+        order.refused(second, "No")
+        let third = try send(order)
+        order.began()
+        order.refused(third, "No")
+        XCTAssertEqual(order.next(), .wait)
+    }
     func testAnAnswerOfAnOlderDrawingIsNotCurrent() throws {
         var order = FollowOrder(opened: 1)
         order.took(try send(order), drawing: "a")

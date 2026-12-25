@@ -624,6 +624,7 @@ struct OpenBookRequest: ServiceRequest {
         var approvals: String? = nil
         var pictures: Pictures? = nil
         var templateBundle: String? = nil
+        var reachesSites: Bool? = nil
     }
     var follow: Follow? = nil
 }
@@ -639,6 +640,7 @@ struct FollowBookRequest: ServiceRequest {
     var approvals: String? = nil
     var reload: Bool? = nil
     var templateBundle: String? = nil
+    var reachesSites: Bool? = nil
 }
 
 struct ShowPicturesRequest: ServiceRequest {

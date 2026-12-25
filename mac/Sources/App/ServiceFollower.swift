@@ -28,6 +28,7 @@ final class ServiceFollower {
     private let session: BookSession
     private let queue: EditQueue
     private let declarations: TemplatePages
+    private let sites: BookSites
     private let pictures: DocumentPictures?
     private let template: BookTemplate
     /// Why the service bundles the template itself, once the log says so.
@@ -40,7 +41,10 @@ final class ServiceFollower {
     private var service: DocumentService?
     private var order = FollowOrder(opened: 0)
     private var latest: FollowerBook?
-    private var approvals: Data?
+    /// What the service was told: which files outside the book it may read, and whether the template may reach the sites it declares. Whom the user trusts is not its affair.
+    private var approvals: Data?, reachesSites = false
+    /// The sites that the drawings on show could reach. With others every sheet may look different, though the book is the same.
+    private var drawnWith: [String] = []
     private var following: [Task<Void, Never>] = []
     private var recording: Task<Void, Never>?
     /// How often the service has read again what is not in the app's book: pictures, linked files, the sites the template may reach.
@@ -56,8 +60,9 @@ final class ServiceFollower {
     /// Why the service does not show the newest book.
     var problem: String { order.problem ?? "The document service does not show the last changes. Try again in a moment." }
 
-    init(session: BookSession, queue: EditQueue, declarations: TemplatePages, template: BookTemplate, pictures: DocumentPictures?) {
-        (self.session, self.queue, self.declarations, self.template, self.pictures) = (session, queue, declarations, template, pictures)
+    init(session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?) {
+        (self.session, self.queue, self.declarations, self.sites, self.template, self.pictures) = (session, queue, declarations, sites, template, pictures)
+        sites.onChange = { [weak self] in self?.sitesChanged() }
         pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
         pictures?.onLinkedChange = { [weak self] _ in self?.linkedChanged() }
     }
@@ -74,7 +79,7 @@ final class ServiceFollower {
         // The service reads the folder. What cannot be saved, it is sent below.
         _ = try? await queue.saveNow(within: 5)
         let folder = await session.current.snapshot.folder
-        approvals = await session.approvals
+        approvals = await Self.approvals(session)
         let bundle: String?
         do { bundle = try await templateBundle() } catch {
             // As after a book that the service itself could not open.
@@ -82,10 +87,14 @@ final class ServiceFollower {
             throw error
         }
         guard self.service === service else { throw CancellationError() }
+        await sites.look()
+        guard self.service === service else { throw CancellationError() }
+        reachesSites = sites.isAllowed
+        drawnWith = sites.allowed
         // The app has the libraries: also without any picture to hand over, the service is to connect to none.
         let handed = await handOver(to: service)
         guard self.service === service else { throw CancellationError() }
-        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, pictures: handed, templateBundle: bundle)))
+        let opened = try await service.ask(OpenBookRequest(follow: .init(folder: folder.path, approvals: approvals.map { String(decoding: $0, as: UTF8.self) }, pictures: handed, templateBundle: bundle, reachesSites: reachesSites)))
         guard self.service === service else { throw CancellationError() }
         (order, latest) = (FollowOrder(opened: first.number), first)
         guard case .send(let send) = order.next() else { throw CancellationError() }
@@ -93,6 +102,7 @@ final class ServiceFollower {
         hasPictures = true
         if isLinkedOutdated { order.readAgain() }
         listen(to: books)
+        sitesChanged()
         Task { await sendWhatIsDue() }
         Task { await tellPictures() }
         lookAtTemplate()
@@ -125,7 +135,7 @@ final class ServiceFollower {
                 for await _ in session.durability {
                     let now = await session.current
                     guard let self, !Task.isCancelled else { return }
-                    if await session.approvals != self.approvals { self.order.approvalsChanged() }
+                    if await Self.approvals(session) != self.approvals { self.order.approvalsChanged() }
                     if !now.hasUnsavedEdits, now.durability.problem == nil { self.order.saved(now.number) }
                     await self.sendWhatIsDue()
                 }
@@ -140,6 +150,14 @@ final class ServiceFollower {
                 }
             },
         ]
+    }
+
+    private static func approvals(_ session: BookSession) async -> Data? { await session.approvals.map(TemplateTrust.withoutTrust) }
+    /// The pages of the template load again if they may reach its sites now, or may not any more.
+    private func sitesChanged() {
+        guard service != nil, reachesSites != sites.isAllowed else { return }
+        order.approvalsChanged()
+        Task { await sendWhatIsDue() }
     }
 
     // MARK: Following
@@ -264,19 +282,26 @@ final class ServiceFollower {
     }
 
     private func send(_ send: FollowOrder.Send, _ book: FollowerBook, to service: DocumentService) async throws -> (previews: [String], sidebar: SidebarState, revision: String) {
+        order.began()
         let bundle = send.reload ? try await templateBundle() : nil
         guard self.service === service else { throw CancellationError() }
-        if send.approvals { approvals = await session.approvals }
+        if send.approvals { approvals = await Self.approvals(session) }
+        // A page of the new template that asks for a site before the app knows that it may would show that it cannot.
+        if send.reload { await sites.look() }
+        guard self.service === service else { throw CancellationError() }
+        reachesSites = sites.isAllowed
+        let reached = sites.allowed
         let text = { (data: Data) in String(decoding: data, as: UTF8.self) }
         let answer = try await service.ask(FollowBookRequest(revision: book.revision.id, order: book.number, project: text(book.project), photos: text(book.photos),
-                                                             approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil, templateBundle: bundle))
+                                                             approvals: send.approvals ? approvals.map(text) : nil, reload: send.reload ? true : nil, templateBundle: bundle, reachesSites: reachesSites))
         let state = try await service.ask(GetSidebarRequest(sheet: 0, assets: false))
         guard self.service === service else { throw CancellationError() }
         order.took(send, drawing: answer.revision)
         order.drew(state.revision, send.number)
         if answer.reloaded { loads += 1 }
         shown = book.revision
-        drawing = Self.drawing(send.number, state.revision, state.previews, state.sidebar, followsEdit: true, redraw: [])
+        drawing = Self.drawing(send.number, state.revision, state.previews, state.sidebar, followsEdit: true, redraw: reached == drawnWith ? [] : nil)
+        drawnWith = reached
         return (state.previews, state.sidebar, state.revision)
     }
     private static func drawing(_ number: Int, _ id: String, _ previews: [String], _ sheets: SidebarState, followsEdit: Bool, redraw: Set<String>?) -> ShownDrawing {

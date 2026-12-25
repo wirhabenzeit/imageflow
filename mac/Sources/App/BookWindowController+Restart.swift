@@ -125,7 +125,7 @@ extension BookWindowController {
     /// A new service, with new hidden pages of its own (the old ones were closed with it) and the same arguments, so it
     /// opens the same book. A start that fails is a failed reopen.
     func launchService() {
-        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf, follows: editing != nil,
+        let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work, copyOf: launch.copyOf, follows: editing != nil, sites: editing?.sites.reachable,
                                    pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         service = next
         attach(next)
@@ -137,10 +137,13 @@ extension BookWindowController {
         serviceGeneration += 1
         let generation = serviceGeneration
         // A question the earlier service asked goes with it: the new one asks again, as the book opens.
-        trustQuestion.dismiss()
-        next.onTrustQuestion = { [weak self] origins in
-            guard let self, self.serviceGeneration == generation, !self.coordinator.isClosing else { return false }
-            return await self.trustQuestion.ask(origins, in: self.window)
+        // Of a book that the app edits itself the app asks (`BookSites`), whatever becomes of its service.
+        if editing == nil {
+            trustQuestion.dismiss()
+            next.onTrustQuestion = { [weak self] origins in
+                guard let self, self.serviceGeneration == generation, !self.coordinator.isClosing else { return false }
+                return await self.trustQuestion.ask(origins, in: self.window)
+            }
         }
         next.onEvent = { [weak self] event in
             guard let self, self.serviceGeneration == generation else { return }

@@ -60,6 +60,61 @@ struct HiddenPageOrigin: Equatable, Sendable {
     }
 }
 
+/// The sites that the template of one open book may reach now. Every page of the book asks here, whatever the document service says: its editor for each request, a hidden page
+/// when it is made. Safe on any thread.
+final class ReachableSites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: Set<String> = [], origins: [HiddenPageOrigin] = []
+    private var followers: [() -> Bool] = []
+
+    func set(_ sites: [String]) {
+        let origins = sites.compactMap(HiddenPageOrigin.init)
+        lock.withLock { (names, self.origins) = (Set(sites), origins) }
+        // Only the main thread sets the sites and follows them.
+        followers.removeAll { !$0() }
+    }
+    /// Calls `change` on the main thread after every `set`, until it answers false.
+    func follow(_ change: @escaping () -> Bool) { followers.append(change) }
+    /// The way out for what no request handler sees: only to what the app serves (`served`: any address of each origin) and to these sites.
+    func proxy(served: [String], route: (HiddenPageOrigin) -> String? = { _ in nil }) -> HiddenPageProxy {
+        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        return HiddenPageProxy(known, served: served.compactMap { URLComponents(string: $0).flatMap(EditorRequestRule.origin) }, route: route)
+    }
+    /// Those of a list that may be reached.
+    func among(_ sites: [String]) -> [String] {
+        let known: Set<String> = lock.withLock { names }
+        return sites.filter { known.contains($0) }
+    }
+    func allow(_ url: URLComponents) -> Bool {
+        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        return known.contains { $0.allows(url) }
+    }
+}
+
+/// What the page of the editor and the frames of the template in it may load: what the app serves for them, and the sites that the template may reach. Everything else is
+/// refused, whatever a page's own security policy says.
+struct EditorRequestRule: Sendable {
+    private let own: Set<String>
+    private let sites: ReachableSites
+
+    /// `served`: any address of each origin that the app serves the editor from.
+    init(served: [String], sites: ReachableSites) {
+        own = Set(served.compactMap { URLComponents(string: $0).flatMap(Self.origin) })
+        self.sites = sites
+    }
+    static func origin(_ url: URLComponents) -> String? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), url.user == nil, url.password == nil else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    /// `data:`, `blob:` and `about:` hold what a page made itself and reach nothing.
+    func allows(_ url: String) -> Bool {
+        if ["data:", "blob:", "about:"].contains(where: url.hasPrefix) { return true }
+        guard let parts = URLComponents(string: url) else { return false }
+        return Self.origin(parts).map(own.contains) ?? false || sites.allow(parts)
+    }
+}
+
 /// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
 /// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
 /// WebRTC over TCP.
@@ -70,11 +125,11 @@ enum HiddenPageProxy: Equatable {
     /// The system sends one of them through a proxy of its own: a script, as Electron's (desktop/network-gate.ts).
     case script(String)
 
-    /// `route` is how the system reaches an origin: "PROXY host:port" or "SOCKS5 host:port", or nil for directly.
-    init(_ origins: [HiddenPageOrigin], route: (HiddenPageOrigin) -> String? = { _ in nil }) {
+    /// `route` is how the system reaches an origin: "PROXY host:port" or "SOCKS5 host:port", or nil for directly. `served`: what the app itself serves, reached directly.
+    init(_ origins: [HiddenPageOrigin], served: [String] = [], route: (HiddenPageOrigin) -> String? = { _ in nil }) {
         let routes = origins.map(route)
         guard routes.contains(where: { $0 != nil }) else {
-            self = .fixed(bypass: (["<-loopback>"] + origins.flatMap(\.bypass)).joined(separator: ";"))
+            self = .fixed(bypass: (["<-loopback>"] + served + origins.flatMap(\.bypass)).joined(separator: ";"))
             return
         }
         // Hosts and routes hold nothing that needs escaping (the origin pattern; `route` is checked).
@@ -85,6 +140,8 @@ enum HiddenPageProxy: Equatable {
         self = .script("""
         function FindProxyForURL(url, host) {
           host = String(host).toLowerCase();
+          var served = [\(served.map { "\"\($0)/\"" }.joined(separator: ","))];
+          for (var j = 0; j < served.length; j++) if (String(url).indexOf(served[j]) === 0) return "DIRECT";
           var routes = [\(table.joined(separator: ","))];
           for (var i = 0; i < routes.length; i++) {
             var name = routes[i][0];

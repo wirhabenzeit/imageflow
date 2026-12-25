@@ -98,13 +98,29 @@ editor that is shown scaled opens its list too far below its field and unscaled;
 which `Sources/Editor/CEF/SurfaceText.inc` makes up for (the size of composed characters, and the text after a
 composition); `checks/template-text.mjs` types, inserts and composes in one.
 
-`checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
-network gate, neither engine limits WebRTC yet, and in CEF only the content security policy limits the hosts a page
-reaches.
+For [books as documents](#books-as-documents) the app also decides every request of the editor browser itself, those of workers and redirects included (`EditorRequestRule`, asked by `IFMakeResourceFilter` in
+`Guard.inc`): it lets through what the document service and the app serve, and the [sites the template may reach](#sites-a-template-may-reach). The content security
+policy of the pages says the same, but the service writes that.
+
+CEF asks that filter only about what a page or its own workers load. So each editor browser has a request context of its own, in memory (`Sources/Editor/CEF/EditorContext.inc`), which stops the rest:
+
+- Requests that belong to no page, as those of service and shared workers, are cancelled, in every book.
+- Sockets, preconnects, WebTransport and WebRTC over TCP go through a proxy that is not there, but to the origins the app and the service serve and to the `https` sites the template may reach (`HiddenPageProxy`, as in
+  hidden pages). It follows the list while the editor is open. A template may not use WebSockets, also not to its declared sites: a policy that names an `https:` site allows no `wss:`.
+- Chromium looks up no name and connects to nothing ahead of time (`net.network_prediction_options`), and WebRTC sends no UDP past the proxy (`webrtc.ip_handling_policy`). Both hold in every book.
+
+A browser is created once its context is ready, so an editor may be closed before Chromium was asked for one. Cookies and `localStorage` of an editor are its own and end with it.
+What stays open: in a window without `--swift-document` the app does not know the sites, so there is no proxy: WebRTC can reach a relay over TCP there, and only the service's policy stops sockets and preconnects. On a Mac with a proxy of its own the
+rules are a PAC script, which knows hosts but neither ports nor schemes, and Chromium never sends connections to this Mac itself through a proxy then.
+
+`checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. In WebKit, which does not
+limit WebRTC in the editor either, and in a CEF window without `--swift-document`, only the content security policy limits the hosts a page reaches. The service sends that policy with
+scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused (`codePolicy` in `service/backend.ts`, `service/editor-server.mjs`).
 
 ### Sites a template may reach
 
-A template declares the sites it loads maps or data from (`network`, ADR 0006). The service decides which of them the book's
+A template declares the sites it loads maps or data from (`network`, ADR 0006). For [books as documents](#books-as-documents) [the app decides](#the-sites-of-a-book-as-a-document) which of them it reaches. In a window
+without `--swift-document` the service does: which of them the book's
 frames, previews, Book check and PDF export may reach (`prepareNetwork` in `service/backend.ts`), as the Electron app does and
 from the same stored approvals (`source-access` in the desktop app's folder), so a book trusted in one app is trusted in the
 other:
@@ -124,6 +140,27 @@ other:
 Settings → Templates' trust by template hash is not consulted; a built-in or trusted template that is edited in a book that
 is not itself trusted loses its sites and asks (Electron's `updateNetwork` carries them over); a declined question is not asked
 again when an element editor opens; there is no notice naming newly declared sites, and no way to stop trusting a book.
+
+#### The sites of a book as a document
+
+Trust belongs to the book, as in Electron: a trusted one is never asked about again, also not after its template changed. The document service has no part in it.
+
+- **`TemplateGate`** (`Sources/Book/TemplateTrust.swift`, tested without the app) decides from three things: what the template declares, the hash of its files, and the book's record. A trusted book reaches every declared site; a site that is new to it is
+  recorded, and the status bar says "This book’s template now also loads maps or data from …", unless no site was recorded before. A template of ImageFlow's own (`Resources/own-templates.json`, written by `build.sh`) reaches its sites without a
+  question, but only while it is that template: its book is not trusted for it, and nothing is recorded. Once it is edited the book is asked like any other (Electron's `updateNetwork` keeps the sites). Any other book reaches none, and is asked. While
+  the declarations cannot be read, a book reaches nothing, trusted or not.
+- **`BookSites`** (`Sources/App/`) looks at the opening and whenever the template or what it declares changed, asks with the sheet of `BookTrust.swift`, and writes the answer. The book opens and is drawn without waiting for it. After Not Now the
+  book asks again when its template or its sites change, and when it is opened again; nothing is written.
+- **The record** is `approvals.json` in the app's own [state of the book](#books-as-documents), which also has the linked originals: `trust:book` for the book, and `network:<site>` for each site with the hash of the template that asked. Any of
+  these makes a book trusted, as in Electron. The form is Electron's, whose record of a book is copied there when the book is opened here for the first time; a downloaded book has `trust:book` from the start. Electron's own store is only read,
+  so what is trusted here afterwards is not known there. A record that cannot be read trusts nothing, and is left as it is. If the answer cannot be written (a read-only book), it holds until the book is closed.
+- **Where it is held.** `ReachableSites` is the one list. The request filter of the editor browser reads it for each request, and a hidden page (previews, layout tiles, Book check, export) gets from it what it may reach when it is made, so both hold it even if the service's
+  content security policy does not. What the filter is not asked about [goes by the same list](#template-code). The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
+- The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing. Other sites are a reason to draw every sheet again, though the book is the same.
+- Not done: Settings → Templates' trust by hash is not consulted, a declined question is not asked again when an element editor opens, and there is no "Stop Trusting This Book's Template…".
+
+`checks/swift-trust.mjs`, the second half of `checks/template-trust.mjs` (`--only swift`), runs it in the app with a server on this Mac as the sites, a service that sends no content security policy, and that service stopped while the
+question is asked and answered.
 
 ## Template panel surfaces (ADR 0016)
 
@@ -337,14 +374,14 @@ Sync proxies of originals that are not on this Mac are not read.
 Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
 service follows it (`service/follower.ts`). The windows of [Books as documents](#books-as-documents) do, through `Sources/App/ServiceFollower.swift`. The app opens the book with
 `openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
-photos, approvals?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
+photos, approvals?, reachesSites?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
 answer from it; the Book check is of the last save.
 
 - **Nothing is written into the book.** It is loaded read-only: no writer lock, no save journal or cut-off sync pull is
   finished (also not on a later load; they are the writer's), and its folder is not watched, which the app does. The
   service's state for it (history, approvals, caches) is in its temporary workspace. `approvals` is the text of the app's
-  `approvals.json`; without it no linked original is read. The app adds the trust it was asked for (`confirmBookTrust`)
-  to that record itself. Approvals that cannot be read are refused, and a follow that fails leaves the ones before it in
+  `approvals.json`; without it no linked original is read. Of the [sites of the template](#the-sites-of-a-book-as-a-document) the service only hears `reachesSites`: with it its
+  pages reach every declared site, without it none, and it never sends `confirmBookTrust`. A change of it loads the book again. Approvals that cannot be read are refused, and a follow that fails leaves the ones before it in
   force: the app hands them over again with the next.
 - **The revision is the app's**, a lower-case UUID, and names the state in every render URL. A revision that was used
   for another state is refused, as is anything of another shape. When the service draws the same state anew (a linked
@@ -887,6 +924,7 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 | `SwiftPanels` | Implements `BookPanels`. The [sidebar](#the-sidebar), the [layout picker and the Inspector](#the-layout-picker-and-the-inspector) come from the book itself; what the template calls a sheet from the page; the previews still from `ServiceFollower`. |
 | `StripAssets` | The [asset strip](#the-asset-strip), from the book and the pictures. It knows nothing of the service. |
 | `ServiceFollower` | Has the previews and the drawings of the layout tiles from the document service, and is the only place that knows that the service [follows](#following-a-book-the-app-edits): it sends it every book, saves before a reload, hands over the approvals, and gives the service the [compiled template](#the-template-of-an-open-book). `FollowOrder` (tested without the app) decides what is sent when, and which answers are too old to show. |
+| `BookSites` | Decides [which sites the template reaches](#the-sites-of-a-book-as-a-document), asks the user and keeps the answer. It knows nothing of the service. |
 | `TemplatePages` | Reads [what the template declares](#the-template-of-an-open-book) in a hidden page, for the rules, and says what is wrong with it. It knows nothing of the service. |
 
 What the window does different from one without the flag: an edit does not take the live sheet out of the editor and open it again. The page changes in place, the

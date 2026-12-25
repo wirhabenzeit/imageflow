@@ -23,6 +23,13 @@ extension BookWindowController {
             if news == .template || news == .tiles { self.refreshLayouts() }
             if news == .template || news == .marks { self.refreshInspector() }
         }
+        editing.sites.ask = { [weak self] sites in
+            // The template can be read before the window is there.
+            while let self, !self.window.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, !self.coordinator.isClosing else { return false }
+            return await self.trustQuestion.ask(sites, in: self.window)
+        }
+        editing.sites.onNotice = { [weak self] in self?.report($0) }
         assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }

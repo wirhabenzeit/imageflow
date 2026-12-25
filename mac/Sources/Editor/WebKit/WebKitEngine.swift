@@ -15,7 +15,8 @@ final class WebKitEngine: EditorEngine {
         if !WebKitRuntime.shared.start() { throw EditorError("WebKit could not start.") }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView? {
+    /// `sites`: only for books opened as documents, which this engine does not open.
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel) -> NSView? {
         guard let initial = URL(string: url) else { return nil }
         return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial,
                                                   rule: NavigationRule(page: url, frames: renderURL), channel: channel)
