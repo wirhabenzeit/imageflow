@@ -243,6 +243,7 @@ final class CanvasScrollView: NSScrollView {
     /// Makes the sheet ready to edit. A sheet that fits at the current zoom never changes the zoom: when partly
     /// visible the viewport stays put, otherwise it scrolls only as far as needed. A larger sheet is zoomed to fit.
     func focusSheetForEditing(_ index: Int, animated: Bool = false) {
+        document.stopScroll()
         updateDocumentLayout(preservingViewport: true)
         // A previous focus may have lowered the floor; start from the default again before deciding whether
         // this sheet needs it.
@@ -270,8 +271,13 @@ final class CanvasScrollView: NSScrollView {
             let size = contentView.bounds.size
             let proposed = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
                                   width: size.width, height: size.height)
-            contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
-            reflectScrolledClipView(contentView)
+            let target = contentView.constrainBoundsRect(proposed).origin
+            if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                document.animateScroll(to: target, from: contentView.bounds, clipView: contentView, scrollView: self)
+            } else {
+                contentView.scroll(to: target)
+                reflectScrolledClipView(contentView)
+            }
             document.needsDisplay = true
         }
     }

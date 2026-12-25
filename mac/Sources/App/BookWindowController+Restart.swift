@@ -228,7 +228,7 @@ extension BookWindowController {
         guard let browser else { return }
         setEditorVisible(browser, false)
         applyEditBar()
-        queuedClick = nil
+        forgetQueued()
         window.makeFirstResponder(canvas)
         // One script rather than requests of the channel: it reads both at one moment, and has to work on a page that is
         // about to go and may not have connected.

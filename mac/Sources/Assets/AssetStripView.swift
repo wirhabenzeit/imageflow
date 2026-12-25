@@ -4,8 +4,6 @@ import QuickLookUI
 
 // MARK: - Constants and small helpers
 
-private let assetPhotoDragPrefix = "imageflow-photo:"
-private let assetTextDragPrefix = "imageflow-text:"
 private let assetPhotoItemID = NSUserInterfaceItemIdentifier("AssetStripView.PhotoItem")
 private let assetTextItemID = NSUserInterfaceItemIdentifier("AssetStripView.TextItem")
 private let assetFileItemID = NSUserInterfaceItemIdentifier("AssetStripView.FileItem")
@@ -104,21 +102,16 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 /// PhotoViewMenu.tsx, asset-menu.ts); the list logic itself is in `AssetListing` and `AssetFilter`.
 ///
 /// The view owns only its list. `BookWindowController` pushes fresh snapshots through `apply` (which preserves
-/// the selection, the scroll position and the on-screen tiles), receives drags through the `onDrag…`
-/// callbacks in screen coordinates, acts on the context menu's book commands through `onPlace` and `onGoTo`,
+/// the selection, the scroll position and the on-screen tiles), tells of drags through
+/// `onDragging`, acts on the context menu's book commands through `onPlace` and `onGoTo`,
 /// and hands imports over through `onImport` (the panel) and `onImportFiles` (a drop) and the repair
 /// callbacks (`onLocate`, `onLocateFolder`, `onRetry`, `onShowInLightroom`, `onLaunchLightroom`).
 @MainActor
 final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
     NSMenuDelegate, NSSearchFieldDelegate,
     @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate, NSDraggingSource {
-    var onDragBegin: ((AssetKind, String) -> Void)?
-    /// Screen coordinates, `draggingSession(_:movedTo:)` verbatim.
-    var onDragMove: ((AssetKind, String, NSPoint) -> Void)?
-    /// Screen coordinates. Fires for completed drags and cancellations alike: the pointer position is the
-    /// real `NSEvent.mouseLocation` (sessions report (0,0) when cancelled), and the controller decides from
-    /// its own editor state whether the release lands in a drop zone.
-    var onDragEnd: ((AssetKind, String, NSPoint) -> Void)?
+    /// A tile is being dragged, or not any more. The canvas takes the drag itself (CanvasDrops.swift).
+    var onDragging: ((Bool) -> Void)?
     /// Place on Current Spread, for the chosen assets of one kind; nil leaves the menu item out.
     var onPlace: ((AssetKind, [String]) -> Void)?
     /// Whether the live editor can take a placement now; the menu item is disabled otherwise.
@@ -1322,22 +1315,16 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         // The editor's drop targets take one asset: of a multiple selection, the tile under the pointer drags.
         if let anchor = self.collectionView.dragAnchor, anchor != indexPath { return nil }
         guard let asset = asset(at: indexPath) else { return nil }
-        let token = (asset.kind == .photo ? assetPhotoDragPrefix : assetTextDragPrefix) + asset.id
+        let token = asset.kind.pasteboardText(asset.id)
         pendingDrag = PendingDrag(kind: asset.kind, id: asset.id, token: token)
         let pasteboardItem = NSPasteboardItem()
-        pasteboardItem.setString(token, forType: .string)
+        pasteboardItem.setString(token, forType: AssetKind.pasteboardType)
         return pasteboardItem
     }
 
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
         beginDrag(session)
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
-                        movedTo screenPoint: NSPoint) {
-        guard let drag = activeDrag else { return }
-        onDragMove?(drag.kind, drag.id, screenPoint)
     }
 
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
@@ -1356,18 +1343,13 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         beginDrag(session)
     }
 
-    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
-        guard let drag = activeDrag else { return }
-        onDragMove?(drag.kind, drag.id, screenPoint)
-    }
-
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         endDrag()
     }
 
     private func beginDrag(_ session: NSDraggingSession) {
         guard let pending = pendingDrag,
-              session.draggingPasteboard.pasteboardItems?.contains(where: { $0.string(forType: .string) == pending.token }) == true,
+              session.draggingPasteboard.pasteboardItems?.contains(where: { $0.string(forType: AssetKind.pasteboardType) == pending.token }) == true,
               let asset = assetWithID(pending.kind, pending.id) else {
             pendingDrag = nil
             return
@@ -1375,15 +1357,24 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         pendingDrag = nil
         activeDrag = pending
         installDragImage(session: session, asset: asset)
-        onDragBegin?(pending.kind, pending.id)
+        onDragging?(true)
     }
 
     private func endDrag() {
-        guard let drag = activeDrag else { return }
+        guard activeDrag != nil else { return }
         activeDrag = nil
-        // Sessions report where the drag image ended (and (0,0) when cancelled); the controller needs the
-        // pointer, the spot the editor actually sees.
-        onDragEnd?(drag.kind, drag.id, NSEvent.mouseLocation)
+        onDragging?(false)
+    }
+
+    /// For checks: what is dragged from a tile.
+    func dragWriter(_ kind: AssetKind, _ id: String) -> NSPasteboardWriting? {
+        for section in 0..<collectionView.numberOfSections {
+            for item in 0..<collectionView.numberOfItems(inSection: section) {
+                let path = IndexPath(item: item, section: section)
+                if let one = asset(at: path), one.kind == kind, one.id == id { return collectionView(collectionView, pasteboardWriterForItemAt: path) }
+            }
+        }
+        return nil
     }
 
     /// A clean drag image: the decoded thumbnail, aspect-fitted over the artwork box the user grabbed, or a
