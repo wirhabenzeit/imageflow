@@ -26,6 +26,8 @@ public struct SyncOutcome: Sendable {
     public internal(set) var result = Result.inSync
     /// The commits this sync took in and those it sent, in their order.
     public internal(set) var pulled: [String] = [], pushed: [String] = []
+    /// The conflicts that were settled with the choices given to `resolve`, each with the side it was settled with.
+    public internal(set) var settled: [MergeConflict] = []
     /// The files of the book that pulls and merges have changed.
     public internal(set) var changed: Set<String> = []
     /// The versions that were kept beside the book: this Mac's, and those of the remote that could not be joined.

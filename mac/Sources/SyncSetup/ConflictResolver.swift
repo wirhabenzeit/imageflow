@@ -33,7 +33,25 @@ public actor ConflictResolver {
         /// The book does not wait for a decision any more: it was closed, or how it stands is in its status.
         case over
     }
+    public enum Decider: Sendable { case user, agent }
+    /// Why an agent may not decide now. The user goes first, and no two decide at once.
+    public enum Refusal: Error, Equatable, Sendable {
+        /// The window asks the user just now.
+        case userIsChoosing
+        /// What the user has decided waits, or is being carried out.
+        case userHasChosen
+        /// The decision of an agent is being carried out.
+        case isRunning
+    }
+    /// What came of an agent's decision. `pulled`, `pushed` and `changed` are those of its syncs (`SyncOutcome`), as far as one ended.
+    public struct Decision: Sendable {
+        public let end: End
+        public fileprivate(set) var pulled: [String] = [], pushed: [String] = [], changed: Set<String> = []
+        /// The conflicts as they were settled (`SyncOutcome.settled`).
+        public fileprivate(set) var settled: [MergeConflict] = []
+    }
     private struct Pending {
+        let by: Decider
         let answer: ConflictAnswer
         /// The one it was given for.
         let seen: SyncDivergence.ID
@@ -42,7 +60,8 @@ public actor ConflictResolver {
         var after = 0
     }
     private let scheduler: SyncScheduler, book: OpenBookID
-    private var pending: Pending?, isRunning = false
+    private var pending: Pending?, isRunning = false, userIsChoosing = false
+    private var made = Decision(end: .over)
     /// How often the storage may fail for a decision while the syncs in between go well.
     static let mostTries = 5
 
@@ -50,17 +69,43 @@ public actor ConflictResolver {
 
     /// A decision waits to be carried out, or is being.
     public var isPending: Bool { pending != nil }
-    /// The user has changed their mind.
-    public func forget() { pending = nil }
+    /// The user is about to be asked, until `answer` or `userChoseNothing`. A decision that still waits, theirs or an agent's, is forgotten: they decide anew. False while one is being
+    /// carried out, which the user is not to be asked about.
+    public func userChooses() -> Bool {
+        guard !isRunning else { return false }
+        (pending, userIsChoosing) = (nil, true)
+        return true
+    }
+    public func userChoseNothing() { userIsChoosing = false }
 
-    /// Takes the place of a decision that still waits.
+    /// The user's answer. Takes the place of a decision that still waits.
     public func answer(_ answer: ConflictAnswer, to divergence: SyncDivergence) async -> End {
-        pending = Pending(answer: answer, seen: divergence.id)
+        userIsChoosing = false
+        pending = Pending(by: .user, answer: answer, seen: divergence.id)
         return await carryOut(divergence)
     }
+    /// The same for an agent, whose decision takes the place only of one of an agent. Nothing separates the question whether it may from the beginning.
+    public func agentAnswers(_ answer: ConflictAnswer, to divergence: SyncDivergence) async throws -> Decision {
+        try agentMayDecide()
+        pending = Pending(by: .agent, answer: answer, seen: divergence.id)
+        let end = await carryOut(divergence)
+        return Decision(end: end, pulled: made.pulled, pushed: made.pushed, changed: made.changed, settled: made.settled)
+    }
+    public func agentMayDecide() throws {
+        if userIsChoosing { throw Refusal.userIsChoosing }
+        if pending?.by == .user { throw Refusal.userHasChosen }
+        if isRunning { throw Refusal.isRunning }
+    }
     /// Goes on with a decision that waits. nil when there is none, or it is to wait on. `userIsDone`: nothing is open in the book that a version would wait for.
-    public func goOn(userIsDone: Bool) async -> End? {
-        guard let waiting = pending, !isRunning, let status = await scheduler.status(of: book), pending?.seen == waiting.seen, !isRunning else { return nil }
+    public func goOn(userIsDone: Bool) async -> End? { await goOnWithDecision(userIsDone: userIsDone)?.end }
+    /// The same, and whose decision it was.
+    public func goOnWithDecision(userIsDone: Bool) async -> (end: End, by: Decider)? {
+        let by = pending?.by
+        guard let by, let end = await goOnWaiting(userIsDone) else { return nil }
+        return (end, by)
+    }
+    private func goOnWaiting(_ userIsDone: Bool) async -> End? {
+        guard let waiting = pending, !isRunning, let status = await scheduler.status(of: book), pending?.seen == waiting.seen, pending?.by == waiting.by, !isRunning else { return nil }
         switch status.state {
         case .diverged(let now):
             guard !status.isSyncing, waiting.waitsForUser ? userIsDone : status.syncs > waiting.after else { return nil }
@@ -82,6 +127,7 @@ public actor ConflictResolver {
         guard !isRunning else { return .over }
         isRunning = true
         defer { isRunning = false }
+        made = Decision(end: .over)
         var now = first, copies: [URL] = []
         // Each time round the book or the remote has changed since the divergence was found.
         for _ in 0..<4 {
@@ -97,6 +143,10 @@ public actor ConflictResolver {
                     outcome = try await scheduler.keepBoth(book, now.id, goingOnWith: now.versions.count < 2 ? nil : version)
                 }
             } catch { return await failed(error, now.id, copies) }
+            made.pulled += outcome.pulled
+            made.pushed += outcome.pushed
+            made.changed.formUnion(outcome.changed)
+            made.settled = outcome.settled
             for copy in outcome.conflictCopies where !copies.contains(copy) { copies.append(copy) }
             switch outcome.result {
             case .diverged(let next):

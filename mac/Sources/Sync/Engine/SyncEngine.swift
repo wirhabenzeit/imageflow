@@ -168,11 +168,16 @@ public actor SyncEngine {
         case sync, resolve(SyncDivergence.ID, MergeChoices, keepingCopy: Bool), keepBoth(SyncDivergence.ID, SyncDivergence.Version.ID?)
         /// The rest of `keepBoth`: the book is this version now, as the user chose, and what else the remote has is to give way.
         case goOn(with: String)
+        /// Says what a sync would do, and writes nothing (`look`).
+        case look
+        var isLook: Bool { if case .look = self { return true }; return false }
+        /// Nothing was decided yet.
+        var asksOnly: Bool { if case .sync = self { return true }; return isLook }
         /// The divergence that a decision is about.
         var decides: SyncDivergence.ID? {
             switch self {
             case .resolve(let id, _, _), .keepBoth(let id, _): return id
-            case .sync, .goOn: return nil
+            case .sync, .goOn, .look: return nil
             }
         }
         /// The user has just said what is to become of the versions.
@@ -268,8 +273,9 @@ public actor SyncEngine {
         throw SyncEngineError.neverAtRest
     }
 
-    private func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
-        try await writeNotes()
+    func step(_ request: inout Request, _ outcome: inout SyncOutcome) async throws -> Step {
+        let isLook = request.isLook
+        if !isLook { try await writeNotes() }
         let record = try await session.syncRecord()
         guard record.isEnabled != false else { return .done(.off(.stopped)) }
         guard let remoteID = record.remoteID else { return .done(.off(record.hasHistory ? .otherRemote : .neverStarted)) }
@@ -286,7 +292,7 @@ public actor SyncEngine {
         let commits = try await remote.commits(local.id), tips = CommitHeader.tips(of: commits)
         // Commits go first when a book is deleted, so without any the marker says whether it was.
         if let deletion = commits.isEmpty ? try await remote.deletionMarker(local.id) : try await remote.tombstone(local.id) { return .done(.deleted(at: deletion.deletedAt)) }
-        if try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
+        if !isLook, try await settleSent(remoteID, synced, commits, tips, local, request, &outcome) { return .again }
 
         if Self.isArriving(tips, commits) { return .done(.remoteBehind) }
 
@@ -295,6 +301,7 @@ public actor SyncEngine {
             guard let tip = tips.last else { return .done(.remoteBehind) }
             // It is just what the pull made of it, and what it was before is on the remote.
             if tips.count == 1, abandoned.bookStateRevision == local.revision {
+                if isLook { throw WouldWrite(look: .takes) }
                 _ = try await pull(tip, local, nil, &outcome)
                 return .again
             }
@@ -303,6 +310,14 @@ public actor SyncEngine {
         let knowsMore = synced.map { local.observed.areAhead(of: $0.synced) } ?? false
         let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, revision: local.revision,
                                          betaMergeRevision: local.state.betaMergeRevision, isAhead: knowsMore)
+        if isLook {
+            switch decision {
+            case .initialPush, .push: throw WouldWrite(look: .sends)
+            case .adopt, .fastForward: throw WouldWrite(look: .takes)
+            case .inSync: throw WouldWrite(look: .inSync)
+            case .resume, .remoteBehind, .diverged: break
+            }
+        }
         switch decision {
         case .resume: throw BookError.unfinishedSync
         case .remoteBehind: return .done(.remoteBehind)
@@ -324,7 +339,7 @@ public actor SyncEngine {
             return await finished(local, blob, tip, &outcome)
         case .diverged(let tips):
             try await checkTemplate(local, synced)
-            if try await putBackMissing(local, synced, &outcome) { return .again }
+            if !isLook, try await putBackMissing(local, synced, &outcome) { return .again }
             return try await join(tips, commits, local, remoteID, synced, &request, &outcome)
         }
     }

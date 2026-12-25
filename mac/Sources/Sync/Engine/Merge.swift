@@ -15,10 +15,10 @@ extension SyncEngine {
               _ outcome: inout SyncOutcome) async throws -> Step {
         let id = Self.id(tips, local, synced)
         // It names all that a divergence is made of, so a sync that asks again, as a timer does, finds the same without reading or merging anything.
-        if case .sync = request, let known = lastDivergence, known.id == id { return .done(.diverged(known)) }
+        if request.asksOnly, let known = lastDivergence, known.id == id { return .done(.diverged(known)) }
         var choices: MergeChoices?, keepsCopy = false
         switch request {
-        case .sync, .goOn: break
+        case .sync, .goOn, .look: break
         case .resolve(let asked, let given, let keepingCopy):
             // Of what the user saw nothing else is decided. Without choices the merge says what there is to decide now.
             if asked == id { (choices, keepsCopy) = (given, keepingCopy) }
@@ -50,6 +50,7 @@ extension SyncEngine {
                 let joined = try await joined([mine] + theirs, past, local, choices)
                 guard joined.isDecided else { return .done(.diverged(try await divergence(id, .conflicts(joined.conflicts), versions, commits, local, synced))) }
                 merge = joined
+                if choices != nil { outcome.settled = joined.conflicts }
             }
         } catch let refusal as NotMergeable {
             guard case .goOn(synced.commitId) = request, !isEdited, tips.count > 1, let target = parents.last, target.commitID == synced.commitId else {
@@ -62,6 +63,7 @@ extension SyncEngine {
             request = .sync
             return .again
         }
+        if request.isLook { throw WouldWrite(look: .joins(tips.last.flatMap { SyncTime.date($0.createdAt) })) }
         guard let merge else { return .again }
 
         try await stage(merge.version.content, joinedTexts, local)

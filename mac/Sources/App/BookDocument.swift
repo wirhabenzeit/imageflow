@@ -61,6 +61,12 @@ final class BookDocument: NSDocument {
     private(set) lazy var agent = AgentBook(agentHandle, session, editing.queue, WindowForAgents(self), Self.agentReference)
     private(set) var editing: BookEditing!
     private(set) var sync: DocumentSync?
+    /// The same for agents; nil until the book has that.
+    var agentSync: AgentSync? {
+        if madeAgentSync == nil, let sync { madeAgentSync = AgentSync(agentHandle, session, sync.forAgents) { [agent] in await agent.revision(of: $0) } }
+        return madeAgentSync
+    }
+    private var madeAgentSync: AgentSync?
     private(set) var book: BookWindowController?
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.

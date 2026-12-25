@@ -314,6 +314,7 @@ public actor SyncScheduler {
         let state = book.status, fresh = SyncPlan(timing)
         (book.plan, book.status) = (fresh, BookSyncStatus(.notYetKnown))
         (book.status.notice, book.status.conflictCopies, book.status.missingInCopies, book.status.syncs) = (state.notice, state.conflictCopies, state.missingInCopies, state.syncs)
+        (book.status.lastTook, book.status.lastSent) = (state.lastTook, state.lastSent)
         (book.plan.isOnline, book.plan.isAutomatic) = (isOnline, isAutomatic)
         book.plan.isActive = active == book.id
         switch (engineMaker, storage) {
