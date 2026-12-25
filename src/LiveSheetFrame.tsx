@@ -152,7 +152,8 @@ export function LiveSheetFrame({
     if (!id) return;
     const frame = current.frames[id];
     if (!frame) return;
-    if (id !== current.shownId && accept && !accept(frame.revision)) return;
+    // A frame that is switching sheets is not shown, and still has the revision from before an edit made meanwhile.
+    if (id !== current.shownId && accept && !accept(frame.pending?.revision ?? frame.revision)) return;
     const data = event.data;
     if (data.type === 'sheet-names') return onNames?.(data.names, data.revision);
     if (data.type === 'sheet-geometry') {
@@ -293,7 +294,9 @@ export function LiveSheetFrame({
     if (previous.spread !== spread) {
       const activeId = current.targetId;
       const active = activeId ? current.frames[activeId] : undefined;
-      if (!reloaded && previous.project === project && activeId && active?.loaded && active.bookKey === bookKey && active.revision === project) {
+      // Not while another revision is on its way into the frame: it would switch the sheet of that one.
+      const settled = !active?.pending || !!active.pending.spread;
+      if (!reloaded && previous.project === project && activeId && active?.loaded && active.bookKey === bookKey && active.revision === project && settled) {
         const pending = { revision: project, spread, data: active.data };
         const frames = { ...current.frames, [activeId]: { ...active, spread, ready: false, pending } };
         // Hide the frame until the new spread reports ready so the previous spread cannot flash in its place.
@@ -327,7 +330,8 @@ export function LiveSheetFrame({
     const previousShown = beforeFetch.shownId ? beforeFetch.frames[beforeFetch.shownId] : undefined;
     void (async () => {
       const data = await fetchData(tokenRevision);
-      if (propsRef.current.project !== tokenRevision) return;
+      // Another sheet was selected meanwhile: its frame is of this revision already.
+      if (propsRef.current.project !== tokenRevision || propsRef.current.spread !== spread) return;
       const latest = stateRef.current;
       const activeId = latest.targetId;
       const active = activeId ? latest.frames[activeId] : undefined;

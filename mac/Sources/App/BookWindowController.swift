@@ -2395,6 +2395,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             SheetImageCache.shared.clear()
             SidebarThumbnailStore.shared.clear()
             AssetThumbnailCache.shared.clear()
+            AssetThumbnailCache.large.clear()
             LayoutPreviewCache.shared.clear()
         }
         let (service, directory) = (service, directory)
