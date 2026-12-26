@@ -65,7 +65,15 @@ public enum FullColorJPEG {
     /// What the coefficients of the transform below are multiplied by, transposed as those are.
     private static func divisors(_ table: [Int]) -> [SIMD8<Float>] {
         let steps: [Double] = (0..<8).map { $0 == 0 ? 1 : cos(Double($0) * .pi / 16) * 2.0.squareRoot() }
-        return (0..<8).map { column in SIMD8((0..<8).map { row in Float(1 / (Double(table[row * 8 + column]) * steps[row] * steps[column] * 8)) }) }
+        // In steps with their types written out: an older compiler gives up on the one expression.
+        func divisor(_ row: Int, _ column: Int) -> Float {
+            let step: Double = Double(table[row * 8 + column]) * steps[row] * steps[column] * 8
+            return Float(1 / step)
+        }
+        return (0..<8).map { (column: Int) -> SIMD8<Float> in
+            let values: [Float] = (0..<8).map { (row: Int) -> Float in divisor(row, column) }
+            return SIMD8<Float>(values)
+        }
     }
 
     private struct Source: @unchecked Sendable { let pixels: UnsafePointer<UInt8>, stride: Int, width: Int, height: Int }

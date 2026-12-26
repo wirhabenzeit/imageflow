@@ -38,6 +38,7 @@ check_module ImageFlowBookDocument mac/Sources/BookDocument ImageFlowBook
 check_module ImageFlowAgents mac/Sources/Agents ImageFlowBookCore
 check_module ImageFlowEditing mac/Sources/Editing ImageFlowBook ImageFlowBookCore ImageFlowBookRules
 check_module ImageFlowBookTemplate mac/Sources/BookTemplate ImageFlowBook ImageFlowBookCore ImageFlowTemplateCompiler
+check_module ImageFlowLibrary mac/Sources/Library ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowTemplateCompiler
 check_module ImageFlowBookPages mac/Sources/BookPages ImageFlowBook ImageFlowBookCore ImageFlowPictures ImageFlowTemplateCompiler
 check_module ImageFlowSync 'mac/Sources/Sync!CloudKit' ImageFlowBook ImageFlowBookCore ImageFlowBookRules
 check_module ImageFlowSyncCloudKit mac/Sources/Sync/CloudKit ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules
@@ -45,7 +46,7 @@ check_module ImageFlowSyncSchedule mac/Sources/SyncSchedule ImageFlowSync ImageF
 check_module ImageFlowSyncSetup mac/Sources/SyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowPictures
 
 if [[ -d mac/Sources/UI ]]; then
-  check_module ImageFlowUI mac/Sources/UI ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup
+  check_module ImageFlowUI mac/Sources/UI ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup
 fi
 
 echo "All portable modules compiled cleanly for iPadOS (arm64-apple-ios18.0-simulator)."

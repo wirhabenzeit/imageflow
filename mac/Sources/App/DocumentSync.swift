@@ -9,7 +9,8 @@ import ImageFlowSyncSetup
 @MainActor
 final class DocumentSync {
     let id: OpenBookID
-    private let app: AppSync, session: BookSession
+    let app: AppSync
+    private let session: BookSession
     private weak var document: BookDocument?
     private(set) var status: BookSyncStatus?
     /// Whether the book is one of those that sync on this Mac, as far as that was ever known.
@@ -243,6 +244,11 @@ final class DocumentSync {
             try await app.scheduler.turnOff(id, on: storage)
         }
     }
+    /// The user trusts the template no longer, and was told of this. It needs no storage: there may be none now, and one later.
+    func endHere() async throws {
+        try await app.scheduler.endHere(id)
+        if syncs { await note(false) }
+    }
     func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
     private func fetchOriginals(from other: SyncRemote? = nil) async throws {
         let fetched = if let other { try await app.scheduler.fetchMissingOriginals(id, from: other) } else { try await app.scheduler.fetchOriginals(id) }
@@ -375,11 +381,18 @@ extension BookWindowController {
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.
     func syncCover() async -> Data? {
-        guard let file = coverPreview else { return nil }
-        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.labels?.first?.pages).map { !$0.contains("–") } ?? false
-        let picture = await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
+        guard let file = coverPreview, let picture = await cover(file) else { return nil }
         // Edited meanwhile.
         return coverPreview == file ? picture : nil
+    }
+    /// The one that was drawn last, which may be of the book before its last edits: for a list, where that is better than none.
+    func latestCover() async -> Data? {
+        guard canvas.document.sheets.first?.isReadable == true else { return nil }
+        return await cover(previewFile(0))
+    }
+    private func cover(_ file: URL) async -> Data? {
+        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.labels?.first?.pages).map { !$0.contains("–") } ?? false
+        return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {
         guard changesToShow.isEmpty, let first = sidebar.state?.ids.first, !sidebar.dirtyIDs.contains(first), canvas.document.sheets.first?.isReadable == true else { return nil }

@@ -320,6 +320,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private let topBorder = NSBox()
     private let barView = NSView()
     private let headerState = AssetHeaderState()
+    var isReadOnly: Bool { get { headerState.isReadOnly } set { headerState.isReadOnly = newValue } }
     private lazy var barHost = NSHostingView(rootView: AssetHeaderContentView(state: headerState))
     private lazy var emptyHost = NSHostingView(rootView: AssetEmptyStateView(state: headerState))
     private let scrollView = NSScrollView()

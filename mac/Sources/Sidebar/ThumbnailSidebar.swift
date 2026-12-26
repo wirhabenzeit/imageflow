@@ -198,7 +198,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private static let tileCellID = NSUserInterfaceItemIdentifier("ThumbnailSidebar.TileCell")
 
-    private let header = SidebarHeaderModel()
+    let header = SidebarHeaderModel()
     /// The book's own settings (the controller wires its commits).
     let bookSettings = BookSettings()
     /// The book has no spreads, and New Spread adds its first.

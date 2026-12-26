@@ -5,7 +5,7 @@ import ImageFlowBookCore
 /// What the app writes into a book for the people and agents who edit its template: the declarations of `imageflow` for their editors in `template/.imageflow-sdk/`, and the
 /// skill that explains the template API in `.claude/skills/`. The files are those of the Electron app (desktop/authoring-sdk.ts), so each app sees whether the other's are its own.
 ///
-/// Neither is part of the book. They are written when somebody rebuilds the template's packages, and never when a book opens.
+/// Neither is part of the book. They are written when somebody rebuilds the template's packages, and never when a book opens. A new book and an exported template have the declarations from the start.
 public struct AuthoringSDK: Sendable {
     public enum State: String, Sendable { case current, stale, absent }
 
@@ -48,12 +48,18 @@ public struct AuthoringSDK: Sendable {
         return hexadecimal(hash.finalize())
     }
 
+    /// The declarations for the template with these files, by their paths in its folder.
+    public func files(for template: [String: Data]) throws -> [String: Data] {
+        Dictionary(uniqueKeysWithValues: try snapshot(hasGlobals: template["vendor/types/globals.d.ts"] != nil).map { (Self.folder + "/" + $0.key, $0.value) })
+    }
     /// The files of `.imageflow-sdk/` for the template in this folder: `authoringSnapshot`.
     func snapshot(for template: URL) throws -> [String: Data] {
+        try snapshot(hasGlobals: FileManager.default.fileExists(atPath: template.appendingPathComponent("vendor/types/globals.d.ts").path))
+    }
+    private func snapshot(hasGlobals: Bool) throws -> [String: Data] {
         var files = Dictionary(try declarations.get().map { ($0.path, $0.contents) }) { $1 }
         files["api.json"] = Data(JSONText.file(JObject([("contract", .number(1)), ("sdk", .string(try digest())), ("generated", .bool(true))])))
         func texts(_ list: [String]) -> JSON { .list(list.map { .string($0) }) }
-        let hasGlobals = FileManager.default.fileExists(atPath: template.appendingPathComponent("vendor/types/globals.d.ts").path)
         files["tsconfig.json"] = Data(JSONText.file(JObject([
             ("compilerOptions", .record([
                 ("target", .string("ES2022")), ("lib", texts(["ES2022", "DOM", "DOM.Iterable"])), ("module", .string("ESNext")), ("moduleResolution", .string("Bundler")), ("jsx", .string("react-jsx")),

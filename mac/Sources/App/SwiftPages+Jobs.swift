@@ -16,7 +16,11 @@ extension SwiftPages {
     /// Has a page draw `book`, and `use` it then. `idleMs`: how long it may finish nothing (src/render-budget.ts).
     private func drawn<Value>(_ book: PageBook, _ view: String, print: Bool = false, idleMs: Int, _ use: (_ page: String) async throws -> Value) async throws -> Value {
         let page = (print ? "print-" : "check-") + UUID().uuidString, started = ContinuousClock.now
-        defer { host.close(page) }
+        jobs.insert(page)
+        defer {
+            jobs.remove(page)
+            host.close(page)
+        }
         var timeoutMs = idleMs + 30_000
         var reply = await host.open(OpenHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000, url: BookPageServer.origin + "/render/" + book.id + view,
                                                           network: try await prepare(page, BookPageServer.origin + "/render/" + book.id).network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in

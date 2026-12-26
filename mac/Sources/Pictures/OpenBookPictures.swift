@@ -146,6 +146,8 @@ public final class OpenBookPictures: Sendable {
 
     /// The files of the photos that are files and were found, by ID.
     func originals() async -> [String: URL] { await files.originals }
+    /// The files that the book links.
+    func linkedSources() -> [FileSource] { references.lock.withLock { references.files }.filter(\.isLinked) }
     /// Those of these pictures that are in a library.
     func library(_ ids: [String]) -> [PictureReference] {
         let asked = Set(ids)

@@ -184,6 +184,11 @@ final class DocumentPictures {
     func originals(in folder: String, of book: BookSnapshot) async -> (found: [FoundOriginal], ambiguous: [String]) {
         await own.originals(in: folder, mirrored: BookMirror.digests(in: book.folder), project: book.project, photos: book.photos, place: Self.place(of: session))
     }
+    /// The originals of all that is not in the book's folder, for a copy that is to have them (`OpenBookPictures.collect`).
+    func collect(into staging: URL, in book: URL, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> [CollectedOriginal] {
+        await turn?.value
+        return try await own.collect(into: staging, mirrored: { BookMirror.copy(of: $0, in: book)?.contents }, progress: progress)
+    }
     /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
     /// Has their libraries hand these photos over anew.

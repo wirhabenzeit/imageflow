@@ -14,8 +14,9 @@ import ImageFlowUI
 /// and the sidebar, canvas and previews stay as they were. What the reopened book holds replaces them like a change
 /// from outside does (`bookChanged`).
 extension BookWindowController {
-    /// Whether the window takes an edit: the service is up with the book open, and nothing is starting over.
-    var acceptsEdits: Bool { coordinator.acceptsEdits && supervisor.phase == .running }
+    /// Whether the window takes an edit: the service is up with the book open, nothing is starting over, and the book is not open for reading only.
+    var acceptsEdits: Bool { coordinator.acceptsEdits && supervisor.phase == .running && !isReadOnly }
+    var isReadOnly: Bool { editing?.session.isReadOnly == true }
 
     // MARK: - Where the service ended
 

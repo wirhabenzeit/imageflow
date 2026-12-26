@@ -152,6 +152,24 @@ extension SyncScheduler {
         }
     }
 
+    /// The same without asking the storage, which may be out of reach, not known yet, or none: for a book that may not sync any more (docs/decisions/0012). Nothing for one that does not.
+    public func endHere(_ id: OpenBookID) async throws {
+        guard let book = books[id] else { throw SyncScheduleError.notOpen }
+        book.requests += 1
+        book.cutOff()
+        book.plan.stop()
+        defer {
+            book.requests -= 1
+            if books[id] === book { schedule(book) }
+        }
+        // One that was just being started has said so in the record by then.
+        await book.before?.value
+        let session = book.book.session, record = try? await session.syncRecord()
+        if let record, record.isEnabled != false, record.remoteID != nil || record.lastSynced != nil || record.abandoned != nil { try await session.change(syncRecord: .stop) }
+        // How it stands is in the record.
+        await connect(book)
+    }
+
     /// Decides a divergence (`SyncEngine.resolve`). If the book or the remote has changed since, nothing is done, and the outcome and the status have the divergence as it is now.
     @discardableResult
     public func resolve(_ id: OpenBookID, _ divergence: SyncDivergence.ID, choices: MergeChoices, keepingCopy: Bool = false) async throws -> SyncOutcome {

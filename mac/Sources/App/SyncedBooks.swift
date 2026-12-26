@@ -5,7 +5,6 @@ import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
-import ImageFlowUI
 
 /// The books that sync, on this Mac and in the storage, for the window that lists them; and what is done with them there.
 @MainActor
@@ -18,7 +17,11 @@ final class SyncedBooks {
     /// By `bookId`. A size of the storage as it was at the tips named.
     private(set) var usage: [String: (tips: [String], usage: SyncRemote.Usage)] = [:], covers: [String: (tips: [String], image: CGImage?)] = [:]
     private var downloads: [String: (task: Task<Void, Never>, progress: SyncProgress?)] = [:]
-    var onChange: () -> Void = {}
+    private var listeners: [() -> Void] = []
+    func onChange(_ listener: @escaping () -> Void) { listeners.append(listener) }
+    private func changed() { for listener in listeners { listener() } }
+    /// How much of the books that are being downloaded is here, by `bookId`; nil within it while that is not known.
+    var downloading: [String: Double?] { downloads.mapValues { $0.progress.flatMap { $0.total > 0 ? Double($0.done) / Double($0.total) : nil } } }
     /// The storage the list is of.
     private var listed: SyncSetting?
     private var isLooking = false, isToLookAgain = false, isReading = false, isToReadAgain = false, isOver = false
@@ -55,7 +58,7 @@ final class SyncedBooks {
             let id = listing.book.bookID, tips = listing.tips.map(\.commitID)
             if usage[id]?.tips != tips, let found = try? await app.scheduler.usage(id) { usage[id] = (tips, found) }
             if covers[id]?.tips != tips, let cover = try? await app.scheduler.cover(of: listing) { covers[id] = (tips, ThumbnailLoader.load(data: cover)) }
-            onChange()
+            changed()
         }
     }
     /// The books of this Mac as they are now, beside what the storage said last.
@@ -67,7 +70,7 @@ final class SyncedBooks {
             let next = app.place == nil ? [] : BookList.rows(await local(), remote, downloads: downloads.mapValues(\.progress), place: app.place ?? "")
             isReading = false
             rows = next
-            onChange()
+            changed()
             if isToReadAgain {
                 isToReadAgain = false
                 refresh()
@@ -114,7 +117,7 @@ final class SyncedBooks {
         guard app.place != nil else { return }
         switch action {
         case .open: _ = try await open(row)
-        case .showInFinder: if let folder = row.folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        case .showInFinder: if let folder = row.folder { Outside.show(folder) }
         // What has to be asked is asked in the window of the book, which shows what comes of it.
         case .start, .syncAgain, .resolve:
             guard let sync = try await open(row) else { return }
@@ -213,7 +216,7 @@ final class SyncedBooks {
         Task {
             defer {
                 isCleaning = false
-                onChange()
+                changed()
             }
             do {
                 let (place, storage) = try app.asked(), plan = try await app.scheduler.planCleanUp(on: storage)
@@ -232,6 +235,6 @@ final class SyncedBooks {
     func forgetCleanUp() { if !isCleaning { cleaning = nil } }
     private func say(_ words: String?) {
         cleaning = words
-        onChange()
+        changed()
     }
 }

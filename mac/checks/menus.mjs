@@ -15,8 +15,8 @@ const find = (menus, ...path) => path.reduce((items, title) => {
 }, menus);
 const keys = (menus, table) => { for (const [path, key] of table) assert.equal(find(menus, ...path.split(' › ')).key, key || undefined, path); };
 const always = [['ImageFlow › About ImageFlow', ''], ['ImageFlow › Settings…', '⌘,'], ['ImageFlow › Connect an Agent…', ''], ['ImageFlow › Hide ImageFlow', '⌘H'], ['ImageFlow › Hide Others', '⌥⌘H'],
-  ['ImageFlow › Show All', ''], ['ImageFlow › Quit ImageFlow', '⌘Q'], ['File › Open…', '⌘O'], ['File › Close', '⌘W'], ['Edit › Delete', ''],
-  ['Window › Minimize', '⌘M'], ['Window › Zoom', ''], ['Window › Synced Books', '⌃⌘4'], ['Window › Bring All to Front', ''], ['Help › ImageFlow Help', '⌘?'], ['Help › Keyboard Shortcuts', ''],
+  ['ImageFlow › Show All', ''], ['ImageFlow › Quit ImageFlow', '⌘Q'], ['File › New Book…', '⌘N'], ['File › Open…', '⌘O'], ['File › Close', '⌘W'], ['Edit › Delete', ''],
+  ['Window › Minimize', '⌘M'], ['Window › Zoom', ''], ['Window › Welcome to ImageFlow', '⇧⌘1'], ['Window › Templates', ''], ['Window › Synced Books', '⌃⌘4'], ['Window › Bring All to Front', ''], ['Help › ImageFlow Help', '⌘?'], ['Help › Keyboard Shortcuts', ''],
   ['Help › Template Authoring Guide', ''], ['Help › Report an Issue…', ''], ['Help › Show Sync Log', ''], ['Help › Acknowledgements', '']];
 
 const app = await launch();
@@ -33,11 +33,12 @@ try {
   if (out) await writeFile(join(out, 'menus-with-a-book.txt'), listed(now));
   assert.deepEqual(now.map(({ title }) => title), ['ImageFlow', 'File', 'Edit', 'Book', 'Assets', 'View', 'Window', 'Help']);
   keys(now, always);
-  keys(now, [['File › Export PDF…', '⌘E'], ['File › Export Proof…', '⌥⌘E'], ['Book › New Spread', '⇧⌘N'], ['Book › Duplicate Spread', '⌘D'], ['Book › Delete Spread', ''], ['Book › Move Up', '⌥⌘↑'], ['Book › Move Down', '⌥⌘↓'],
+  keys(now, [['File › Save', '⌘S'], ['File › Duplicate…', '⇧⌘S'], ['File › Show in Finder', ''], ['File › Revert To › Last Opened…', ''], ['File › Revert To › Version on Disk', ''], ['Book › Template › Stop Trusting This Book’s Template…', ''], ['File › Export PDF…', '⌘E'], ['File › Export Proof…', '⌥⌘E'], ['Book › New Spread', '⇧⌘N'], ['Book › Duplicate Spread', '⌘D'], ['Book › Delete Spread', ''], ['Book › Move Up', '⌥⌘↑'], ['Book › Move Down', '⌥⌘↓'],
     ['Book › Swap Pages', ''], ['Book › Check Book', '⇧⌘K'], ['Assets › Copy Imported Files into Book', ''], ['View › Hide Sidebar', '⌃⌘S'], ['View › Hide Inspector', '⌥⌘I'], ['View › Hide Assets', '⌥⌘3'], ['View › Zoom In', '⌘+'], ['View › Presentation', '⇧W']]);
+  const { title: name } = (await app.ask({ cmd: 'state' })).documents[0];
   assert.ok(find(now, 'ImageFlow', 'Services'));
   assert.equal(find(now, 'View').filter(({ title, hidden }) => title === 'Enter Full Screen' && !hidden).length, 1);
-  assert.ok(find(now, 'Window').some(({ title }) => /^Book/.test(title)), 'the window is in the Window menu');
+  assert.ok(find(now, 'Window').some(({ title }) => title === name), 'the window is in the Window menu');
   console.log('ok   the menus and their shortcuts');
 
   const changed = async (what, ids, ...path) => {

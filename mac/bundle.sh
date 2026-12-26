@@ -70,6 +70,19 @@ own_templates() {
     const released = Object.keys(JSON.parse(await readFile(releasedFile, "utf8")).templates), current = (await builtInHashes()).map(({ hash }) => hash);
     console.log(JSON.stringify([...new Set([...released, ...current])].sort()));' > "$1/Resources/own-templates.json"
 }
+# The templates that New Book offers (mac/Sources/App/AppTemplates.swift), without what belongs to this checkout. A new book gets the declarations of `type_checker` beside them.
+starters() {
+  # $1 Contents folder
+  local folder
+  # `authoring-sdk`: an earlier build had it.
+  rm -rf "$1/Resources/starters" "$1/Resources/authoring-sdk"
+  mkdir -p "$1/Resources/starters"
+  cp sample/starters.json "$1/Resources/starters/"
+  for folder in $(sed -n 's/.*"folder": "\([a-z-]*\)".*/\1/p' sample/starters.json); do
+    mkdir -p "$1/Resources/starters/$folder"
+    rsync -a --exclude '.*' --exclude node_modules "sample/$folder/template" "$1/Resources/starters/$folder/"
+  done
+}
 # The plugin for Lightroom Classic, which the app installs on request (mac/Sources/Pictures/LightroomApp.swift).
 lightroom_plugin() {
   # $1 Contents folder
@@ -196,6 +209,7 @@ bundle() {
   lightroom_plugin "$1"
   editor_app "$1"
   own_templates "$1"
+  starters "$1"
   agent_helper "$1"
   acknowledgements "$1"
   helpers "$1" "$2"

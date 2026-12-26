@@ -2,8 +2,11 @@ import AppKit
 import ImageFlowAgentTools
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowLibrary
 import ImageFlowPictures
 import ImageFlowSyncSchedule
+import ImageFlowSyncSetup
+import ImageFlowUI
 
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
@@ -16,6 +19,7 @@ struct DocumentSetup {
     /// Apple Photos, Lightroom Classic and the previews, one set for all books.
     let pictures: PictureLibraries?
     let sync: AppSync
+    let recents: RecentBooks
     /// How long a save may take when a book is closed.
     var patience: TimeInterval = 10
 }
@@ -71,6 +75,16 @@ final class BookDocument: NSDocument {
     private(set) var hasUnsavedEdits = false
     /// Why the book cannot be saved now.
     private(set) var problem: BookError?
+    /// The book's own, which may be empty.
+    private(set) var title = ""
+    private var titled: BookRevision?, noted: (folder: URL, title: String)?
+    /// The question about another program's version, while it is asked.
+    var versionQuestion: Task<Void, Never>?
+    /// The sheet that asks it.
+    var versionAlert: NSAlert?
+    /// What it was last asked about.
+    var askedAbout: OutsideChange.ID?
+    var isDuplicating = false
     /// What Undo and Redo of the window ask.
     var history: DocumentHistory?
     private var following: [Task<Void, Never>] = []
@@ -86,6 +100,7 @@ final class BookDocument: NSDocument {
         document.fileType = type
         document.fileURL = current.snapshot.folder
         document.hasUndoManager = false
+        await document.readTitle(current)
         document.show(current)
         document.follow()
         document.sync = await DocumentSync.begin(setup.sync, document, opening)
@@ -99,6 +114,7 @@ final class BookDocument: NSDocument {
                 for await _ in session.durability {
                     let current = await session.current
                     self?.show(current)
+                    await self?.readTitle(current)
                 }
                 self?.sessionEnded()
             },
@@ -106,6 +122,8 @@ final class BookDocument: NSDocument {
                 for await event in session.events {
                     switch event {
                     case .moved(let url), .found(let url): self?.follow(to: url)
+                    case .conflict(let change): self?.conflictBegan(change)
+                    case .conflictEnded: self?.conflictEnded()
                     default: break
                     }
                 }
@@ -123,6 +141,49 @@ final class BookDocument: NSDocument {
         book?.refreshChrome()
     }
 
+    private func readTitle(_ current: BookState) async {
+        let revision = current.snapshot.revision
+        if titled != revision {
+            struct Project: Decodable { let title: String? }
+            let title = await Task.detached { (try? JSONDecoder().decode(Project.self, from: current.snapshot.project))?.title ?? "" }.value
+            (titled, self.title) = (revision, title)
+        }
+        nameChanged()
+    }
+    /// Its title or its file has another name, or its folder is elsewhere.
+    private func nameChanged() {
+        guard let folder = fileURL, noted?.title != title || noted?.folder != folder else { return }
+        noted = (folder, title)
+        for controller in windowControllers { controller.synchronizeWindowTitleWithDocumentName() }
+        showNameInWindow()
+        note(isOpening: false)
+    }
+    private func showNameInWindow() {
+        guard let header = book?.sidebar.list.header else { return }
+        (header.fileName, header.canRename, header.isReadOnly) = (fileStem, !session.isReadOnly, session.isReadOnly)
+        book?.assetStrip.isReadOnly = session.isReadOnly
+        header.rename = { [weak self] in self?.retitle($0) }
+    }
+    /// For Open Recent and Welcome.
+    func note(isOpening: Bool) {
+        guard let folder = fileURL else { return }
+        let title = shownTitle
+        Task { setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: isOpening) }
+    }
+    /// The picture that Welcome shows of the book.
+    func keepCover() async {
+        guard let book, let folder = fileURL else { return }
+        var cover = await book.syncCover()
+        if cover == nil, !setup.recents.hasCover(folder) { cover = await book.latestCover() }
+        if let cover { setup.recents.keep(cover: cover, of: folder) }
+    }
+
+    private func conflictEnded() {
+        // Not whatever sheet is there, which may be a question of another kind that this one waits behind.
+        guard let sheet = versionAlert?.window else { return }
+        book?.window.endSheet(sheet)
+    }
+
     /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
     func settle() async -> Bool { await book?.settle() == nil }
 
@@ -130,6 +191,7 @@ final class BookDocument: NSDocument {
     private func follow(to url: URL) {
         let place = BookPlace.canonical(url)
         if fileURL.map(BookPlace.canonical) != place { fileURL = place }
+        nameChanged()
     }
 
     func present(_ error: Error) {
@@ -166,7 +228,10 @@ final class BookDocument: NSDocument {
     /// ⌘S. Not `super`, which looks for reasons to ask or to save elsewhere first.
     override func save(_ sender: Any?) {
         guard let url = fileURL else { return }
-        save(to: url, ofType: Self.type, for: .saveOperation) { [weak self] error in if let error, SavingBook.isNews(error) { self?.present(error) } }
+        save(to: url, ofType: Self.type, for: .saveOperation) { [weak self] error in
+            guard let error, SavingBook.isNews(error) else { return }
+            if case BookError.unresolvedConflict = error { self?.askForVersion() } else { self?.present(error) }
+        }
     }
 
     /// With `super` AppKit writes a new folder in the place of the book, and the session loses it.
@@ -240,7 +305,7 @@ final class BookDocument: NSDocument {
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(rebuildTemplateDependencies(_:)) { return book != nil && !isRebuildingPackages }
-        if let offered = offersSync(item.action) { return offered }
+        if let offered = offersSync(item.action) ?? offersBookCommand(item.action) { return offered }
         guard let action = item.action, let offer = DocumentCommands.offer(NSStringFromSelector(action), history) else { return super.validateUserInterfaceItem(item) }
         if let title = offer.title { (item as? NSMenuItem)?.title = title }
         return offer.isEnabled
@@ -318,6 +383,11 @@ final class BookDocument: NSDocument {
         // The title has the document's menu, with Rename and Move To.
         window.titleVisibility = .visible
         addWindowController(BookDocumentWindowController(window: window))
+        showNameInWindow()
+        if session.isReadOnly {
+            window.subtitle = "Read-Only"
+            book.report("This book is open for reading only. " + (BookError.readOnly.recoverySuggestion ?? ""))
+        }
         LaunchClock.note("window")
     }
 
@@ -347,6 +417,7 @@ final class BookDocument: NSDocument {
         book?.bookPresentation?.end()
         let (session, limit) = (session!, setup.patience)
         let task = Task {
+            if let book, book.jobs.exporting, await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.window) != 0, book.jobs.exporting { return false }
             // Before the session refuses edits: the page may have one to make.
             var may = await ClosingBooks.prepare(settle: { isLast in
                 if isLast { self.takesInput = false }
@@ -355,6 +426,7 @@ final class BookDocument: NSDocument {
                 // What was edited last is sent, if that does not take long.
                 await self.sync?.willClose() ?? false
             }
+            if may { await self.keepCover() }
             if may { may = await ClosingBooks.close(session, within: limit, asking: self.questions) }
             if !may { await self.closeWasCancelled() }
             return may

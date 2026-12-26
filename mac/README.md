@@ -173,7 +173,10 @@ Trust belongs to the book, as in Electron: a trusted one is never asked about ag
 - **Where it is held.** `ReachableSites` is the one list. The request filter of the editor browser reads it for each request, and a hidden page (previews, layout tiles, Book check, export) gets from it what it may reach when it is made, so both hold it even if the service's
   content security policy does not. What the filter is not asked about [goes by the same list](#template-code). The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
 - The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing. Other sites are a reason to draw every sheet again, though the book is the same.
-- Not done: Settings → Templates' trust by hash is not consulted, a declined question is not asked again when an element editor opens, and there is no "Stop Trusting This Book's Template…".
+- **Trust given ahead.** A book that is made from a template whose sites the user has allowed in [the library](#the-template-library), or from one of ImageFlow's own, is trusted from the start: `NewBook` writes the record into the book's state.
+- **Book → Template → Stop Trusting This Book’s Template…** takes the record back first (`BookSession.stopTrustingTemplate`). Then an export or a Book check that runs is ended, also one of an agent, as its hidden page
+  was made with the sites; a check that the user had asked for is made again. An untrusted book never syncs, so its sync ends on this Mac (`SyncScheduler.endHere`), also without a storage or with one that is out of reach. The question comes again when the book is opened again, or when its template or its sites change.
+- Not done: a declined question is not asked again when an element editor opens.
 
 `checks/swift-trust.mjs`, the second half of `checks/template-trust.mjs` (`--only swift`), runs it in the app with a server on this Mac as the sites, a service that sends no content security policy, and that service stopped while the
 question is asked and answered.
@@ -802,7 +805,7 @@ the other two interfaces; a platform without packages passes none. `NpmTemplateP
   changes nothing. The template hash covers `vendor/`, and with it the key of the bundle cache.
 
 **For code editors and agents** the rebuild also writes this app's declarations into `template/.imageflow-sdk/` and the skill into `.claude/skills/imageflow-templates/` (`AuthoringSDK`), byte for byte as the Electron app does, so neither takes
-the other's for old. Both are no part of the book, and opening a book writes neither. The agent tool `rebuild_dependencies` is this same rebuild.
+the other's for old. Both are no part of the book, and opening a book writes neither. [A new book and an exported template](#starting-a-book) get the declarations at once. The agent tool `rebuild_dependencies` is this same rebuild.
 Nothing is written through a symbolic link in the book, such as a `.claude/skills` that leads to a shared folder. What was not written, for that or another reason, the window and the tool's `notice` say; the bundle is saved all the same.
 
 `PackagesTests` compares with the Electron app's code (`service-packages.mjs`). The npm of all tests and checks is a script; none asks a registry.
@@ -971,15 +974,53 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 - **Quitting** closes all books and asks about each that cannot be saved. A Cancel loses nothing, since what is given up is dropped after the last question; books that were closed by then stay closed. `applicationShouldTerminate`
   answers later, and AppKit waits in a run loop that does not run the main queue if `terminate` was called from it: code quits with
   `DocumentAppDelegate.requestQuit()`. While a sheet is up, AppKit refuses to quit.
-- **Off** in the menus: Duplicate, Revert, Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
+- **Off** in the menus: AppKit's own Duplicate and Revert To Saved (the app has [commands of its own](#duplicate-revert-and-the-title)), Save As, Lock, Browse Versions, Move to iCloud, Print, Page Setup, Export as PDF, Share. The Finder’s Print does nothing. Rename and Move To work.
 - **The type.** `build.sh` declares `ch.wirhabenzeit.imageflow.book` as imported and with rank Alternate; the Electron app exports it and is the Owner. As an owner a
   build of a checkout could become what the Finder opens books with. This changes when the app replaces the Electron one.
 - **Undo** in the menu is the book's, except while text is typed, in a native field or in the page: then it is only about that text.
 - **A book that cannot be saved** (a failed save, a conflict, a missing folder) says so in the status bar, in red and in front of everything else, until it can be saved again; the whole text is in the tooltip.
-- **Not there yet:** a choice between the two versions of a conflict (closing the book offers what there is),
-  Open Recent, and Ctrl-C as a quit.
+- **Not there yet:** Ctrl-C as a quit.
 
 `build.sh` compiles the book modules to static libraries in `.build/mac-modules`, each only when its sources, flags or the compiler changed.
+
+### Starting a book
+
+- **New Book…** (⌘N, `NewBookWindow`, `NewBookContentView`) shows the templates of the library with a picture of each, and whether the book starts with the template's opening spreads or empty. Then the save panel asks for the name, which is also the title.
+  `NewBookDocuments` (`Sources/Library/`) decides what is in it, as `createBook` in `desktop/main.ts` does; `NewBook` (`Sources/Book/`) writes it beside its place and moves it there, so a book is whole or not there. It then opens as any other.
+- **The built-in templates** are in `Contents/Resources/starters`, with their names in `starters.json`; `bundle.sh` puts them there, for `build.sh` and for the Xcode project. A new book gets the declarations for those who edit its template from `AuthoringSDK`, as after a rebuild of its packages.
+- **Welcome** (⇧⌘1, `WelcomeWindow`, `WelcomeContentView`) comes at launch if no book opens, with a click on the Dock icon while no window is open, and after a book that failed to open. It goes when a book's window comes up. `WelcomeBook.list` makes one list of the books
+  that were opened on this Mac and those that [sync](#sync-in-the-app); a book is one row, whichever list has it. Rename changes the title in the book: one that is not open is opened for it without a window, saved and closed (`BookDocumentController.retitle`).
+- **The recent books** (`RecentBooks`, also for File → Open Recent) are `native-recents.json` beside the app's settings, at most 20, with a picture of each cover in `Recent Covers`. A book that was moved is found by its bookmark. The first start takes over
+  the Electron app's `recent-documents.json`, which is only read. The system's list of recent documents, for the Dock's menu, is noted only by an app with the user's own settings that is not in a check: copies in temporary folders are no use there.
+
+### The template library
+
+**Window → Templates** (`TemplatesWindow`, `TemplatesContentView`) lists, searches, imports, exports and removes templates, and starts a book from one. `TemplateLibrary` (`Sources/Library/`, tested without the app) is the Electron app's library: `Templates` beside the settings, with a folder and
+a `library.json` for each template, and `template-trust.json` for the sites that are allowed. Either app reads what the other has written, and an `.imageflow-template` file is the same.
+
+- **Importing** takes a folder or an `.imageflow-template` file, from the panel, dropped on the window or opened in the Finder. The files are copied first and judged there, and the template is loaded once in a hidden page without network, to hear what it declares. The
+  question names its packages and sites. One with the same ID is moved aside before the new one takes its place, and then goes to the Trash; if the app ends in between, it is back or gone once the library is looked at again, and if it cannot be moved to the Trash,
+  it is kept and nothing is imported. `travel` replaces `Travel` where the volume takes both for one name, and the user is asked then, too; the Electron app compares the IDs alone.
+- `TemplateArchive` reads and writes the file without any other program. It refuses paths that leave the folder, links, and archives that are too large, as `desktop/template-archive.ts` does.
+- **Removing** moves the folder to the Trash; in a check, to `Trash` beside its settings. A built-in template that an imported one had replaced is there again.
+- **Pictures.** A template without a `preview` of its own is drawn: its first opening spread, in a hidden page. One whose sites the user has not allowed is not drawn, and has no picture. Which sites it may reach is of its hash,
+  so it is drawn from the very files with that hash, or not at all if the library has others by then.
+- **Not here:** sync of the library, and pickers that a template brings of itself.
+
+### Duplicate, Revert and the title
+
+These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, which would copy or replace the folder behind the session's back.
+
+- **Duplicate…** (⇧⌘S) copies the book as it is shown, with what is not saved yet, and opens the copy. “Include all files” is there if the book links files or has photos from Photos or Lightroom. `OpenBookPictures.collect` then gets every original, all or none, and
+  `DuplicatedBook` writes into the copy's manifests where they are; the user's permission for the files elsewhere does not go along. The copy is written whole or not at all.
+- **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too.
+- **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
+  they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
+- **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.
+- **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated.
+- **Quitting and closing** ask first if a book is being exported, and quitting also while originals are still being uploaded or a book is downloading.
+
+`checks/new-books.mjs` makes a book from each built-in template, edits, closes and opens it again. `checks/library-windows.mjs` has the Welcome and Templates windows and the commands above. Given a folder, both save pictures of the windows there.
 
 ### Editing in the window
 
@@ -1509,8 +1550,8 @@ AppKit's own `writeSafely` replaces the whole folder.
 | `move(to:)`, and Rename and Move To in the title bar | `super`, then `session.moved(to:)` when it is done |
 | `presentedItemDidMove(to:)` | `super`, then `session.moved(to:)` |
 | `presentedItemDidChange`, `presentedSubitemDidChange(at:)` | `session.checkOutside()`, not `super`, which may revert or warn by itself |
-| `duplicate()` | off for now. Not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
-| `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | off for now: `session.revert(to: .saved)`, or `.opened` |
+| `duplicate()` | off, as it copies the book to `~/Library/Autosave Information` on the startup disk. Duplicate… is `duplicateBook(_:)`: `session.copy(to:changing:)` to the place the user chooses, then open that |
+| `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | off. Revert To is `revertToDisk(_:)` and `revertToOpened(_:)`: `session.revert(to: .saved)`, or `.opened` |
 | `undoManager`, `updateChangeCount` | neither is used: the session's history is the Undo. To AppKit the document is never edited, or it would save and ask by itself; the dot is set on the window from the stream `durability` |
 | `applicationShouldTerminate` with `.terminateLater` | `BookSession.closeAll(within:)`, which also has the sessions without a document |
 | `canClose(withDelegate:…)` | `session.close(within:)`. On `.notSaved(reason)` the window stays and the app asks; "Don't Save" is `session.abandon()` |

@@ -214,7 +214,7 @@ async function documents() {
     await app.startByOpen(alpha);
     const one = await app.when('Alpha', 'open', one => one?.visible, 40);
     assert.deepEqual([one.path, one.session, one.unsaved, one.dot, one.edited, one.restorable], [alpha, alpha, false, false, false, false]);
-    assert.match(one.title, /^Alpha/);
+    assert.equal(one.title, JSON.parse(await readFile(join(alpha, 'project.json'), 'utf8')).title, 'the book’s title');
     assert.equal((await app.state()).windows, 1);
   });
   await check('another book opens in the running app, and the same one again does not', async () => {
@@ -344,7 +344,7 @@ async function documents() {
     await app.request({ cmd: 'move', book: 'Alpha', path: renamed });
     const one = await app.saved('Renamed');
     assert.deepEqual([one.path, one.session], [renamed, renamed]);
-    assert.match(one.title, /^Renamed/);
+    assert.match(one.title, /edit before the move$/, 'the title is the book’s, not the file’s');
     assert.ok(await has(renamed, 'edit before the move') && !existsSync(alpha));
     await rename(renamed, elsewhere);
     await app.when('Elsewhere', 'followed', one => one?.session === elsewhere);

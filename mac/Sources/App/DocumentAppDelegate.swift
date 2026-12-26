@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowLibrary
 import ImageFlowPictures
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -19,7 +20,14 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
     private(set) lazy var settings = SettingsWindow(agents, sync, userData: launch.settings, pictures: pictures)
-    private(set) lazy var syncedBooks = SyncedBooksWindow(SyncedBooks(sync, controller))
+    private lazy var synced = SyncedBooks(sync, controller)
+    private(set) lazy var syncedBooks = SyncedBooksWindow(synced)
+    /// Beside the settings, so that a run with settings of its own has a library and a list of its own, too.
+    private(set) lazy var templates = AppTemplates(launch.settings, engine: engine)
+    private(set) lazy var recents = RecentBooks(folder: launch.settings)
+    private(set) lazy var newBooks = NewBookWindow(templates, controller)
+    private(set) lazy var library = TemplatesWindow(templates)
+    private(set) lazy var welcome = WelcomeWindow(recents, synced, controller)
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -50,11 +58,16 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         }
         sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures)
         sync.start()
-        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync))
+        controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
+        controller.listsInSystem = !BookJobs.automated && launch.copies == nil && launch.settings == launch.userData
+        controller.onShow = { [weak self] in self?.welcome.close() }
+        RecentsMenu.shared.recents = recents
+        if launch.books.isEmpty, !controller.isOpening { showWelcome(nil) }
         for url in launch.books {
-            controller.openDocument(withContentsOf: url, display: true) { [controller] _, _, error in
+            controller.openDocument(withContentsOf: url, display: true) { [controller, unowned self] _, _, error in
                 guard let error else { return }
                 controller!.presentError(error)
+                self.welcomeIfEmpty()
             }
         }
         agents = AgentAccess(launch.settings, controller)
@@ -97,6 +110,15 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     @objc func connectAgent(_ sender: Any?) { showSettings(.agents) }
     @objc func showSyncLog(_ sender: Any?) { Logs.showSync() }
 
+    @objc func newBook(_ sender: Any?) { newBooks.open() }
+    @objc func showWelcome(_ sender: Any?) { welcome.showWindow(sender) }
+    @objc func showTemplates(_ sender: Any?) { library.showWindow(sender) }
+    func importTemplates(_ files: [URL]) {
+        library.showWindow(nil)
+        library.importTemplates(files)
+    }
+    private func welcomeIfEmpty() { if !controller.isOpening, controller.documents.isEmpty { showWelcome(nil) } }
+
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
@@ -117,6 +139,12 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) static var printRequests = 0
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+    /// A click on the Dock's icon, or the app is opened once more.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, !sender.windows.contains(where: \.isMiniaturized) else { return true }
+        showWelcome(nil)
+        return false
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
@@ -124,14 +152,28 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// queue, and this would wait for ever: code quits by `requestQuit`. While a sheet is up AppKit refuses to quit without asking here, as in every app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if controller.isQuitting { return .terminateCancel }
-        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.overview.isWorking { return .terminateNow }
+        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.overview.isWorking, synced.downloading.isEmpty { return .terminateNow }
         Task {
+            guard await mayStopSync() else { return sender.reply(toApplicationShouldTerminate: false) }
             let quits = await Logs.step("quit: closing \(controller.books.count) books") { await controller.quit() }
             // What is left goes on with the next launch.
             if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.app("quit: cancelled") }
             sender.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater
+    }
+
+    /// What is on its way to other Macs, or from the storage to this one, stops with the app.
+    private func mayStopSync() async -> Bool {
+        let overview = sync.overview
+        var left: [(name: String, count: Int)] = controller.books.compactMap { document in
+            document.sync.flatMap { overview.open[$0.id]?.sending }.map { (document.shownTitle, max(1, $0.total - $0.done)) }
+        }
+        left += overview.closed.compactMap { folder, status in status.sending.map { (folder.deletingPathExtension().lastPathComponent, max(1, $0.total - $0.done)) } }
+        if !left.isEmpty, await SyncRepairAlert.ask(.uploading(left)) != 0 { return false }
+        let downloads = synced.downloading.count
+        guard downloads > 0 else { return true }
+        return await SyncRepairAlert.ask(.downloading(downloads)) == 0
     }
 
     static func requestQuit() { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }

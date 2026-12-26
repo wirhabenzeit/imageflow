@@ -24,6 +24,10 @@ final class SwiftPages {
     let scope = UUID().uuidString.lowercased()
     /// The sites the template may reach.
     var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
+    /// The hidden pages that draw a whole book for a while: for a check, a PDF or an agent.
+    var jobs: Set<String> = []
+    /// The user trusts the template no longer: these were made with its sites, and end (docs/decisions/0006).
+    func endJobs() { for page in jobs { host.close(page) } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
     private(set) var changes = 0
     /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.

@@ -249,8 +249,23 @@ for (const site of ['${site}', '${other}']) {
     await until('the new site is reached', () => [got(from, 'other', 'editor'), got(from, 'other', 'hidden')], both => both.every(Boolean), 60);
     assert.equal((await second.trust('Asked')).asking, false);
     assert.ok((await until('the record', () => record('Asked'), value => value['network:' + other]))['trust:book']);
+
+    // Taken back while a PDF is made, whose hidden page was made with the sites.
+    from = hits.length;
+    const pdf = join(root, 'Asked.pdf'), exporting = () => second.inWindow('Asked', { cmd: 'export', op: 'state' });
+    await second.inWindow('Asked', { cmd: 'export', op: 'run', path: pdf });
+    await until('the export draws with its sites', () => got(from, 'site', 'hidden'));
+    await second.request({ cmd: 'menu', path: ['Book', 'Template', 'Stop Trusting This Book’s Template…'] });
+    await until('Stop Trusting', () => second.request({ cmd: 'press', title: 'Stop Trusting' }).then(() => true, () => false));
+    const ended = await until('the export ends', exporting, state => !state.exporting);
+    assert.equal(ended.outcome, 'cancelled', JSON.stringify(ended));
+    await assert.rejects(readFile(pdf), { code: 'ENOENT' });
+    assert.deepEqual([await second.sites('Asked'), await record('Asked')], [[], {}]);
+    from = hits.length;
+    await sleep(3000);
+    assert.deepEqual([hits.slice(from), (await second.trust('Asked')).asking], [[], false], 'nothing is reached or asked any more');
     await second.quit();
-    note('Swift: after a relaunch nothing was asked; while the template’s declarations could not be read it reached nothing; a site that the trusted template newly declares was named, kept and reached');
+    note('Swift: after a relaunch nothing was asked; while the template’s declarations could not be read it reached nothing; a site that the trusted template newly declares was named, kept and reached; Stop Trusting ended an export that ran, and nothing was reached after it');
 
     if (trusted) {
       const third = await launch('third', electron, trusted);
