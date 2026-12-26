@@ -199,16 +199,18 @@ final class PictureRenditions: @unchecked Sendable {
         let transparent = Self.isTransparent(decoded)
         var drawn = try Self.drawn(decoded, turn, transparent: transparent)
         if let width { drawn = try PrintRendition.scale(drawn, to: width, transparent: transparent) }
-        return try write(transparent ? PicturePreview.encode(drawn, as: .png, quality: 1) : FullColorJPEG.encode(drawn, quality: PrintRendition.quality), of: source, name, transparent)
+        return try write(transparent ? PicturePreview.encode(drawn, as: .png, quality: 1) : FullColorJPEG.encode(drawn, quality: PrintRendition.quality), of: source, name, transparent, isForPrint: true)
     }
     private static func isTransparent(_ image: CGImage) -> Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) }
 
-    private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool) throws -> URL {
+    private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool, isForPrint: Bool = false) throws -> URL {
         guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
         let staging = folder.appendingPathComponent(".render-" + UUID().uuidString.lowercased() + ".tmp")
         let file = folder.appendingPathComponent(name + (transparent ? ".png" : ".jpg"))
         do {
             try data.write(to: staging, options: .withoutOverwriting)
+            // Another export will print it without a look.
+            if isForPrint { try PictureCacheFolder.sync(staging) }
             guard rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch { unlink(staging.path); throw error }
         return file

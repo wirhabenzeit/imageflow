@@ -714,8 +714,13 @@ profile by 2.3 and 35. The rendering intent makes no difference, and neither of 
 its page marked.
 
 **What a library made is kept** in `<user data>/Cache/originals` (`PictureOriginalStore`), so the next export has it at once, and the renditions made of it for print too. The name has the
-picture and its content revision: a photo edited in Develop or in Photos is made anew, one that got a rating is not. (Electron asks again for both.) One that changes while it is made is asked for up to
-three times. The store holds 5 GB; the older versions of a photo, then those used longest ago, go when the app starts, and nothing goes that this run of the app has printed.
+picture and a revision (`PictureRevisions.printKey`):
+
+- In Lightroom any change that it counts makes the photo anew, a rating too: the hash of the develop settings may miss an edit (ADR 0011). In Photos the content revision, which moves with every visual edit;
+  a new caption does not count. (Electron asks again for that too.) One that changes while it is made is asked for up to three times.
+- A file reaches the disk before it gets its name, as do the renditions for print, and is looked at once in each run of the app before it is printed: one that is not whole is made again.
+- A whole file is never replaced, as another export may be reading it: a photo that is in a book twice, or in two books, is printed from the same one.
+- The store holds 5 GB. The older versions of a photo, then those used longest ago, go when the app starts, and nothing goes that this run of the app has printed.
 
 **Export Proof…** (⌥⌘E) prints 1, 4 or 12 spreads to an A4 sheet, for reading. The shared page lays the sheets out (`view=proof`, `view=cover-proof`; `src/proof-sheet.ts`), with photos no
 larger than they show there. `SwiftPages.proof` draws the spreads, then the cover, in one hidden page after the other, and `PrintedBook.bind` puts the cover first. A cover that cannot be drawn is left out, which the

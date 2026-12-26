@@ -28,6 +28,8 @@ actor FakeLightroomPlugin {
     var keptColor: [String: (Double, Double, Double)] = [:]
     /// Writes renders here instead of the folder ImageFlow named.
     var outside: URL?
+    /// These get a rating while they are rendered, once.
+    var ratedMeanwhile: Set<String> = []
     /// Jobs of these types are never answered.
     var ignored: Set<String> = []
     var selection: [String] = []
@@ -130,7 +132,12 @@ actor FakeLightroomPlugin {
             try? testPicture(Int(Double(photo.width) * scale), Int(Double(photo.height) * scale), kept ? keptColor[uuid] ?? photo.color : photo.color).write(to: file)
             var state: [String: PictureJSON] = ["revision": .string(revision(photo))]
             if !kept || known != revision(photo) { state["developHash"] = .string(hash(photo)) }
-            made.append(.object(["uuid": .string(uuid), "file": .string(file.path), "before": kept ? .object(["revision": state["revision"]!]) : .object(state), "after": .object(state)]))
+            let before = state
+            if !kept, ratedMeanwhile.remove(uuid) != nil {
+                photos[uuid]!.edits += 1
+                state["revision"] = .string(revision(photos[uuid]!))
+            }
+            made.append(.object(["uuid": .string(uuid), "file": .string(file.path), "before": kept ? .object(["revision": state["revision"]!]) : .object(before), "after": .object(state)]))
         }
         return .object([list: .array(made), "missing": .array(missing), kept ? "refused" : "failed": .array(failed)])
     }

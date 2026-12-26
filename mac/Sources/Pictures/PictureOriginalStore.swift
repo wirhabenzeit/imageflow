@@ -10,6 +10,12 @@ final class PictureOriginalStore: @unchecked Sendable {
     private let lock = NSLock()
     /// What this run of the app has printed from stays: a print may still read it.
     private var inUse: Set<String> = []
+    /// Those of them whose time of last use is written.
+    private var touched: Set<String> = []
+    /// The files that were found whole, as they were then.
+    private var whole: [String: String] = [:]
+    /// Held while a picture gets its name.
+    private let naming = NSLock()
 
     static func folder(userData: URL) -> URL { userData.appendingPathComponent("Cache/originals", isDirectory: true) }
 
@@ -25,24 +31,31 @@ final class PictureOriginalStore: @unchecked Sendable {
         case .photos(let cloud, _, _): place = "photos:" + cloud
         case .lightroom(let catalog, let uuid, _): place = "lightroom:" + catalog.lowercased() + ":" + uuid.lowercased()
         }
-        return PictureHash.sha256(place) + "-" + PictureHash.sha256(revisions.contentKey)
+        return PictureHash.sha256(place) + "-" + PictureHash.sha256(revisions.printKey(in: locator.provider))
     }
 
-    /// The picture as it was made at this revision, or nil.
+    /// The picture as it was made at this revision, or nil. One that is not whole, as after a power loss, is none.
     func original(of locator: PictureLocator, _ revisions: PictureRevisions) -> PictureSource? {
         let name = Self.name(locator, revisions)
         lock.withLock { _ = inUse.insert(name) }
         for type in ["jpg", "png"] {
             let file = folder.appendingPathComponent(name + "." + type)
             guard let stamp = FileStamp(file), stamp.isFile else { continue }
-            // `prune` evicts first what nobody looked at. Not each time: whoever draws from it sees that the file was touched.
-            if Date().timeIntervalSince1970 - stamp.used > 24 * 60 * 60 { utimensat(AT_FDCWD, file.path, nil, AT_SYMLINK_NOFOLLOW) }
-            return source(name, file)
+            if lock.withLock({ whole[file.path] != stamp.text }) {
+                guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe), PicturePreview.isWhole(bytes) else { continue }
+            }
+            return lock.withLock {
+                // `prune` evicts first what nobody looked at. Once, and before anybody has the file: whoever draws from it sees that it was touched.
+                if touched.insert(name).inserted, Date().timeIntervalSince1970 - stamp.used > 24 * 60 * 60 { utimensat(AT_FDCWD, file.path, nil, AT_SYMLINK_NOFOLLOW) }
+                whole[file.path] = FileStamp(file)?.text
+                return source(name, file)
+            }
         }
         return nil
     }
 
-    /// Takes the picture a library made. Where it cannot be kept, as on a full disk, it is printed from where it is. Nil for one that is not whole.
+    /// Takes the picture a library made. Where it cannot be kept, as on a full disk, it is printed from where it is. Nil for one that is not whole. If there is one of this name by now, of the
+    /// same photo under another ID or for another window, that one is it: a print may be reading it.
     func keep(_ made: URL, of locator: PictureLocator, _ revisions: PictureRevisions) -> PictureSource? {
         guard let bytes = try? Data(contentsOf: made, options: .mappedIfSafe), let type = PicturePreview.type(of: bytes), PicturePreview.isWhole(bytes) else { return nil }
         let name = Self.name(locator, revisions), file = folder.appendingPathComponent(name + (type == .jpeg ? ".jpg" : ".png"))
@@ -51,6 +64,13 @@ final class PictureOriginalStore: @unchecked Sendable {
         let staging = folder.appendingPathComponent(".original-" + UUID().uuidString.lowercased() + ".tmp")
         do {
             try FileManager.default.moveItem(at: made, to: staging)
+            try PictureCacheFolder.sync(staging)
+            naming.lock()
+            defer { naming.unlock() }
+            if let there = original(of: locator, revisions) {
+                unlink(staging.path)
+                return there
+            }
             guard rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch {
             // Moved, but not to its name.
@@ -64,7 +84,8 @@ final class PictureOriginalStore: @unchecked Sendable {
 
     /// Removes the older versions of each picture, then those used longest ago, down to `maximumBytes`, and what a crash left.
     func prune(maximumBytes: Int = maximumStoreBytes) {
-        let kept = lock.withLock { inUse }
+        // Asked and removed in one step: an export that finds a file has said so before it looks.
+        func evict(_ file: URL) { lock.withLock { if !inUse.contains(file.deletingPathExtension().lastPathComponent) { unlink(file.path) } } }
         var newest: [Substring: (file: URL, made: Int64)] = [:]
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
             guard let own = Self.own(name), let stamp = FileStamp(folder.appendingPathComponent(name)) else { continue }
@@ -72,11 +93,11 @@ final class PictureOriginalStore: @unchecked Sendable {
             guard let other = newest[picture] else { newest[picture] = (file, stamp.modified); continue }
             let older = other.made < stamp.modified ? other.file : file
             if other.made < stamp.modified { newest[picture] = (file, stamp.modified) }
-            if !kept.contains(older.deletingPathExtension().lastPathComponent) { unlink(older.path) }
+            evict(older)
         }
         let day = Date().addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
-        PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".original-") && $0.hasSuffix(".tmp") }, before: day) { name in
-            Self.own(name).map { !kept.contains($0) } ?? false
+        PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".original-") && $0.hasSuffix(".tmp") }, before: day, evict: evict) { name in
+            Self.own(name).map { own in lock.withLock { !inUse.contains(own) } } ?? false
         }
     }
     /// The name without its ending, of a file that is of this store.

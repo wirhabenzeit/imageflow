@@ -39,7 +39,7 @@ extension OpenBookPictures {
             let changed = PrintOriginals(), locators = Dictionary(wanted.map { ($0.id, $0.locator) }, uniquingKeysWith: { first, _ in first })
             await makeOriginals(of: wanted, staging: folder) { id, made in
                 if case .file(let file) = made, let locator = locators[id] {
-                    guard file.before.contentKey == file.after.contentKey else { return changed.mark(id) }
+                    guard file.before.printKey(in: locator.provider) == file.after.printKey(in: locator.provider) else { return changed.mark(id) }
                     await offMainThread { found.add(id, kept.keep(file.file, of: locator, file.after).flatMap(PrintOriginal.init)) }
                 }
                 found.mark(id)
