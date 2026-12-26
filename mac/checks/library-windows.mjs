@@ -118,6 +118,7 @@ try {
   };
   await imports(source);
   let shown = await library();
+  assert.deepEqual(shown.sync, [], 'without a storage nothing is said of sync');
   assert.equal(shown.selected, 'mapped', JSON.stringify(shown.results));
   assert.deepEqual([shown.results.length, shown.trusted.includes('mapped')], [1, false]);
   await library({ allow: true, template: 'mapped' });

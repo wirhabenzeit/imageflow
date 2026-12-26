@@ -21,10 +21,11 @@ public actor TemplateLibrary {
 
     public nonisolated let root: URL
     private let builtIns: [BuiltIn], pictures: URL, declarations: URL, version: String, sdk: AuthoringSDK?
-    private let probe: Probe, trash: @Sendable (URL) throws -> Void
+    private let probe: Probe
+    let trash: @Sendable (URL) throws -> Void
     /// What was read of the templates with these hashes, or is being read.
     private var known: [String: Task<DeclaredTemplate, Error>] = [:]
-    private var isTidy = false
+    var isTidy = false
     private var listeners: [@Sendable () -> Void] = []
     /// How old something that an import has left must be: another app may be at work.
     private let patience: TimeInterval
@@ -38,12 +39,26 @@ public actor TemplateLibrary {
 
     /// The library has other templates, or other pictures of them. Called on any thread.
     public func onChange(_ listener: @escaping @Sendable () -> Void) { listeners.append(listener) }
-    private func changed() { for listener in listeners { listener() } }
+    func changed() { for listener in listeners { listener() } }
 
     // MARK: Reading
 
-    /// `library.json`: only what the files do not say themselves.
-    private struct Note: Decodable { let importedAt: String?, importedFrom: String? }
+    /// `library.json`: what the files do not say themselves, and what the app that imported them read in them then.
+    struct Note: Decodable {
+        struct Info: Decodable {
+            let id: String?, label: String?, version: String?
+            private enum Key: CodingKey { case id, label, version }
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: Key.self)
+                (id, label, version) = (try? fields.decode(String.self, forKey: .id), try? fields.decode(String.self, forKey: .label), try? fields.decode(String.self, forKey: .version))
+            }
+        }
+        let importedAt: String?, importedFrom: String?, hash: String?, info: Info?
+        init?(of folder: URL) {
+            guard let note = (try? Data(contentsOf: folder.appendingPathComponent("library.json"))).flatMap({ try? JSONDecoder().decode(Note.self, from: $0) }) else { return nil }
+            self = note
+        }
+    }
 
     /// Every template: the app's own, except for one whose ID an imported one has, then those, by their names.
     public func templates() async -> [LibraryTemplate] {
@@ -68,7 +83,7 @@ public actor TemplateLibrary {
         return names.filter { !$0.lastPathComponent.hasPrefix(".") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }.map(\.lastPathComponent).sorted()
     }
     private func entry(_ folder: URL, id: String, builtIn: BuiltIn?) async -> LibraryTemplate {
-        let note = builtIn == nil ? (try? JSONDecoder().decode(Note.self, from: Data(contentsOf: folder.deletingLastPathComponent().appendingPathComponent("library.json")))) : nil
+        let note = builtIn == nil ? Note(of: folder.deletingLastPathComponent()) : nil
         var files: [String: Data] = [:], hash = "", declared: DeclaredTemplate?, problem: String?
         do {
             let snapshot = try Self.snapshot(folder)
@@ -93,7 +108,7 @@ public actor TemplateLibrary {
     }
 
     /// What the template declares: from the cache, or by loading it. One that is at fault is not loaded again while the app runs; a page that failed is.
-    private func declared(by snapshot: TemplateSnapshot, _ hash: String) async throws -> DeclaredTemplate {
+    func declared(by snapshot: TemplateSnapshot, _ hash: String) async throws -> DeclaredTemplate {
         if let task = known[hash] { return try await task.value }
         let file = declarations.appendingPathComponent(hash + "-" + version + ".json"), probe = probe
         let task = Task.detached(priority: .userInitiated) {
@@ -110,7 +125,7 @@ public actor TemplateLibrary {
             throw error
         }
     }
-    private static func isFault(_ error: Error) -> Bool { error is TemplateProblem || error is TemplateDeclarationFault || error is TemplateCompileError }
+    static func isFault(_ error: Error) -> Bool { error is TemplateProblem || error is TemplateDeclarationFault || error is TemplateCompileError }
     /// In words for the user.
     static func problem(_ error: Error) -> TemplateProblem {
         switch error {
@@ -138,6 +153,17 @@ public actor TemplateLibrary {
             try jpeg.write(to: file, options: .atomic)
         } catch { return }
         changed()
+    }
+
+    /// A template with its files, all of one version.
+    public func files(of id: String) async throws -> (template: LibraryTemplate, files: [String: Data])? {
+        // The library may get another version between the two readings.
+        for _ in 0..<3 {
+            guard let entry = await template(id) else { return nil }
+            if let problem = entry.unavailable { throw TemplateProblem(problem) }
+            if let snapshot = try? Self.snapshot(entry.folder), snapshot.templateHash == entry.hash { return (entry, snapshot.files) }
+        }
+        throw TemplateProblem("The template changed in the library just now. Try again.")
     }
 
     // MARK: Making a book
@@ -180,25 +206,26 @@ public actor TemplateLibrary {
                 let current = await replaced(by: template.id), kind: TemplateImport.Kind
                 if let current {
                     if current.hash == hash { return result(.unchanged) }
-                    switch compareVersions(template.version, current.version) {
+                    // Nobody can say which version that is: it may be a later one.
+                    if current.unavailable != nil { kind = .changed } else { switch compareVersions(template.version, current.version) {
                     case .orderedDescending: kind = .newer
                     case .orderedSame: kind = .changed
                     case .orderedAscending: kind = .older
-                    }
+                    } }
                 } else { kind = .new }
                 guard await asks(TemplateImport(kind: kind, template: template, current: current)) else { return result(.cancelled) }
                 let now = await replaced(by: template.id)
                 guard now?.hash == current?.hash, now?.isBuiltIn == current?.isBuiltIn else { continue }
-                try put(snapshot, declared, hash, from: source, over: now)
+                try put(snapshot, declared, hash, from: source, over: now.flatMap { $0.isBuiltIn ? nil : $0.folder.deletingLastPathComponent() })
                 changed()
                 return result(now?.isBuiltIn == false ? .replaced : .imported)
             }
         } catch { return result(.failed(Self.problem(error))) }
     }
 
-    private static let staging = ".staging-", replaced = ".replaced-"
-    /// Whether an import has been cut off here is for `tidy` to see.
-    private func put(_ snapshot: TemplateSnapshot, _ declared: DeclaredTemplate, _ hash: String, from source: URL, over current: LibraryTemplate?) throws {
+    static let staging = ".staging-", replaced = ".replaced-", discarded = ".trash-"
+    /// `current`: the folder of the one with this ID, if there is one. Whether an import has been cut off here is for `tidy` to see.
+    func put(_ snapshot: TemplateSnapshot, _ declared: DeclaredTemplate, _ hash: String, from source: URL?, over current: URL?) throws {
         let files = FileManager.default, staged = root.appendingPathComponent(Self.staging + UUID().uuidString.lowercased(), isDirectory: true)
         defer { try? files.removeItem(at: staged) }
         for (path, bytes) in snapshot.files {
@@ -207,10 +234,10 @@ public actor TemplateLibrary {
             try bytes.write(to: file, options: .withoutOverwriting)
         }
         var note = Record(["schema": .number(1), "capabilities": .text(ExactString("native@" + version)), "hash": .text(ExactString(hash)), "importedAt": .text(ExactString(LibraryTime.text(Date()))),
-                           "importedFrom": .text(ExactString(source.path)), "info": .record(declared.info)])
+                           "importedFrom": source.map { .text(ExactString($0.path)) }, "info": .record(declared.info)])
         if let picture = TemplatePicture.path(declared.template.preview, in: snapshot.files) { note.set("image", .text(ExactString(picture))) }
         try Data(JSONText.file(note)).write(to: staged.appendingPathComponent("library.json"))
-        let target = root.appendingPathComponent(declared.template.id, isDirectory: true), place = current.flatMap { $0.isBuiltIn ? nil : $0.folder.deletingLastPathComponent() } ?? target
+        let target = root.appendingPathComponent(declared.template.id, isDirectory: true), place = current ?? target
         guard (try? place.checkResourceIsReachable()) == true else { return try files.moveItem(at: staged, to: target) }
         // Aside first, so that nothing of the two is ever mixed.
         let old = root.appendingPathComponent(Self.replaced + UUID().uuidString.lowercased(), isDirectory: true)
@@ -219,7 +246,7 @@ public actor TemplateLibrary {
             try? files.moveItem(at: old, to: place)
             throw error
         }
-        do { try trash(old) } catch {
+        do { try discard(old) } catch {
             // The user was told that they would find it there. If this fails too, `tidy` sees to it.
             try files.moveItem(at: target, to: staged)
             try files.moveItem(at: old, to: place)
@@ -227,26 +254,57 @@ public actor TemplateLibrary {
         }
     }
 
+    /// Moves a folder of the library to the Trash under a name that the user finds there: the Finder hides one that begins with a dot, and an ID says no version. If the Trash does not take it, it is where it was.
+    func discard(_ folder: URL) throws {
+        let info = Note(of: folder)?.info, id = folder.lastPathComponent
+        let words = [info?.label ?? info?.id, info?.version].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+        let plain = words.prefix(80).map { (one: Character) -> Character in "/:\\".contains(one) || one.isNewline ? "-" : one }
+        var name = String(plain.drop { $0 == "." || $0 == " " })
+        if name.isEmpty { name = id.hasPrefix(".") ? "Template" : id }
+        // In a folder of its own: beside the others it would be one of them if the app ends now.
+        let files = FileManager.default, outer = root.appendingPathComponent(Self.discarded + UUID().uuidString.lowercased(), isDirectory: true), named = outer.appendingPathComponent(name, isDirectory: true)
+        try files.createDirectory(at: outer, withIntermediateDirectories: false)
+        // Only if it is empty.
+        defer { rmdir(outer.path) }
+        try files.moveItem(at: folder, to: named)
+        do { try trash(named) } catch {
+            try files.moveItem(at: named, to: folder)
+            throw error
+        }
+    }
+
     /// What an import that was cut off has left: one that was moved aside comes back unless its successor is there, and then goes to the Trash; a copy that never got its name is removed.
-    private func tidy() {
+    func tidy() {
         guard !isTidy else { return }
         isTidy = true
         let files = FileManager.default
-        for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] {
+        for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(Self.staging) || name.hasPrefix(Self.replaced) || name.hasPrefix(Self.discarded) || name.hasPrefix(".unpack-") {
             let folder = root.appendingPathComponent(name, isDirectory: true)
             var info = stat()
+            guard lstat(folder.path, &info) == 0 else { continue }
             // When it got this name, which its own date does not say.
-            guard name.hasPrefix(Self.staging) || name.hasPrefix(Self.replaced) || name.hasPrefix(".unpack-"), lstat(folder.path, &info) == 0,
-                  Date().timeIntervalSince1970 - Double(info.st_ctimespec.tv_sec) >= patience else { continue }
+            guard Date().timeIntervalSince1970 - Double(info.st_ctimespec.tv_sec) >= patience else {
+                isTidy = false
+                continue
+            }
+            if name.hasPrefix(Self.discarded) {
+                // It was on its way.
+                for one in (try? files.contentsOfDirectory(atPath: folder.path)) ?? [] { try? trash(folder.appendingPathComponent(one, isDirectory: true)) }
+                rmdir(folder.path)
+                continue
+            }
             guard name.hasPrefix(Self.replaced) else {
                 try? files.removeItem(at: folder)
                 continue
             }
-            struct Entry: Decodable { struct Info: Decodable { let id: String }; let info: Info }
-            guard let id = (try? JSONDecoder().decode(Entry.self, from: Data(contentsOf: folder.appendingPathComponent("library.json"))))?.info.id, !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else { continue }
+            guard let id = idBeforeItWasReplaced(folder) else { continue }
             let place = root.appendingPathComponent(id, isDirectory: true)
-            if (try? place.checkResourceIsReachable()) == true { try? trash(folder) } else { try? files.moveItem(at: folder, to: place) }
+            if (try? place.checkResourceIsReachable()) == true { try? discard(folder) } else if (try? files.moveItem(at: folder, to: place)) != nil { changed() }
         }
+    }
+    func idBeforeItWasReplaced(_ folder: URL) -> String? {
+        guard let id = Note(of: folder)?.info?.id, !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else { return nil }
+        return id
     }
 
     // MARK: Exporting and removing
@@ -263,7 +321,7 @@ public actor TemplateLibrary {
     public func remove(_ id: String) async throws {
         guard let entry = await template(id) else { throw TemplateProblem("This template is no longer in the library.") }
         guard !entry.isBuiltIn else { throw TemplateProblem("Built-in templates cannot be removed.") }
-        try trash(entry.folder.deletingLastPathComponent())
+        try discard(entry.folder.deletingLastPathComponent())
         changed()
     }
 }

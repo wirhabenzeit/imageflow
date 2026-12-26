@@ -51,6 +51,9 @@ extension SyncQuestion {
     /// Before an import takes the place of a template that is there; nil where that needs no question.
     public static func replacing(_ asked: TemplateImport) -> SyncQuestion? {
         guard let current = asked.current else { return nil }
+        if !current.isBuiltIn, current.unavailable != nil {
+            return SyncQuestion(message: "Replace \(current.label) with version \(asked.template.version)?", detail: "The one in the library cannot be loaded at the moment, so it may be a later version.", buttons: ["Replace", "Cancel"], destructive: 0)
+        }
         switch asked.kind {
         case .older: return SyncQuestion(message: "Replace \(current.label) \(current.version) with the older version \(asked.template.version)?", detail: "", buttons: ["Replace", "Cancel"], destructive: 0)
         case .changed: return SyncQuestion(message: "Replace \(current.label) \(current.version) with a different template of the same version?", detail: "Use a new version number for a changed template.", buttons: ["Replace", "Cancel"], destructive: 0)

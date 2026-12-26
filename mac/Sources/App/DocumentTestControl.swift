@@ -4,6 +4,7 @@ import ImageFlowBookPages
 import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowEditing
+import ImageFlowLibrary
 import ImageFlowSyncSetup
 import ImageFlowUI
 
@@ -252,9 +253,13 @@ final class DocumentTestControl {
             if !text("template").isEmpty { state.selected = text("template") }
             if let files = command["import"] as? [String] { window.importTemplates(files.map { URL(fileURLWithPath: $0) }) }
             if let action = TemplatesState.Action(rawValue: text("action")), !state.perform(action, on: text("template")) { throw EditorError("Not offered: " + action.rawValue) }
+            if let answer = LibrarySyncNotice.Answer(rawValue: text("answer")) {
+                guard let notice = state.syncNotices.first(where: { $0.answers.contains(answer) }) else { throw EditorError("Not offered: " + answer.rawValue) }
+                state.onAnswer?(answer, notice)
+            }
             if let allow = command["allow"] as? Bool, let template = state.current { state.onAllow?(allow, template) }
             try Self.picture(window.window, text("path"))
-            return ["isVisible": window.window?.isVisible ?? false, "isBusy": state.isBusy, "sheets": window.window?.sheets.count ?? 0, "selected": state.selected ?? "", "results": state.results.map { [$0.words] + $0.details }, "trusted": state.trusted.sorted(), "isKnown": state.templates != nil,
+            return ["isVisible": window.window?.isVisible ?? false, "isBusy": state.isBusy, "sheets": window.window?.sheets.count ?? 0, "selected": state.selected ?? "", "results": state.results.map { [$0.words] + $0.details }, "sync": state.syncNotices.map(\.words), "trusted": state.trusted.sorted(), "isKnown": state.templates != nil,
                     "templates": state.shown.map { ["id": $0.id, "label": $0.label, "version": $0.version, "isBuiltIn": $0.isBuiltIn, "network": $0.network, "folder": $0.folder.path, "hasPicture": $0.picture != nil, "unavailable": $0.unavailable ?? NSNull()] as [String: Any] }]
         case "duplicate":
             BookDocument.placeOfDuplicate = (URL(fileURLWithPath: text("path")), command["all"] as? Bool ?? true)

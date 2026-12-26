@@ -1,6 +1,7 @@
 // Sync of the app: two app processes as two Macs, each with its own state, a copy of one book and one folder as the remote. Sync is set up in Settings and
 // started from File → Sync; edits then arrive on the other Mac without anybody asking, are held back while the user is typing there, and are joined with those made there. A book that is
 // closed is sent what was edited last, opened with what came meanwhile, and synced without a window at a launch. Then the remote's disk goes away and comes back, and sync is stopped.
+// The template library syncs through the same folder: a template arrives without the trust it has on the other Mac, waits when the storage is another one, and goes to the Trash.
 // Conflicts are decided in each of the ways the sheet has; the book is deleted from the storage, kept, synced anew and downloaded in Synced Books; one that a sync left unfinished is opened.
 // An agent on one of the Macs, the real MCP client over the helper of the built app, decides conflicts.
 // Everything is in a temporary folder; no configuration of an agent is read or written. The labels of the status bar are written down as they pass.
@@ -147,6 +148,16 @@ class Mac {
     assert.match(sheet.join(' '), text);
     await this.request({ cmd: 'press', title });
   }
+  templates(more = {}) { return this.request({ cmd: 'templates', ...more }); }
+  /** Once the library has this version. */
+  template(id, version) { return until(this.name + ' has ' + id + ' ' + version, async () => (await this.templates()).templates.find(one => one.id === id && one.version === version), 60); }
+  async imports(folder) {
+    await until('the templates are read', async () => (await this.templates()).templates.length >= 3, 90);
+    await this.templates({ import: [folder] });
+    await until('asked about the import', async () => (await this.templates()).sheets, 60);
+    await this.request({ cmd: 'press', title: 'Import' });
+    await until('imported', async () => !(await this.templates()).isBusy, 30);
+  }
   heading(spread, value) { return this.request({ cmd: 'edit', book: 'Coast', operations: [{ op: 'set_parameter', scope: 'spread', spread, key: 'heading', value }] }); }
   async project() { return JSON.parse(await readFile(join(this.book, 'project.json'), 'utf8')); }
   /** The headings in the book folder. */
@@ -225,6 +236,57 @@ try {
     }
     if (pictures) await studio.settings({ path: join(pictures, 'settings.png') });
     assert.equal(await versions(), 0, 'no book syncs by itself');
+  });
+  const source = join(work, 'Mapped'), site = 'https://tiles.example', code = await readFile('sample/typography/template/index.tsx', 'utf8');
+  const version = async (number, label) => {
+    await cp('sample/typography/template', source, { recursive: true });
+    await writeFile(join(source, 'index.tsx'), code.replace(/version: '[^']+',/, `version: '${number}',`).replace("id: 'imageflow-typography',", `id: 'mapped', network: ['${site}'],`).replace("label: 'Typography',", `label: '${label}',`));
+  };
+  await check('a template that is imported on one Mac arrives on the other, which still asks before it may reach its sites', async () => {
+    await version('7.0.0', 'Mapped');
+    await studio.imports(source);
+    await studio.templates({ allow: true, template: 'mapped' });
+    const its = await laptop.template('mapped', '7.0.0');
+    assert.deepEqual([its.network, (await laptop.templates()).trusted.includes('mapped'), await exists(join(laptop.userData, 'template-trust.json'))], [[site], false, false]);
+    assert.ok((await studio.templates()).trusted.includes('mapped'));
+    for (const mac of [studio, laptop]) assert.ok((await mac.settings()).texts.includes('Templates: Up to date'), (await mac.settings()).texts.join('|'));
+    await version('7.1.0', 'Mapped anew');
+    await laptop.imports(source);
+    await studio.template('mapped', '7.1.0');
+    assert.ok(!(await studio.templates()).trusted.includes('mapped'), 'what was allowed was allowed the other version');
+    assert.equal((await readdir(join(studio.userData, 'Trash'))).length, 1, 'the version before is in the Trash');
+    assert.match((await readdir(join(studio.userData, 'Trash')))[0], /^Mapped 7\.0\.0/);
+    assert.ok((await studio.templates()).sync.some(text => text.includes('was changed on another Mac')));
+    await studio.templates({ answer: 'OK' });
+  });
+  await check('the templates wait when the storage is another one, until the user has them synced there', async () => {
+    await rename(remote, remote + ' before');
+    await mkdir(remote);
+    const paused = mac => until(mac.name + ' has paused', async () => (await mac.templates()).sync.some(text => text.startsWith('Template sync is paused')), 60);
+    for (const mac of [studio, laptop]) await paused(mac);
+    assert.deepEqual(await readdir(remote), [], 'nothing was written there');
+    if (pictures) { await studio.templates({ path: join(pictures, 'templates-paused.png') }); await studio.settings({ path: join(pictures, 'settings-paused.png') }); }
+    // The other Mac has another version by now, and nothing in common with this storage.
+    await laptop.templates({ answer: 'Sync Templates Here' });
+    await until('it is sent', async () => (await readdir(join(remote, 'templates/archives')).catch(() => [])).length === 1, 30);
+    await version('7.2.0', 'Mapped otherwise');
+    await studio.imports(source);
+    await studio.settings({ choose: 'Sync Templates Here' });
+    await until('the user is asked', async () => (await studio.templates()).sync.some(text => text.includes('differs from the one on your other Macs')), 30);
+    assert.ok((await studio.settings()).texts.some(text => text.includes('Choose in Window → Templates')));
+    assert.equal((await readdir(join(remote, 'templates/archives'))).length, 1);
+    if (pictures) await studio.settings({ path: join(pictures, 'settings-asked.png') });
+    await studio.templates({ answer: 'Use the Other' });
+    await until('the other one', async () => (await studio.templates()).templates.find(one => one.id === 'mapped').label === 'Mapped anew', 30);
+    assert.ok((await studio.templates()).sync.some(text => text.includes('was changed on another Mac')));
+    await studio.templates({ answer: 'OK' });
+    for (const mac of [studio, laptop]) await until('it goes on', async () => !(await mac.templates()).sync.length && (await mac.settings()).texts.includes('Templates: Up to date'), 30);
+    // Removed on one Mac, it goes to the Trash on the other.
+    await studio.templates({ action: 'Move to Trash', template: 'mapped' });
+    await studio.request({ cmd: 'press', title: 'Move to Trash' });
+    await until('it is gone', async () => !(await laptop.templates()).templates.some(one => one.id === 'mapped'), 60);
+    assert.equal((await readdir(join(laptop.userData, 'Trash'))).length, 2);
+    for (const mac of [studio, laptop]) assert.equal((await mac.templates()).templates.length, 3);
   });
   await check('Start Syncing asks to trust the book, and sends it', async () => {
     await studio.startSyncing();

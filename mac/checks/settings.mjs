@@ -69,9 +69,13 @@ try {
   heights.add(now.size[1]);
   await app.ask({ cmd: 'syncSettings', choose: 'Folder', folder: app.work });
   await says('sync', 'On');
+  // Beside the books the templates of this Mac sync, of which it has none: nothing is written for that.
+  await says('sync', 'Templates: Up to date');
+  assert.equal(await readFile(join(app.work, 'remote.json')).then(() => true, () => false), false);
   await picture('sync-folder');
   assert.equal((await mine()).sync.kind, 'folder');
   await app.ask({ cmd: 'syncSettings', choose: 'Off' });
+  await app.until('nothing is said of the templates', async () => !(await settings()).texts.some((one) => one.startsWith('Templates')), 10);
   console.log('ok   Sync');
 
   await app.ask({ cmd: 'menu', path: ['ImageFlow', 'Connect an Agent…'] });

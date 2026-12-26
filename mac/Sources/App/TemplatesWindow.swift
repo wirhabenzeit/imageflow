@@ -12,10 +12,10 @@ final class TemplatesWindow: NSWindowController {
     static var place: URL?
 
     let state = TemplatesState()
-    private let templates: AppTemplates
+    private let templates: AppTemplates, sync: AppSync
 
-    init(_ templates: AppTemplates) {
-        self.templates = templates
+    init(_ templates: AppTemplates, _ sync: AppSync) {
+        (self.templates, self.sync) = (templates, sync)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init(window: window)
         window.title = "Templates"
@@ -23,7 +23,11 @@ final class TemplatesWindow: NSWindowController {
         state.onPerform = { [weak self] in self?.perform($0, $1) }
         state.onImport = { [weak self] in self?.importTemplates($0) }
         state.onAllow = { [weak self] isAllowed, template in self?.attempt { try self?.templates.allow(isAllowed, template) } }
+        // Of the storage that the notice is about.
+        state.onAnswer = { [weak self] in self?.sync.templates.answer($0, to: $1.question, self?.sync.connection?.storage.id) }
         templates.onChange { [weak self] in self?.show() }
+        sync.onChange { [weak self] in self?.showSync() }
+        showSync()
         let host = NSHostingView(rootView: TemplatesContentView(state: state))
         host.sizingOptions = []
         // The toolbar and the search field are the view's.
@@ -46,6 +50,8 @@ final class TemplatesWindow: NSWindowController {
         state.show(all)
         state.trusted = Set(all.filter { !$0.network.isEmpty && templates.trusted($0) != nil }.map(\.id))
     }
+
+    private func showSync() { if state.syncNotices != sync.templates.notices { state.syncNotices = sync.templates.notices } }
 
     private func attempt(_ body: @escaping () async throws -> Void) {
         Task { do { try await body() } catch { state.results = [.init(error.localizedDescription, isProblem: true)] } }

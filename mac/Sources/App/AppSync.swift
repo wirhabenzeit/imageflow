@@ -14,6 +14,8 @@ import Network
 @MainActor
 final class AppSync {
     let settings: NativeSettings, scheduler: SyncScheduler
+    /// The template library syncs through the same storage, also without an open book.
+    let templates: TemplateSync
     private let locations: (URL) -> BookLocations
     private let signals: Signals
     /// What the user chose, and what came of it; nil while the storage is being asked.
@@ -40,16 +42,21 @@ final class AppSync {
         func send(_ signal: SyncSignal) { sender.yield(signal) }
     }
 
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?) {
+    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, templates library: @escaping () -> AppTemplates) {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
         var timing = SyncTiming()
         // Checks need not wait a minute each time.
         if BookJobs.automated, let poll = ProcessInfo.processInfo.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        templates = TemplateSync(userData, timing, library)
         // Told of the storage by `connect`.
         scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in
             try await ClosedBook.open(folder, engine, locations, pictures)
+        }
+        templates.onChange = { [weak self] in
+            self?.keepAwake()
+            self?.changed()
         }
     }
 
@@ -65,6 +72,7 @@ final class AppSync {
                 }))
             }
         }
+        observe(.default, [NSApplication.didBecomeActiveNotification]) { $0.templates.focused() }
         observe(.default, [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]) { $0.lookAtFront() }
         observe(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification]) { $0.woke() }
         observe(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { $0.woke() }
@@ -82,7 +90,9 @@ final class AppSync {
     /// After the windows have closed, before the app ends.
     func stop() async {
         connecting?.cancel()
+        async let library: Void = templates.shutDown()
         await scheduler.shutDown()
+        await library
         network.cancel()
         account?.cancel()
         for task in listening { task.cancel() }
@@ -111,6 +121,7 @@ final class AppSync {
         guard next != setting else { return }
         try settings.set(sync: next)
         (setting, connection) = (next, nil)
+        templates.chosen()
         connect()
         changed()
     }
@@ -130,6 +141,7 @@ final class AppSync {
             tellNetwork()
             await tellOptions()
             await scheduler.use(next.storage)
+            await templates.use(next.storage)
             if case .ready = next.storage, let cloud = next.cloud { await subscribe(cloud) }
             changed()
         }
@@ -143,6 +155,7 @@ final class AppSync {
     private func tellOptions() async {
         await scheduler.syncsAutomatically(settings.syncAutomatically)
         await scheduler.keepsOriginals(settings.keepOriginals)
+        await templates.set(automatic: settings.syncAutomatically)
     }
     private func listen(to cloud: CloudKitSyncStore) {
         account?.cancel()
@@ -167,11 +180,13 @@ final class AppSync {
         guard CloudKitSyncStore.isNotification(userInfo) else { return }
         Logs.sync("push-received", "\(overview.open.count) open book(s)")
         signals.send(.remoteChanged)
+        templates.remoteChanged()
     }
     func agentFinished(_ id: OpenBookID) { signals.send(.agentFinished(id)) }
     func userFinished(_ id: OpenBookID) { signals.send(.userFinished(id)) }
     private func woke() {
         signals.send(.woke)
+        templates.woke()
         connectAgain()
     }
     private func networkIs(_ online: Bool) {
@@ -181,7 +196,11 @@ final class AppSync {
         if online { connectAgain() }
     }
     /// A folder needs no network.
-    private func tellNetwork() { signals.send(.networkChanged(isOnline: setting == .iCloud ? isOnline : true)) }
+    private func tellNetwork() {
+        let isOnline = setting == .iCloud ? isOnline : true
+        signals.send(.networkChanged(isOnline: isOnline))
+        templates.networkIs(isOnline)
+    }
     private func lookAtFront() {
         let id = NSApp.isActive ? (NSApp.mainWindow?.windowController?.document as? BookDocument)?.sync?.id : nil
         guard id != front else { return }
@@ -192,10 +211,15 @@ final class AppSync {
     private func show(_ next: SyncOverview) {
         overview = next
         logger.note(next)
-        if next.isWorking, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing books")
-        } else if !next.isWorking { end(activity) }
+        keepAwake()
         changed()
+    }
+    /// A book or the library is being synced.
+    var isWorking: Bool { overview.isWorking || templates.status.isSyncing }
+    private func keepAwake() {
+        if isWorking, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing")
+        } else if !isWorking { end(activity) }
     }
     private func end(_ old: NSObjectProtocol?) {
         if let old { ProcessInfo.processInfo.endActivity(old) }

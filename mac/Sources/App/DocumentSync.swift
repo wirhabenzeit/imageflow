@@ -19,7 +19,7 @@ final class DocumentSync {
     private var following: Task<Void, Never>?
     /// The question that was dealt with, or is being.
     private var question: BookQuestion?
-    private var hasToldOfDivergence = false, isAsking = false
+    private var hasToldOfDivergence = false, isAsking = false, isToStart = false
     /// What the user decided about conflicts, until it is carried out; the sheet that asks; and what was chosen in it last.
     private let resolver: ConflictResolver
     private var conflicts: ConflictSheet?, choices: ConflictChoices?
@@ -65,6 +65,7 @@ final class DocumentSync {
         lookAtConflicts(next)
         if case .question(let asked) = next.state { settle(asked) }
         if let notice = next.notice { tell(notice) }
+        startIfItCan()
     }
     /// For the next launch, which syncs the books that are not open.
     private func note(_ syncs: Bool) async {
@@ -92,6 +93,7 @@ final class DocumentSync {
     func syncNow() {
         if case .diverged(let divergence)? = status?.state { return decide(divergence) }
         Task { await app.scheduler.syncNow(id) }
+        app.templates.syncNow()
     }
     /// The status in the status bar.
     func click() {
@@ -109,7 +111,25 @@ final class DocumentSync {
     }
     func showSettings() { (NSApp.delegate as? DocumentAppDelegate)?.showSyncSettings(nil) }
 
+    /// A new book syncs from the start where sync is set up, as in the Electron app; not one whose template is still to be trusted, which would have to be asked first. Whose the storage is may
+    /// not be known yet, or not while the Mac is offline: it then begins once that is.
+    func startOnceItCan() {
+        isToStart = true
+        startIfItCan()
+    }
+    private func startIfItCan() {
+        guard isToStart, let status else { return }
+        guard app.setting != nil else { return isToStart = false }
+        switch status.state {
+        case .unavailable, .notYetKnown: return
+        case .off(.neverStarted): Task { if await isTrusted() { start() } }
+        default: break
+        }
+        isToStart = false
+    }
+
     func start() {
+        isToStart = false
         guard app.place != nil else { return showSettings() }
         attempt { [self] in
             let (place, storage) = try app.asked()

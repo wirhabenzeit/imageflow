@@ -119,11 +119,5 @@ extension BookDocumentController {
 extension BookDocument {
     static let fileExtension = "imageflow"
 
-    /// A new book syncs from the start where sync is set up, as in the Electron app; not one whose template is still to be trusted, which would have to be asked first.
-    func syncFromTheStart() {
-        Task {
-            guard let sync, sync.offers.start, TemplateTrust(await session.approvals).isTrusted else { return }
-            sync.start()
-        }
-    }
+    func syncFromTheStart() { sync?.startOnceItCan() }
 }

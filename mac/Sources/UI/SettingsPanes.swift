@@ -1,3 +1,4 @@
+import ImageFlowLibrary
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -88,7 +89,15 @@ private struct SyncPane: View {
                     if let way = state.syncWayOut { Button(way.title) { state.onSyncWayOut?(way) } }
                 }
             }
-        } footer: { Footnote("Keeps books the same on your Macs. A book syncs once you choose File → Sync → Start Syncing for it.") }
+            if let status = state.templatesStatus {
+                LabeledContent("Templates") {
+                    HStack {
+                        Text(status).foregroundStyle(state.templatesHaveProblem ? Color.red : Color.secondary).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                        if state.canSyncTemplatesHere { Button(LibrarySyncNotice.Answer.syncHere.rawValue) { state.onSyncTemplatesHere?() }.help(LibrarySyncNotice.Answer.syncHere.help) }
+                    }
+                }
+            }
+        } footer: { Footnote("Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.") }
         Section {
             Toggle(isOn: Binding { state.syncAutomatically } set: { state.onSetAutomatically?($0) }) {
                 Text("Sync automatically")

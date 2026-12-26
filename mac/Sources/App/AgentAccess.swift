@@ -14,6 +14,7 @@ final class AgentAccess {
     private let settings: NativeSettings
     private let connectionFile: String
     private let controller: BookDocumentController
+    private let templates: () -> AppTemplates
     private var listener: AgentListener?
 
     private(set) var isOn = false
@@ -24,11 +25,11 @@ final class AgentAccess {
     func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
     private func changed() { for body in listeners { body() } }
 
-    init(_ userData: URL, _ controller: BookDocumentController) {
+    init(_ userData: URL, _ controller: BookDocumentController, templates: @escaping () -> AppTemplates) {
         settings = NativeSettings.ofApp(userData)
         // Where agents that were connected to the Electron app look, too.
         connectionFile = userData.appendingPathComponent("mcp-connection.json").path
-        self.controller = controller
+        (self.controller, self.templates) = (controller, templates)
     }
 
     /// As the user left it. Off until turned on.
@@ -97,11 +98,16 @@ final class AgentAccess {
             case .importSources(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.importSources(request, by: caller)) }
             case .renameSource(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.renameSource(request, by: caller)) }
             case .resolveSyncConflicts(let request): return try await AgentValue(encoding: resolve(request, caller))
-            default:
-                let tools = "list_books, get_authoring_context, inspect_book, check_book, rebuild_dependencies, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
-                throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
+            case .listLibraryTemplates: return try await AgentValue(encoding: library.list())
+            case .readLibraryTemplate(let request): return try await AgentValue(encoding: library.read(request, book: request.project.map { try folder($0) }))
+            case .saveTemplateToLibrary(let request): return try await AgentValue(encoding: library.save(request, book: folder(request.project)))
             }
         } catch let failure as AgentFailure { return failure.result }
+    }
+    private var library: LibraryTools { LibraryTools(templates().library, templates().trust) { BookSites.isOwn($0) } }
+    private func folder(_ handle: String) throws -> URL {
+        guard let folder = try document(handle).fileURL else { throw AgentFailure.closed }
+        return folder
     }
     private func document(_ handle: String) throws -> BookDocument {
         guard let document = controller.books.first(where: { $0.agentHandle == handle && $0.closing == nil }) else { throw AgentFailure.closed }

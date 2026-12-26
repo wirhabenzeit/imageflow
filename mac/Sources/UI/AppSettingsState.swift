@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowLibrary
 import ImageFlowSyncSetup
 import Observation
 
@@ -61,6 +62,10 @@ public final class AppSettingsState {
     /// Whose iCloud, in words; nil when books do not sync through iCloud.
     public var syncAccount: String?
     public var syncWayOut: SyncWayOut?
+    /// How the template library syncs, in words; nil while nothing does. It waits for the user while it `canSyncTemplatesHere`.
+    public var templatesStatus: String?
+    public var templatesHaveProblem = false
+    public var canSyncTemplatesHere = false
     public var syncAutomatically = true
     public var keepOriginals = true
     public var syncIsConfigured = false
@@ -71,6 +76,7 @@ public final class AppSettingsState {
     @ObservationIgnored public var onAddAgent: ((String) -> Void)?
     @ObservationIgnored public var onCopyConfiguration: (() -> Void)?
     @ObservationIgnored public var onSyncWayOut: ((SyncWayOut) -> Void)?
+    @ObservationIgnored public var onSyncTemplatesHere: (() -> Void)?
     @ObservationIgnored public var onSetAgents: ((Bool) -> Void)?
     @ObservationIgnored public var onChooseSync: ((SyncChoice) -> Void)?
     @ObservationIgnored public var onChangeFolder: (() -> Void)?
@@ -91,7 +97,7 @@ public final class AppSettingsState {
             let photos = photosAccess.map(SourceStatus.init(photos:))
             list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
         case .sync:
-            list = ["Sync", "Keeps books the same on your Macs. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount]
+            list = ["Sync", "Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount, templatesStatus.map { "Templates: " + $0 }]
         case .agents:
             list = ["Agent access", "Lets agents such as Claude Code and Codex on this Mac use the books that are open.", agentsStatus] + agentApps.flatMap { [$0.name, $0.stateText] } + [agentNotice, agentError]
         }
@@ -139,6 +145,7 @@ public final class AppSettingsState {
         var titles: [String] = ["Off"]
         if canChooseICloud || syncChoice == .iCloud { titles.append("iCloud") }
         titles.append("Folder")
+        if canSyncTemplatesHere { titles.append(LibrarySyncNotice.Answer.syncHere.rawValue) }
         if syncChoice == .folder { titles.append("Change…") }
         if syncIsConfigured {
             titles += ["Sync automatically", "Keep originals on this Mac", "Manage Synced Books…"]
@@ -153,6 +160,7 @@ public final class AppSettingsState {
         case "iCloud" where canChooseICloud || syncChoice == .iCloud: onChooseSync?(.iCloud); return true
         case "Folder": onChooseSync?(.folder); return true
         case "Change…" where syncChoice == .folder: onChangeFolder?(); return true
+        case LibrarySyncNotice.Answer.syncHere.rawValue where canSyncTemplatesHere: onSyncTemplatesHere?(); return true
         case "Sync automatically" where syncIsConfigured: onSetAutomatically?(!syncAutomatically); return true
         case "Keep originals on this Mac" where syncIsConfigured: onSetKeepOriginals?(!keepOriginals); return true
         case "Manage Synced Books…" where syncIsConfigured: onManageSyncedBooks?(); return true
