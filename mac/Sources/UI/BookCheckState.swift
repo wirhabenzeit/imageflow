@@ -116,6 +116,14 @@ extension BookCheckRow.Level {
 extension Array where Element == BookCheckRow {
     /// Every place of the rows of one level: what the badge and the heading count.
     public func count(_ level: BookCheckRow.Level) -> Int { reduce(0) { $0 + ($1.level == level ? $1.items.count : 0) } }
+    /// The sheets with an error or a warning, by their IDs, and the worse of the two: what their dots show.
+    public var marks: [String: BookCheckRow.Level] {
+        var found: [String: BookCheckRow.Level] = [:]
+        for row in self where row.level != .info {
+            for sheet in row.items.compactMap(\.target) where found[sheet] != .error { found[sheet] = row.level }
+        }
+        return found
+    }
     /// "2 errors · 3 warnings", or "No issues".
     public var countsText: String {
         let parts = [(count(.error), "error"), (count(.warning), "warning")].compactMap { number, word in number > 0 ? "\(number) \(word)\(number == 1 ? "" : "s")" : nil }

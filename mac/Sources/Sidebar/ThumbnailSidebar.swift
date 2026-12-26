@@ -195,6 +195,18 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// A layout chosen in a sheet's Change Layout menu: the sheet's index and the layout's ID. The menu lists the
     /// same choices as Electron's spread menu and applies one as the inspector's picker does.
     var onChangeLayout: ((Int, String) -> Void)?
+    /// Check This Spread, in the menu of a sheet with findings.
+    var onCheck: ((String) -> Void)?
+    /// The sheets the Book check found something on, by their IDs: a dot by their pages.
+    var marks: [String: BookCheckRow.Level] = [:] {
+        didSet {
+            guard oldValue != marks else { return }
+            for row in 0..<tableView.numberOfRows {
+                if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarTileCell { cell.mark = mark(of: row) }
+            }
+        }
+    }
+    private func mark(of row: Int) -> BookCheckRow.Level? { modelIDs.indices.contains(row) ? marks[modelIDs[row]] : nil }
 
     private static let tileCellID = NSUserInterfaceItemIdentifier("ThumbnailSidebar.TileCell")
 
@@ -818,6 +830,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
         let accessibilityHelp = hints.isEmpty ? "Sheet \(row + 1) of \(items.count)." : hints.joined(separator: " ")
 
+        cell.mark = mark(of: row)
         cell.configure(
             index: row,
             item: item,
@@ -1046,9 +1059,18 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
             parent.submenu = submenu
         }
+        if mark(of: row) != nil {
+            menu.addItem(.separator())
+            item("Check This Spread", action: #selector(checkSpreadPressed), enabled: true)
+        }
         menu.addItem(.separator())
         item("Delete Spread", action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
         return menu
+    }
+
+    @objc private func checkSpreadPressed() {
+        guard let selected = validSelection(), modelIDs.indices.contains(selected) else { return }
+        onCheck?(modelIDs[selected])
     }
 
     @objc private func swapPagesPressed() {
@@ -1593,6 +1615,19 @@ private final class SidebarTileCell: NSTableCellView {
     private var artworkSize: NSSize = .zero
     private var itemID: UUID?
     private var onActivate: (() -> Void)?
+    private let dot = NSImageView()
+    private var isCompact = false
+    private var spoken = ""
+    var mark: BookCheckRow.Level? { didSet { if oldValue != mark { showMark() } } }
+
+    /// Before the pages, or on the picture where the rail has no words.
+    private func showMark() {
+        dot.isHidden = mark == nil || isCompact
+        dot.contentTintColor = mark == .error ? .systemRed : .systemOrange
+        thumbnailView.mark = isCompact ? mark : nil
+        let found = mark.map { $0 == .error ? ", has errors" : ", has warnings" } ?? ""
+        setAccessibilityLabel(spoken + found)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1624,6 +1659,10 @@ private final class SidebarTileCell: NSTableCellView {
             label.usesSingleLineMode = true
             labelStack.addArrangedSubview(label)
         }
+        dot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 7, weight: .regular))
+        dot.setContentHuggingPriority(.required, for: .horizontal)
+        dot.isHidden = true
+        labelStack.insertArrangedSubview(dot, at: 0)
         labelStack.orientation = .horizontal
         labelStack.alignment = .firstBaseline
         labelStack.spacing = 5
@@ -1659,7 +1698,8 @@ private final class SidebarTileCell: NSTableCellView {
         subtitleLabel.stringValue = subtitle ?? ""
         subtitleLabel.isHidden = (subtitle ?? "").isEmpty
 
-        setAccessibilityLabel(accessibilityLabel)
+        (isCompact, spoken) = (compact, accessibilityLabel)
+        showMark()
         setAccessibilityHelp(accessibilityHelp)
         setAccessibilityIdentifier("sidebar.sheet.\(index)")
         // The rail has no labels: there the tooltip names the sheet.
@@ -1720,6 +1760,9 @@ private final class SidebarThumbnailView: NSView {
     }
     var swapSide: SidebarPageSide? {
         didSet { if oldValue != swapSide { needsDisplay = true } }
+    }
+    var mark: BookCheckRow.Level? {
+        didSet { if oldValue != mark { needsDisplay = true } }
     }
     var isDraggingSource = false {
         didSet { if oldValue != isDraggingSource { needsDisplay = true } }
@@ -1794,6 +1837,14 @@ private final class SidebarThumbnailView: NSView {
             if let icon = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil) {
                 drawSymbol(icon, pointSize: 11, weight: .semibold, color: .controlAccentColor, in: circle.insetBy(dx: 4, dy: 4))
             }
+        }
+
+        if let mark {
+            let circle = NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 10, y: 3, width: 7, height: 7))
+            (mark == .error ? NSColor.systemRed : .systemOrange).setFill()
+            circle.fill()
+            NSColor.white.withAlphaComponent(0.8).setStroke()
+            circle.stroke(width: 1)
         }
 
         // A page may be as light, or as dark, as what is behind it.

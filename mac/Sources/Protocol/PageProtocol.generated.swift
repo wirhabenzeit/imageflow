@@ -264,6 +264,7 @@ struct AppAsksShowMenu: AppAsk {
     let items: [PageMenuItem]
     var x: Double? = nil
     var y: Double? = nil
+    var sheet: Bool? = nil
 }
 
 struct AppAsksSpreadCommand: AppAsk {

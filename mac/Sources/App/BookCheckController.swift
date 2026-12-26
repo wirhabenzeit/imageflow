@@ -71,6 +71,8 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }
         if !state.canLocate { state.canLocate = true }
+        let marks = jobs.rows.marks
+        if book.sidebar.list.marks != marks { book.sidebar.list.marks = marks }
     }
 
     private func make() -> BookCheckPanel {
@@ -91,6 +93,25 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         panel.setFrameOrigin(NSPoint(x: window.maxX - panel.frame.width - 16, y: window.minY + 44))
         self.panel = panel
         return panel
+    }
+
+    private static let checkSpread = "app:check-spread"
+
+    /// The page's sheet menu, with Check This Spread before Delete where the selected sheet has findings. The page's own
+    /// findings are those of what it has drawn; the app's are the whole book's.
+    func added(to ask: AppAsksShowMenu) -> AppAsksShowMenu {
+        guard ask.sheet == true, let sheet = selectedSheet, book.jobs.rows.marks[sheet] != nil else { return ask }
+        var items = ask.items
+        let end = items.lastIndex { $0.id == nil && $0.submenu == nil } ?? items.count
+        items.insert(contentsOf: [PageMenuItem(), PageMenuItem(id: Self.checkSpread, label: "Check This Spread")], at: end)
+        return AppAsksShowMenu(items: items, x: ask.x, y: ask.y, sheet: ask.sheet)
+    }
+
+    /// The entry that was chosen is the app's own, and done.
+    func takes(_ chosen: String?) -> Bool {
+        guard chosen == Self.checkSpread, let sheet = selectedSheet else { return false }
+        book.jobs.checkByHand(scope: sheet)
+        return true
     }
 
     private func go(to item: BookCheckRow.Item) {

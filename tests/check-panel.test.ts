@@ -47,7 +47,7 @@ test('a layout that threw names the line of the template, as the Electron app do
   const { code, map } = await transform(source, { loader: 'ts', sourcemap: true, sourcefile: 'index.tsx', format: 'esm' });
   const lines = code.split('\n'), line = lines.findIndex((text) => text.includes('throw')), column = lines[line].indexOf('throw');
   const stack = 'Error: one\n    at r (https://host/assets/render.js:9:9)\n    at a (https://host/render/x/template/template.js:' + (line + 1) + ':' + (column + 3) + ')';
-  const locate = templateLocator(map);
+  const locate = templateLocator(map)!;
   const expected = templateLocation(stack, { assets: { files: new Map([['template.js.map', Buffer.from(map)]]) } } as unknown as Parameters<typeof templateLocation>[1]);
   assert.deepEqual(expected?.line, 3);
   assert.deepEqual(locate(stack), expected);

@@ -45,6 +45,12 @@ final class BookCheckTests: XCTestCase {
         XCTAssertEqual(state.emptyText, "No issues found.")
     }
 
+    func testTheWorstFindingMarksASheet() {
+        var all = rows()
+        all.append(BookCheckRow(key: "w", level: .warning, title: "W", items: [Item(key: "x", spread: "s1"), Item(key: "y", spread: "s3")]))
+        XCTAssertEqual(all.marks, ["s1": .error, "s2": .error, ".cover": .warning, "s3": .warning])
+    }
+
     func testPreviousAndNextGoThroughEveryPlaceOfEveryProblem() {
         let (state, log) = state()
         XCTAssertEqual(state.stops.map(\.key), ["a", "b", "c", "d"])

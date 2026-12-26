@@ -48,6 +48,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
         list.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
         list.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
+        list.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
         list.onChangeLayout = { [weak self] sheet, definition in
             self?.book.inspector.perform(definition: definition, sheet: sheet)
         }

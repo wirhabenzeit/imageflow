@@ -367,7 +367,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
             guard let self, let browser = self.browser else { return PageMenuChoice() }
-            return PageMenuChoice(id: await self.pageMenu.show(ask, in: browser))
+            let chosen = await self.pageMenu.show(self.check.added(to: ask), in: browser)
+            return PageMenuChoice(id: self.check.takes(chosen) ? nil : chosen)
         }
         next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.present(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }

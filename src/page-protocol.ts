@@ -119,7 +119,9 @@ export const appAsks = {
     named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */
-  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional() },
+  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional(),
+    /** It is the menu of the selected sheet: the app adds Check This Spread where its Book check found something there. */
+    sheet: z.boolean().optional() },
     named('PageMenuChoice', z.object({ id: string.optional() }))),
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */

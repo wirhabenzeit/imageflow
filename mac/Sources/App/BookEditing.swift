@@ -2,6 +2,7 @@ import Foundation
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowBookPages
 import ImageFlowBookRules
 import ImageFlowBookTemplate
 import ImageFlowEditing
