@@ -130,7 +130,7 @@ struct BookTitleField: View {
                     .onKeyPress(.escape) { model.draft = nil; return .handled }
                     .onChange(of: hasFocus) { if !hasFocus { model.finishRenaming() } }
                     .onAppear { hasFocus = true }
-                if model.offersFileName { Button("Use File Name “\(model.fileName)”") { model.finishRenaming(model.fileName) }.buttonStyle(.link).font(.footnote).lineLimit(1) }
+                if model.offersFileName { Button("Use File Name “\(model.fileName)”") { model.finishRenaming(model.fileName) }.buttonStyle(.plain).foregroundStyle(.tint).font(.footnote).lineLimit(1) }
             }
         } else {
             Button { model.beginRenaming() } label: { PanelLabel(model.shownTitle).font(.headline).contentShape(.rect) }
