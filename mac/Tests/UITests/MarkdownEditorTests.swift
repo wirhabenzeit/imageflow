@@ -33,15 +33,43 @@ final class MarkdownEditorTests: XCTestCase {
     }
     func testNothingIsWrittenThatWasNotTyped() async {
         let file = File("One"), model = editor(file)
+        var followed: [String] = []
+        model.onFollow = { followed.append(model.text) }
         await model.save()
         file.text = "Theirs"
         await model.refresh()
         await model.save()
         XCTAssertEqual([model.text, model.status.rawValue], ["Theirs", "Saved"])
-        XCTAssertEqual(model.adopted, 1)
+        XCTAssertEqual(followed, ["Theirs"])
+        XCTAssertFalse(model.isReplaced)
         let isSettled = await model.settle()
         XCTAssert(isSettled)
         XCTAssertEqual(file.writes, [])
+    }
+    func testWhatTheUserTypedIsNotReplacedWithoutAWord() async {
+        let file = File("One"), model = editor(file)
+        // What the text view shows, which the next key changes.
+        var shown = "One"
+        model.onFollow = { shown = model.text }
+        model.type("One two")
+        await model.save()
+        file.text = "An old copy"
+        await model.refresh()
+        XCTAssertEqual([shown, model.text], ["An old copy", "An old copy"])
+        XCTAssert(model.isReplaced)
+        // Undo in the text view.
+        model.type("One two")
+        await model.save()
+        XCTAssertEqual(file.text, "One two")
+        model.acknowledge()
+        XCTAssertFalse(model.isReplaced)
+        // Of two reasons to take no keys, one can end before the other.
+        model.hold(.closing)
+        model.hold(.copying)
+        model.release(.closing)
+        XCTAssert(model.isLocked)
+        model.release(.copying)
+        XCTAssertFalse(model.isLocked)
     }
     func testAChangeOutsideWaitsForTheUser() async {
         let file = File("One"), model = editor(file)

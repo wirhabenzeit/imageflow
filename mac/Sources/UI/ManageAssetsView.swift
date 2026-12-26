@@ -174,11 +174,11 @@ struct UnusedFilesView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Files the Book No Longer Uses").font(.headline)
-                Text("Left in the book by removed assets or undone imports. Nothing you can undo needs them.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Left in the book by removed assets or undone imports. Nothing you can undo needs them. If the book is in a folder that other Macs change too, a file may have come before the book that uses it. Choose the files to move to the Trash.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             List(model.unusedFiles) { file in
                 HStack {
-                    Toggle(isOn: Binding { !model.keptFiles.contains(file.id) } set: { isOn in if isOn { model.keptFiles.remove(file.id) } else { model.keptFiles.insert(file.id) } }) {
+                    Toggle(isOn: Binding { model.chosenFiles.contains(file.id) } set: { isOn in if isOn { model.chosenFiles.insert(file.id) } else { model.chosenFiles.remove(file.id) } }) {
                         Text(file.name).lineLimit(1).truncationMode(.middle).help(file.id)
                     }
                     Spacer()
@@ -188,6 +188,9 @@ struct UnusedFilesView: View {
             }
             .frame(minHeight: 160)
             HStack {
+                Button(model.leaving.count == model.unusedFiles.count ? "Select None" : "Select All") {
+                    model.chosenFiles = model.leaving.count == model.unusedFiles.count ? [] : Set(model.unusedFiles.map(\.id))
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { model.showsUnusedFiles = false }.keyboardShortcut(.cancelAction)
                 Button("Move \(model.leaving.count) File\(model.leaving.count == 1 ? "" : "s") to Trash") {

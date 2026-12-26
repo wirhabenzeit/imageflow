@@ -42,6 +42,8 @@ extension BookEditing {
             try? FileManager.default.removeItem(at: folder)
         }
         try await settleForSources()
+        // A text that cannot be saved is better known before a long copying than after it.
+        try await settleTexts?(keys.map(Self.texts), false)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let book = await session.current.snapshot
         let copies = await turn.gather { [weak self] in
@@ -56,25 +58,48 @@ extension BookEditing {
             return "All assets are in the book already."
         }
         let files = copies.items.map { FileToCopy(original: $0.file.path, path: FileToCopy.path(in: $0.folder, of: $0.id, named: $0.name), isExact: true) }
+        // Photos can take minutes, in which a text is still written, here or by another program. So the texts and files come last.
+        let photos = zip(copies.items, files).filter { $0.0.kind == .photo }.map(\.1), others = zip(copies.items, files).filter { $0.0.kind != .photo }.map(\.1)
+        func copy(_ some: [FileToCopy], after count: Int) async throws {
+            try await session.copyIn(some, copied: { [weak self] done in Task { @MainActor in self?.copied(count + done, of: files.count) } }, isWanted: { !turn.isCancelled })
+            guard !turn.isCancelled else { throw CancellationError() }
+        }
         isCopying = true
         onCopied?((0, files.count, .copying))
-        do { try await session.copyIn(files, copied: { [weak self] done in Task { @MainActor in self?.copied(done, of: files.count) } }, isWanted: { !turn.isCancelled }) } catch is CancellationError { return nil }
+        defer { releaseTexts?() }
         do {
-            guard !turn.isCancelled else { throw CancellationError() }
-            let words = try await list(copies.items.map(\.key), of: book, .copied(zip(copies.items, files).map { ($0.kind.list, $0.id, $1.path, $0.provided) }))
-            return [words, unproduced].compactMap { $0 }.joined(separator: " ")
+            try await copy(photos, after: 0)
+            // Nothing is typed into these texts from here until the book has the copies.
+            try await settleTexts?(Self.texts(copies.items.map(\.key)), true)
+            try await copy(others, after: photos.count)
+            let words = try await list(copies.items.map(\.key), of: book, .copied(zip(copies.items, files).map { ($0.kind.list, $0.id, $1.path, $0.provided) })) { [session] in
+                if await session.areCurrent(others) { return true }
+                await session.takeOut(others)
+                try await copy(others, after: photos.count)
+                return false
+            }
+            return [words, Self.ownCopies(copies.items.filter(\.isOwnCopy).map(\.name)), unproduced].compactMap { $0 }.joined(separator: " ")
         } catch {
-            await session.takeOut(files)
+            for some in [photos, others] { await session.takeOut(some) }
             if error is CancellationError { return nil }
             throw error
         }
     }
+    private static func texts(_ keys: [String]) -> Set<String> { Set(keys.compactMap { source($0) }.filter { $0.kind == .markdown }.map(\.id)) }
+    /// What was not copied from its original.
+    private static func ownCopies(_ names: [String]) -> String? {
+        guard let first = names.first else { return nil }
+        if names.count == 1 { return "The original of “\(first)” is not on this Mac: the book’s own copy of it was used." }
+        return "The originals of " + names.map { "“\($0)”" }.joined(separator: ", ") + " are not on this Mac: the book’s own copies of them were used."
+    }
     /// The edit, if the sources with these keys are still where `seen` has them: a copy of an original that was replaced meanwhile is not to take the new one's place.
-    private func list(_ keys: [String], of seen: BookSnapshot, _ operation: EditOperation) async throws -> String {
+    /// `areCurrent`: asked just before the edit, whether the copies are what the originals are now; if not, it has made them anew.
+    private func list(_ keys: [String], of seen: BookSnapshot, _ operation: EditOperation, areCurrent: () async throws -> Bool) async throws -> String {
         let before = OpenBookPictures.places(project: seen.project, photos: seen.photos)
         for _ in 0..<5 {
             let now = await session.current.snapshot, places = OpenBookPictures.places(project: now.project, photos: now.photos)
             guard keys.allSatisfy({ places[$0] == before[$0] }) else { throw SourceFailure(errorDescription: "Assets changed while they were copied. Please try again.") }
+            guard try await areCurrent() else { continue }
             switch await queue.request(EditRequest(basedOn: now.revision, edit: .operations([operation]), label: "Copy into book", ifStale: .refuse)) {
             case .applied(let applied): return applied.messages.joined(separator: " ")
             case .unchanged(_, _, let messages): return messages.joined(separator: " ")
@@ -82,7 +107,7 @@ extension BookEditing {
             case .refused(let refusal): throw SourceFailure(errorDescription: Self.words(refusal))
             }
         }
-        throw SourceFailure(errorDescription: "The book kept changing while assets were copied. Please try again.")
+        throw SourceFailure(errorDescription: "The book or its texts kept changing while assets were copied. Please try again.")
     }
 
     // MARK: Originals found without the user

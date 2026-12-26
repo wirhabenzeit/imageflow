@@ -43,6 +43,9 @@ final class BookEditing: DocumentHistory {
     var onRefusal: ((String) -> Void)?
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
     var settlePage: (() async -> String?)?
+    /// Saves what is typed in the windows of these texts (nil: of all), and throws if one is not saved. `holds`: nothing more is typed in them until `releaseTexts`.
+    var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
+    var releaseTexts: (() -> Void)?
 
     /// The live page is told of this book: so is what else shows it.
     var onBook: ((AppBookChanged) -> Void)?

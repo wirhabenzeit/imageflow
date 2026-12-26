@@ -10,6 +10,8 @@ public struct BookCopies: Sendable {
         public let name: String
         /// What the library says of the photo, as title, caption, credit and altText.
         public let provided: [String: String]
+        /// Whether it is the book's own copy of a text or file, as the original is away. It may be older than the original.
+        public var isOwnCopy = false
         public var key: String { kind.rawValue + ":" + id }
         /// The folder of the book for it.
         public var folder: String { kind.folder }
@@ -39,12 +41,12 @@ extension OpenBookPictures {
         func isThere(_ id: String) -> Bool { reports[id].map { [.available, .pending].contains($0.state) } ?? false }
         for (at, source) in files.enumerated() {
             let name = FileName.stored(FileName.last(source.path))
-            func add(_ file: URL) { copies.items.append(.init(kind: source.kind, id: source.id, file: file, name: name, provided: [:])) }
+            func add(_ file: URL, isOwnCopy: Bool = false) { copies.items.append(.init(kind: source.kind, id: source.id, file: file, name: name, provided: [:], isOwnCopy: isOwnCopy)) }
             // Where it is now, as nothing has been heard of a change of the last moment.
             if case .success(let found) = source.find(in: book, approvals), source.kind != .photo || isThere(source.id), access(found.file.path, R_OK) == 0 { add(found.file) }
             else if source.kind != .photo, let contents = mirrored(source.key) {
                 let copy = folder.appendingPathComponent("mirrored-\(at)")
-                if (try? contents.write(to: copy)) != nil { add(copy) } else { copies.missing.append(name) }
+                if (try? contents.write(to: copy)) != nil { add(copy, isOwnCopy: true) } else { copies.missing.append(name) }
             } else { copies.missing.append(FileName.last(source.path)) }
         }
         func name(_ picture: PictureReference) -> String { picture.locator.fileName ?? picture.id }

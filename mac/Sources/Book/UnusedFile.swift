@@ -15,9 +15,11 @@ public struct UnusedFile: Identifiable, Equatable, Sendable {
     fileprivate let stamp: FileStamp
 
     /// Those in `photos/`, `texts/` and `files/` that no string of these manifests names, whatever that is for: a field that this version does not know keeps its file. The largest
-    /// first. Throws if a manifest cannot be read, as nothing then tells what is unused. `used`: others that are to stay.
+    /// first. Throws if a manifest cannot be read, as nothing then tells what is unused. `used`: others that are to stay. What the manifests on disk name stays too: another program may have
+    /// written them a moment ago.
     static func find(in folder: String, manifests: [Data], used: Set<String>) throws -> [UnusedFile] {
-        let names = try self.names(in: manifests).union(used.map(BookPath.folded)), root = BookPath.folded(folder) + "/"
+        let onDisk = try BookPath.manifests.compactMap { try BookDisk.manifest($0, in: folder) }
+        let names = try self.names(in: manifests + onDisk).union(used.map(BookPath.folded)), root = BookPath.folded(folder) + "/"
         var found: [UnusedFile] = []
         func look(_ place: String, _ takes: (String) -> Bool) throws {
             // What is behind a link is not the book's.

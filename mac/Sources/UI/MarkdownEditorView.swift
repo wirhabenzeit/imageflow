@@ -11,7 +11,7 @@ public struct MarkdownEditorView<Source: View>: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if model.conflict != nil { conflict } else if let problem = model.problem { failure(problem) }
+            if model.conflict != nil { conflict } else if let problem = model.problem { failure(problem) } else if model.isReplaced { replaced }
             split
             Divider()
             footer
@@ -67,6 +67,11 @@ public struct MarkdownEditorView<Source: View>: View {
     private func failure(_ problem: String) -> some View {
         banner("exclamationmark.triangle.fill", model.isEdited ? "This text is not saved" : "This text cannot be read now", problem) {
             Button("Try Again") { Task { if model.isEdited { await model.save() } else { await model.refresh() } } }
+        }
+    }
+    private var replaced: some View {
+        banner("exclamationmark.triangle.fill", "This text was changed outside this window", "What you had typed here was replaced. Undo brings it back.") {
+            Button("OK") { model.acknowledge() }
         }
     }
     private func resolve(_ keepsTyped: Bool) {

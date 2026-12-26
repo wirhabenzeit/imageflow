@@ -10,19 +10,25 @@ import ImageFlowPictures
 final class BookText {
     struct Place: Equatable { let name: String, linkedPath: String?, dialect: String? }
     let id: String
-    private unowned let editing: BookEditing
+    /// Its window can outlive the book for a moment.
+    private weak var owner: BookEditing?
     private var known: (revision: BookRevision, source: FileSource, place: Place)?
     /// What is typed without a long pause is one step of Undo in the book.
     private var run = (id: UUID().uuidString, last: ContinuousClock.now)
     private static let pause = Duration.seconds(60)
 
-    init(_ id: String, in editing: BookEditing) { (self.id, self.editing) = (id, editing) }
+    init(_ id: String, in editing: BookEditing) { (self.id, owner) = (id, editing) }
 
+    private struct Closed: LocalizedError { var errorDescription: String? { "The book is closed." } }
+    private func editing() throws -> BookEditing {
+        guard let owner else { throw Closed() }
+        return owner
+    }
     private struct Gone: LocalizedError { var errorDescription: String? { "This text was removed from the book. Copy what you typed here if you still need it." } }
 
     func place() async throws -> Place { try await source().place }
     private func source() async throws -> (source: FileSource, place: Place, book: BookSnapshot) {
-        let book = await editing.session.current.snapshot
+        let editing = try self.editing(), book = await editing.session.current.snapshot
         if let known, known.revision == book.revision { return (known.source, known.place, book) }
         guard let source = FileSource.document(id, in: book.project), source.kind == .markdown, let text = try await editing.queue.sources().sources.texts.first(where: { $0.id == id }) else { throw Gone() }
         let place = Place(name: text.fileName, linkedPath: source.isLinked ? source.path : nil, dialect: text.dialect)
@@ -31,7 +37,7 @@ final class BookText {
     }
     /// Of a linked text, the original: throws why it is not there.
     private func original(_ source: FileSource, _ book: BookSnapshot) async throws -> String {
-        let approvals = await editing.session.approvals
+        let approvals = try await editing().session.approvals
         return try await Task.detached { try source.original(in: book.folder, approvals: approvals).path }.value
     }
 
@@ -46,7 +52,7 @@ final class BookText {
     }
     /// Only over `expected`: a text that has changed meanwhile is not written.
     func write(_ text: String, over expected: String) async throws {
-        let (source, _, book) = try await source()
+        let editing = try self.editing(), (source, _, book) = try await source()
         if source.isLinked { return try await editing.session.write(text, toLinked: original(source, book), expecting: expected) }
         guard text.utf8.count <= LinkedText.maximum else { throw LinkedText.Problem.tooLarge }
         guard book.documents[source.path] == Data(expected.utf8) else { throw LinkedText.Problem.changed }

@@ -151,7 +151,7 @@ extension OpenBookPictures {
     }
 
     /// Linked originals of the book that are missing here or were never allowed, in the folders that the user chose for it with Locate Folder…; and those of the folders that are too large and should be
-    /// forgotten. Each source is looked for once, and all again when a folder is there that was not: so a book of which something is away costs one search (`locateInChosenFolders` of
+    /// forgotten. One on a disk that is not connected is away and not missing: a backup of it is not to take its place. Each source is looked for once, and all again when a folder is there that was not: so a book of which something is away costs one search (`locateInChosenFolders` of
     /// desktop/source-actions.ts).
     public func originalsInChosenFolders(mirrored: @escaping @Sendable () -> [String: String], project: Data, photos: Data, place: PicturesPlace) async -> (found: [FoundOriginal], tooLarge: [String]) {
         let search = SourceSearch(folder: place.folder.path, approvals: SourceApprovals(place.approvals), store: store)
@@ -160,7 +160,7 @@ extension OpenBookPictures {
         let known = Dictionary(linked.filter { $0.kind == .photo }.compactMap { source in self.known(source.id).map { (source.key, Set([$0])) } }, uniquingKeysWith: { first, _ in first }), chosen = chosen
         let answer = try? await Self.offMain { () -> (found: [FoundOriginal], tooLarge: [String]) in
             let missing = linked.filter { source in
-                if case .failure(let problem) = source.find(in: search.folder, search.approvals) { return [.missing, .unapproved].contains(problem.state) }
+                if case .failure(let problem) = source.find(in: search.folder, search.approvals) { return [.missing, .unapproved].contains(problem.state) && !source.isOnAbsentVolume() }
                 return false
             }
             let folders = search.approvals.folders.filter { path in

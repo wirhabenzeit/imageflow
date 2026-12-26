@@ -352,11 +352,18 @@ try {
     });
 
     await step('Copy into Book leaves the originals alone and is no step of Undo', async () => {
-      const { undo } = await editing(), original = await readFile(join(outside, 'pier.jpg'));
+      const { undo } = await editing(), original = await readFile(join(outside, 'pier.jpg')), { texts } = await manifest('project.json');
+      const note = Object.keys(texts).find(key => texts[key].path?.endsWith('/Note.md')), editor = action => ask({ cmd: 'text', text: note, ...action });
+      await editor({ do: 'open' });
+      await soon('the question about the original', async () => (await ask({ cmd: 'state' })).documents[0].sheets.length);
+      await ask({ cmd: 'press', title: 'Edit Original' });
+      await soon('the editor', async () => (await editor()).open);
       await manage({ open: true });
       await soon('the assets', async () => (await manage()).sources?.['photo:' + pier] === 'linked');
       await manage({ press: 'Copy All 2 into Book…' });
       await soon('the question', async () => (await manage()).sheet);
+      // What is typed last is in the copy and in the original, and the editor goes on with the copy.
+      await editor({ do: 'type', words: 'Typed late.' });
       await ask({ cmd: 'press', title: 'Copy into Book' });
       await soon('all are copies', async () => Object.values((await manage()).sources).every(source => source === 'package'));
       await saved();
@@ -364,6 +371,13 @@ try {
       assert.equal(title, 'The pier');
       assert.deepEqual([await readFile(join(book, path)), await readFile(join(outside, 'pier.jpg'))], [original, original]);
       assert.equal((await editing()).undo, undo);
+      const own = (await manifest('project.json')).texts[note], words = 'We left ==early==.\nTyped late.';
+      assert.deepEqual([await readFile(join(book, own.path ?? own), 'utf8'), await readFile(join(outside, 'Note.md'), 'utf8')], [words, words]);
+      await soon('the editor on the copy', async () => { const now = await editor(); return now.original === null && now.contents === words && now.status === 'Saved'; });
+      await editor({ do: 'type', words: ' And more.' });
+      await soon('the copy', async () => (await readFile(join(book, own.path ?? own), 'utf8')) === words + ' And more.');
+      assert.equal(await readFile(join(outside, 'Note.md'), 'utf8'), words);
+      await editor({ do: 'close' });
     });
 
     await step('a file that nothing uses goes to the Trash, and one that Undo needs is not offered', async () => {
@@ -372,7 +386,11 @@ try {
       await soon('the photo is gone', async () => !(await photosNow())[pier]);
       await saved();
       assert.deepEqual((await soon('the list', async () => { const now = await manage(); return now.unused?.length && now; })).unused, ['photos/ph-0123abcd-012-Old.jpg']);
+      // Nothing is chosen for the user.
       await manage({ trash: true });
+      await sleep(300);
+      assert.deepEqual(await readdir(trash), []);
+      await manage({ choose: ['photos/ph-0123abcd-012-Old.jpg'], trash: true });
       await soon('it is in the Trash', async () => (await readdir(trash)).length);
       await inWindow({ cmd: 'sidebar', op: 'undo' });
       await saved();

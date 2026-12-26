@@ -10,6 +10,8 @@ final class TextEditors {
     private var opening: Set<String> = []
     /// Linked originals that the user chose to edit where they are.
     private var allowed: Set<String> = []
+    /// Texts that are being copied into the book: nothing is typed into their originals until it has the copies.
+    private var held: Set<String> = []
 
     init(_ book: BookWindowController) { self.book = book }
 
@@ -61,6 +63,7 @@ final class TextEditors {
         window.onClose = { [weak self] in self?.windows[text.id] = nil }
         window.window?.cascadeTopLeft(from: book.map { NSPoint(x: $0.window.frame.minX + 60 + CGFloat(windows.count % 6) * 24, y: $0.window.frame.maxY - 60 - CGFloat(windows.count % 6) * 24) } ?? .zero)
         windows[text.id] = window
+        if held.contains(text.id) { model.hold(.copying) }
         window.showWindow(nil)
     }
 
@@ -68,9 +71,25 @@ final class TextEditors {
     func refresh() { for window in windows.values { window.look() } }
     /// Saves what is typed in them, as far as that goes now: with the book.
     func save() async { for window in windows.values { _ = await window.model.settle() } }
-    /// Before the book closes. False if something typed is not saved: that window is then in front, and says why. `isLast`: nothing more is typed from now on.
-    func settle(isLast: Bool) async -> Bool {
-        if isLast { for window in windows.values { window.model.isLocked = true } }
+    /// Saves these texts (nil: all) before something that needs them saved, and throws if one is not. `holds`: nothing more is typed in them until `release`.
+    func settle(_ ids: Set<String>?, holds: Bool) async throws {
+        let some = windows.filter { ids?.contains($0.key) != false }.values
+        if holds {
+            held = ids ?? Set(windows.keys)
+            for window in some { window.model.hold(.copying) }
+        }
+        for window in some {
+            guard await window.model.settle() else { throw BookEditing.SourceFailure(errorDescription: "“\(window.model.name)” is not saved. Go back to its window, or close it, and try again.") }
+        }
+    }
+    func release() {
+        held = []
+        for window in windows.values { window.model.release(.copying) }
+    }
+    /// Before the book closes. False if something typed is not saved: that window is then in front, and says why. Nothing more is typed in any of them from now on, not while the user is asked about
+    /// one of them either: until they are gone, or `unlock`.
+    func settle() async -> Bool {
+        for window in windows.values { window.model.hold(.closing) }
         for window in windows.values {
             guard await window.mayClose() else {
                 unlock()
@@ -79,7 +98,7 @@ final class TextEditors {
         }
         return true
     }
-    func unlock() { for window in windows.values { window.model.isLocked = false } }
+    func unlock() { for window in windows.values { window.model.release(.closing) } }
     /// The book is closed.
     func end() { for window in windows.values { window.endAndClose() } }
 }
@@ -103,13 +122,14 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         (window.isReleasedWhenClosed, window.isRestorable, window.minSize, window.delegate) = (false, false, NSSize(width: 680, height: 420), self)
         window.toolbarStyle = .unifiedCompact
-        let host = NSHostingController(rootView: MarkdownEditorView(model: model) { MarkdownSourceView(model: model, view: textView) })
+        let host = NSHostingController(rootView: MarkdownEditorView(model: model) { MarkdownSource(view: textView) })
         host.sizingOptions = []
         host.sceneBridgingOptions = [.toolbars]
         window.contentViewController = host
         window.setContentSize(NSSize(width: 1060, height: 720))
         QuietChecks.keepBack(window)
         model.onChange = { [weak self] in self?.showState() }
+        model.onFollow = { [weak textView] in textView?.follow() }
         showState()
         // An original outside the book is watched by nobody else as soon as this.
         polling = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
@@ -132,13 +152,14 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         guard !isLooking, !isDone else { return }
         isLooking = true
         Task {
-            if let place = try? await text.place() {
+            defer { isLooking = false }
+            if let place = try? await text.place(), !isDone {
                 if model.name != place.name { model.name = place.name }
                 if model.linkedPath != place.linkedPath { model.linkedPath = place.linkedPath }
                 if model.dialect != place.dialect { model.dialect = place.dialect }
             }
-            await model.refresh()
-            isLooking = false
+            // It may be closed by now, and its book too.
+            if !isDone { await model.refresh() }
         }
     }
     private var isLooking = false
@@ -196,6 +217,7 @@ private final class EditorPanelWindow: NSWindow {
     private func offers(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         let isUndo = item.action == #selector(undoBook(_:))
         guard isUndo || item.action == #selector(redoBook(_:)) else { return nil }
+        if (firstResponder as? NSTextView)?.isEditable == false { return false }
         (item as? NSMenuItem)?.title = isUndo ? undoManager?.undoMenuItemTitle ?? "Undo" : undoManager?.redoMenuItemTitle ?? "Redo"
         return (isUndo ? undoManager?.canUndo : undoManager?.canRedo) ?? false
     }
@@ -204,7 +226,7 @@ private final class EditorPanelWindow: NSWindow {
 /// The text itself: the system's text view, for its find bar, spelling and Undo, which SwiftUI's `TextEditor` does not offer (no find bar before a scene's, and no way to keep the line ends of a file).
 final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     private let model: MarkdownEditorModel
-    private var shown = 0
+    private var isFollowing = false
     /// Typed lines end as those of the file do.
     private let usesReturn: Bool
 
@@ -235,32 +257,42 @@ final class MarkdownTextView: NSTextView, NSTextViewDelegate {
     override init(frame: NSRect, textContainer: NSTextContainer?) { fatalError("init(frame:textContainer:) has not been implemented") }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Takes over a text from outside. What was typed before cannot be undone in it: it was another text.
-    func follow(adopted: Int, isLocked: Bool) {
-        isEditable = !isLocked
-        guard adopted != shown else { return }
-        shown = adopted
-        let place = selectedRange()
-        string = model.text
-        undoManager?.removeAllActions(withTarget: textStorage as Any)
-        undoManager?.removeAllActions()
-        setSelectedRange(NSRange(location: min(place.location, (string as NSString).length), length: 0))
+    /// Shows the model's text if it is one from outside, and takes keys or not. The model calls it at once, so that no key comes in between and saves the old text over the new one.
+    /// The change is a step of Undo: what was typed before can be brought back.
+    func follow() {
+        isFollowing = true
+        defer { isFollowing = false }
+        isEditable = true
+        if hasMarkedText() { unmarkText() }
+        if !string.utf8.elementsEqual(model.text.utf8) {
+            let place = selectedRange(), whole = NSRange(location: 0, length: (string as NSString).length)
+            breakUndoCoalescing()
+            if shouldChangeText(in: whole, replacementString: model.text) {
+                textStorage?.replaceCharacters(in: whole, with: NSAttributedString(string: model.text, attributes: typingAttributes))
+                didChangeText()
+            }
+            endUndoStep()
+            setSelectedRange(NSRange(location: min(place.location, (string as NSString).length), length: 0))
+        }
+        isEditable = !model.isLocked
     }
-    func textDidChange(_ notification: Notification) { model.type(string) }
+    /// A step of Undo ends with the next event, and there may be none for long while the user is in another app: the next change would be part of it.
+    func endUndoStep() {
+        breakUndoCoalescing()
+        guard let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) else { return }
+        NSApp.postEvent(event, atStart: false)
+    }
+    func textDidChange(_ notification: Notification) { if !isFollowing { model.type(string) } }
     override func insertNewline(_ sender: Any?) { if usesReturn { insertText("\r\n", replacementRange: selectedRange()) } else { super.insertNewline(sender) } }
 }
 
-private struct MarkdownSourceView: View {
-    let model: MarkdownEditorModel, view: MarkdownTextView
-    var body: some View { MarkdownSource(view: view, adopted: model.adopted, isLocked: model.isLocked) }
-}
 private struct MarkdownSource: NSViewRepresentable {
-    let view: MarkdownTextView, adopted: Int, isLocked: Bool
+    let view: MarkdownTextView
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         (scroll.hasVerticalScroller, scroll.documentView, scroll.drawsBackground, scroll.findBarPosition) = (true, view, true, .aboveContent)
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) { view.follow(adopted: adopted, isLocked: isLocked) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {}
 }

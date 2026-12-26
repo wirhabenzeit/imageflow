@@ -1215,12 +1215,21 @@ public actor BookSession {
         try? await replaceResources { own.takeBack(in: $0.path) }
     }
 
+    /// Whether the copies that `copyIn` made of these files are what the originals hold now. False if that cannot be told.
+    public func areCurrent(_ files: [FileToCopy]) async -> Bool {
+        let folder = snapshot.folder.path
+        return (try? await offMain {
+            try files.allSatisfy { try BookFiles.read($0.original, maximum: .max) == BookFiles.read(folder + "/" + $0.path, maximum: .max) }
+        }) ?? false
+    }
+
     /// What keeps a file of the folder: the book as it is, on disk and when it was opened, what Undo and Redo can bring back, and copies that the book does not list yet.
     /// nil while it is not settled what the book is.
     private func filesInUse() -> (manifests: [Data], paths: Set<String>)? {
         guard !closed, pull == nil, outside == nil, writing == nil, interrupted == nil else { return nil }
         let steps = history.reachable, listed = [snapshot.documents, disk.documents, opened].flatMap { documents in BookPath.manifests.compactMap { documents[$0] } }
-        return (listed + steps.manifests, steps.paths.union(imports.flatMap(\.paths)).union(leaving))
+        // Revert to Last Opened looks for a source where it was last, which can be another place than when the book was opened.
+        return (listed + steps.manifests, steps.paths.union(imports.flatMap(\.paths)).union(leaving).union(places.all.values))
     }
     /// The files that the book does not use any more, the largest first; none while that cannot be told.
     public func unusedFiles() async -> [UnusedFile] {

@@ -12,6 +12,8 @@ extension BookWindowController {
         guard let editing else { return }
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
+        editing.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
+        editing.releaseTexts = { [weak self] in self?.textEditors.release() }
         editing.onCopied = { [weak self] progress in
             self?.jobs.importing = progress.map {
                 ServiceProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,

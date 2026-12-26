@@ -585,20 +585,24 @@ Without `--document-service` files come into a book by the app (`BookEditing+Sou
 
 `checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
 **Without being asked** (`SourceSearch.inChosenFolders`, once for a source or folder): originals that are missing are looked for in the folders that were chosen with Locate Folder… before, which `approvals.json` has. Only the bytes count there, never the name that the book gives, so no book has this Mac
-read a file by naming it. A folder with too much in it is forgotten. A linked text or parameter file that got another name in its folder is found by its file number (`BookFileSources.follow`). Neither is a step of Undo; the status bar says it.
+read a file by naming it. An original on a disk that is not connected (`/Volumes/…`) is away, not missing, and not looked for: a backup of it is not to take its place. A folder with too much in it is forgotten. A linked text or parameter file that got another name in its folder is found by its
+file number and the time it was created or, where that is not known, its size and date (`BookFileSources.follow`). Neither is a step of Undo; the status bar says it.
 
 ### Copy into Book
 
 *Copy into Book…* and *Copy All into Book…* (`BookEditing+Copies.swift`, `BookCopies`, after `collectSources` of `desktop/source-actions.ts`) copy the originals of linked files into the book's folder; photos of Lightroom Classic and Photos are made by their app in full size.
 
+- **It always asks first**, also while something is away or still loading. The question, and the answer afterwards, name the texts and files whose original is away: of those the book's own copy (`mirror/`) is taken, which may be older.
+- **A text that is written meanwhile** is copied as it is at the end. The photos are copied first, which can take minutes; then the texts are saved in their editors, which take no keys until the book has the copies, and just before the edit each text and file is compared with its copy
+  (`BookSession.areCurrent`) and copied anew if it differs.
 - Nothing is made if one original is missing. A photo that its library cannot make stays where it is, and the answer names it.
 - The copies come into the folder as those of an import do: with the record that a crash is cleaned up by, and then one `relocate_sources`. That is refused, and the copies are taken out, if a source was located or replaced meanwhile.
 - **It is no step of Undo**, as in Electron, and the question before it says so. The originals are only read.
 
 ### Files the book no longer uses
 
-Undo of an import and removing an asset leave the copy in the folder, for Redo. `BookSession.unusedFiles` lists those in `photos/`, `texts/` and `files/` that nothing names: not the book, no step of Undo or Redo, not the version of Revert to Last Opened, no import that is under way. Any string of a
-manifest counts as a name, so a field of a later version keeps its file. Manage Assets says how many there are; *Review…* lets the user choose, and what is chosen goes to the Trash, if it is still as listed and still unused. Nothing goes there by itself, and nothing is deleted.
+Undo of an import and removing an asset leave the copy in the folder, for Redo. `BookSession.unusedFiles` lists those in `photos/`, `texts/` and `files/` that nothing names: not the book, no step of Undo or Redo, not the version of Revert to Last Opened or the place where that would look for a source that was located or copied since, not `project.json` and `photos.json` as they are on disk, no import that is under way. None is listed while a change of another program waits for the user. Any string of a
+manifest counts as a name, so a field of a later version keeps its file. Manage Assets says how many there are; *Review…* lets the user choose, with nothing chosen at first, as in a folder that other Macs change a file can come before the book that uses it; what is chosen goes to the Trash, if it is still as listed and still unused. Nothing goes there by itself, and nothing is deleted.
 
 ### Pictures that are files
 
@@ -1184,9 +1188,10 @@ Edit Text… opens a text in a window of its own (`TextEditorWindow.swift`, arou
 questions are SwiftUI. `MarkdownEditorModel` decides what is written and is tested without a window.
 
 - **Saved while typing**, after a short pause, on ⌘S and before the window or the book closes: only what the user typed, and only over the text that was read. The book has one step of Undo for what is typed without a pause of a minute.
-- **A version from outside** is taken over if nothing is typed that is not saved. Otherwise the window asks which to keep, and until then nothing is written.
-- **A text whose original is outside the book** asks first: *Edit Original*, or *Copy into Book* and edit that. The answer is kept while the book is open. The original is written in place (`LinkedText`), so it keeps its tags, permissions and hard links. As that cannot be done in one step, the state folder
+- **A version from outside** is taken over if nothing is typed that is not saved. Otherwise the window asks which to keep, and until then nothing is written. A text that is taken over is a step of Undo in the window, and if the user had typed there, a line says that it was replaced.
+- **A text whose original is outside the book** asks first: *Edit Original*, or *Copy into Book* and edit that. The answer is kept while the book is open. The original is written in place (`LinkedText`), so it keeps its tags, permissions and hard links; that it is still the file that was read is looked at before the record is made, again just before the write, and after it. As that cannot be done in one step, the state folder
   records before it what was there and what is to be; the next opening finishes a write that was cut short, or, if somebody has changed the file since, keeps what was typed as a copy in the state folder and says where it is.
+- **Closing, Duplicate, the two Reverts and Copy into Book** save the open texts first, and do not go on if one cannot be saved. While a book closes, and while its texts are copied into it, the editors take no keys.
 - **A read-only book** offers no editor.
 
 The preview is the system's reading of Markdown, not what the page draws. `checks/text-editor.mjs` runs all this, and `checks/asset-panel.mjs` the Inspector of assets, the bar of a photo, Copy into Book and unused files.

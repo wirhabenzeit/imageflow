@@ -30,6 +30,12 @@ extension BookDocument {
         Task { do { try await body() } catch is CancellationError {} catch { if book != nil { present(error) } } }
     }
 
+    /// `settle`, with what is typed in the windows of texts. Throws if one of them is not saved.
+    private func settleWithTexts() async throws -> Bool {
+        try await book?.textEditors.settle(nil, holds: false)
+        return await settle()
+    }
+
     @objc func showBookInFinder(_ sender: Any?) { if let fileURL { Outside.show(fileURL) } }
 
     // MARK: The title
@@ -43,7 +49,7 @@ extension BookDocument {
 
     @objc func revertToOpened(_ sender: Any?) {
         attempt { [self] in
-            guard await SyncQuestion.revertToOpened.ask(on: window) == 0, await settle() else { return }
+            guard await SyncQuestion.revertToOpened.ask(on: window) == 0, try await settleWithTexts() else { return }
             if isInConflict { return askForVersion() }
             if try await session.revert(to: .opened) == nil { book?.report("The book is as it was when it was opened.") } else { book?.report("Restored the book as it was opened.") }
         }
@@ -52,7 +58,7 @@ extension BookDocument {
     @objc func revertToDisk(_ sender: Any?) {
         if isInConflict { return askForVersion() }
         attempt { [self] in
-            guard await settle() else { return }
+            guard try await settleWithTexts() else { return }
             if try await session.revert(to: .saved) == nil { book?.report("The book is as it is on the disk.") } else { book?.report("Loaded the version on the disk.") }
         }
     }
@@ -113,7 +119,7 @@ extension BookDocument {
         isDuplicating = true
         attempt { [self] in
             defer { isDuplicating = false }
-            guard await settle(), let window, let copy = try await makeDuplicate(window) else { return }
+            guard try await settleWithTexts(), let window, let copy = try await makeDuplicate(window) else { return }
             let documents = NSDocumentController.shared
             documents.openDocument(withContentsOf: copy, display: true) { document, _, error in
                 if let error { documents.presentError(error) } else { (document as? BookDocument)?.syncFromTheStart() }

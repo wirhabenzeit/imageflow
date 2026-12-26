@@ -204,12 +204,20 @@ final class BookFileSourcesTests: PicturesTestCase {
         await second.files.open([source], at: place)
         await eventually("told") { second.heard.renamed.map(\.path) == [self.linked("Third.md")] }
         await second.files.close()
+        // Another file with its number, as some volumes give it again: created at another time, or, where that is not known, of another size or date.
+        let third = URL(fileURLWithPath: linked("Third.md")), now = try XCTUnwrap(FileStamp(third)), renamed = linked("Third.md")
+        XCTAssertGreaterThan(now.created, 0)
+        XCTAssertEqual(source.renamed(now.text, created: now.created), renamed)
+        XCTAssertEqual(source.renamed("\(now.inode):1:1:1", created: now.created), renamed)
+        XCTAssertNil(source.renamed(now.text, created: now.created - 1))
+        XCTAssertEqual(source.renamed(now.text, created: 0), renamed)
+        XCTAssertNil(source.renamed("\(now.inode):\(now.size):1:1", created: 0))
         // One that is not allowed is not looked for.
-        let third = try open()
-        await third.files.open([source], at: try self.place())
+        let last = try open()
+        await last.files.open([source], at: try self.place())
         try? await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(third.heard.renamed, [])
-        await third.files.close()
+        XCTAssertEqual(last.heard.renamed, [])
+        await last.files.close()
     }
 
     private func unlinkFile(_ name: String) throws { try FileManager.default.removeItem(at: outside.appendingPathComponent(name)) }

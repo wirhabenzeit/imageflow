@@ -33,8 +33,8 @@ public final class ManageAssetsModel {
     @ObservationIgnored public var onCommand: ((Command, [AssetItem]) -> Void)?
 
     public private(set) var unusedFiles: [UnusedFile] = []
-    /// Those of them that are to stay.
-    public var keptFiles: Set<String> = []
+    /// Those of them that the user chose to move to the Trash: none before that.
+    public var chosenFiles: Set<String> = []
     public var showsUnusedFiles = false
     @ObservationIgnored public var onTrash: (([String]) -> Void)?
     @ObservationIgnored public var onRevealUnused: ((String) -> Void)?
@@ -48,7 +48,7 @@ public final class ManageAssetsModel {
     }
     public func show(unused files: [UnusedFile]) {
         if unusedFiles != files { unusedFiles = files }
-        keptFiles.formIntersection(files.map(\.id))
+        chosenFiles.formIntersection(files.map(\.id))
         if files.isEmpty { showsUnusedFiles = false }
     }
 
@@ -143,7 +143,7 @@ public final class ManageAssetsModel {
 
     // MARK: Files the book does not use
 
-    public var leaving: [UnusedFile] { unusedFiles.filter { !keptFiles.contains($0.id) } }
+    public var leaving: [UnusedFile] { unusedFiles.filter { chosenFiles.contains($0.id) } }
     public static func size(_ files: [UnusedFile]) -> String { files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file)) }
     public var unusedTitle: String { (unusedFiles.count == 1 ? "1 file" : "\(unusedFiles.count) files") + " the book no longer uses · " + Self.size(unusedFiles) }
     public func trash() {

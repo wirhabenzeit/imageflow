@@ -187,8 +187,8 @@ final class BookDocument: NSDocument {
     /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
     func settle() async -> Bool { await book?.settle() == nil }
     /// The same before the book closes, with the texts that are open in windows of their own.
-    func settleToClose(isLast: Bool) async -> Bool {
-        if let book { guard await book.textEditors.settle(isLast: isLast) else { return false } }
+    func settleToClose() async -> Bool {
+        if let book { guard await book.textEditors.settle() else { return false } }
         return await settle()
     }
 
@@ -428,7 +428,7 @@ final class BookDocument: NSDocument {
             // Before the session refuses edits: the page may have one to make.
             var may = await ClosingBooks.prepare(settle: { isLast in
                 if isLast { self.takesInput = false }
-                return await self.settleToClose(isLast: isLast)
+                return await self.settleToClose()
             }) {
                 // What was edited last is sent, if that does not take long.
                 await self.sync?.willClose() ?? false

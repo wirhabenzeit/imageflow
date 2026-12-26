@@ -72,6 +72,25 @@ final class UnusedFileTests: BookTestCase {
         await again.close()
     }
 
+    func testWhatRevertLooksForAndWhatIsOnDiskStays() async throws {
+        let folder = try book(), path = "photos/two-0123abcd/a.jpg", later = "photos/ph-0123abcd-012-b.jpg"
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("photos/two-0123abcd"), withIntermediateDirectories: true)
+        for own in [path, later] { try write("a photo", folder, own) }
+        try write("{ \"one\": { \"path\": \"photos/one.jpg\" }, \"two\": { \"path\": \"/elsewhere/a.jpg\", \"linked\": true } }\n", folder, "photos.json")
+        let session = try await open(folder)
+        // Copied into the book, which is no step of Undo, and then removed, so that no step names the copy.
+        try await edit(session, ["photos.json": photos(path)], undoable: false)
+        try await edit(session, ["photos.json": Self.photos], undoable: false)
+        try await session.save()
+        var unused = await session.unusedFiles()
+        XCTAssertEqual(unused.map(\.path), [later])
+        // Another program writes that it uses the other one, which nobody has noticed yet.
+        try write(photos(later), folder, "photos.json")
+        unused = await session.unusedFiles()
+        XCTAssertEqual(unused, [])
+        await session.close()
+    }
+
     func testAFileThatChangedOrCannotGoStays() async throws {
         let folder = try book()
         for name in ["a", "b", "c"] { try write("a photo", folder, "photos/\(name).jpg") }

@@ -57,20 +57,36 @@ public enum LinkedText {
         do { file = try BookFiles.opened(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK) } catch where BookFiles.isForbidden(error) { throw Problem.readOnly(name) }
         defer { close(file) }
         guard try BookFiles.read(file, path, maximum: maximum) == before else { throw Problem.changed }
+        let seen = try BookFiles.info(of: file, path)
         // The name still leads to this file, and nobody wrote to it since.
-        let (own, named) = (try BookFiles.info(of: file, path), try BookFiles.info(path))
-        guard own.st_dev == named.st_dev, FileStamp(own) == FileStamp(named) else { throw Problem.changed }
+        func isAsSeen() throws -> Bool {
+            let (own, named) = (try BookFiles.info(of: file, path), try BookFiles.info(path))
+            return own.st_dev == named.st_dev && FileStamp(own) == FileStamp(named) && FileStamp(own) == FileStamp(seen)
+        }
+        guard try isAsSeen() else { throw Problem.changed }
         if before == after { return }
         let record = state.path + "/" + recordName + BookFiles.newName() + suffix
         try BookFiles.replace(record, with: JSONEncoder().encode(Record(path: path, before: before, after: after)))
         try BookFiles.syncDirectory(state.path)
         try probe?(.recorded)
+        // The record took a while.
+        guard (try? isAsSeen()) == true else {
+            BookFiles.remove(record)
+            throw Problem.changed
+        }
         do {
             try put(after, over: file, path)
         } catch let ended as Ended { throw ended } catch {
             do { try put(before, over: file, path, isTold: false) } catch { throw Problem.torn(name) }
             BookFiles.remove(record)
             throw error
+        }
+        // Another program may have put another file in its place meanwhile. What was typed is then in none that the book has, and the file that was moved away gets its words back.
+        let own = try? BookFiles.info(of: file, path), named = try? BookFiles.info(path)
+        guard let own, let named, own.st_dev == named.st_dev, own.st_ino == named.st_ino else {
+            if (try? BookFiles.read(file, path, maximum: maximum)) == after { do { try put(before, over: file, path, isTold: false) } catch { throw Problem.torn(name) } }
+            BookFiles.remove(record)
+            throw Problem.changed
         }
         BookFiles.remove(record)
     }

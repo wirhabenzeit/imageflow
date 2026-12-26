@@ -28,7 +28,7 @@ import ImageFlowUI
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
 ///   {"cmd":"text","book":…,"text":<id>}         the window that edits this text, after "do": "open", "type" ("words" at the end), "replace" (all with "words"), "undo", "find", "keep", "take", "save" or "close"; "path" saves a picture
-///   {"cmd":"manage","book":…,"open":true}        Manage Assets: "kind", "attention", "placement", "search" and "select" are its filters and selection, "press" one of its buttons or menu items, "trash" moves the files that the book does not use, but those of "keep"
+///   {"cmd":"manage","book":…,"open":true}        Manage Assets: "kind", "attention", "placement", "search" and "select" are its filters and selection, "press" one of its buttons or menu items, "trash" moves the files that the book does not use and that "choose" names
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window, or of the sheet on it with "sheet": true
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
@@ -57,6 +57,8 @@ final class DocumentTestControl {
         case "type":
             view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
             view.insertText(words, replacementRange: view.selectedRange())
+            // A key would be an event.
+            view.endUndoStep()
         case "replace": view.insertText(words, replacementRange: NSRange(location: 0, length: (view.string as NSString).length))
         case "undo": editor.window?.undoManager?.undo()
         case "find":
@@ -87,7 +89,7 @@ final class DocumentTestControl {
         if let search = command["search"] as? String { model.search = search }
         if let ids = command["select"] as? [String] { model.selection = Set(ids) }
         if let review = command["review"] as? Bool { model.showsUnusedFiles = review }
-        if let kept = command["keep"] as? [String] { model.keptFiles = Set(kept) }
+        if let chosen = command["choose"] as? [String] { model.chosenFiles = Set(chosen) }
         let menu = Array(model.menu(for: model.selection).joined())
         // A button of the footer, or an item of the selection's menu.
         if let title = command["press"] as? String {

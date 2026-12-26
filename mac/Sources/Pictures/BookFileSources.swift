@@ -375,14 +375,14 @@ actor BookFileSources {
                     if sources[key] == own.source { lookedFor[key] = own.source }
                     continue
                 }
-                guard let (contents, stamp) = await contents(of: own.source, found) else {
+                guard let (contents, stamp, created) = await contents(of: own.source, found) else {
                     // It is changing: the next look finds it.
                     isAway.insert(key)
                     lookedFor[key] = nil
                     continue
                 }
                 next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), stamp: stamp)
-                memory[linked: key] = .init(path: own.source.path, stamp: stamp)
+                memory[linked: key] = .init(path: own.source.path, stamp: stamp, created: created)
                 if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
             }
             guard sources[key] == own.source else { continue }
@@ -408,18 +408,18 @@ actor BookFileSources {
         guard last.map({ $0.until <= Date() }) ?? true else { return }
         let wait = last.map { min($0.wait * 2, pace.renameLongest) } ?? pace.rename
         renames[looked] = (Date() + wait, wait)
-        guard let path = await Self.offMain({ source.renamed(known.stamp) }), sources[source.key] == source else { return }
+        guard let path = await Self.offMain({ source.renamed(known.stamp, created: known.created) }), sources[source.key] == source else { return }
         mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: approvals.accept(source.key), from: source.path)]))
     }
 
-    private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String)? {
+    private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String, Int64)? {
         let (folder, approvals) = (folder, approvals)
         return await Self.offMain {
             var found = found
             for attempt in 0..<5 {
                 if attempt > 0 { usleep(useconds_t(40_000 * attempt)) }
                 guard let contents = try? Data(contentsOf: found.file), case .success(let now) = source.find(in: folder, approvals) else { return nil }
-                if now == found { return (contents, now.stamp) }
+                if now == found { return (contents, now.stamp, now.created) }
                 found = now
             }
             return nil
@@ -438,8 +438,8 @@ struct FileMemory {
     static let name = "pictures.json"
     private let file: URL?
     private var entries: [String: Entry]
-    /// Of the linked texts and parameter files, by key: where each was when it was read, and its stamp.
-    struct Linked: Equatable { var path: String; var stamp: String }
+    /// Of the linked texts and parameter files, by key: where each was when it was read, its stamp, and when it was created, or 0.
+    struct Linked: Equatable { var path: String; var stamp: String; var created: Int64 }
     private var linked: [String: Linked]
     private var isChanged = false
 
@@ -452,7 +452,7 @@ struct FileMemory {
         } : [:]
         linked = json?["version"]?.integer == 1 ? (json?["linked"]?.object ?? [:]).compactMapValues { entry in
             guard let path = entry["path"]?.string, let stamp = entry["stamp"]?.string else { return nil }
-            return Linked(path: path, stamp: stamp)
+            return Linked(path: path, stamp: stamp, created: entry["created"]?.string.flatMap { Int64($0) } ?? 0)
         } : [:]
     }
     subscript(linked key: String) -> Linked? {
@@ -472,7 +472,7 @@ struct FileMemory {
         isChanged = false
         let photos = entries.mapValues { PictureJSON.object(["path": .string($0.path), "stamp": .string($0.stamp), "digest": .string($0.digest)]) }
         var all: [String: PictureJSON] = ["version": .number(1), "photos": .object(photos)]
-        if !linked.isEmpty { all["linked"] = .object(linked.mapValues { .object(["path": .string($0.path), "stamp": .string($0.stamp)]) }) }
+        if !linked.isEmpty { all["linked"] = .object(linked.mapValues { .object(["path": .string($0.path), "stamp": .string($0.stamp), "created": .string(String($0.created))]) }) }
         try? PictureJSON.object(all).data().write(to: file, options: .atomic)
     }
 }

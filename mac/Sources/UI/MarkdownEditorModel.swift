@@ -19,14 +19,16 @@ public final class MarkdownEditorModel {
     public var name: String
     /// The path of a linked original, outside the book. It may be renamed, or copied into the book, while it is edited.
     public var linkedPath: String?
-    /// The book is closing: nothing is typed any more.
-    public var isLocked = false
+    /// Why nothing is typed now: the book is closing, or an original is being copied into it.
+    public enum Hold: Sendable { case closing, copying }
+    public private(set) var holds: Set<Hold> = []
+    public var isLocked: Bool { !holds.isEmpty }
     /// What it is written in besides Markdown.
     public var dialect: String? { didSet { if dialect != oldValue { readSoon() } } }
 
     public private(set) var text: String
-    /// Counts the texts that did not come from typing: the text view takes `text` over then.
-    public private(set) var adopted = 0
+    /// A text from outside has taken the place of one that the user typed here, which they have not acknowledged yet.
+    public private(set) var isReplaced = false
     /// The version outside, while the user has to choose.
     public private(set) var conflict: String?
     public private(set) var problem: String?
@@ -45,6 +47,9 @@ public final class MarkdownEditorModel {
     @ObservationIgnored private var reading: Task<Void, Never>?
     /// Called when `status` may have changed.
     @ObservationIgnored public var onChange: (() -> Void)?
+    /// Called at once when `text` did not come from typing, or `isLocked` has changed: the text view follows before it takes another key.
+    @ObservationIgnored public var onFollow: (() -> Void)?
+    @ObservationIgnored private var hasTyped = false
 
     public init(name: String, linkedPath: String?, dialect: String?, text: String, storage: Storage, delay: Duration = .milliseconds(650)) {
         (self.name, self.linkedPath, self.dialect, self.text, saved, self.storage, self.delay) = (name, linkedPath, dialect, text, text, storage, delay)
@@ -69,7 +74,7 @@ public final class MarkdownEditorModel {
     /// The user has typed.
     public func type(_ new: String) {
         guard !Self.isSame(new, text) else { return }
-        text = new
+        (text, hasTyped) = (new, true)
         compare()
         readSoon()
         timer?.cancel()
@@ -95,11 +100,13 @@ public final class MarkdownEditorModel {
         // What could not be read is there again. A save that failed is tried again only when the user asks, or types.
         if !isEdited { problem = nil }
     }
-    private func adopt(_ outside: String) {
+    /// `isChosen`: the user asked for it.
+    private func adopt(_ outside: String, isChosen: Bool = false) {
         saved = outside
         if !Self.isSame(text, outside) {
+            (isReplaced, hasTyped) = (hasTyped && !isChosen, false)
             text = outside
-            adopted += 1
+            onFollow?()
             readSoon()
         }
         (conflict, problem) = (nil, nil)
@@ -141,7 +148,7 @@ public final class MarkdownEditorModel {
                     problem = "The file changed again. Review the latest outside text."
                     return
                 }
-                if keepingTyped { (saved, conflict, problem) = (outside, nil, nil) } else { adopt(outside) }
+                if keepingTyped { (saved, conflict, problem) = (outside, nil, nil) } else { adopt(outside, isChosen: true) }
             } catch { problem = error.localizedDescription }
             compare()
         }
@@ -156,6 +163,15 @@ public final class MarkdownEditorModel {
         }
         await last?.value
         return !isEdited
+    }
+    public func acknowledge() { isReplaced = false }
+    public func hold(_ reason: Hold) {
+        holds.insert(reason)
+        onFollow?()
+    }
+    public func release(_ reason: Hold) {
+        guard holds.remove(reason) != nil else { return }
+        onFollow?()
     }
     /// The window is gone.
     public func end() {

@@ -42,12 +42,15 @@ final class ManageAssetsTests: XCTestCase {
         XCTAssertEqual(model.selection, ["photo:shore"])
     }
 
-    func testFilesThatAreToStay() {
+    func testOnlyFilesThatWereChosenGoToTheTrash() {
         let model = ManageAssetsModel()
         var trashed: [[String]] = []
         model.onTrash = { trashed.append($0) }
         model.show(unused: [.init(id: "a", name: "a", size: 1), .init(id: "b", name: "b", size: 2)])
-        (model.keptFiles, model.showsUnusedFiles) = (["a"], true)
+        model.showsUnusedFiles = true
+        model.trash()
+        XCTAssertEqual(trashed, [], "nothing is chosen for the user")
+        model.chosenFiles = ["b"]
         model.trash()
         XCTAssertEqual(trashed, [["b"]])
         model.show(unused: [.init(id: "a", name: "a", size: 1)])
@@ -55,6 +58,17 @@ final class ManageAssetsTests: XCTestCase {
         XCTAssertEqual(trashed.count, 1, "nothing is left that may go")
         model.show(unused: [])
         XCTAssertFalse(model.showsUnusedFiles)
-        XCTAssertEqual(model.keptFiles, [])
+        XCTAssertEqual(model.chosenFiles, [])
+    }
+
+    func testCopyingAsksAndNamesWhatIsNotTakenFromItsOriginal() throws {
+        func asset(_ key: String, _ name: String, _ provider: String, _ isAvailable: Bool = true) -> CopyQuestion.Asset { .init(key: key, name: name, provider: provider, isAvailable: isAvailable) }
+        // Whatever is away or still loading.
+        let question = CopyQuestion([asset("markdown:a", "Away.md", "linked", false), asset("markdown:b", "Here.md", "linked"), asset("photo:p", "Loading.jpg", "linked", false), asset("photo:q", "Own.jpg", "package")])
+        XCTAssertEqual(question.keys, ["markdown:a", "markdown:b", "photo:p"])
+        let detail = try XCTUnwrap(question.words).detail
+        XCTAssert(detail.contains("“Away.md” is not on this Mac"), detail)
+        XCTAssertFalse(detail.contains("Here.md") || detail.contains("Loading.jpg"), detail)
+        XCTAssertNil(CopyQuestion([asset("photo:q", "Own.jpg", "package")]).words)
     }
 }

@@ -50,6 +50,29 @@ final class LinkedTextTests: BookTestCase {
         await session.close()
     }
 
+    /// The look at the file, the record and the write take a moment each.
+    func testAFileThatChangesDuringTheWriteIsNotWrittenOver() async throws {
+        let folder = try makeBook(), path = try original(), session = try await open(folder)
+        for (moment, now, moved) in [(LinkedText.Moment.recorded, "Theirs", nil), (.recorded, "Another file", "Old words.\n"), (.flushed, "Another file", "Old words.\n")] as [(LinkedText.Moment, String, String?)] {
+            try write("Old words.\n", work, "note.md")
+            let change: @Sendable (LinkedText.Moment) throws -> Void = {
+                guard $0 == moment else { return }
+                // As a program does that keeps the file from before beside the new one.
+                if moved != nil { try FileManager.default.moveItem(atPath: path, toPath: path + ".old") }
+                try Data(now.utf8).write(to: URL(fileURLWithPath: path))
+            }
+            do {
+                try await LinkedText.$probe.withValue(change) { try await session.write("What I typed.", toLinked: path, expecting: "Old words.\n") }
+                XCTFail("written")
+            } catch { XCTAssertEqual(error as? LinkedText.Problem, .changed) }
+            XCTAssertEqual(read(path), now)
+            XCTAssertEqual(read(path + ".old"), moved)
+            XCTAssertEqual(try records(), [])
+            if moved != nil { try FileManager.default.removeItem(atPath: path + ".old") }
+        }
+        await session.close()
+    }
+
     func testAWriteThatWasCutShortIsFinished() async throws {
         let folder = try makeBook(), path = try original()
         do {

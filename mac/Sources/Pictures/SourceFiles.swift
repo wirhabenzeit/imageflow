@@ -79,6 +79,8 @@ public struct FileSource: Hashable, Sendable {
         let file: URL
         let stamp: String
         let modified: Date
+        /// In nanoseconds; 0 where the volume does not say.
+        let created: Int64
     }
 
     /// The file and its state, without reading it: `originalPath` and `observeFile` of desktop/providers/files.ts, with their words. A place outside the
@@ -124,20 +126,34 @@ public struct FileSource: Hashable, Sendable {
         guard stamp.isFile, maximum.map({ stamp.size <= Int64($0) << 20 }) ?? true else {
             return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
         }
-        return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9)))
+        return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9), created: stamp.created))
     }
 }
 
 extension FileSource {
+    /// Whether it is on a disk or server that is not connected now. A folder can be left in `volumes` without one.
+    func isOnAbsentVolume(volumes: String = "/Volumes") -> Bool {
+        guard isLinked, path.hasPrefix(volumes + "/"), let name = path.dropFirst(volumes.count + 1).split(separator: "/").first else { return false }
+        var (own, around) = (stat(), stat())
+        guard stat(volumes + "/" + name, &own) == 0, stat(volumes, &around) == 0 else { return true }
+        return own.st_dev == around.st_dev
+    }
+
     /// Where a linked file went that is not at its path any more: another name in the same folder, as apps give a note's file when its title changes, or a name that differs only in case, which a volume
-    /// may still find at the old path (desktop/renamed-originals.ts). It is known by its inode, which `stamp`, as it was last read, begins with. nil if there is none, or several.
-    func renamed(_ stamp: String) -> String? {
-        guard isLinked, let inode = stamp.split(separator: ":").first.flatMap({ UInt64($0) }), inode != 0 else { return nil }
+    /// may still find at the old path (desktop/renamed-originals.ts). It is known by its inode, which `stamp`, as it was last read, begins with. Some volumes give the number of a file
+    /// that is gone to a new one: so it must have been created when that one was, or, where that is not known (`created` is 0), have its size and date. nil if there is none, or several.
+    func renamed(_ stamp: String, created: Int64) -> String? {
+        let known = stamp.split(separator: ":")
+        guard isLinked, known.count == 4, let inode = UInt64(known[0]), inode != 0, let size = Int64(known[1]), let modified = Int64(known[2]) else { return nil }
         func info(_ path: String) -> stat? {
             var info = stat()
             return lstat(path, &info) == 0 ? info : nil
         }
-        func isFile(_ info: stat?) -> Bool { info.map { $0.st_mode & S_IFMT == S_IFREG && $0.st_ino == inode } ?? false }
+        func isFile(_ info: stat?) -> Bool {
+            guard let info, info.st_mode & S_IFMT == S_IFREG, info.st_ino == inode else { return false }
+            let own = FileStamp(info)
+            return created > 0 ? own.created == created : own.size == size && own.modified == modified
+        }
         if let actual = URL(fileURLWithPath: path).realPath?.path {
             func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
             return !actual.utf8.elementsEqual(path.utf8) && folded(actual) == folded(path) && isFile(info(actual)) ? actual : nil

@@ -43,6 +43,26 @@ final class BookImportTests: BookTestCase {
         XCTAssertEqual(text(folder, path), "a photo")
     }
 
+    /// Copy into Book copies a text anew that was written since.
+    func testACopyIsComparedWithItsOriginal() async throws {
+        let folder = try makeBook(), from = try original("n.md", "One"), files = [FileToCopy(original: from, path: "texts/n-0123abcd/n.md")], session = try await open(folder)
+        try await session.copyIn(files)
+        var isCurrent = await session.areCurrent(files)
+        XCTAssert(isCurrent)
+        try write("Two", work, "n.md")
+        isCurrent = await session.areCurrent(files)
+        XCTAssertFalse(isCurrent)
+        await session.takeOut(files)
+        try await session.copyIn(files)
+        isCurrent = await session.areCurrent(files)
+        XCTAssert(isCurrent)
+        XCTAssertEqual(text(folder, "texts/n-0123abcd/n.md"), "Two")
+        try FileManager.default.removeItem(atPath: from)
+        isCurrent = await session.areCurrent(files)
+        XCTAssertFalse(isCurrent)
+        await session.close()
+    }
+
     func testWhatIsRefusedIsTakenOutAgain() async throws {
         let folder = try makeBook(), files = [FileToCopy(original: try original(), path: path)], session = try await open(folder)
         try await session.copyIn(files)

@@ -94,8 +94,15 @@ try {
     await until('the old text on the disk', async () => (await onDisk()) === before);
   });
   await step('a change outside is taken over, or waits for the user', async () => {
+    const { contents: before } = await text('day');
     await writeFile(join(folder, 'texts/Day.md'), 'From another program\n');
     await when('day', 'the text from outside', now => now.contents === 'From another program\n' && now.status === 'Saved');
+    // Undo has the text from before, also what was typed in it.
+    await text('day', 'undo');
+    await when('day', 'the text from before', now => now.contents === before && now.status === 'Saved' && !now.isEdited);
+    await until('it on the disk', async () => (await onDisk()) === before);
+    await writeFile(join(folder, 'texts/Day.md'), 'From another program\n');
+    await when('day', 'the text from outside again', now => now.contents === 'From another program\n' && now.status === 'Saved');
     await text('day', 'type', { words: 'mine' });
     await writeFile(join(folder, 'texts/Day.md'), 'Once more from outside\n');
     // Whichever came first: the book has one of them, and the other is not lost without a word.

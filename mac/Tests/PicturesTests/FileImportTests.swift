@@ -106,6 +106,11 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertEqual(limited.found, [])
         XCTAssertEqual(limited.tooLarge, [root + "/new"])
 
+        // One on a disk that is not connected is not missing.
+        XCTAssertTrue(source("n", "/Volumes/ImageFlow Test Disk/n.md").isOnAbsentVolume())
+        XCTAssertTrue(source("n", root + "/vault/n.md").isOnAbsentVolume(volumes: root), "a folder that a disk has left")
+        XCTAssertFalse(source("n", "/old/n.md").isOnAbsentVolume())
+
         // An open book looks once, and again for another source or in another folder.
         let once = ChosenFolders()
         XCTAssertFalse(once.begin([], in: ["/a"]))
@@ -136,6 +141,7 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertEqual(all.items.map(\.key).sorted(), ["markdown:away", "markdown:n", "photo:linked", "photo:p1"])
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, $0.name) }), ["markdown:away": "away.md", "markdown:n": "n.md", "photo:linked": "a ü-.jpg", "photo:p1": "IMG_1.jpg"])
         XCTAssertEqual(all.missing + all.unproduced, [])
+        XCTAssertEqual(all.items.filter(\.isOwnCopy).map(\.key), ["markdown:away"])
         let contents = try Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, try Data(contentsOf: $0.file)) })
         XCTAssertEqual(contents["photo:linked"], red)
         XCTAssertEqual(contents["markdown:n"], Data("N".utf8))
