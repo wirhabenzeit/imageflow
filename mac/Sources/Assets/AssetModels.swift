@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowUI
 
 // The assets themselves, and the snapshot of them the controller pushes through `apply`, are the protocol's
-// (Protocol/ServiceProtocol.generated.swift); these add what the strip asks of them.
+// (Protocol/BookStates.swift); these add what the strip asks of them.
 
 extension PhotoAsset: Identifiable {
     /// Whether the photo's provider declares this mark kind; an asset that names none declares every kind.

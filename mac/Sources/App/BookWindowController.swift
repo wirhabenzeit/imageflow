@@ -797,13 +797,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         locateItem.target = self
         let folderItem = assets.addItem(withTitle: "Locate Folder…", action: #selector(locateMissingAssets), keyEquivalent: "")
         folderItem.target = self
-        if isDocumentWindow {
-            assets.addItem(.separator())
-            MainMenu.add("Copy into Book…", #selector(copyChosenIntoBook), to: assets).target = self
-            MainMenu.add("Copy All into Book…", #selector(copyAllIntoBook), to: assets).target = self
-            assets.addItem(.separator())
-            MainMenu.add("Manage Assets…", #selector(manageAssets), to: assets).target = self
-        }
+        assets.addItem(.separator())
+        MainMenu.add("Copy into Book…", #selector(copyChosenIntoBook), to: assets).target = self
+        MainMenu.add("Copy All into Book…", #selector(copyAllIntoBook), to: assets).target = self
+        assets.addItem(.separator())
+        MainMenu.add("Manage Assets…", #selector(manageAssets), to: assets).target = self
         menu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu = assets
     }
 

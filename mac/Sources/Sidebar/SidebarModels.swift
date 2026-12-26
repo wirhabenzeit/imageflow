@@ -1,7 +1,7 @@
 import Foundation
 import ImageFlowUI
 
-// The sidebar's view of the book is the protocol's (Protocol/ServiceProtocol.generated.swift): spread IDs in order
+// The sidebar's view of the book is the protocol's (Protocol/BookStates.swift): spread IDs in order
 // (the cover is ".cover"), what each may do, its labels, its quick actions, the book facts the header shows, and
 // history.
 

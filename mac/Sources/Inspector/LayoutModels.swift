@@ -1,6 +1,6 @@
 import Foundation
 
-// The layout picker's state of a sheet is the protocol's (Protocol/ServiceProtocol.generated.swift).
+// The layout picker's state of a sheet is the protocol's (Protocol/BookStates.swift).
 
 extension LayoutChoice: Identifiable {}
 
