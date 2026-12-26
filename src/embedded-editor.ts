@@ -66,6 +66,8 @@ export interface EmbeddedEditor {
   openEditor(request: EmbeddedEditorRequest): Promise<boolean>;
   /** Selects a page of the sheet that is open; false where another one is. */
   selectPage(spread: string, page: 'left' | 'right'): boolean;
+  /** Keeps the box of a Book check finding outlined while the host's panel looks at it. */
+  showFinding(finding: { spread: string; box: string; page?: 'left' | 'right' } | undefined): boolean;
   dispose(): Promise<void>;
 }
 

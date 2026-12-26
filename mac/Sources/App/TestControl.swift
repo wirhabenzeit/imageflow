@@ -766,41 +766,47 @@ final class TestControl {
                "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.statusText])
     }
 
-    /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"}`: the book check's report and badge;
-    /// `open` shows the findings popover, `go` clicks the first place in it, and `next`/`previous` click its ‹ ›
-    /// stepper, which keeps the popover open and goes to the next place on the canvas.
+    /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"|"toggle"|"snapshot"}`: the
+    /// book check's report, badge and panel. `run` checks again, `open` shows the panel of the book (or of the sheet
+    /// `"sheet"`), `go` clicks the first place in it, `next`/`previous` click its ‹ ›, `toggle` opens or closes the row
+    /// `"row"`.
     private func checkJob(_ command: [String: Any], _ book: BookWindowController) {
-        let jobs = book.jobs
+        let jobs = book.jobs, check = book.check, state = check.state
         switch command["op"] as? String {
         case "run": jobs.runCheck()
-        case "open": book.statusBar.showFindings()
-        case "close": book.statusBar.closeFindings()
-        case "go": book.statusBar.clickFirstFinding()
-        case "next": book.statusBar.stepFinding(forward: true)
-        case "previous": book.statusBar.stepFinding(forward: false)
+        case "open": check.show(scope: command["sheet"] as? String)
+        case "close": check.close()
+        case "go":
+            if let item = state.visibleRows.flatMap(\.items).first(where: { $0.target != nil }) { state.visit(item) }
+        case "next": state.step(forward: true)
+        case "previous": state.step(forward: false)
+        case "toggle": if let row = command["row"] as? String { state.toggle(row) }
         case "snapshot":
-            guard let path = command["path"] as? String, book.statusBar.captureFindingsPopover(to: path) else {
-                return reply(["error": "could not capture the findings popover"])
+            guard let path = command["path"] as? String, let view = check.panel?.contentView?.superview, check.isShown,
+                  let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                return reply(["error": "could not capture the Book check panel"])
             }
-            return reply(["saved": path])
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let data = bitmap.representation(using: .png, properties: [:]), (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else {
+                return reply(["error": "could not write the picture of the panel"])
+            }
+            return reply(["saved": path, "window": check.panel?.windowNumber ?? 0])
         default: break
         }
         let ids = book.sidebar.state?.ids ?? []
-        var stops: [[String: Any]] = []
-        for finding in jobs.findings {
-            if finding.places.isEmpty { stops.append(["spread": NSNull(), "sheet": NSNull()]); continue }
-            for place in finding.places {
-                let id = place.cover == true ? ".cover" : place.spread
-                let sheet = id.flatMap { ids.firstIndex(of: $0) }
-                stops.append(["spread": id ?? NSNull(), "sheet": sheet.map { $0 as Any } ?? NSNull()])
-            }
+        let stops: [[String: Any]] = state.stops.map { item in
+            ["spread": item.target ?? NSNull(), "sheet": item.target.flatMap { ids.firstIndex(of: $0) }.map { $0 as Any } ?? NSNull()]
+        }
+        let rows: [[String: Any]] = state.visibleRows.map { row in
+            ["key": row.key, "level": row.level.rawValue, "title": row.title, "sentence": row.sentence, "count": row.items.count,
+             "places": row.items.map { item in [state.name(of: item), state.pageText(of: item) ?? "", state.note(of: item) ?? ""] }]
         }
         reply(["ready": jobs.report != nil, "checking": jobs.checking, "state": jobs.report?.state ?? "",
                "errors": jobs.errorCount, "warnings": jobs.warningCount, "badge": jobs.badgeText,
                "findings": jobs.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity, "places": $0.places.map(\.text), "file": $0.fileText ?? ""] },
-               "stops": stops,
-               "popover": book.statusBar.popoverShown, "position": book.statusBar.findingsPosition,
-               "stepCount": book.statusBar.findingsStepCount, "selected": book.requested,
+               "stops": stops, "rows": rows, "heading": state.heading, "scope": state.scope ?? "",
+               "panel": check.isShown, "position": state.positionText,
+               "stepCount": state.stops.count, "selected": book.requested,
                "canvasSelection": book.canvas.document.selection,
                "ids": ids])
     }

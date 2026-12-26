@@ -415,6 +415,14 @@ struct PageAsksSelectPage: PageAsk {
     let page: String
 }
 
+struct PageAsksShowFinding: PageAsk {
+    typealias Reply = PageActionResult
+    static let operation = "showFinding"
+    var spread: String? = nil
+    var box: String? = nil
+    var page: String? = nil
+}
+
 struct PageAsksPresentationZoom: PageAsk {
     typealias Reply = PageActionResult
     static let operation = "presentationZoom"

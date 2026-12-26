@@ -3114,6 +3114,7 @@ export function App() {
       select(spread, false, page);
       return true;
     },
+    showFinding: (finding) => { setFound(finding); return true; },
     dispose: disposeEmbeddedEditor,
   };
   useEffect(() => { notifyEmbeddedWaiters(); });
@@ -3131,6 +3132,7 @@ export function App() {
       reload: (revision) => embeddedActionsRef.current!.reload(revision),
       openEditor: (request) => embeddedActionsRef.current!.openEditor(request),
       selectPage: (spread, page) => embeddedActionsRef.current!.selectPage(spread, page),
+      showFinding: (finding) => embeddedActionsRef.current!.showFinding(finding),
       dispose: () => embeddedActionsRef.current!.dispose(),
     };
     embeddedGlobalRef.current = editor;

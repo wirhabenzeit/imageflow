@@ -176,6 +176,8 @@ export const pageAsks = {
   openSheet: asks({ spread: string, /** The page of it to select. */ page: page.optional() }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
   /** Selects a page of the sheet that is open. */
   selectPage: asks({ spread: string, page }, done),
+  /** Outlines the box of the Book check finding that is looked at, on its sheet (the cover is `.cover`); without one, nothing any more. */
+  showFinding: asks({ spread: string.optional(), box: string.optional(), page: page.optional() }, done),
   /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;

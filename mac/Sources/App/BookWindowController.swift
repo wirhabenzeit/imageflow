@@ -132,6 +132,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var windowToolbar: WorkspaceShell { sidebar.split }
     /// The print export and the book check, which the document service runs beside the editor.
     lazy var jobs = BookJobs(book: self)
+    lazy var check = BookCheckController(book: self)
     /// The panels' modes before Focus Mode hid them; nil outside Focus Mode.
     var focusRestore: (sidebar: PanelMode, assets: PanelMode, inspector: PanelMode)?
     /// Focus Mode is hiding or restoring the panels one after another.
@@ -2447,6 +2448,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         textEditors.end()
         assetManager?.close()
         jobs.end()
+        check.close()
         editing?.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
