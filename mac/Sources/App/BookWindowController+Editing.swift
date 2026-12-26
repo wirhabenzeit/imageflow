@@ -12,6 +12,7 @@ extension BookWindowController {
         guard let editing else { return }
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
+        editing.onCopied = { [weak self] progress in self?.jobs.importing = progress.map { ServiceProgress(text: "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total) } }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
             NSSound.beep()

@@ -83,6 +83,7 @@ enum Outside {
     /// For checks: what would have been opened.
     private(set) static var opened: [String] = []
 
+    static func note(_ what: String) { opened.append(what) }
     static func open(_ url: URL) {
         opened.append(url.absoluteString)
         if !BookJobs.automated { NSWorkspace.shared.open(url) }

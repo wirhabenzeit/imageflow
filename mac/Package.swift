@@ -16,7 +16,7 @@ let package = Package(
             "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI"]),
     ],
     targets: [
-        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowSyncSetup"], path: "Sources/UI"),
+        .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "ServiceRestart.swift", "SheetNames.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
@@ -36,7 +36,7 @@ let package = Package(
         .target(name: "ImageFlowAgents", dependencies: ["ImageFlowBookCore"], path: "Sources/Agents", resources: [.copy("Resources")]),
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
         .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
-        .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowSyncSetup"], path: "Tests/UITests"),
+        .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Tests/UITests"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowCanvas", "ImageFlowPictures", "ImageFlowUI"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),

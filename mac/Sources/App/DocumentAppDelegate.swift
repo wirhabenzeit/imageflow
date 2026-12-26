@@ -2,6 +2,8 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowPictures
+import ImageFlowSyncSetup
+import ImageFlowUI
 
 /// The app: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app with `--document-service`.
 @MainActor
@@ -16,7 +18,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
-    private(set) lazy var settings = SettingsWindow(agents, sync)
+    private(set) lazy var settings = SettingsWindow(agents, sync, userData: launch.userData, pictures: pictures)
     private(set) lazy var syncedBooks = SyncedBooksWindow(SyncedBooks(sync, controller))
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
@@ -29,13 +31,21 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchClock.note("app")
+        Logs.app("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
+        let settings = NativeSettings(userData: launch.userData)
+        // Without them the app starts with its own.
+        do {
+            let taken = try settings.takeOverElectronSettings()
+            if !taken.isEmpty { Logs.app("Taken over from the settings of the other app: " + taken.joined(separator: ", ")) }
+        } catch { Logs.failed("ImageFlow could not take over the settings of the other app", error) }
+        settings.appearance.apply()
         MainMenu.show(DocumentMenu.withoutBook())
         do { pictures = try PictureLibraries.ofApp(work: options.work) } catch { _ = controller.presentError(error) }
         if let pictures {
             sentPhotos = pictures.watchSent { [weak self] sent in Task { @MainActor in self?.take(sent) } }
             Task {
                 // Without it Lightroom's photos stay offline, and say so.
-                do { try await pictures.start() } catch { fputs("ImageFlow cannot listen for Lightroom Classic: \(error.localizedDescription)\n", stderr) }
+                do { try await pictures.start() } catch { Logs.failed("ImageFlow cannot listen for Lightroom Classic", error) }
             }
         }
         sync = AppSync(launch.userData, engine: engine, locations: launch.locations, pictures: pictures)
@@ -48,6 +58,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         agents = AgentAccess(launch.userData, controller)
+        agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
         agents.start()
         testControl = DocumentTestControl(controller)
     }
@@ -76,12 +87,15 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettings(_ sender: Any?) {
         settings.showWindow(sender)
-        settings.window?.makeKeyAndOrderFront(sender)
+    }
+    private func showSettings(_ pane: SettingsPane) {
+        settings.select(pane)
+        settings.showWindow(nil)
     }
 
-    @objc func showSyncSettings(_ sender: Any?) { showSettings(sender) }
-    @objc func connectAgent(_ sender: Any?) { showSettings(sender) }
-    @objc func showSyncLog(_ sender: Any?) {}
+    @objc func showSyncSettings(_ sender: Any?) { showSettings(.sync) }
+    @objc func connectAgent(_ sender: Any?) { showSettings(.agents) }
+    @objc func showSyncLog(_ sender: Any?) { Logs.showSync() }
 
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
 
@@ -112,9 +126,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         if controller.isQuitting { return .terminateCancel }
         if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.overview.isWorking { return .terminateNow }
         Task {
-            let quits = await controller.quit()
+            let quits = await Logs.step("quit: closing \(controller.books.count) books") { await controller.quit() }
             // What is left goes on with the next launch.
-            if quits { await sync.stop() }
+            if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.app("quit: cancelled") }
             sender.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater
@@ -127,6 +141,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         for document in controller.books { document.book?.close() }
         pictures?.stop()
         engine.stop()
+        Logs.app("quit")
+        Logs.finish()
         if options.isOwnWork { try? FileManager.default.removeItem(at: options.work) }
     }
 }

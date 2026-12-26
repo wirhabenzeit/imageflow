@@ -20,7 +20,9 @@ final class AgentAccess {
     private(set) var clients: [AgentClient] = []
     /// Why it is on and yet no agent can connect.
     private(set) var problem: String?
-    var onChange: () -> Void = {}
+    private var listeners: [() -> Void] = []
+    func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
+    private func changed() { for body in listeners { body() } }
 
     init(_ userData: URL, _ controller: BookDocumentController) {
         settings = NativeSettings(userData: userData)
@@ -33,7 +35,7 @@ final class AgentAccess {
     func start() {
         isOn = settings.agentAccess
         if isOn { listen() }
-        onChange()
+        changed()
     }
     /// Turning it on while it cannot listen tries again. Throws when the choice cannot be kept: then it is not turned on, but off it is, whatever happens.
     func set(_ on: Bool) throws {
@@ -41,11 +43,11 @@ final class AgentAccess {
             try settings.set(agentAccess: true)
             isOn = true
             listen()
-            return onChange()
+            return changed()
         }
         stop()
         isOn = false
-        onChange()
+        changed()
         do { try settings.set(agentAccess: false) } catch {
             throw EditorError("Agent access is off, but ImageFlow could not save that. It may be on again the next time ImageFlow opens. " + error.localizedDescription)
         }
@@ -75,7 +77,7 @@ final class AgentAccess {
         // It may have been turned off since.
         guard listener != nil else { return }
         self.clients = clients
-        onChange()
+        changed()
     }
 
     // MARK: Tools
@@ -137,5 +139,14 @@ final class AgentAccess {
         }
         for (sync, state) in shown { await sync.wasShown(state, to: caller) }
         return ListBooksResult(projects: projects, scope: "The books that are open in ImageFlow. Handles expire when a book is closed or reopened.")
+    }
+}
+
+/// What the status bars of all books show of the agents.
+@MainActor
+enum AgentsAtWork {
+    static var shown: [String]? {
+        guard let agents = (NSApp.delegate as? DocumentAppDelegate)?.agents, agents.isOn, agents.problem == nil else { return nil }
+        return Set(agents.clients.map(\.name)).sorted()
     }
 }

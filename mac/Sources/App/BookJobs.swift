@@ -50,6 +50,8 @@ final class BookJobs {
     /// The previews of photos without a file (Apple Photos, Lightroom) the service is fetching, as it reports them
     /// (`previewProgress`); nil once none are. The status bar shows it while no export or check shows its own.
     private(set) var previewsLoading: ServiceProgress? { didSet { book.chromeChanged() } }
+    /// The files that are being copied into the book.
+    var importing: ServiceProgress? { didSet { book.chromeChanged() } }
     private var destination: URL?
     private var cancelRequested = false
     /// The export request in flight, which cancelling names.

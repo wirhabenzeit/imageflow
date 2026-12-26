@@ -74,6 +74,12 @@ extension BookWindowController {
             do { editing.sourceWords = try await work(editing); self?.report(editing.sourceWords) } catch { self?.editing?.refuse(error.localizedDescription) }
         }
     }
+    /// Copy Imported Files into Book, of the Assets menu.
+    @objc func toggleCopiesImports() {
+        guard let assets else { return }
+        let copies = assets.importPolicy == "link"
+        changeSources { try await $0.set(copiesImports: copies) }
+    }
     func locateAsset(_ key: String, at path: String) {
         report("Looking for the original…")
         if editing != nil { return changeSources { try await $0.locate(key, at: path) } }

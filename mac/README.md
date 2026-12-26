@@ -349,7 +349,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 
 | Path | What it is |
 | --- | --- |
-| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `ServiceBannerContentView`, `FindingsContentView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsContentView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.sh`). |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `ServiceBannerContentView`, `FindingsContentView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.sh`). |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), `PageMarkMemory`, and legacy `--document-service` bridges (`InspectorForm+Service`). |
@@ -572,7 +572,7 @@ Without `--document-service` *Import Selected from Lightroom Classic…* and *Im
 (`selectedInLightroom()` asks the plugin, `named(picked:)` gives the picker's choice its cloud identifiers), and `BookEditing.add` puts them on the list with the command `add_sources`, one step of Undo called "Import assets".
 A photo that the book has is not added again. Everything else follows from the changed book: `DocumentPictures` fetches the previews and facts, and the strip shows them. The service is told of the book as after any edit; it reads the
 folder again for a new photo, but no sheet is drawn again, since none shows it. `checks/import-library.mjs` drives it with the stand-ins. It cannot open the system's picker, and hands over what that would.
-**Not there:** what the plugin's own *Send to ImageFlow* sends (`LightroomEvent.sent`) reaches the app, but nothing takes it yet.
+What the plugin's own *Send to ImageFlow* sends goes into the book in front. *Refresh from Lightroom Classic* fetches pictures anew; one that was edited there since has the badge “Out of date”.
 
 ### Files, and originals that were moved
 
@@ -1058,8 +1058,9 @@ carried out only if everything it changes is still as the page showed it (`ifSta
 
 The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
 `--document-service` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
-passes them on (`spreadCommand`), and the window does what the sidebar does for them. Commands that the app cannot carry out for the page are left out (`missing`): choosing a file for a box, Edit Text…, Quick Look,
-Show in Assets, Show in Lightroom Classic and in Photos, Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
+passes them on (`spreadCommand`), and the window does what the sidebar does for them. What is about the file of a box (choosing or replacing it,
+Edit Text…, Quick Look, Show in Finder) the page hands to the app, too (`BookWindowController+Page.swift`); Edit Text… opens the default app for it. Left out, as the app cannot do them for the page yet (`missing`): Show in Assets, Show in Lightroom Classic and in Photos,
+Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
 
@@ -2154,7 +2155,7 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-Without `--document-service`, **Settings… → Agent access** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
+Without `--document-service`, **Settings… → Agents** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
 `import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. With `--document-service` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
@@ -2299,16 +2300,29 @@ when a message changes in a way an older build would not understand.
 Every replacement preview is decoded before it is installed, so neither the canvas nor the sidebar flashes a
 placeholder; `checks/sidebar.mjs` counts placeholder draws to hold that.
 
+## Menus, Settings and logs
+
+- **The menus** are `MainMenu.swift`, in AppKit. Those of Book act on the selected spread whatever has the keys; Delete acts on a thumbnail that has them. Pages on the web are opened with `Outside`, which only notes them in a check. A shortcut of the Electron app that
+  macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
+- **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
+  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have.
+- **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
+- **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
+- **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).
+- **`app.log` and `sync.log`** are in `~/Library/Logs/ImageFlow`, the files the Electron app writes, too: starting and quitting step by step and what failed; how each sync ended. Help → Show Sync Log shows the latter in the Finder.
+
+`checks/menus.mjs` and `checks/settings.mjs` hold this.
+
 ## Interaction notes
 
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
-  ⌃⌘S toggles the sidebar and ⌃⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
+  ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
   long press of its button in the toolbar, never by dragging.
 - A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the
   book gets meanwhile: a text is committed on Return or as its field loses the focus, a slider as it is let go of, a
   colour and a date once the user pauses.
-- The sidebar reaches from the top of the window to its bottom. The toolbar and the status bar go across the rest, above and below the canvas and the Inspector. ⌃⌘A or the button at the left
+- The sidebar reaches from the top of the window to its bottom. The toolbar and the status bar go across the rest, above and below the canvas and the Inspector. ⌥⌘3 or the button at the left
   end of the status bar shows and hides the assets; its right click has the panel's modes.
 - ⌘− and ⌘+ zoom the book, the middle segment returns to fit, ⌘0 does the same. The status bar reports the service's
   state, spins while previews render or an edit runs, and names the selected spread.

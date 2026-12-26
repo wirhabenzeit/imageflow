@@ -5,6 +5,7 @@ import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
+import ImageFlowUI
 
 /// The books that sync, on this Mac and in the storage, for the window that lists them; and what is done with them there.
 @MainActor
@@ -179,6 +180,8 @@ final class SyncedBooks {
             var failure: (any Error)?
             do { try await app.download(id, to: target) { progress in await self.progress(progress, id) } } catch { failure = error }
             downloads[id] = nil
+            DockProgress.show("download " + id, nil)
+            Logs.sync("download", failure.map(LogFile.words(of:)) ?? "done", book: id)
             look()
             if let failure, !(failure is CancellationError), !Self.isOver(failure), window.isVisible { _ = await NSAlert(error: failure).beginSheetModal(for: window) }
         }, nil)
@@ -188,6 +191,7 @@ final class SyncedBooks {
     private func progress(_ progress: SyncProgress, _ id: String) {
         guard downloads[id] != nil else { return }
         downloads[id]?.progress = progress
+        DockProgress.show("download " + id, (progress.done, progress.total))
         refresh()
     }
     private func choosePlace(_ title: String, _ window: NSWindow) async -> URL? {

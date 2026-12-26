@@ -32,6 +32,7 @@ final class DocumentSync {
             pictures.forSync { [weak document] in await document?.book?.syncCover() }
         }
         let id = await app.scheduler.opened(opening, SyncableBook(session: session, pictures: pictures))
+        app.logger.names[id] = SyncLogger.bookID(in: await session.current.snapshot.folder)
         return DocumentSync(app, document, id, await session.current.snapshot.folder)
     }
     private init(_ app: AppSync, _ document: BookDocument, _ id: OpenBookID, _ folder: URL) {
@@ -105,7 +106,7 @@ final class DocumentSync {
         case Optional.none, SyncWords.Click.none?: break
         }
     }
-    func showSettings() { (NSApp.delegate as? DocumentAppDelegate)?.showSettings(nil) }
+    func showSettings() { (NSApp.delegate as? DocumentAppDelegate)?.showSyncSettings(nil) }
 
     func start() {
         guard app.place != nil else { return showSettings() }

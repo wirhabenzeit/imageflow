@@ -1137,6 +1137,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         photosItem.target = self
         let lightroomItem = assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(importSelectedFromLightroom), keyEquivalent: "")
         lightroomItem.target = self
+        if isDocumentWindow { MainMenu.add("Copy Imported Files into Book", #selector(toggleCopiesImports), to: assets).target = self }
         assets.addItem(.separator())
         let retryItem = assets.addItem(withTitle: "Retry", action: #selector(retrySources), keyEquivalent: "")
         retryItem.target = self
@@ -1956,9 +1957,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // While the service starts over, or once the window has given up on it, nothing that changes the book runs.
         if !acceptsEdits, let action = menuItem.action, [
             #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
-            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset),
+            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset), #selector(toggleCopiesImports),
         ].contains(action) { return false }
         if let offered = offersPresentation(menuItem) { return offered }
+        if menuItem.action == #selector(toggleCopiesImports) {
+            menuItem.state = assets?.importPolicy == "link" ? .off : .on
+            return editing != nil && assets != nil
+        }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(runSpreadCommand(_:)) { return canRun(menuItem.representedObject as? String ?? "") }
@@ -2392,6 +2397,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func close() {
+        statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
         restartTask?.cancel()

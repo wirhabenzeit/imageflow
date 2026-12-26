@@ -78,6 +78,8 @@ public final class BookChromeState {
     public var checkBadge: CheckBadge?
     /// Sync status wording and optional transfer progress; nil when the book does not sync.
     public var syncWords: SyncWords?
+    /// While agents may use the open books: the names of those that are connected. nil: they may not.
+    public var agents: [String]?
 
     // MARK: - Workspace & toolbar chrome state
 
@@ -131,6 +133,7 @@ public final class BookChromeState {
     @ObservationIgnored public var onToggleFocusMode: () -> Void = {}
     @ObservationIgnored public var onCancelTask: () -> Void = {}
     @ObservationIgnored public var onShowFindings: () -> Void = {}
+    @ObservationIgnored public var onShowAgents: () -> Void = {}
     @ObservationIgnored public var onClickSync: () -> Void = {}
     @ObservationIgnored public var onCancelTransfer: () -> Void = {}
     @ObservationIgnored public var onManageSyncedBooks: () -> Void = {}
@@ -143,6 +146,7 @@ public final class BookChromeState {
 
     public var assetsVisible: Bool { assetsMode != .hidden }
     public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌥⌘3)" }
+    public var agentsTooltip: String { agents.map { $0.isEmpty ? "No agent connected" : "Connected: " + $0.joined(separator: ", ") } ?? "" }
     public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus }
     public var showsSpinner: Bool { isBusy && activeTask == nil }
 

@@ -88,6 +88,8 @@ agent_helper() {
   strip -x -o "$1/Helpers/imageflow-mcp" "$built/release/imageflow-mcp"
   codesign -fs - "$1/Helpers/imageflow-mcp"
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
+  # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
+  cp resources/extension-icon.png "$1/Resources/agents/"
   cp -R skills "$1/Resources/skills"
   # Of the packages the MCP target of the SDK names.
   for name in swift-sdk swift-log swift-crypto swift-system Yams; do

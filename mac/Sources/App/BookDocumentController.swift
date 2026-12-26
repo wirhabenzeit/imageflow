@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
 import ImageFlowSyncSetup
+import ImageFlowUI
 import UniformTypeIdentifiers
 
 /// Opens books as documents. It has to be made before the app has finished launching: the first one made is the shared one, and a book that the app is
@@ -127,6 +128,7 @@ final class BookDocumentController: NSDocumentController {
 
     /// Nobody answers in a check.
     override func presentError(_ error: Error) -> Bool {
+        Logs.app("told the user: " + LogFile.words(of: error))
         guard BookJobs.automated else { return super.presentError(error) }
         fputs(error.localizedDescription + "\n", stderr)
         return false

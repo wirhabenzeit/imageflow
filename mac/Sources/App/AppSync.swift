@@ -6,6 +6,7 @@ import ImageFlowSync
 import ImageFlowSyncCloudKit
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
+import ImageFlowUI
 import Network
 
 /// The sync of the app: one scheduler for all books, which storage it has, and what it hears of the Mac (mac/README.md, "What the app wires"). What syncs a book, and when, is the
@@ -18,6 +19,7 @@ final class AppSync {
     /// What the user chose, and what came of it; nil while the storage is being asked.
     private(set) var setting: SyncSetting?, connection: SyncConnection?
     private(set) var overview = SyncOverview()
+    let logger = SyncLogger()
     /// The setting, its storage or the state of any book is another one.
     private var listeners: [() -> Void] = []
     func onChange(_ body: @escaping () -> Void) { listeners.append(body) }
@@ -123,6 +125,7 @@ final class AppSync {
             guard self.setting == setting, !Task.isCancelled else { return }
             let isNew = next.cloud != nil && next.cloud !== connection?.cloud
             connection = next
+            Logs.sync("storage", (setting == nil ? "off" : setting == .iCloud ? "iCloud" : "folder") + (problem.map { " (" + $0 + ")" } ?? ""))
             if isNew, let cloud = next.cloud { listen(to: cloud) } else if next.cloud == nil { account?.cancel() }
             tellNetwork()
             await tellOptions()
@@ -150,13 +153,21 @@ final class AppSync {
         do {
             try await cloud.subscribe()
             NSApp.registerForRemoteNotifications()
-        } catch { fputs("ImageFlow does not hear of changes in iCloud: \(error.localizedDescription)\n", stderr) }
+            Logs.sync("push-register", "ok")
+        } catch {
+            Logs.sync("push-register", LogFile.words(of: error))
+            fputs("ImageFlow does not hear of changes in iCloud: \(error.localizedDescription)\n", stderr)
+        }
     }
     private func connectAgain() { if connection?.isToRetry == true { connect() } }
 
     // MARK: Signals
 
-    func remoteNotification(_ userInfo: [AnyHashable: Any]) { if CloudKitSyncStore.isNotification(userInfo) { signals.send(.remoteChanged) } }
+    func remoteNotification(_ userInfo: [AnyHashable: Any]) { 
+        guard CloudKitSyncStore.isNotification(userInfo) else { return }
+        Logs.sync("push-received", "\(overview.open.count) open book(s)")
+        signals.send(.remoteChanged)
+    }
     func agentFinished(_ id: OpenBookID) { signals.send(.agentFinished(id)) }
     func userFinished(_ id: OpenBookID) { signals.send(.userFinished(id)) }
     private func woke() {
@@ -180,6 +191,7 @@ final class AppSync {
 
     private func show(_ next: SyncOverview) {
         overview = next
+        logger.note(next)
         if next.isWorking, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Syncing books")
         } else if !next.isWorking { end(activity) }

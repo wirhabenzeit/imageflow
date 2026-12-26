@@ -100,7 +100,11 @@ enum PhotosLibraries {
     static func make(_ environment: [String: String]) -> PhotosLibraryPort {
         if environment["IMAGEFLOW_TEST_CONTROL"] == "1", let path = environment["IMAGEFLOW_FAKE_PHOTOS"], !path.isEmpty {
             do { return try FakePhotosLibrary(fixture: URL(fileURLWithPath: path)) }
-            catch { fputs("ImageFlow could not read the fake Photos library \(path): \(error.localizedDescription)\n", stderr) }
+            catch {
+                fputs("ImageFlow could not read the fake Photos library \(path): \(error.localizedDescription)\n", stderr)
+                // Never the user's in its place.
+                return FakePhotosLibrary(status: "unsupported-build", assets: [])
+            }
         }
         return PhotoKitLibrary()
     }

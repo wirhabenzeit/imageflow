@@ -1,7 +1,7 @@
-// The menu bar of the app, with a book and without one: every menu and shortcut of the milestone, that the commands of the Book menu act on the selected spread, that the View menu says what a click does, and that Help opens the right pages (which a check only notes).
+// The menu bar of the app, with a book and without one: every menu and shortcut of the milestone, that the commands of the Book menu act on the selected spread, that the View menu says what a click does, that Help opens the right pages (which a check only notes), and what else a user is told of: the access of agents in the status bar, an import in the Dock, and the logs.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/menus.mjs [folder for a list of the menus]
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { launch } from './document-app.mjs';
 
@@ -34,7 +34,7 @@ try {
   assert.deepEqual(now.map(({ title }) => title), ['ImageFlow', 'File', 'Edit', 'Book', 'Assets', 'View', 'Window', 'Help']);
   keys(now, always);
   keys(now, [['File › Export PDF…', '⌘E'], ['Book › New Spread', '⇧⌘N'], ['Book › Duplicate Spread', '⌘D'], ['Book › Delete Spread', ''], ['Book › Move Up', '⌥⌘↑'], ['Book › Move Down', '⌥⌘↓'],
-    ['Book › Swap Pages', ''], ['Book › Check Book', '⇧⌘K'], ['View › Hide Sidebar', '⌃⌘S'], ['View › Hide Inspector', '⌥⌘I'], ['View › Hide Assets', '⌥⌘3'], ['View › Zoom In', '⌘+'], ['View › Presentation', '⇧W']]);
+    ['Book › Swap Pages', ''], ['Book › Check Book', '⇧⌘K'], ['Assets › Copy Imported Files into Book', ''], ['View › Hide Sidebar', '⌃⌘S'], ['View › Hide Inspector', '⌥⌘I'], ['View › Hide Assets', '⌥⌘3'], ['View › Zoom In', '⌘+'], ['View › Presentation', '⇧W']]);
   assert.ok(find(now, 'ImageFlow', 'Services'));
   assert.equal(find(now, 'View').filter(({ title, hidden }) => title === 'Enter Full Screen' && !hidden).length, 1);
   assert.ok(find(now, 'Window').some(({ title }) => /^Book/.test(title)), 'the window is in the Window menu');
@@ -78,6 +78,39 @@ try {
   assert.deepEqual(outside.slice(0, 4), ['https://imageflow.uk/guide/getting-started', 'https://imageflow.uk/guide/workspace', 'https://imageflow.uk/templates/', 'https://github.com/wirhabenzeit/imageflow/issues/new']);
   assert.match(outside[4], /Acknowledgements\.txt$/);
   console.log('ok   Help');
+
+  const mode = async () => { await app.ask({ cmd: 'save' }); return JSON.parse(await readFile(join(app.book, 'project.json'), 'utf8')).importMode ?? 'copy'; };
+  const copies = async () => find(await menus(), 'Assets', 'Copy Imported Files into Book').on;
+  const first = { mode: await mode(), on: await copies() };
+  assert.equal(first.on, first.mode === 'copy');
+  await choose('Assets', 'Copy Imported Files into Book');
+  await app.until('the menu item is turned over', async () => await copies() !== first.on);
+  assert.notEqual(await mode(), first.mode);
+  await choose('Edit', find(await menus(), 'Edit').find(({ title }) => title.startsWith('Undo')).title);
+  await app.until('Undo takes it back', async () => await copies() === first.on);
+  assert.equal(await mode(), first.mode);
+  console.log('ok   Assets › Copy Imported Files into Book is saved with the book, and undone');
+
+  assert.equal((await app.ask({ cmd: 'agentStatus' })).shown, null);
+  await app.ask({ cmd: 'agents', on: true });
+  await app.ask({ cmd: 'settings', close: true });
+  assert.deepEqual(await app.until('the status bar shows that agents may connect', async () => { const { shown, tooltip } = await app.ask({ cmd: 'agentStatus' }); return shown && { shown, tooltip }; }), { shown: [], tooltip: 'No agent connected' });
+  await app.ask({ cmd: 'agentStatus', click: true });
+  const pane = await app.ask({ cmd: 'settings' });
+  assert.deepEqual([pane.pane, pane.isVisible], ['agents', true]);
+  await app.ask({ cmd: 'settings', close: true });
+  console.log('ok   the status bar shows the access of agents, and opens its settings');
+
+  // Large enough to take a moment, each with bytes of its own.
+  const photo = await readFile('sample/shared/photos/cottage.jpg'), files = Array.from({ length: 12 }, (_, at) => join(app.work, `photo ${at}.jpg`));
+  for (const [at, path] of files.entries()) await writeFile(path, Buffer.concat([photo, Buffer.alloc(16e6, at + 1)]));
+  await app.inWindow({ cmd: 'import', op: 'files', paths: files, mode: 'copy' });
+  const { dock } = await app.ask({ cmd: 'menus' });
+  assert.ok(dock.length > 1 && dock.every((share, at) => share >= 0 && share <= 1 && (!at || share >= dock[at - 1])), 'the Dock showed ' + dock);
+  await choose('Help', 'Show Sync Log');
+  assert.equal((await app.ask({ cmd: 'menus' })).outside.at(-1).replace(/^file:\/\/|\/$/g, ''), join(app.home, 'Library/Logs/ImageFlow/sync.log'));
+  assert.match(await readFile(join(app.home, 'Library/Logs/ImageFlow/app.log'), 'utf8'), /^\d{4}-\d\d-\d\dT\S+ /);
+  console.log('ok   an import in the Dock, and the logs');
 
   await app.ask({ cmd: 'close' });
   now = await app.until('no book is open', async () => { const next = await menus(); return next.some(({ title }) => title === 'Book') ? undefined : next; });
