@@ -1,7 +1,9 @@
 // What the canvas shows over and around its sheets, on a copy of the starter book: the captions, the guides of a spread and of the cover,
-// the hover outline, the menu of a sheet that is not edited, the grid, a hidden cover and Space-drag; and several spreads selected at once.
+// the hover outline, the menu of a sheet that is not edited, the grid, a hidden cover and Space-drag; several spreads selected at once;
+// and the hidden cover of a book that is opened again.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/canvas.mjs [folder for pictures of the window]
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { launch } from './document-app.mjs';
 
@@ -117,7 +119,9 @@ try {
   await picture('canvas-selection');
   group = await list({ sheet: 3 });
   assert.equal(group.selected.length, 2, 'a right click within the selection keeps it');
-  assert.ok(!group.menu.some(({ title }) => title === 'Change Layout' || title === 'Swap Pages'), group.menu.map(({ title }) => title).join());
+  const titles2 = group.menu.map(({ title }) => title);
+  assert.ok(!titles2.includes('Change Layout') && !titles2.includes('Swap Pages'), titles2.join());
+  assert.ok(titles2.includes('Duplicate 2 Spreads') && titles2.includes('Delete 2 Spreads'), 'the menu says how many it means: ' + titles2.join());
   assert.ok(group.can.down && group.can.delete && group.can.duplicate);
   assert.equal(group.can.up, false, 'nothing goes before the opening page');
   await choose('Book', 'Move Down');
@@ -153,13 +157,53 @@ try {
 
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
-  await choose('Book', 'Duplicate Spread');
+  await choose('Book', 'Duplicate 2 Spreads');
   group = await listUntil('the copies are selected', (s) => s.ids.length === before.length + 2 && s.selected.length === 2 && !s.selected.some((id) => before.includes(id)));
   assert.equal(group.undo, '2 spreads duplicated');
-  await choose('Book', 'Delete Spread');
+  await choose('Book', 'Delete 2 Spreads');
   group = await listUntil('the copies are gone', (s) => s.ids.join() === before.join() && s.selected.length === 1);
   assert.equal(group.undo, '2 spreads deleted');
-  console.log('ok   Duplicate and Delete Spread take the selection, each as one step');
+  console.log('ok   Duplicate and Delete Spread take the selection and say how many, each as one step');
+
+  // A sheet chosen on the canvas is meant alone, though it is one of those selected: nothing there shows that others are.
+  const book = async () => (await app.ask({ cmd: 'menus' })).menus.find(({ title }) => title === 'Book').items.map(({ title }) => title);
+  const two = async () => {
+    await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
+    await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
+    await listUntil('two are selected', (s) => s.selected.join() === [a, b].join() && s.requested === 3);
+  };
+  for (const [how, command, shown] of [
+    ['a click in the live editor', { op: 'click', sheet: 3, x: 0.25 }, b],
+    ['a click on the preview of another of them', { op: 'click', sheet: 2 }, a],
+    ['a menu of the canvas', { op: 'menu', sheet: 2 }, a],
+    ['an arrow key on the canvas', { op: 'key', key: 'down' }, c],
+  ]) {
+    await two();
+    await canvas(command);
+    await listUntil(how + ' leaves one', (s) => s.selected.join() === shown);
+    assert.ok((await book()).includes('Delete Spread'), how + ': ' + (await book()).join());
+  }
+  console.log('ok   a sheet chosen on the canvas is selected alone');
+
+  // A hidden cover is remembered for the book: it opens on a spread. Without spreads the cover is all there is to show.
+  await select(1);
+  await choose('View', 'Show Cover');
+  await until('the cover is hidden', (s) => !s.cover);
+  const reopen = async (change) => {
+    await app.ask({ cmd: 'close' });
+    await app.until('the book is closed', async () => !(await app.ask({ cmd: 'state' })).documents.length);
+    await change?.();
+    await app.ask({ cmd: 'open', paths: [app.book] });
+    await app.opened();
+  };
+  await reopen();
+  await until('it opens on the first spread, the cover still hidden', (s) => !s.cover && s.frames[cover]?.[2] === 0 && s.selected === 1 && s.frames[1][2] > 0);
+  await reopen(async () => {
+    const file = join(app.book, 'project.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), spreads: [] }));
+  });
+  await until('a book of only a cover shows it', (s) => s.ids.join() === '.cover' && s.frames[0]?.[2] > 0);
+  console.log('ok   a hidden cover is kept when the book opens again, unless it is the only sheet');
   console.log('Canvas passed.');
 } finally {
   await app.stop();

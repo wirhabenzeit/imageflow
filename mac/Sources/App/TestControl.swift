@@ -833,7 +833,7 @@ final class TestControl {
                "label": book.windowToolbar.testState.first { $0["id"] as? String == "zoom" }?["value"] as? String ?? ""])
     }
 
-    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"pan"}`: what the canvas shows over and around its sheets.
+    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"click"|"pan"}`: what the canvas shows over and around its sheets.
     private func canvasShows(_ command: [String: Any], _ book: BookWindowController) {
         let canvas = book.canvas, document = canvas.document, shows = book.canvasShows
         func numbers(_ rect: CGRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height] }
@@ -853,6 +853,16 @@ final class TestControl {
                 return reply(["done": NSApp.sendAction(action, to: item.target, from: item)])
             }
             return reply(["titles": menu.items.filter { !$0.isSeparatorItem }.map(\.title)])
+        case "click":
+            // By the way of real events, on a sheet's preview or in its live editor.
+            guard let point = point() else { return reply(["error": "no sheet"]) }
+            document.ensureRectVisible(NSRect(origin: point, size: CGSize(width: 1, height: 1)), padding: 5)
+            let location = document.convert(point, to: nil)
+            guard book.window.contentView?.hitTest(location)?.isDescendant(of: document) == true else { return reply(["error": "the click would miss the canvas"]) }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: book.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+            }
         case "pan":
             // Space, a drag of `by` points over the canvas, and the key up, by the way of real events.
             guard let by = command["by"] as? [Double], by.count == 2 else { return reply(["error": "pan needs by"]) }

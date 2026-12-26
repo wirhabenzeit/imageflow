@@ -26,6 +26,11 @@ public enum PanelPreferences {
         if let size { store?.set(Double(size), forKey: "panels.\(panel).size") }
     }
 
-    public static func flag(_ key: String) -> Bool { store?.bool(forKey: key) ?? false }
-    public static func setFlag(_ key: String, _ value: Bool) { store?.set(value, forKey: key) }
+    /// Checks write nothing to the user's settings. Flags still last while the app runs, so that a book they open again finds its own.
+    nonisolated(unsafe) private static var checked: [String: Bool] = [:]
+
+    public static func flag(_ key: String) -> Bool { store?.bool(forKey: key) ?? checked[key] ?? false }
+    public static func setFlag(_ key: String, _ value: Bool) {
+        if let store { store.set(value, forKey: key) } else { checked[key] = value }
+    }
 }

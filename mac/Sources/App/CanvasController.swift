@@ -42,7 +42,11 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         canvas.document.isSplit = { [weak self] in self?.pages(of: $0).split ?? false }
         monitors = [
             NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in self?.space(event) == true ? nil : event },
-            NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in self?.pan(event) == true ? nil : event },
+            NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
+                if self?.pan(event) == true { return nil }
+                self?.chooseAlone(event)
+                return event
+            },
         ].compactMap { $0 }
         // The key comes up in another window, or in another app.
         resigned = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: book.window, queue: .main) { [weak self] _ in
@@ -126,7 +130,9 @@ final class CanvasController: NSObject, NSMenuItemValidation {
     /// Lays the canvas out again if its columns or the hidden sheets are others now.
     private func apply() {
         let document = canvas.document
-        let hidden = showsCover ? [] : Set([document.coverIndex].compactMap { $0 })
+        // A book without spreads shows its cover: an empty canvas would give the editor no size, and CEF ends the app over that.
+        let hides = !showsCover && document.sheets.count > 1
+        let hidden = hides ? Set([document.coverIndex].compactMap { $0 }) : []
         let columns = isGrid ? columns : 1
         guard hidden != document.hiddenSheets || columns != document.columns else { return }
         (document.hiddenSheets, document.columns) = (hidden, columns)
@@ -188,7 +194,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             return isGrid
         case #selector(toggleGuides): item.state = canvas.document.showsGuides ? .on : .off
         case #selector(toggleCover):
-            item.state = hasCover && showsCover ? .on : .off
+            item.state = hasCover && canvas.document.hiddenSheets.isEmpty ? .on : .off
             return hasCover
         default: break
         }
@@ -203,8 +209,18 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             menu.addItem(withTitle: "Hide Cover", action: #selector(toggleCover), keyEquivalent: "").target = self
             return menu
         }
-        // The sidebar's menu of the sheet, which selects it first.
+        // The sidebar's menu of the sheet, which selects it first. A menu on the canvas is about its one sheet.
+        book.sidebar.list.selectShownOnly()
         return book.sidebar.list.contextMenu(forRow: index)
+    }
+
+    /// A sheet clicked on the canvas, on its preview or in its live editor, is meant alone and not with the spreads selected in the list.
+    private func chooseAlone(_ event: NSEvent) {
+        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.window, book.sidebar.list.isGroup else { return }
+        let document = canvas.document, point = document.convert(event.locationInWindow, from: nil)
+        guard document.sheetFrames.contains(where: { $0.contains(point) }),
+              book.window.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
+        book.sidebar.list.selectShownOnly()
     }
 
     /// Where a box of a sheet is, in parts of it, from what is kept with its picture.
@@ -259,10 +275,11 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
             canvas.reflectScrolledClipView(clip)
             NSCursor.closedHand.set()
-        default:
+        case .leftMouseUp:
             guard drag != nil else { return false }
             drag = nil
             NSCursor.openHand.set()
+        default: return false
         }
         return true
     }

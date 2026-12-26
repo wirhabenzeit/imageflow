@@ -407,12 +407,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A command of the page's menu for a spread, as the sidebar carries it out.
     private func perform(_ ask: AppAsksSpreadCommand) -> Bool {
         guard acceptsEdits, let ids = sidebar.state?.ids, let sheet = ids.firstIndex(of: ask.spread) else { return false }
-        // Asked of one of several selected spreads, it is asked of all of them.
-        let groupOps = ["duplicate-spread": "duplicate", "delete-spread": "delete", "move-spread-up": "up", "move-spread-down": "down", "move-spread-start": "start", "move-spread-end": "end"]
-        if sidebar.list.isGroup, sidebar.list.selectedIDs.contains(ask.spread), let op = groupOps[ask.command] {
-            sidebar.list.runAction(op)
-            return true
-        }
         switch ask.command {
         case "add-spread": sidebar.perform("add", sheet: sheet)
         case "duplicate-spread": sidebar.perform("duplicate", sheet: sheet)
@@ -2009,7 +2003,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(exportProofPDF) { return jobs.canExportProof }
-        if menuItem.action == #selector(runSpreadCommand(_:)) { return canRun(menuItem.representedObject as? String ?? "") }
+        if menuItem.action == #selector(runSpreadCommand(_:)) {
+            let op = menuItem.representedObject as? String ?? ""
+            if let verb = ["duplicate": "Duplicate", "delete": "Delete"][op] { menuItem.title = sidebar.list.spreadTitle(verb) }
+            return canRun(op)
+        }
         if menuItem.action == #selector(checkBook) { return coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
         if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsVisible ? "Hide Assets" : "Show Assets" }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }

@@ -210,6 +210,14 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// The IDs of the selected rows, in the book's order.
     var selectedIDs: [String] { tableView.selectedRowIndexes.compactMap { modelIDs.indices.contains($0) ? modelIDs[$0] : nil } }
     var isGroup: Bool { tableView.selectedRowIndexes.count > 1 }
+    /// "Delete Spread", or with several selected "Delete 12 Spreads", as the Electron app names them.
+    func spreadTitle(_ verb: String) -> String { isGroup ? "\(verb) \(selectedIDs.count) Spreads" : "\(verb) Spread" }
+    /// A sheet chosen on the canvas is meant alone: of several selected spreads, the one on show stays.
+    func selectShownOnly() {
+        guard isGroup else { return }
+        newRows = []
+        selectRowFromKeyboard(lastSyncedSelection)
+    }
     /// The sheets the Book check found something on, by their IDs: a dot by their pages.
     var marks: [String: BookCheckRow.Level] = [:] {
         didSet {
@@ -1146,7 +1154,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             entry.isEnabled = enabled
         }
         item("New Spread", action: #selector(addButtonPressed), enabled: !isBusy && acts.add)
-        item("Duplicate Spread", action: #selector(duplicateButtonPressed), enabled: !isBusy && acts.duplicate)
+        item(spreadTitle("Duplicate"), action: #selector(duplicateButtonPressed), enabled: !isBusy && acts.duplicate)
         menu.addItem(.separator())
         item("Move Up", action: #selector(upButtonPressed), enabled: !isBusy && acts.up)
         item("Move Down", action: #selector(downButtonPressed), enabled: !isBusy && acts.down)
@@ -1175,7 +1183,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             item("Check This Spread", action: #selector(checkSpreadPressed), enabled: true)
         }
         menu.addItem(.separator())
-        item("Delete Spread", action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
+        item(spreadTitle("Delete"), action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
         return menu
     }
 

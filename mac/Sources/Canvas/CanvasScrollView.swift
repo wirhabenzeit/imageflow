@@ -132,7 +132,8 @@ final class CanvasScrollView: NSScrollView {
     /// The magnification at which a sheet shows at its physical print size on this display; nil until the
     /// book's print size is known.
     var actualSizeMagnification: CGFloat? {
-        guard let mm = sheetWidthMM, mm > 0, let width = document.sheetFrames.first?.width, width > 0 else { return nil }
+        // A hidden cover has a frame without a size.
+        guard let mm = sheetWidthMM, mm > 0, let width = document.sheetFrames.first(where: { $0.width > 0 })?.width else { return nil }
         return mm * displayScale.pointsPerMillimeter / width
     }
 

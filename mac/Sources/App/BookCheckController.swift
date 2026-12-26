@@ -70,7 +70,8 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         if state.pageNumbers != numbers { state.pageNumbers = numbers }
         let selected = selectedSheet
         if state.selectedSheet != selected { state.selectedSheet = selected }
-        if !state.canLocate { state.canLocate = true }
+        let canLocate = !book.isReadOnly
+        if state.canLocate != canLocate { state.canLocate = canLocate }
         let marks = jobs.rows.marks
         if book.sidebar.list.marks != marks { book.sidebar.list.marks = marks }
     }

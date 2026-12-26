@@ -72,6 +72,7 @@ extension BookWindowController {
     @discardableResult
     func step(_ key: String) -> Bool {
         guard !sidebar.busy, !inspector.busy, !coordinator.isClosing, let count = sidebar.state?.ids.count else { return false }
+        sidebar.list.selectShownOnly()
         let pages = shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
         let next: PageSteps.Place?
         switch key {
