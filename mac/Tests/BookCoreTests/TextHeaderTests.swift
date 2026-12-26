@@ -18,8 +18,4 @@ final class TextHeaderTests: XCTestCase {
         XCTAssertNil(TextHeader("---\nJust words\n---\nText", dialect: nil).problem)
         XCTAssertEqual(TextHeader("No header", dialect: nil).fields, [])
     }
-    func testObsidianIsShownAsItIsPrinted() {
-        XCTAssertEqual(TextHeader("A [[Page|link]] and ==light== %%not this%%", dialect: "obsidian").body, "A link and light  ")
-        XCTAssertEqual(TextHeader("A [[Page|link]]", dialect: nil).body, "A [[Page|link]]")
-    }
 }

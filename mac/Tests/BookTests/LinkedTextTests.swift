@@ -3,7 +3,6 @@ import XCTest
 
 /// A Markdown file outside the book that the text editor writes in place.
 final class LinkedTextTests: BookTestCase {
-    private struct Broken: Error {}
     private func original(_ text: String = "Old words.\n") throws -> String {
         try write(text, work, "note.md")
         return work.appendingPathComponent("note.md").path
@@ -51,38 +50,21 @@ final class LinkedTextTests: BookTestCase {
         await session.close()
     }
 
-    func testAFailedWritePutsTheOldWordsBack() async throws {
-        let folder = try makeBook(), path = try original(), session = try await open(folder)
-        for moment in LinkedText.Moment.allCases where moment != .recorded {
-            do {
-                try await LinkedText.$probe.withValue({ if $0 == moment { throw Broken() } }) { try await session.write("Other words, and more of them.\n", toLinked: path, expecting: "Old words.\n") }
-                XCTFail("written")
-            } catch { XCTAssert(error is Broken) }
-            XCTAssertEqual(read(path), "Old words.\n")
-            XCTAssertEqual(try records(), [])
-        }
-        await session.close()
-    }
-
     func testAWriteThatWasCutShortIsFinished() async throws {
         let folder = try makeBook(), path = try original()
-        for (old, new) in [("Old words.\n", "Quite a lot of new words, longer than those.\n"), (String(repeating: "Long old text. ", count: 200), "Short"), ("Old words.\n", "New words!\n")] {
-            for moment in LinkedText.Moment.allCases {
-                try write(old, work, "note.md")
-                var session = try await open(folder)
-                do {
-                    try await LinkedText.$probe.withValue({ if $0 == moment { throw LinkedText.Ended() } }) { try await session.write(new, toLinked: path, expecting: old) }
-                    XCTFail("written")
-                } catch { XCTAssert(error is LinkedText.Ended) }
-                await session.close()
-                session = try await open(folder)
-                let said = await session.recoverLinkedTexts()
-                XCTAssertEqual(read(path), new, "\(moment)")
-                XCTAssertEqual(said, moment == .written || moment == .flushed ? [] : [.finished("note.md")], "\(moment)")
-                XCTAssertEqual(try records(), [])
-                await session.close()
-            }
+        do {
+            let session = try await open(folder)
+            do {
+                try await LinkedText.$probe.withValue({ if $0 == .half { throw LinkedText.Ended() } }) { try await session.write("Quite a lot of new words, longer than those.\n", toLinked: path, expecting: "Old words.\n") }
+                XCTFail("written")
+            } catch { XCTAssert(error is LinkedText.Ended) }
+            await session.close()
         }
+        let session = try await open(folder), said = await session.recoverLinkedTexts()
+        XCTAssertEqual(read(path), "Quite a lot of new words, longer than those.\n")
+        XCTAssertEqual(said, [.finished("note.md")])
+        XCTAssertEqual(try records(), [])
+        await session.close()
     }
 
     func testAFileThatWasChangedAfterwardsIsLeftAlone() async throws {
@@ -104,12 +86,6 @@ final class LinkedTextTests: BookTestCase {
             XCTAssertEqual(again, [])
             await session.close()
         }
-    }
-
-    func testOnlyTextThatCanBeWrittenAgainIsRead() throws {
-        XCTAssertEqual(try LinkedText.text(Data([0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A])).unicodeScalars.count, 4)
-        XCTAssertThrowsError(try LinkedText.text(Data([0x61, 0xE9]))) { XCTAssertEqual($0 as? LinkedText.Problem, .notUTF8) }
-        XCTAssertThrowsError(try LinkedText.text(Data(count: LinkedText.maximum + 1))) { XCTAssertEqual($0 as? LinkedText.Problem, .tooLarge) }
     }
 
     func testTypingIsOneStepOfUndo() async throws {

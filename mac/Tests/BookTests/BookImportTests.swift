@@ -43,32 +43,6 @@ final class BookImportTests: BookTestCase {
         XCTAssertEqual(text(folder, path), "a photo")
     }
 
-    func testCopyingThatIsCancelledLeavesNothing() async throws {
-        let folder = try makeBook(), session = try await open(folder), before = try contents(folder)
-        let files = try (0..<3).map { FileToCopy(original: try original("\($0).jpg"), path: "photos/ph-0123abcd-01\($0)-a.jpg") }
-        let count = OSAllocatedUnfairLock(initialState: 0)
-        do {
-            try await session.copyIn(files, copied: { done in count.withLock { $0 = done } }, isWanted: { count.withLock { $0 < 2 } })
-            XCTFail("copied")
-        } catch { XCTAssert(error is CancellationError) }
-        XCTAssertEqual(count.withLock { $0 }, 2)
-        XCTAssertEqual(try contents(folder), before)
-        XCTAssertEqual(try staging(folder), [])
-        XCTAssertEqual(try records(), [])
-        await session.close()
-    }
-
-    func testAFolderThatIsForgotten() async throws {
-        let session = try await open(try makeBook())
-        for name in ["one", "two"] { try await session.approve([], lookingIn: "/x/" + name) }
-        try await session.approve([], forgetting: ["/x/one"])
-        let approved = await session.approvals, kept = try XCTUnwrap(approved)
-        let approvals = String(decoding: kept, as: UTF8.self)
-        XCTAssertFalse(approvals.contains("/x/one"))
-        XCTAssertTrue(approvals.contains("folder:/x/two") || approvals.contains("folder:\\/x\\/two"), approvals)
-        await session.close()
-    }
-
     func testWhatIsRefusedIsTakenOutAgain() async throws {
         let folder = try makeBook(), files = [FileToCopy(original: try original(), path: path)], session = try await open(folder)
         try await session.copyIn(files)

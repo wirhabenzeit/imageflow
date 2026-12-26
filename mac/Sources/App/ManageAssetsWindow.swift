@@ -26,6 +26,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         host.sceneBridgingOptions = [.toolbars]
         window.contentViewController = host
         window.setContentSize(NSSize(width: 900, height: 560))
+        QuietChecks.keepBack(window)
         window.center()
         model.onCommand = { [weak self] in self?.run($0, $1) }
         model.onCancel = { [weak book] in book?.editing?.copying?.cancel() }

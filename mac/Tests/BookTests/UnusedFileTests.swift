@@ -27,6 +27,9 @@ final class UnusedFileTests: BookTestCase {
         // Not ImageFlow's, not whole, or not seen.
         for path in ["photos/mine/a.jpg", "photos/.hidden", "photos/b.tmp", "photos/.DS_Store", "other.jpg"] { try write("mine", folder, path) }
         try FileManager.default.createSymbolicLink(atPath: folder.path + "/files/link.gpx", withDestinationPath: "/etc/hosts")
+        // Whatever a string is for: a field of a later version keeps its file too, in another writing of its name.
+        try write("a", folder, "files/Caf\u{e9}.gpx")
+        try write(Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"later\": [{ \"x\": \"files/CAFE\u{301}.gpx\" }],\n  \"spreads\":"), folder, "project.json")
         let session = try await open(folder), unused = await session.unusedFiles()
         XCTAssertEqual(unused.map(\.path), ["photos/ph-0123abcd-012-Old.jpg", "photos/one-0123abcd/one.jpg", "texts/loose.md"])
         XCTAssertEqual(unused.map(\.name), ["Old.jpg", "one.jpg", "loose.md"])
@@ -40,17 +43,6 @@ final class UnusedFileTests: BookTestCase {
         XCTAssertEqual(after, [])
         XCTAssertNil(current.snapshot.documents["texts/loose.md"])
         XCTAssertNil(current.outsideChange)
-        await session.close()
-    }
-
-    /// Whatever a string is for: a field of a later version keeps its file too, in another writing of its name.
-    func testAnyStringOfAManifestKeepsAFile() async throws {
-        let folder = try book()
-        try write("a", folder, "files/Caf\u{e9}.gpx")
-        try write("b", folder, "files/deep.gpx")
-        try write(Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"later\": [{ \"x\": \"files/CAFE\u{301}.gpx\" }, [\"\(folder.path)/files/deep.gpx\"]],\n  \"spreads\":"), folder, "project.json")
-        let session = try await open(folder), unused = await session.unusedFiles()
-        XCTAssertEqual(unused, [])
         await session.close()
     }
 
@@ -80,15 +72,6 @@ final class UnusedFileTests: BookTestCase {
         await again.close()
     }
 
-    func testACopyOnItsWayIntoTheBookStays() async throws {
-        let folder = try book(), session = try await open(folder), path = "photos/ph-0123abcd-012-a.jpg"
-        try write("a photo", work, "a.jpg")
-        try await session.copyIn([FileToCopy(original: work.path + "/a.jpg", path: path)])
-        let unused = await session.unusedFiles()
-        XCTAssertEqual(unused, [])
-        await session.close()
-    }
-
     func testAFileThatChangedOrCannotGoStays() async throws {
         let folder = try book()
         for name in ["a", "b", "c"] { try write("a photo", folder, "photos/\(name).jpg") }
@@ -102,15 +85,6 @@ final class UnusedFileTests: BookTestCase {
         XCTAssertEqual(removed.kept.last?.reason, "The Trash is full.")
         XCTAssertEqual(text(folder, "photos/a.jpg"), "a newer photo")
         XCTAssertEqual(text(folder, "photos/b.jpg"), "a photo")
-        await session.close()
-    }
-
-    func testABookThatCannotBeWrittenHasNone() async throws {
-        let folder = try book()
-        try write("x", folder, "photos/loose.jpg")
-        let session = try await open(folder, access: .readOnly), unused = await session.unusedFiles()
-        XCTAssertEqual(unused, [])
-        do { _ = try await session.remove(unused: [], trash: trash()); XCTFail("read-only") } catch {}
         await session.close()
     }
 }

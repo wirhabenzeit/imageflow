@@ -1189,7 +1189,7 @@ questions are SwiftUI. `MarkdownEditorModel` decides what is written and is test
   records before it what was there and what is to be; the next opening finishes a write that was cut short, or, if somebody has changed the file since, keeps what was typed as a copy in the state folder and says where it is.
 - **A read-only book** offers no editor.
 
-The preview is the system's reading of Markdown, not what the page draws. `checks/text-editor.mjs` runs all this, and `checks/manage-assets.mjs` the Inspector of assets, the bar of a photo, Manage Assets, Copy into Book and unused files.
+The preview is the system's reading of Markdown, not what the page draws. `checks/text-editor.mjs` runs all this, and `checks/asset-panel.mjs` the Inspector of assets, the bar of a photo, Copy into Book and unused files.
 
 ### Edits from the native controls
 

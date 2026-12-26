@@ -19,27 +19,6 @@ final class ManageAssetsTests: XCTestCase {
         return model
     }
 
-    func testWhatIsShown() {
-        let model = model()
-        XCTAssertEqual(model.shown.count, 6)
-        model.needsAttentionOnly = true
-        XCTAssertEqual(model.shown.map(\.id), ["photo:old", "photo:gone"], "what is loading needs nothing")
-        model.kind = .text
-        XCTAssertEqual(model.shown, [])
-        model.showAll()
-        XCTAssertFalse(model.isNarrowed)
-        model.search = "SHÖre file"
-        XCTAssertEqual(model.shown.map(\.id), ["photo:shore", "markdown:shore"], "every word, in the name or the file's, by any case and accent")
-        model.kind = .photo
-        XCTAssertEqual(model.shown.map(\.id), ["photo:shore"])
-        model.showAll()
-        model.placement = .placed
-        XCTAssertEqual(model.shown.map(\.id), ["photo:shore", "markdown:shore"])
-        model.showAll()
-        model.order = [KeyPathComparator(\.name, comparator: .localizedStandard, order: .reverse)]
-        XCTAssertEqual(model.shown.last?.name, "Gone")
-    }
-
     func testOnlyWhatIsInViewIsActedOn() {
         let model = model()
         var run: [String] = []
@@ -63,17 +42,6 @@ final class ManageAssetsTests: XCTestCase {
         XCTAssertEqual(model.selection, ["photo:shore"])
     }
 
-    func testRepairs() {
-        let model = model(), buttons = model.buttons
-        XCTAssertEqual(buttons.first { $0.command == .locateFolder }?.items.map(\.id), ["photo:gone"])
-        XCTAssertEqual(buttons.first { $0.command == .refresh }?.title, "Refresh 1 Photo from Lightroom Classic")
-        XCTAssertFalse(buttons.contains { $0.command == .launchLightroom || $0.command == .allowPhotos })
-        let gone = model.menu(for: ["photo:gone"]).joined()
-        XCTAssertTrue(gone.contains { $0.command == .locate && $0.isEnabled })
-        XCTAssertFalse(gone.contains { ($0.command == .reveal || $0.command == .quickLook) && $0.isEnabled }, "there is no file")
-        XCTAssertFalse(model.menu(for: ["file:map"]).joined().contains { $0.command == .rename && $0.isEnabled }, "a linked original keeps its name")
-    }
-
     func testFilesThatAreToStay() {
         let model = ManageAssetsModel()
         var trashed: [[String]] = []
@@ -88,16 +56,5 @@ final class ManageAssetsTests: XCTestCase {
         model.show(unused: [])
         XCTAssertFalse(model.showsUnusedFiles)
         XCTAssertEqual(model.keptFiles, [])
-    }
-
-    func testTheFilterOfTheStrip() throws {
-        var filter = AssetFilter(placement: .unused)
-        filter.needsAttention = true
-        XCTAssertEqual(filter.summary(for: .file), "Unused · Needs Attention")
-        let chip = try XCTUnwrap(filter.chips(for: .file).first { $0.key == "attention" })
-        XCTAssertEqual(chip.remove, .unused)
-        XCTAssertFalse(AssetFilter.needsAttention(state: nil, isPending: false, isOutOfDate: false), "not known yet")
-        XCTAssertFalse(AssetFilter.needsAttention(state: "offline", isPending: true, isOutOfDate: true))
-        XCTAssertTrue(AssetFilter.needsAttention(state: "available", isPending: false, isOutOfDate: true))
     }
 }

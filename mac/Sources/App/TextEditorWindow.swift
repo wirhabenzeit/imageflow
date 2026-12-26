@@ -108,6 +108,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         host.sceneBridgingOptions = [.toolbars]
         window.contentViewController = host
         window.setContentSize(NSSize(width: 1060, height: 720))
+        QuietChecks.keepBack(window)
         model.onChange = { [weak self] in self?.showState() }
         showState()
         // An original outside the book is watched by nobody else as soon as this.

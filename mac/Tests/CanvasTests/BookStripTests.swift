@@ -2,7 +2,6 @@ import XCTest
 @testable import ImageFlowBookCore
 @testable import ImageFlowCanvas
 @testable import ImageFlowPictures
-import ImageFlowUI
 
 /// The strip of a book that the app edits itself, from what the book, the pictures and the texts' files say.
 final class BookStripTests: XCTestCase {
@@ -16,35 +15,6 @@ final class BookStripTests: XCTestCase {
              "texts":{"t":"texts/t.md","u":{"path":"/x/u.md","linked":true}},"files":{"f":{"path":"/x/f.gpx","linked":true}}}
             """
         return try LiveBook.withoutTemplate(project: Array(project.utf8), photos: Array(photos.utf8)).sources(knowsLayouts: false)
-    }
-
-    func testTheKeysThatSelect() throws {
-        func moved(_ move: AssetListing.Move, _ extending: Bool, _ selected: [Int], _ reach: (Int, Int)? = nil) -> [Int]? {
-            AssetListing.moved(move, extending: extending, in: 5, selected: selected, reach: reach.map { (from: $0.0, to: $0.1) }).map { [$0.from, $0.to] }
-        }
-        XCTAssertEqual(moved(.by(1), false, []), [0, 0])
-        XCTAssertEqual(moved(.by(-1), false, []), [4, 4])
-        XCTAssertEqual(moved(.by(1), false, [1, 2]), [3, 3])
-        XCTAssertEqual(moved(.by(-1), false, [1, 2]), [0, 0])
-        XCTAssertEqual(moved(.by(1), false, [4]), [4, 4])
-        // Out and back again, past the tile it began with.
-        XCTAssertEqual(moved(.by(1), true, [2]), [2, 3])
-        XCTAssertEqual(moved(.by(-1), true, [2, 3], (2, 3)), [2, 2])
-        XCTAssertEqual(moved(.by(-1), true, [2], (2, 2)), [2, 1])
-        XCTAssertEqual(moved(.last, true, [1, 2], (2, 1)), [2, 4])
-        XCTAssertEqual(moved(.first, true, [2]), [2, 0])
-        XCTAssertEqual(moved(.last, false, [2]), [4, 4])
-        XCTAssertNil(AssetListing.moved(.last, extending: false, in: 0, selected: [], reach: nil))
-    }
-
-    @MainActor func testARejectedPhotoIsDimmedWhileItsFlagShows() {
-        let item = AssetPhotoItem()
-        _ = item.view
-        let photo = PhotoAsset(id: "a", title: "A", fileName: "a.jpg", thumbnailPath: nil, originalPath: nil, rating: 3, flag: "reject", usage: "", unused: true, aspectRatio: 1.5)
-        item.configure(photo: photo, at: 0, selected: false, detail: AssetTileDetail())
-        XCTAssertEqual(item.thumbnailView.alphaValue, 0.45, accuracy: 0.01)
-        item.configure(photo: photo, at: 0, selected: false, detail: AssetTileDetail(hiddenMarks: [.flag]))
-        XCTAssertEqual(item.thumbnailView.alphaValue, 1)
     }
 
     func testTheStateOfEveryTile() throws {

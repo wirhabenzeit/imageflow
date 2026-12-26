@@ -4,12 +4,13 @@
 //  - the cards of Texts and Files: one headline, no part over another, the pencil always there;
 //  - Files is one row that scrolls sideways, as Photos and Texts; the wheel over any part of the panel moves the tiles or nothing, never the canvas behind it;
 //  - no tooltip and nothing VoiceOver reads names a place of the app's own on the disk;
-//  - where a photo comes from, with the libraries connected, and with Lightroom gone and Photos denied.
+//  - where a photo comes from, with the libraries connected, and with Lightroom gone and Photos denied;
+//  - what is done with assets: the Inspector of one, a photo in its box, Copy into Book, and files that the book no longer uses.
 // Both libraries are stand-ins (tests/lightroom-fake.ts, FakePhotosLibrary): neither Lightroom nor the Photos library is asked anything.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/asset-panel.mjs [--app path/to/ImageFlow.app] (opens a window; a locked screen is enough)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -17,6 +18,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { copySample } from '../../desktop/sample-book.mjs';
+import { launch } from './document-app.mjs';
+import { windowOf } from './swift-document-edits.mjs';
 
 const at = process.argv.indexOf('--app');
 const bundle = resolve(at > 0 ? process.argv[at + 1] : '.build/mac/ImageFlow.app');
@@ -294,6 +297,92 @@ try {
   child?.kill('SIGKILL');
   await lightroom.quit?.(true).catch(() => {});
   await rm(work, { recursive: true, force: true, maxRetries: 5 });
+}
+
+// What a book does with its assets, on another copy with originals outside it.
+{
+  let outside, trash;
+  const env = {}, app = await launch({ env, prepare: async ({ work: place, book }) => {
+    [outside, trash] = [join(place, 'outside'), join(place, 'trash')];
+    for (const path of [outside, trash]) await mkdir(path);
+    env.IMAGEFLOW_TEST_TRASH = trash;
+    await copyFile(resolve('sample/shared/photos/segla.jpg'), join(outside, 'pier.jpg'));
+    await writeFile(join(outside, 'Note.md'), 'We left ==early==.\n');
+    // What an import that was undone long ago has left.
+    await writeFile(join(book, 'photos/ph-0123abcd-012-Old.jpg'), 'a photo of long ago');
+  } });
+  const { ask, inWindow, until: soon, book } = app;
+  const manifest = async name => JSON.parse(await readFile(join(book, name), 'utf8')), photosNow = () => manifest('photos.json');
+  const manage = more => ask({ cmd: 'manage', ...more }), editing = () => ask({ cmd: 'editing' });
+  const saved = () => soon('the book is saved', async () => !(await ask({ cmd: 'state' })).documents[0].unsaved && (await editing()).isCurrent);
+  const inspector = (op, more) => inWindow({ cmd: 'inspector', op, ...more }), bar = (op, more) => inWindow({ cmd: 'editBar', op, ...more });
+  const shows = key => soon('the Inspector of ' + key, async () => { const { asset } = await inspector('state'); return asset.visible && asset.id === key; });
+  try {
+    await app.opened();
+    await inWindow({ cmd: 'import', op: 'files', paths: ['pier.jpg', 'Note.md'].map(name => join(outside, name)), mode: 'link' });
+    await saved();
+    const list = await photosNow(), pier = Object.keys(list).find(one => list[one].path?.endsWith('/pier.jpg'));
+
+    await step('the Inspector of a selected photo: what was typed is entered for that photo, although another is selected', async () => {
+      await inWindow({ cmd: 'assets', op: 'tab', tab: 'photo' });
+      await soon('the photo in the strip', async () => (await inWindow({ cmd: 'assets', op: 'select', ids: [pier] })).selectedIDs?.includes(pier));
+      await shows('photo:' + pier);
+      await inspector('assetField', { key: 'title', text: 'The pier' });
+      await inWindow({ cmd: 'assets', op: 'select', ids: ['shore'] });
+      await soon('the title in the book', async () => (await photosNow())[pier].title === 'The pier');
+    });
+
+    await step('the bar of a photo in its box sets the crop as numbers, the picker replaces the photo, and the menu shows it in Assets', async () => {
+      const box = async () => (await manifest('project.json')).spreads[2].boxes.hero;
+      await inWindow({ cmd: 'sidebar', op: 'select', sheet: 3 });
+      await soon('the sheet', async () => { const place = await inWindow({ cmd: 'place' }); return place.isLive && place.sheet === 3; });
+      await soon('the bar', async () => { await inspector('selectContent', { id: 'hero' }); await sleep(300); const now = await bar('state'); return now.kind === 'crop' && now.center; });
+      await bar('crop', { key: 'zoom', value: 2 });
+      await soon('the zoom', async () => (await bar('state')).zoom === 2);
+      await bar('crop', { key: 'centerX', value: 0.4 });
+      await soon('the crop', async () => { const { zoom, centerX } = (await box()).crops?.opener ?? {}; return zoom === 2 && Math.abs(centerX - 0.4) < 0.001; });
+      await inspector('replacePhoto', { photo: 'aurora' });
+      await soon('the other photo', async () => (await box()).photo === 'aurora');
+      await bar('done');
+      await soon('no editor', async () => (await bar('state')).kind === 'none');
+      await saved();
+      const page = windowOf(inWindow, soon);
+      await page.chooses(() => page.rightClick(0.5, 0.4), 'Show in Assets');
+      await shows('photo:aurora');
+    });
+
+    await step('Copy into Book leaves the originals alone and is no step of Undo', async () => {
+      const { undo } = await editing(), original = await readFile(join(outside, 'pier.jpg'));
+      await manage({ open: true });
+      await soon('the assets', async () => (await manage()).sources?.['photo:' + pier] === 'linked');
+      await manage({ press: 'Copy All 2 into Book…' });
+      await soon('the question', async () => (await manage()).sheet);
+      await ask({ cmd: 'press', title: 'Copy into Book' });
+      await soon('all are copies', async () => Object.values((await manage()).sources).every(source => source === 'package'));
+      await saved();
+      const { path, title } = (await photosNow())[pier];
+      assert.equal(title, 'The pier');
+      assert.deepEqual([await readFile(join(book, path)), await readFile(join(outside, 'pier.jpg'))], [original, original]);
+      assert.equal((await editing()).undo, undo);
+    });
+
+    await step('a file that nothing uses goes to the Trash, and one that Undo needs is not offered', async () => {
+      const { path } = (await photosNow())[pier];
+      await manage({ select: ['photo:' + pier], press: 'Remove from Book' });
+      await soon('the photo is gone', async () => !(await photosNow())[pier]);
+      await saved();
+      assert.deepEqual((await soon('the list', async () => { const now = await manage(); return now.unused?.length && now; })).unused, ['photos/ph-0123abcd-012-Old.jpg']);
+      await manage({ trash: true });
+      await soon('it is in the Trash', async () => (await readdir(trash)).length);
+      await inWindow({ cmd: 'sidebar', op: 'undo' });
+      await saved();
+      assert.equal((await photosNow())[pier].path, path);
+      await readFile(join(book, path));
+    });
+  } catch (error) {
+    failed++;
+    console.log('FAIL ' + error.stack + '\n' + app.log.slice(-1500));
+  } finally { await app.stop(); }
 }
 console.log(failed ? `${failed} failed` : 'Asset panel passed.');
 process.exit(failed ? 1 : 0);

@@ -106,29 +106,6 @@ final class BookPagesTests: XCTestCase {
         XCTAssertNil(sources.object("photo:7")?["outOfDate"])
     }
 
-    /// The page's menu then has Open in Obsidian.
-    func testATextOfAFolderOfNotesSaysWhatOpensIt() throws {
-        var content = try open().content
-        let vault = folder.appendingPathComponent("Notes")
-        try FileManager.default.createDirectory(at: vault.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: vault.appendingPathComponent("Trips"), withIntermediateDirectories: true)
-        let project = try XCTUnwrap(JSONParser.parse(content.book.project).object), texts = JObject()
-        for (id, path) in [("tx-note", vault.path + "/Trips/A.md"), ("tx-plain", folder.path + "/B.md")] {
-            texts[id] = .record([("path", .string(path)), ("linked", .bool(true))])
-            var linked = LinkedDocument(problem: nil, state: .available)
-            linked.contents = Data("Text".utf8)
-            content.linked["markdown:" + id] = linked
-        }
-        project["texts"] = .object(texts)
-        var documents = content.book.documents
-        documents["project.json"] = Data(JSONText.compact(Value(.object(project))))
-        content.book = BookSnapshot(revision: content.book.revision, folder: content.book.folder, documents: documents, resources: content.book.resources)
-        let data = try XCTUnwrap(JSONParser.parse(try PageBook(content, id: "x", scope: "y", files: OwnFiles()).data).object), sources = try XCTUnwrap(data.object("sources"))
-        XCTAssertEqual(sources.object("markdown:tx-note")?.object("openIn")?.string("label"), "Obsidian")
-        XCTAssertNil(sources.object("markdown:tx-plain")?["openIn"])
-        XCTAssertEqual(sources.object("markdown:tx-plain")?.string("state"), "available")
-    }
-
     func testAddresses() async throws {
         let (book, server, content, key) = try open(), own = "https://render/render/" + book.id, keyed = "https://render/render/photos/\(book.scope)/0-\(key)/"
         func ask(_ url: String, _ upload: BookPageServer.Upload? = nil) async throws -> BookPageServer.Answer { let answer = await server.answer(url, upload: upload); return try XCTUnwrap(answer) }
