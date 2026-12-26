@@ -1,57 +1,55 @@
-import AppKit
+import CoreGraphics
 import Observation
 import SwiftUI
 
-// What a sheet shows is the protocol's `SpreadContentItem`; the inline texts the layout marks on the page
-// (`kind == "text"`) are added here, from the layout preview geometry. Clicking a row selects that element on the
-// canvas, through the editor bridge (`__imageflowSelect`).
-extension SpreadContentItem: Identifiable {
-    var isSet: Bool { kind == "photoSet" }
-    var isElement: Bool { kind == "element" }
-    var isText: Bool { kind == "text" }
-}
-
 /// The texts and photos of the selected sheet. A click on one selects it on the canvas, with the editor that a click there opens.
 @MainActor @Observable
-final class SpreadContents {
-    @ObservationIgnored var onSelect: ((SpreadContentItem) -> Void)?
+public final class SpreadContents {
+    @ObservationIgnored public var onSelect: ((InspectorContentItem) -> Void)?
     /// The local thumbnail file of a placed photo, or nil.
-    @ObservationIgnored var thumbnailPath: ((String) -> String?)?
-    let fold = PanelFold("inspector.spreadContentsCollapsed")
+    @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
+    public let fold = PanelFold("inspector.spreadContentsCollapsed")
 
-    private(set) var items: [SpreadContentItem] = []
-    private(set) var title = "On this spread"
+    public private(set) var items: [InspectorContentItem] = []
+    public private(set) var title = "On this spread"
     /// The photo sets that are open.
     private var openSets: Set<String> = []
-    @ObservationIgnored private var thumbnails: [String: NSImage] = [:]
+    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
     /// Counts the changes of the book's photos: one may have its thumbnail only now.
     private var photosTurn = 0
 
-    func apply(_ state: InspectorForm, inlineTexts: [SpreadContentItem] = []) {
+    public init() {}
+
+    public func apply(_ state: InspectorForm, inlineTexts: [InspectorContentItem] = []) {
         let next = inlineTexts + state.contents, nextTitle = state.contentsTitle ?? "On this spread"
         if items != next { items = next }
         if title != nextTitle { title = nextTitle }
     }
-    func isOpen(_ set: SpreadContentItem) -> Bool { openSets.contains(set.id) }
-    func press(_ item: SpreadContentItem) {
+    public func isOpen(_ set: InspectorContentItem) -> Bool { openSets.contains(set.id) }
+    public func press(_ item: InspectorContentItem) {
         if !item.isSet { onSelect?(item) } else if openSets.remove(item.id) == nil { openSets.insert(item.id) }
     }
-    func reloadPhotos() { photosTurn += 1 }
+    public func reloadPhotos() { photosTurn += 1 }
     /// Decoded once for each photo.
-    func thumbnail(_ photo: String) -> NSImage? {
+    public func thumbnail(_ photo: String) -> CGImage? {
         _ = photosTurn
         if let known = thumbnails[photo] { return known }
-        guard let path = thumbnailPath?(photo), let image = NSImage(contentsOfFile: path) else { return nil }
+        guard let path = thumbnailPath?(photo), let image = ThumbnailLoader.load(contentsOfFile: path) else { return nil }
         thumbnails[photo] = image
         return image
     }
 }
 
-struct SpreadContentsView: View {
-    let model: SpreadContents
-    let isCompact: Bool
+public struct SpreadContentsView: View {
+    public let model: SpreadContents
+    public let isCompact: Bool
 
-    var body: some View {
+    public init(model: SpreadContents, isCompact: Bool) {
+        self.model = model
+        self.isCompact = isCompact
+    }
+
+    public var body: some View {
         @Bindable var fold = model.fold
         PanelSection(title: model.title, hasHeading: !isCompact, isOpen: $fold.isOpen) {
             if isCompact {
@@ -76,9 +74,9 @@ struct SpreadContentsView: View {
 
 private struct ContentButton: View {
     let model: SpreadContents
-    let item: SpreadContentItem
+    let item: InspectorContentItem
     /// What names it: the set, for the first photo of one.
-    let name: SpreadContentItem
+    let name: InspectorContentItem
     let isCompact: Bool
     @State private var isHovered = false
 
@@ -123,27 +121,5 @@ private struct PanelRowStyle: ButtonStyle {
     let isHovered: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.background(.primary.opacity(configuration.isPressed ? 0.12 : isHovered ? 0.06 : 0), in: .rect(cornerRadius: 6))
-    }
-}
-
-/// A photo, or a sign for what is not one.
-struct PanelThumbnail: View {
-    let image: NSImage?
-    let symbol: String
-    var isWarning = false
-    var size = CGSize(width: 36, height: 27)
-
-    var body: some View {
-        ZStack {
-            if let image { Image(nsImage: image).resizable().scaledToFill() }
-            else {
-                Rectangle().fill(.quaternary.opacity(0.6))
-                Image(systemName: symbol).foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-            }
-        }
-        .frame(width: size.width, height: size.height)
-        .clipShape(.rect(cornerRadius: 4))
-        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.separator, lineWidth: 0.5) }
-        .accessibilityHidden(true)
     }
 }

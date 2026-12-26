@@ -3,6 +3,7 @@ import IOSurface
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 #if IMAGEFLOW_WEBKIT
 import ScreenCaptureKit
 #endif
@@ -389,7 +390,7 @@ final class TestControl {
             "reconnecting": book.coordinator.reconnecting, "banner": book.banner.text,
             "buttons": book.banner.buttonTitles, "editor": book.browser != nil,
             "inspectorBusy": book.inspector.busy, "sidebarBusy": book.sidebar.busy,
-            "status": book.status.stringValue, "undo": book.sidebar.state?.canUndo ?? false,
+            "status": book.statusText, "undo": book.sidebar.state?.canUndo ?? false,
             "redo": book.sidebar.state?.canRedo ?? false,
         ]
         if let reason = book.supervisor.stoppedReason { value["reason"] = reason }
@@ -500,7 +501,7 @@ final class TestControl {
         }
         if command["dismiss"] as? Bool == true { IFDismissPopup(view) }
         if command["outsideClick"] as? Bool == true {
-            let point = book.status.convert(.zero as NSPoint, to: nil)
+            let point = book.statusBar.convert(.zero as NSPoint, to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
@@ -702,7 +703,7 @@ final class TestControl {
         let bar = book.statusBar.convert(book.statusBar.bounds, to: nil)
         let zoom = book.windowToolbar.zoomRect
         func rect(_ value: NSRect) -> [Double] { [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)] }
-        reply(["status": book.status.stringValue,
+        reply(["status": book.statusText,
                "position": book.statusBar.positionText,
                "busy": StatusBarView.workInProgress(book),
                "items": book.windowToolbar.testState, "assetsToggle": book.statusBar.assetsToggleState,
@@ -732,7 +733,7 @@ final class TestControl {
         }
         reply(["exporting": jobs.exporting, "outcome": jobs.lastOutcome, "progress": jobs.progress?.text ?? "",
                "done": jobs.progress?.done ?? -1, "total": jobs.progress?.total ?? -1,
-               "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.status.stringValue])
+               "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.statusText])
     }
 
     /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"}`: the book check's report and badge;
@@ -915,7 +916,7 @@ final class TestControl {
                "aligned": document.sheetFrames.indices.contains(book.requested)
                    && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
                "swapped": zip(state.ids, document.sheets).filter { $1.isExchanged }.map(\.0), "coversLiveSheet": book.swappedLiveSheet != nil,
-               "items": document.sheets.map(\.id.uuidString), "placeholders": zip(state.ids, document.sheets).filter { !$1.isReadable }.map(\.0), "status": book.status.stringValue,
+               "items": document.sheets.map(\.id.uuidString), "placeholders": zip(state.ids, document.sheets).filter { !$1.isReadable }.map(\.0), "status": book.statusText,
                "placeholderDraws": document.placeholderDraws,
                "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
     }
@@ -1097,7 +1098,7 @@ final class TestControl {
             "tileThumbnails": strip.tileThumbnailStates,
             "importMode": state?.importMode ?? "copy",
             "height": book.canvas.frame.height,
-            "status": book.status.stringValue,
+            "status": book.statusText,
         ]
         if let selected = strip.selectedID { value["selectedID"] = selected } else { value["selectedID"] = NSNull() }
         if let dropped { value["dropped"] = dropped }
@@ -1116,7 +1117,7 @@ final class TestControl {
                     "photos": book.assets?.photos.count ?? 0,
                     "texts": book.assets?.texts.count ?? 0,
                     "files": book.assets?.fileList.count ?? 0,
-                    "status": book.status.stringValue,
+                    "status": book.statusText,
                     "error": NSNull(),
                     "message": NSNull(),
                 ]
@@ -1135,7 +1136,7 @@ final class TestControl {
         change()
         await editing.whenDone()
         let state = await editing.assets.state(), isRefused = editing.refusals.count > before
-        return ["photos": state?.photos.count ?? 0, "texts": state?.texts.count ?? 0, "files": state?.fileList.count ?? 0, "status": book.status.stringValue,
+        return ["photos": state?.photos.count ?? 0, "texts": state?.texts.count ?? 0, "files": state?.fileList.count ?? 0, "status": book.statusText,
                 "error": isRefused ? editing.refusals.words : NSNull(), "message": isRefused ? NSNull() : editing.sourceWords]
     }
 
@@ -1157,7 +1158,7 @@ final class TestControl {
             // What the system's picker hands over; no check can choose in it.
             book.importPicked(command["ids"] as? [String] ?? [])
             await book.editing?.whenDone()
-            reply(["status": book.status.stringValue])
+            reply(["status": book.statusText])
         case "sheet":
             // The question on the window, and with `press` the answer.
             guard let sheet = book.window.attachedSheet, let content = sheet.contentView else { return reply(["buttons": [String](), "texts": [String]()]) }
@@ -1169,7 +1170,7 @@ final class TestControl {
                 for _ in 0..<100 where book.window.attachedSheet === sheet { try? await Task.sleep(for: .milliseconds(20)) }
                 await book.editing?.whenDone()
             }
-            reply(["buttons": buttons.map(\.title), "texts": views.compactMap { ($0 as? NSTextField)?.stringValue }, "status": book.status.stringValue])
+            reply(["buttons": buttons.map(\.title), "texts": views.compactMap { ($0 as? NSTextField)?.stringValue }, "status": book.statusText])
         case "drop":
             let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
@@ -1186,7 +1187,7 @@ final class TestControl {
     private func source(_ command: [String: Any], _ book: BookWindowController) async {
         switch command["op"] as? String {
         case "retry":
-            if book.editing != nil { book.retrySources(); return reply(["status": book.status.stringValue]) }
+            if book.editing != nil { book.retrySources(); return reply(["status": book.statusText]) }
             book.report("Reading the sources again…")
             reply(await Self.changeOutcome(book, .source) { RetrySourcesRequest(sheet: $0) })
         case "offered":
@@ -1360,7 +1361,7 @@ final class TestControl {
             "width": inspector.pane.frame.width,
             "canvasWidth": book.canvas.frame.width,
             "revision": book.currentRevision ?? "",
-            "status": book.status.stringValue,
+            "status": book.statusText,
         ]
         // Whether they still lack a map, say.
         value["looks"] = picker.looks.mapValues(\.rawValue)
@@ -1476,7 +1477,7 @@ final class TestControl {
         case "selectContent":
             // The row's own click path: the id names a top-level item or a photo set's member.
             guard let id = command["id"] as? String else { return reply(["error": "selectContent needs an id"]) }
-            var found: SpreadContentItem?
+            var found: InspectorContentItem?
             for item in contents.items where found == nil {
                 if item.id == id { found = item }
                 for member in item.items ?? [] where found == nil {
@@ -1532,7 +1533,7 @@ final class TestControl {
                 }]
             },
             "revision": book.currentRevision ?? "",
-            "status": book.status.stringValue,
+            "status": book.statusText,
             "paneHeight": inspector.pane.bounds.height,
             "scrollHeight": inspector.pane.documentHeight,
             "scrollViewport": inspector.pane.viewportHeight,

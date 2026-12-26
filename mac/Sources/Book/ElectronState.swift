@@ -79,11 +79,15 @@ struct ElectronState: Sendable {
 
     /// Old records name only the process, whose number may be another's by now: one that started after the record was written.
     private static func isRunning(_ pid: Int32, since record: String) -> Bool {
+        #if os(macOS)
         guard kill(pid, 0) == 0 || errno == EPERM else { return false }
         var process = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &process, size) == size, let written = try? BookFiles.info(record).st_mtimespec.tv_sec else { return true }
         return Int(process.pbi_start_tvsec) <= written
+        #else
+        return false
+        #endif
     }
 
     /// `isLockOwnerAlive` (desktop/lock-owner.ts). One that listens and does not answer counts as busy.

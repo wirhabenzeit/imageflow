@@ -1,4 +1,6 @@
+#if os(macOS)
 import CoreServices
+#endif
 import Foundation
 
 /// Where an open book is, and what is allowed to it on this Mac.
@@ -119,11 +121,14 @@ public struct FileSource: Hashable, Sendable {
 /// Says that something in one of these folders may have changed. A folder, and not the file, survives that the file is replaced.
 final class FolderWatch: @unchecked Sendable {
     let folders: Set<String>
+    #if os(macOS)
     private let queue = DispatchQueue(label: "imageflow.pictures.folders")
     private var stream: FSEventStreamRef?
+    #endif
 
     init(_ folders: Set<String>, latency: TimeInterval, changed: @escaping @Sendable () -> Void) {
         self.folders = folders
+        #if os(macOS)
         guard !folders.isEmpty else { return }
         final class Callback { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passRetained(Callback(changed)).toOpaque(), retain: nil,
@@ -134,17 +139,24 @@ final class FolderWatch: @unchecked Sendable {
         guard let stream else { return }
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
+        #endif
     }
     deinit {
+        #if os(macOS)
         guard let stream else { return }
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
+        #endif
     }
 
     /// Whether the system tells of every change there: not of one that another Mac makes on a server.
     static func hears(of folder: String) -> Bool {
+        #if os(macOS)
         var info = statfs()
         return statfs(folder, &info) == 0 && info.f_flags & UInt32(MNT_LOCAL) != 0
+        #else
+        return false
+        #endif
     }
 }

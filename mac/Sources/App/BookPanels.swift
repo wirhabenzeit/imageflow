@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBook
+import ImageFlowUI
 
 /// The photo box selected on the page, for the Inspector's section about it.
 struct PhotoPlace: Equatable {

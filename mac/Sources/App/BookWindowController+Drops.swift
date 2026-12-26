@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 
 /// A place on a sheet that a drop is on.
 struct DropPlace {

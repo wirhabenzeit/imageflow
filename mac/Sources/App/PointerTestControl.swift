@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 /// The drags of checks in the window of a book, and how its canvas moves (`TestControl`). The pointer is not moved: behind a locked screen AppKit neither moves nor
 /// ends a dragging session, so checks have what comes before it (what the strip drags) and after it (what AppKit asks of the views under the pointer).

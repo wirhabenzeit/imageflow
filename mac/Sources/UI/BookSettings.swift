@@ -5,29 +5,31 @@ import SwiftUI
 /// The settings of the whole book, in the sidebar: the format when the template offers several, then the book's parameters, and a button for each editor of
 /// the template that is for the whole book. They are those of the form that the Inspector shows for the selected sheet; a setting of the book never depends on which that is.
 @MainActor @Observable
-final class BookSettings {
+public final class BookSettings {
     /// Called with (parameter, value, what the control showed) when the user commits one book setting.
-    @ObservationIgnored var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
-    @ObservationIgnored var onChooseFile: SettingsModel.FileChooser?
+    @ObservationIgnored public var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
+    @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
     /// Called with the format's ID when the user chooses another print format.
-    @ObservationIgnored var onChangeFormat: ((String) -> Void)?
-    @ObservationIgnored var onOpenEditor: ((DocumentEditorEntry) -> Void)?
+    @ObservationIgnored public var onChangeFormat: ((String) -> Void)?
+    @ObservationIgnored public var onOpenEditor: ((DocumentEditorChoice) -> Void)?
 
-    private(set) var state: InspectorForm?
-    @ObservationIgnored private(set) var basis: ControlBasis?
+    public private(set) var state: InspectorForm?
+    @ObservationIgnored public private(set) var basis: ControlBasis?
     @ObservationIgnored private var plan: [SettingsModel.Plan]?
-    private(set) var settings: SettingsModel?
+    public private(set) var settings: SettingsModel?
 
     /// Which book it is: whether its settings are open is remembered for each.
-    @ObservationIgnored var book = "" { didSet { if book != oldValue { isOpen = PanelPreferences.flag(preference) } } }
+    @ObservationIgnored public var book = "" { didSet { if book != oldValue { isOpen = PanelPreferences.flag(preference) } } }
     private var preference: String { "sidebar.bookSettingsOpen." + book }
-    var isOpen = false { didSet { if isOpen != oldValue { PanelPreferences.setFlag(preference, isOpen) } } }
+    public var isOpen = false { didSet { if isOpen != oldValue { PanelPreferences.setFlag(preference, isOpen) } } }
+
+    public init() {}
 
     /// Whether the controls stay when this is shown, and what is being entered in them.
-    func keepsControls(for next: InspectorForm) -> Bool { next.book.items.map(SettingsModel.Plan.init) == plan }
+    public func keepsControls(for next: InspectorForm) -> Bool { next.book.items.map(SettingsModel.Plan.init) == plan }
 
     /// Values and visibility change in place, so text being typed stays; the controls are made anew when others are to show.
-    func apply(_ next: InspectorForm, revision: String? = nil) {
+    public func apply(_ next: InspectorForm, revision: String? = nil) {
         let nextPlan = next.book.items.map(SettingsModel.Plan.init)
         if state != next { state = next }
         basis = next.basis(revision)
@@ -41,33 +43,34 @@ final class BookSettings {
     }
 
     /// Shows the values the book still has: a commit that was refused must not keep showing the value nothing took.
-    func revert() { if let state { apply(state, revision: basis?.revision) } }
+    public func revert() { if let state { apply(state, revision: basis?.revision) } }
     /// As `revert`, also where something else is being entered.
-    func revert(_ path: String) {
+    public func revert(_ path: String) {
         settings?.discard(path)
         revert()
     }
 
-    var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings?.uncommitted }
-    func commitPending() { settings?.commitPending() }
+    public var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings?.uncommitted }
+    public func commitPending() { settings?.commitPending() }
     /// Types into the setting with that key without committing it (for UI checks).
-    func beginTyping(key: String, text: String) -> Bool { settings?.state(forKey: key)?.beginTyping(text) ?? false }
+    public func beginTyping(key: String, text: String) -> Bool { settings?.state(forKey: key)?.beginTyping(text) ?? false }
     /// The fields currently shown, in order.
-    var visibleFields: [InspectorModel.Field] { settings?.visibleFields ?? [] }
+    public var visibleFields: [InspectorModel.Field] { settings?.visibleFields ?? [] }
 
     /// The formats to choose from. A saved one that the template no longer declares is there with a note, and cannot be chosen.
-    var formatChoices: [(id: String, label: String, isMissing: Bool)] {
+    public var formatChoices: [(id: String, label: String, isMissing: Bool)] {
         guard let formats = state?.formats else { return [] }
         return (formats.missing.map { [($0, $0 + " (not in the template)", true)] } ?? []) + formats.options.map { ($0.id, $0.label, false) }
     }
-    var format: String? { state?.formats?.current }
-    func choose(format id: String) { if id != format { onChangeFormat?(id) } }
+    public var format: String? { state?.formats?.current }
+    public func choose(format id: String) { if id != format { onChangeFormat?(id) } }
 }
 
-struct BookSettingsView: View {
-    @Bindable var model: BookSettings
+public struct BookSettingsView: View {
+    @Bindable public var model: BookSettings
+    public init(model: BookSettings) { self.model = model }
 
-    var body: some View {
+    public var body: some View {
         PanelSection(title: "Book settings", isOpen: $model.isOpen) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -83,7 +86,7 @@ struct BookSettingsView: View {
                     }
                     if !model.visibleFields.isEmpty, let settings = model.settings { SettingsView(settings: settings) }
                     if let editors = model.state?.documentEditors, !editors.isEmpty {
-                        ForEach(editors, id: \.id) { editor in
+                        ForEach(editors) { editor in
                             Button { model.onOpenEditor?(editor) } label: { Label(editor.label, systemImage: "pencil").lineLimit(1).frame(maxWidth: .infinity) }
                                 .accessibilityLabel("Edit " + editor.label)
                         }

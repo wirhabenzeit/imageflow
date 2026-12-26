@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 /// A clip view that centres the document whenever it is smaller than the viewport (zoomed out below fit-width),
 /// instead of pinning it to the origin.

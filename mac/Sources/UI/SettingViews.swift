@@ -1,11 +1,14 @@
+#if os(macOS)
 import AppKit
+#endif
 import ImageFlowBookCore
 import SwiftUI
 
 /// Settings one below the other, and groups of them with a heading. Those that follow each other stand closer than groups do.
-struct SettingsView: View {
-    let settings: SettingsModel
-    var body: some View { SettingNodesView(nodes: settings.nodes).controlSize(.small).font(.subheadline) }
+public struct SettingsView: View {
+    public let settings: SettingsModel
+    public init(settings: SettingsModel) { self.settings = settings }
+    public var body: some View { SettingNodesView(nodes: settings.nodes).controlSize(.small).font(.subheadline) }
 }
 
 private struct SettingNodesView: View {
@@ -33,18 +36,23 @@ private struct SettingNodesView: View {
 }
 
 /// What is said below a setting.
-struct SettingCaption: View {
+public struct SettingCaption: View {
     private let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    public init(_ text: String) { self.text = text }
+    public var body: some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// The name of a setting, which is never broken into lines, and its control: beside it, or below it where there is no room.
-struct LabeledRow<Control: View>: View {
-    let label: String
-    @ViewBuilder let control: Control
+public struct LabeledRow<Control: View>: View {
+    public let label: String
+    @ViewBuilder public let control: Control
 
-    var body: some View {
+    public init(label: String, @ViewBuilder control: () -> Control) {
+        self.label = label
+        self.control = control()
+    }
+
+    public var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 PanelLabel(label).fixedSize()
@@ -59,18 +67,27 @@ struct LabeledRow<Control: View>: View {
     }
 }
 
-extension View {
+public extension View {
     /// A menu as wide as the room it has, where the system offers that.
     @ViewBuilder func fillsRow() -> some View {
-        if #available(macOS 26, *) { buttonSizing(.flexible) } else { self }
+        if #available(macOS 26, iOS 26, *) { buttonSizing(.flexible) } else { self }
+    }
+
+    @ViewBuilder func borderlessMenuChrome() -> some View {
+        #if os(macOS)
+        menuStyle(.borderlessButton)
+        #else
+        menuStyle(.button)
+        #endif
     }
 }
 
 /// A setting: its control, what is said about it, and what is wrong with what was entered.
-struct SettingRow: View {
-    let state: SettingState
+public struct SettingRow: View {
+    public let state: SettingState
+    public init(state: SettingState) { self.state = state }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             SettingControl(state: state, isInRow: false)
             if let description = state.field.description, !description.isEmpty { SettingCaption(description) }
@@ -85,13 +102,19 @@ struct SettingRow: View {
 }
 
 /// `isInRow`: in one line, for a bar: without its slider.
-struct SettingControl: View {
-    @Bindable var state: SettingState
-    let isInRow: Bool
+public struct SettingControl: View {
+    @Bindable public var state: SettingState
+    public let isInRow: Bool
+    @Environment(\.self) private var environment
+
+    public init(state: SettingState, isInRow: Bool) {
+        self.state = state
+        self.isInRow = isInRow
+    }
 
     private var label: String { state.field.label }
 
-    var body: some View {
+    public var body: some View {
         switch state.field.parameter.kind {
         case .boolean:
             HStack(spacing: 8) {
@@ -118,25 +141,34 @@ struct SettingControl: View {
             if state.showsFilesOnly {
                 HStack(spacing: 8) {
                     name.layoutPriority(1)
-                    if !isInRow { Spacer(minLength: 0) }
-                    Text(state.current.string ?? "—").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    PanelLabel(state.current.string ?? "No file").foregroundStyle(.secondary)
                 }
             } else { FileControl(state: state, isInRow: isInRow) }
-        case .list: if let list = state.list { ListControl(state: state, list: list) }
+        case .list:
+            if let list = state.list { ListControl(state: state, list: list) }
         }
     }
-    private var name: some View { PanelLabel(label) }
+
+    private var name: some View {
+        let view = PanelLabel(label)
+        return isInRow ? AnyView(view.fixedSize()) : AnyView(view)
+    }
 
     @ViewBuilder private var number: some View {
-        HStack(spacing: 6) {
-            name
-            if !isInRow { Spacer(minLength: 0) }
-            SettingTextField(state: state).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 54)
-            if let unit = state.field.parameter.unit, !unit.isEmpty { Text(unit).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
+        let field = HStack(spacing: 4) {
+            SettingTextField(state: state).frame(width: 64).multilineTextAlignment(.trailing).monospacedDigit()
+            if let unit = state.field.parameter.unit { Text(unit).foregroundStyle(.secondary).fixedSize() }
         }
-        if !isInRow, let min = state.range.min, let max = state.range.max, max > min {
-            Slider(value: Binding { state.position } set: { state.hold($0) }, in: min ... max) { Text(label) } onEditingChanged: { if !$0 { state.submit() } }
-                .labelsHidden()
+        if isInRow {
+            HStack(spacing: 6) { name; field }
+        } else {
+            LabeledRow(label: label) { field }
+            if let min = state.range.min, let max = state.range.max, max > min {
+                Slider(value: Binding { state.position } set: { state.hold($0) }, in: min ... max) { Text(label) }
+                    onEditingChanged: { if !$0 { state.submit() } }
+                    .labelsHidden()
+            }
         }
     }
 
@@ -156,8 +188,8 @@ struct SettingControl: View {
         Binding {
             HexColor.parse(state.picked.string ?? "").map { Color(.sRGB, red: $0.red, green: $0.green, blue: $0.blue) } ?? .black
         } set: { color in
-            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-            state.pick(.text(ExactString(HexColor.format(rgb.redComponent, rgb.greenComponent, rgb.blueComponent))))
+            let resolved = color.resolve(in: environment)
+            state.pick(.text(ExactString(HexColor.format(Double(resolved.red), Double(resolved.green), Double(resolved.blue)))))
         }
     }
 }
@@ -182,21 +214,29 @@ private struct SettingTextField: View {
 }
 
 /// A few short options are side by side, others in a menu.
-struct ChoiceControl: View {
-    let label: String
-    let options: [(value: String, label: String)]
+public struct ChoiceControl: View {
+    public let label: String
+    public let options: [(value: String, label: String)]
     /// None, for a value that is not among them.
-    let current: String?
-    var isInRow = false
-    let choose: (String) -> Void
+    public let current: String?
+    public var isInRow: Bool
+    public let choose: (String) -> Void
 
-    var body: some View {
+    public init(label: String, options: [(value: String, label: String)], current: String?, isInRow: Bool = false, choose: @escaping (String) -> Void) {
+        self.label = label
+        self.options = options
+        self.current = current
+        self.isInRow = isInRow
+        self.choose = choose
+    }
+
+    public var body: some View {
         let choice = Binding<String?> { options.contains { $0.value == current } ? current : nil } set: { if let value = $0, value != current { choose(value) } }
         let picker = Picker(label, selection: choice) { ForEach(options, id: \.value) { Text($0.label).tag(Optional($0.value)) } }.labelsHidden()
         if isInRow {
             HStack(spacing: 6) {
                 PanelLabel(label)
-                if areShort { picker.pickerStyle(.segmented).fixedSize() } else { picker.pickerStyle(.menu).frame(maxWidth: 180).fixedSize() }
+                if areShort { picker.pickerStyle(.segmented).fixedSize() } else { picker.pickerStyle(.menu).frame(width: 180).fixedSize() }
             }
         } else if areShort { LabeledRow(label: label) { picker.pickerStyle(.segmented) } }
         else { LabeledRow(label: label) { picker.pickerStyle(.menu).fillsRow() } }
@@ -217,12 +257,13 @@ private struct FileControl: View {
             Divider()
             Button("Choose File…") { state.chooseFile() }
         } label: { Text(choices.first { $0.id == current }?.name ?? "No file").lineLimit(1).truncationMode(.middle) }
-        if isInRow { HStack(spacing: 6) { PanelLabel(state.field.label); menu.frame(maxWidth: 180).fixedSize() } }
+        if isInRow { HStack(spacing: 6) { PanelLabel(state.field.label); menu.frame(width: 180).fixedSize() } }
         else { LabeledRow(label: state.field.label) { menu.fillsRow() } }
     }
 }
 
-/// A day or a month, which the picker of SwiftUI does not have.
+#if os(macOS)
+/// A day or a month, which the compact stepper picker of SwiftUI does not have on macOS.
 private struct DateField: NSViewRepresentable {
     let state: SettingState
 
@@ -252,6 +293,35 @@ private struct DateField: NSViewRepresentable {
         if let date = BookDate.parse(state.picked.string ?? ""), date != picker.dateValue { picker.dateValue = date }
     }
 }
+#else
+/// Cross-platform SwiftUI date picker for iPadOS / iOS.
+private struct DateField: View {
+    let state: SettingState
+
+    private var isMonth: Bool { state.field.parameter.precision == .month }
+    private var selection: Binding<Date> {
+        Binding {
+            BookDate.parse(state.picked.string ?? "") ?? Date()
+        } set: { date in
+            state.pick(.text(ExactString(BookDate.format(date, isMonth: isMonth))))
+        }
+    }
+
+    var body: some View {
+        if case .date(let min, let max) = state.field.parameter.kind, let low = min.flatMap(BookDate.parse), let high = max.flatMap(BookDate.parse), low <= high {
+            DatePicker(state.field.label, selection: selection, in: low ... high, displayedComponents: .date)
+                .labelsHidden()
+                .environment(\.calendar, BookDate.calendar)
+                .environment(\.timeZone, BookDate.calendar.timeZone)
+        } else {
+            DatePicker(state.field.label, selection: selection, displayedComponents: .date)
+                .labelsHidden()
+                .environment(\.calendar, BookDate.calendar)
+                .environment(\.timeZone, BookDate.calendar.timeZone)
+        }
+    }
+}
+#endif
 
 /// A row for each item, which opens to its fields.
 private struct ListControl: View {
@@ -306,7 +376,7 @@ private struct ListItemRow: View {
                     Divider()
                     Button("Remove", systemImage: "trash", role: .destructive) { list.remove(index) }.disabled(list.items.count <= min)
                 } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Move, duplicate or remove \(name)").accessibilityLabel("Actions of \(name)")
+                    .borderlessMenuChrome().menuIndicator(.hidden).fixedSize().help("Move, duplicate or remove \(name)").accessibilityLabel("Actions of \(name)")
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             if isOpen {

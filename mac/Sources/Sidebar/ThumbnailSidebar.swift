@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 import SwiftUI
 import Foundation
 import ImageIO
@@ -298,7 +299,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         for view in [scrollView, emptyLabel, insertionIndicator] { listArea.addSubview(view) }
         listArea.onLayout = { [weak self] in self?.placeList() }
 
-        let content = NSHostingView(rootView: SidebarView(header: header, settings: bookSettings, list: listArea))
+        let area = listArea
+        let content = NSHostingView(rootView: SidebarView(header: header, settings: bookSettings) { SheetList(view: area) })
         content.sizingOptions = []
         // The pane has placed the sidebar below the toolbar already.
         content.safeAreaRegions = []
@@ -484,7 +486,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         if !isBusy && canStartBook {
             actions = SidebarSheetActions(add: true, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
         }
-        header.actions = actions
+        header.actions = actions.availability
     }
 
     private func updateEmptyState() {
@@ -1827,4 +1829,10 @@ private extension NSBezierPath {
         lineWidth = width
         stroke()
     }
+}
+
+private struct SheetList: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
 }

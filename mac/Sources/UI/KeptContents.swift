@@ -1,51 +1,57 @@
-import AppKit
+import CoreGraphics
 import Observation
 import SwiftUI
 
 /// One line of a list of content that is set aside.
-struct KeptContentRow: Equatable {
+public struct KeptContentRow: Equatable, Sendable {
     /// A box it can go to, by its place among all of them.
-    struct Target: Equatable {
-        let index: Int
-        let title: String
+    public struct Target: Equatable, Sendable {
+        public let index: Int
+        public let title: String
+        public init(index: Int, title: String) { (self.index, self.title) = (index, title) }
     }
-    let name: String
+    public let name: String
     /// Where it was.
-    let place: String
+    public let place: String
     /// The photo whose thumbnail shows; nil for a text.
-    let photo: String?
-    let targets: [Target]
+    public let photo: String?
+    public let targets: [Target]
     /// What the menu says instead of the boxes when there are none.
-    let noTarget: String
+    public let noTarget: String
+
+    public init(name: String, place: String, photo: String?, targets: [Target], noTarget: String) {
+        (self.name, self.place, self.photo, self.targets, self.noTarget) = (name, place, photo, targets, noTarget)
+    }
 }
 
 /// Content that a layout change set aside: each photo or text with a menu of the boxes it can go to, and Discard. The section shows while there is some.
 @MainActor @Observable
-final class KeptContents {
-    @ObservationIgnored var onPlace: ((_ row: Int, _ target: Int) -> Void)?
-    @ObservationIgnored var onDiscard: ((_ row: Int) -> Void)?
-    @ObservationIgnored var thumbnailPath: ((String) -> String?)?
-    let fold: PanelFold
+public final class KeptContents {
+    @ObservationIgnored public var onPlace: ((_ row: Int, _ target: Int) -> Void)?
+    @ObservationIgnored public var onDiscard: ((_ row: Int) -> Void)?
+    @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
+    public let fold: PanelFold
     /// Whether a choice counts: not while one is carried out, after which the list is another.
-    var isEnabled = true
-    private(set) var title = ""
-    private(set) var rows: [KeptContentRow] = []
-    private(set) var thumbnails: [NSImage?] = []
+    public var isEnabled = true
+    public private(set) var title = ""
+    public private(set) var rows: [KeptContentRow] = []
+    public private(set) var thumbnails: [CGImage?] = []
 
-    init(_ preference: String) { fold = PanelFold(preference) }
+    public init(_ preference: String) { fold = PanelFold(preference) }
 
-    func apply(title next: String, rows nextRows: [KeptContentRow]) {
+    public func apply(title next: String, rows nextRows: [KeptContentRow]) {
         if title != next { title = next }
         guard rows != nextRows else { return }
-        thumbnails = nextRows.map { $0.photo.flatMap { thumbnailPath?($0) }.flatMap(NSImage.init(contentsOfFile:)) }
+        thumbnails = nextRows.map { $0.photo.flatMap { thumbnailPath?($0) }.flatMap(ThumbnailLoader.load(contentsOfFile:)) }
         rows = nextRows
     }
 }
 
-struct KeptContentsView: View {
-    let model: KeptContents
+public struct KeptContentsView: View {
+    public let model: KeptContents
+    public init(model: KeptContents) { self.model = model }
 
-    var body: some View {
+    public var body: some View {
         @Bindable var fold = model.fold
         PanelSection(title: model.title, isOpen: $fold.isOpen) {
             VStack(alignment: .leading, spacing: 12) {

@@ -1,0 +1,134 @@
+import CoreGraphics
+import Foundation
+import ImageFlowSyncSetup
+import Observation
+
+/// Observable state of a book window's shared chrome: toolbar availability, zoom readout, panel modes,
+/// status line, background task progress, book-check badge and sync status.
+///
+/// Platform-independent (`Observation` + `ImageFlowSyncSetup` only) so both macOS and a future iPadOS
+/// shell bind to the same workspace state.
+@MainActor @Observable
+public final class BookChromeState {
+    public struct TaskProgress: Equatable, Sendable {
+        public let text: String
+        public let done: Int?
+        public let total: Int?
+        public let canCancel: Bool
+
+        public init(text: String, done: Int? = nil, total: Int? = nil, canCancel: Bool = false) {
+            (self.text, self.done, self.total, self.canCancel) = (text, done, total, canCancel)
+        }
+        public var isCounted: Bool { (total ?? 0) > 0 }
+        public var countText: String { isCounted ? "\(done ?? 0)/\(total ?? 0)" : "" }
+    }
+
+    public struct CheckBadge: Equatable, Sendable {
+        public let isChecking: Bool
+        public let hasReport: Bool
+        public let text: String
+        public let errorCount: Int
+        public let warningCount: Int
+        public let isErrorState: Bool
+
+        public init(isChecking: Bool, hasReport: Bool, text: String, errorCount: Int, warningCount: Int, isErrorState: Bool) {
+            (self.isChecking, self.hasReport, self.text, self.errorCount, self.warningCount, self.isErrorState) =
+                (isChecking, hasReport, text, errorCount, warningCount, isErrorState)
+        }
+
+        public var symbol: String {
+            if !hasReport { return "ellipsis.circle" }
+            if errorCount > 0 { return "xmark.octagon.fill" }
+            if warningCount > 0 || isErrorState { return "exclamationmark.triangle.fill" }
+            return "checkmark.circle"
+        }
+
+        public var tooltip: String {
+            isChecking ? "Checking the book…" : "Book check: click to see the findings"
+        }
+    }
+
+    /// Measured geometry of key status-bar elements in the status bar's own top-left SwiftUI coordinate space.
+    public struct StatusBarGeometry: Equatable, Sendable {
+        public var assetsToggle: CGRect = .zero
+        public var statusField: CGRect = .zero
+        public var spinner: CGRect = .zero
+        public var badge: CGRect = .zero
+        public init() {}
+    }
+
+    // MARK: - Status bar state
+
+    /// The editing hint shown while nothing is selected and no other status message occupies the bar.
+    public static let selectionHint = "Click a photo or text to edit"
+
+    /// The last reported status message, shown whenever no problem or active task takes precedence.
+    public var reportedStatus = "Starting the editor…"
+    /// A persistent problem shown ahead of every report and active task.
+    public var problem: String?
+    /// Whether quiet background work is running (renders, layout tiles, queued edits).
+    public var isBusy = false
+    /// Active foreground task progress (export or photo preview loading).
+    public var activeTask: TaskProgress?
+    /// Quiet notice at the trailing edge ("Editing the book in place", "Temporary copy…").
+    public var editNotice = "Temporary copy of the starter book"
+    /// Selected spread's position ("Spread 3 of 17"), or empty when no spreads exist.
+    public var spreadPosition = ""
+    /// Book check badge; nil when no check has run or is running.
+    public var checkBadge: CheckBadge?
+    /// Sync status wording and optional transfer progress; nil when the book does not sync.
+    public var syncWords: SyncWords?
+
+    // MARK: - Workspace & toolbar chrome state
+
+    public var sidebarMode: PanelMode = .expanded
+    public var inspectorMode: PanelMode = .expanded
+    public var assetsMode: PanelMode = .expanded
+    public var isFocusMode = false
+
+    public var canUndo = false
+    public var canRedo = false
+    public var zoomLabel = "Fit"
+    public var isZoomFitted = true
+    public var canZoomOut = true
+    public var canZoomIn = true
+    public var isExporting = false
+    public var canExportContent = false
+    public var canExportCover = false
+
+    // MARK: - Measured layout (for Mac test hooks & popover anchoring)
+
+    @ObservationIgnored public var statusGeometry = StatusBarGeometry()
+
+    // MARK: - Actions
+
+    @ObservationIgnored public var onToggleAssets: () -> Void = {}
+    @ObservationIgnored public var onChooseAssetsMode: (PanelMode) -> Void = { _ in }
+    @ObservationIgnored public var onCancelTask: () -> Void = {}
+    @ObservationIgnored public var onShowFindings: () -> Void = {}
+    @ObservationIgnored public var onClickSync: () -> Void = {}
+    @ObservationIgnored public var onCancelTransfer: () -> Void = {}
+    @ObservationIgnored public var onManageSyncedBooks: () -> Void = {}
+    @ObservationIgnored public var onShowSyncSettings: () -> Void = {}
+    @ObservationIgnored public var onStopSyncing: () -> Void = {}
+
+    public init() {}
+
+    public var assetsVisible: Bool { assetsMode != .hidden }
+    public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌃⌘A)" }
+    public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus }
+    public var showsSpinner: Bool { isBusy && activeTask == nil }
+
+    public func report(_ message: String) {
+        if reportedStatus != message { reportedStatus = message }
+    }
+
+    public func setSelectionHint(_ visible: Bool) {
+        if visible, reportedStatus.isEmpty || reportedStatus == Self.selectionHint || reportedStatus.hasPrefix("Preparing spread")
+            || reportedStatus.hasPrefix("Rendering") {
+            report(Self.selectionHint)
+        } else if !visible, reportedStatus == Self.selectionHint {
+            report("")
+        }
+    }
+}

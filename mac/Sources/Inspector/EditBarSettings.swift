@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookCore
+import ImageFlowUI
 import SwiftUI
 
 /// What the edit bar shows for an element's editor or a popover, from the page's description: its title, the menu of its content, the settings that fit in the row, the

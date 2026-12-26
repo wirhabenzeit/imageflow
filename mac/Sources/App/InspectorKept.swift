@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 
 /// The two sections of the Inspector with what layout changes set aside on the sheet it shows, in a window whose book the app edits itself. The list comes from the
 /// book, not from the document service. What Electron's Inspector does beyond it, dragging an item onto the page, is not here.

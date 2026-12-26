@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 /// The window chrome's commands that belong to no one panel: Focus Mode, and the File menu's export items.
 extension BookWindowController {

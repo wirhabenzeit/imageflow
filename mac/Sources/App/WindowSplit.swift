@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 /// The panes of a book's window. The system's sidebar has its whole height, beside the toolbar and the status bar. Those two go across
 /// the rest: the canvas with the asset panel, and the system's inspector, which are between them.

@@ -62,15 +62,3 @@ enum ParameterValue: Codable, Equatable, Hashable {
         }
     }
 }
-
-/// What a control was showing when the user began to change it: which book, and what its value belonged to there. The change is meant for that.
-struct ControlBasis: Equatable {
-    /// The app's own revision of the book; nil where the document service edits it.
-    let revision: String?
-    let spread: String
-    let page: String?
-    let layout: String?
-    /// The photo box whose setting it is, and the photo in it.
-    var box: String? = nil
-    var photo: String? = nil
-}

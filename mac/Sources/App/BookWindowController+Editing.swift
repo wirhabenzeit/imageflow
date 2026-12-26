@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 import UniformTypeIdentifiers
 
 /// A window whose book the app edits itself (`BookEditing`). An edit does not take the live sheet out of the editor, as one of the document service does:
@@ -39,7 +40,7 @@ extension BookWindowController {
             NSSound.beep()
         }
         editing.drawings.onMended = { [weak self] message in
-            guard let self, !self.coordinator.isClosing, self.status.stringValue == message else { return }
+            guard let self, !self.coordinator.isClosing, self.statusText == message else { return }
             self.report("Loaded the book as it changed on disk.")
         }
     }

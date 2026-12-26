@@ -4,6 +4,7 @@ import ImageFlowBookDocument
 import ImageFlowSync
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
+import ImageFlowUI
 
 /// The books that sync, on this Mac and in the storage, for the window that lists them; and what is done with them there.
 @MainActor
@@ -14,7 +15,7 @@ final class SyncedBooks {
     /// nil until the storage has answered; what went wrong if it did not.
     private(set) var remote: [SyncRemote.Listing]?, problem: String?
     /// By `bookId`. A size of the storage as it was at the tips named.
-    private(set) var usage: [String: (tips: [String], usage: SyncRemote.Usage)] = [:], covers: [String: (tips: [String], image: NSImage?)] = [:]
+    private(set) var usage: [String: (tips: [String], usage: SyncRemote.Usage)] = [:], covers: [String: (tips: [String], image: CGImage?)] = [:]
     private var downloads: [String: (task: Task<Void, Never>, progress: SyncProgress?)] = [:]
     var onChange: () -> Void = {}
     /// The storage the list is of.
@@ -52,7 +53,7 @@ final class SyncedBooks {
         for listing in remote ?? [] where listing.book.state == .synced {
             let id = listing.book.bookID, tips = listing.tips.map(\.commitID)
             if usage[id]?.tips != tips, let found = try? await app.scheduler.usage(id) { usage[id] = (tips, found) }
-            if covers[id]?.tips != tips, let cover = try? await app.scheduler.cover(of: listing) { covers[id] = (tips, NSImage(data: cover)) }
+            if covers[id]?.tips != tips, let cover = try? await app.scheduler.cover(of: listing) { covers[id] = (tips, ThumbnailLoader.load(data: cover)) }
             onChange()
         }
     }

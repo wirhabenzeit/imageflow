@@ -1,19 +1,20 @@
+import Foundation
 import Observation
 import SwiftUI
 
-enum PanelMetrics {
+public enum PanelMetrics {
     /// Where the words and the controls of a side panel begin.
-    static let inset: CGFloat = 16
+    public static let inset: CGFloat = 16
 }
 
 /// Whether a section is open, which is remembered.
 @MainActor @Observable
-final class PanelFold {
+public final class PanelFold: Hashable {
     @ObservationIgnored private let preference: String
-    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored public var onChange: (() -> Void)?
     /// How tall the section is, for the checks.
-    @ObservationIgnored var height: CGFloat = 0
-    var isOpen: Bool {
+    @ObservationIgnored public var height: CGFloat = 0
+    public var isOpen: Bool {
         didSet {
             guard isOpen != oldValue else { return }
             PanelPreferences.setFlag(preference, !isOpen)
@@ -21,20 +22,30 @@ final class PanelFold {
         }
     }
     /// `preference`: true for a section that is folded.
-    init(_ preference: String) {
+    public init(_ preference: String) {
         self.preference = preference
         isOpen = !PanelPreferences.flag(preference)
     }
+
+    nonisolated public static func == (a: PanelFold, b: PanelFold) -> Bool { a === b }
+    nonisolated public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
 /// A section of a side panel: a heading that folds it, anywhere on its line. A rail has no headings, and shows all of it.
-struct PanelSection<Content: View>: View {
-    let title: String
-    var hasHeading = true
-    @Binding var isOpen: Bool
-    @ViewBuilder let content: Content
+public struct PanelSection<Content: View>: View {
+    public let title: String
+    public var hasHeading: Bool
+    @Binding public var isOpen: Bool
+    @ViewBuilder public let content: Content
 
-    var body: some View {
+    public init(title: String, hasHeading: Bool = true, isOpen: Binding<Bool>, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.hasHeading = hasHeading
+        _isOpen = isOpen
+        self.content = content()
+    }
+
+    public var body: some View {
         DisclosureGroup(isExpanded: $isOpen) { content } label: {
             PanelHeading(title)
         }
@@ -43,23 +54,28 @@ struct PanelSection<Content: View>: View {
 }
 
 /// A name in a side panel. It is one line at every width, and cut at its end where there is no room.
-struct PanelLabel: View {
+public struct PanelLabel: View {
     /// How tall each is shown, for the checks.
-    @MainActor static var heights: [String: Double]? = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? [:] : nil
+    @MainActor public static var heights: [String: Double]? = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? [:] : nil
 
     private let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
+    public init(_ text: String) { self.text = text }
+    public var body: some View {
         Text(text).lineLimit(1).truncationMode(.tail)
             .onGeometryChange(for: Double.self) { $0.size.height } action: { if Self.heights != nil { Self.heights?[text] = $0 } }
     }
 }
 
 /// The heading of a part of a side panel.
-struct PanelHeading: View {
+public struct PanelHeading: View {
     private let title: String
-    init(_ title: String) { self.title = title }
-    var body: some View { PanelLabel(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader) }
+    public init(_ title: String) { self.title = title }
+    public var body: some View { PanelLabel(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader) }
+}
+
+public extension View {
+    /// The size of what is in a side panel.
+    func panelControls() -> some View { controlSize(.small).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
 private struct PanelDisclosure: DisclosureGroupStyle {

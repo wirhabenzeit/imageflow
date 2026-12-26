@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 
 /// The sidebar beside the canvas, and the book edits it makes: move, swap, undo and redo.
 /// One edit runs at a time. It waits for the live editor to finish, then goes to the document service; while it

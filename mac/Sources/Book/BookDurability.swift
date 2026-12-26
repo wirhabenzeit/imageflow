@@ -56,7 +56,9 @@ public struct BookSaving: Sendable {
     var rulesTimer: (@Sendable (TimeInterval) -> @Sendable () async throws -> Void)?
     /// While something is unsaved the system may not end the process without asking (`true`: from now on not; each is followed by a `false`).
     var holdsProcess: @Sendable (Bool) -> Void = { holds in
+        #if os(macOS)
         if holds { ProcessInfo.processInfo.disableSuddenTermination() } else { ProcessInfo.processInfo.enableSuddenTermination() }
+        #endif
     }
 }
 
