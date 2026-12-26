@@ -20,8 +20,10 @@ public struct LibrarySyncStatus: Equatable, Sendable {
     public var pause: Pause?
     /// Why nothing syncs now, for the user.
     public var problem: String?
+    /// What the last pass did, also one that failed after it.
+    public var last = LibrarySyncOutcome()
     /// Templates that are left as they are, and tried again.
-    public var failed: [LibrarySyncOutcome.Failure] = []
+    public var failed: [LibrarySyncOutcome.Failure] { last.failed }
     /// Templates whose change here lost to one of another Mac since the user was last told, and is in the Trash.
     public var lost: [String] = []
     public init() {}
@@ -209,8 +211,9 @@ public actor LibrarySync {
             return next()
         }
         let now = clock.now(), wait: TimeInterval
+        status.last = outcome
         if let error {
-            (status.problem, status.failed) = (TemplateLibrary.problem(error).message, [])
+            (status.problem, status.last.failed) = (TemplateLibrary.problem(error).message, [])
             switch error as? LibrarySyncError {
             case .otherRemote: status.pause = .otherRemote
             case .newerFormat: status.pause = .newerFormat
@@ -221,7 +224,7 @@ public actor LibrarySync {
             wait = 0
         } else {
             adopts = false
-            (status.pause, status.problem, status.failed, status.lastSynced) = (nil, nil, outcome.failed, clock.date())
+            (status.pause, status.problem, status.lastSynced) = (nil, nil, clock.date())
             failures = 0
             failuresOfTemplates = outcome.failed.isEmpty ? 0 : failuresOfTemplates + 1
             isFull = outcome.hasNoRoom

@@ -26,7 +26,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var templates = AppTemplates(launch.settings, engine: engine)
     private(set) lazy var recents = RecentBooks(folder: launch.settings)
     private(set) lazy var newBooks = NewBookWindow(templates, controller)
-    private(set) lazy var library = TemplatesWindow(templates)
+    private(set) lazy var library = TemplatesWindow(templates, sync)
     private(set) lazy var welcome = WelcomeWindow(recents, synced, controller)
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
@@ -56,7 +56,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 do { try await pictures.start() } catch { Logs.failed("ImageFlow cannot listen for Lightroom Classic", error) }
             }
         }
-        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures)
+        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures) { [unowned self] in templates }
         sync.start()
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
         controller.listsInSystem = !BookJobs.automated && launch.copies == nil && launch.settings == launch.userData
@@ -152,7 +152,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// queue, and this would wait for ever: code quits by `requestQuit`. While a sheet is up AppKit refuses to quit without asking here, as in every app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if controller.isQuitting { return .terminateCancel }
-        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.overview.isWorking, synced.downloading.isEmpty { return .terminateNow }
+        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.isWorking, synced.downloading.isEmpty { return .terminateNow }
         Task {
             guard await mayStopSync() else { return sender.reply(toApplicationShouldTerminate: false) }
             let quits = await Logs.step("quit: closing \(controller.books.count) books") { await controller.quit() }

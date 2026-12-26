@@ -148,6 +148,17 @@ public actor TemplateLibrary {
         changed()
     }
 
+    /// A template with its files, all of one version.
+    public func files(of id: String) async throws -> (template: LibraryTemplate, files: [String: Data])? {
+        // The library may get another version between the two readings.
+        for _ in 0..<3 {
+            guard let entry = await template(id) else { return nil }
+            if let problem = entry.unavailable { throw TemplateProblem(problem) }
+            if let snapshot = try? Self.snapshot(entry.folder), snapshot.templateHash == entry.hash { return (entry, snapshot.files) }
+        }
+        throw TemplateProblem("The template changed in the library just now. Try again.")
+    }
+
     // MARK: Making a book
 
     /// What a new book of this template begins with. Read at once, so that all of it is of one version, also when the library gets another meanwhile. `hash`: only of this version, as for one

@@ -237,4 +237,15 @@ final class TemplateLibraryTests: LibraryTestCase {
         for name in ["api.json", "tsconfig.json"] { XCTAssertEqual(files[".imageflow-sdk/" + name].map { String(decoding: $0, as: UTF8.self) }, try String(contentsOf: written.appendingPathComponent(name), encoding: .utf8)) }
         XCTAssertNotNil(files[".imageflow-sdk/csstype/index.d.ts"])
     }
+
+    /// The ID is the name of a folder in the library, and no way out of it.
+    func testATemplateWhoseIDIsNoNameIsNotTaken() async throws {
+        let library = library()
+        for id in ["../evil", "a/b", "..", ".hidden", "-x", "ä"] {
+            let result = await library.add(try template("source-" + UUID().uuidString, id: id)) { _ in true }
+            guard case .failed = result.status else { XCTFail("\(id): \(result.status)"); continue }
+        }
+        XCTAssertEqual(names(work.appendingPathComponent("Templates")), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work.appendingPathComponent("evil").path))
+    }
 }

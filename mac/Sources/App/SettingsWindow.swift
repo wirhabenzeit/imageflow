@@ -84,6 +84,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         state.onAddAgent = { [weak self] id in if let app = AgentApp(rawValue: id) { self?.add(to: app) } }
         state.onCopyConfiguration = { [weak self] in self?.copyConfiguration() }
         state.onSyncWayOut = { _ in Outside.open(URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud")!) }
+        state.onSyncTemplatesHere = { [weak self] in self?.sync.templates.answer(.syncHere, self?.sync.connection?.storage.id) }
         state.onSetAgents = { [weak self] enabled in self?.setAgents(enabled) }
         state.onChooseSync = { [weak self] choice in self?.chooseSync(choice) }
         state.onChangeFolder = { [weak self] in self?.changeFolder() }
@@ -252,6 +253,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                                     needsSignIn: books.contains { if case .signInNeeded = $0.state { true } else { false } },
                                     hasNoRoom: books.contains { if case .storageFull = $0.state { true } else { $0.originalsHaveNoRoom } })
         (state.syncStatus, state.syncHasProblem, state.syncAccount, state.syncWayOut) = (standing.text, standing.isProblem, standing.account, standing.wayOut)
+
+        let templates = sync.templates.line
+        (state.templatesStatus, state.templatesHaveProblem, state.canSyncTemplatesHere) = (templates?.text, templates?.isProblem ?? false, sync.templates.status.pause == .otherRemote)
 
         state.agentsEnabled = access.isOn
         state.agentsStatus = access.words

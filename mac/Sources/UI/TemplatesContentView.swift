@@ -14,6 +14,9 @@ public final class TemplatesState {
     public var isBusy = false
     /// What came of the last command: a line for each template.
     public var results: [Result] = []
+    /// What the user should know of the sync of the library.
+    public var syncNotices: [LibrarySyncNotice] = []
+    @ObservationIgnored public var onAnswer: ((LibrarySyncNotice.Answer) -> Void)?
     public struct Result: Identifiable, Equatable, Sendable {
         public let id = UUID(), words: String, details: [String], isProblem: Bool
         public init(_ words: String, details: [String] = [], isProblem: Bool = false) { (self.words, self.details, self.isProblem) = (words, details, isProblem) }
@@ -69,6 +72,7 @@ public struct TemplatesContentView: View {
                 } else if state.templates?.isEmpty == false {
                     ContentUnavailableView.search(text: state.search)
                 } else { ContentUnavailableView("No Templates", systemImage: "square.grid.2x2", description: Text("Import a template to start a new book.")) }
+                ForEach(state.syncNotices, content: notice)
                 results
             }
             .toolbar {
@@ -117,6 +121,17 @@ public struct TemplatesContentView: View {
         .padding(.vertical, 2)
         .help(template.unavailable ?? template.description ?? "")
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func notice(_ notice: LibrarySyncNotice) -> some View {
+        Divider()
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Label(notice.words, systemImage: notice.isProblem ? "exclamationmark.triangle" : "info.circle").foregroundStyle(notice.isProblem ? .red : .secondary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).help(notice.details.joined(separator: "\n"))
+            Spacer(minLength: 0)
+            if let answer = notice.answer { Button(answer.rawValue) { state.onAnswer?(answer) }.help(answer.help) }
+        }
+        .font(.footnote).padding(.horizontal, 20).padding(.vertical, 9)
     }
 
     @ViewBuilder private var results: some View {
