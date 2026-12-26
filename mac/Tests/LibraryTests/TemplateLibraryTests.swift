@@ -63,6 +63,59 @@ final class TemplateLibraryTests: LibraryTestCase {
         XCTAssertEqual(probes.value, 3, "only the broken one")
     }
 
+    /// Most volumes have one folder for both names: the user is asked, as for any that is replaced, and gets it under its new name.
+    func testAnIDThatDiffersOnlyInCaseIsTheSamePlace() async throws {
+        let library = library(), asked = Box<[(TemplateImport.Kind, String?)]>([])
+        _ = await library.add(try template("one", id: "Travel", version: "2.0")) { _ in true }
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: root.appendingPathComponent("travel").path), "a volume that tells them apart")
+        let other = try template("two", id: "travel", version: "1.0")
+        var result = await library.add(other) { asked.value.append(($0.kind, $0.current?.id)); return false }
+        XCTAssertEqual(result.status, .cancelled)
+        XCTAssertEqual(asked.value.map(\.0), [.older])
+        XCTAssertEqual(asked.value.map(\.1), ["Travel"])
+        XCTAssertEqual(trashed.value, [])
+        result = await library.add(other) { _ in true }
+        XCTAssertEqual(result.status, .replaced)
+        let all = await library.templates()
+        XCTAssertEqual(all.map(\.id), ["travel"])
+        XCTAssertEqual(names(root), ["travel"])
+        XCTAssertEqual(trashed.value.count, 1)
+    }
+
+    /// The user was told that the earlier version goes to the Trash.
+    func testWithoutATrashNothingIsReplaced() async throws {
+        let library = library()
+        _ = await library.add(try template("one")) { _ in true }
+        hasNoTrash.value = true
+        let result = await library.add(try template("two", version: "2.0.0")) { _ in true }
+        guard case .failed(let problem) = result.status else { return XCTFail("\(result.status)") }
+        XCTAssertTrue(problem.message.hasPrefix("The version in the library could not be moved to the Trash, so it was kept."), problem.message)
+        let all = await library.templates()
+        XCTAssertEqual(all.map(\.version), ["1.0.0"])
+        XCTAssertEqual(names(root), ["travel"])
+    }
+
+    /// The Electron app, or another import, replaces a template between two looks at it.
+    func testNothingIsMadeOfTwoVersions() async throws {
+        let library = library(openings: openings), first = try template("one"), folder = root.appendingPathComponent("travel/template/index.tsx")
+        _ = await library.add(first) { _ in true }
+        let found = await library.template("travel"), old = try XCTUnwrap(found)
+        let read = try await library.book(from: "travel", hash: old.hash, title: "", withOpeningSpreads: true)
+        XCTAssertEqual(read.source.templateHash, old.hash)
+        _ = await library.add(try template("two", version: "2.0.0")) { _ in true }
+        // What was looked up of the version before, such as its sites, says nothing about this one.
+        do { _ = try await library.book(from: "travel", hash: old.hash, title: "", withOpeningSpreads: true); XCTFail("made") } catch { XCTAssertEqual(error.localizedDescription, "The template changed in the library just now. Try again.") }
+        await library.keep(Data("picture".utf8), of: old)
+        XCTAssertEqual(names(root.appendingPathComponent("travel")), ["library.json", "template"], "no picture of a version that is gone")
+
+        try Data("travel 3.0.0\n".utf8).write(to: folder)
+        whileLoading.value = { try? Data("travel 4.0.0\n".utf8).write(to: folder) }
+        do { _ = try await library.book(from: "travel", title: "", withOpeningSpreads: true); XCTFail("made") } catch { XCTAssertEqual(error.localizedDescription, "The template changed in the library just now. Try again.") }
+        whileLoading.value = nil
+        let now = try await library.book(from: "travel", title: "", withOpeningSpreads: true)
+        XCTAssertEqual(now.template.version, "4.0.0")
+    }
+
     func testAFileIsWhatTheTemplateWas() async throws {
         let library = library(), folder = try template("source")
         _ = await library.add(folder) { _ in true }
@@ -125,6 +178,27 @@ final class TemplateLibraryTests: LibraryTestCase {
         XCTAssertEqual(trust.allowed(old), ["https://old.example"])
     }
 
+    /// Its ID says nothing: anyone can give a template that of one of the app's.
+    func testAnImportIsNotTrustedForTheIDOfABuiltInOne() async throws {
+        let trust = LibraryTrust(file: work.appendingPathComponent("template-trust.json")), sites = ["https://maps.example"]
+        let library = library(builtIns: [.init(folder: try template("app/template"), bookName: nil)], openings: openings)
+        var found = await library.template("travel"), one = try XCTUnwrap(found)
+        XCTAssertEqual(trust.sites(of: one, isOwn: false), sites, "the app's")
+        XCTAssertEqual(trust.sitesToDraw(one, isOwn: false), sites)
+        _ = await library.add(try template("mine", more: "other")) { _ in true }
+        found = await library.template("travel")
+        one = try XCTUnwrap(found)
+        XCTAssertTrue(one.replacesBuiltIn)
+        XCTAssertNil(trust.sites(of: one, isOwn: false))
+        XCTAssertNil(trust.sitesToDraw(one, isOwn: false), "its picture would lack its maps, or load them unasked")
+        XCTAssertEqual(trust.sites(of: one, isOwn: true), sites, "a copy of one that ImageFlow ships")
+        try trust.allow(sites, hash: one.hash, id: one.id, version: one.version)
+        XCTAssertEqual(trust.sitesToDraw(one, isOwn: false), sites)
+        await library.keep(Data("picture".utf8), of: one)
+        found = await library.template("travel")
+        XCTAssertNil(trust.sitesToDraw(try XCTUnwrap(found), isOwn: false), "it has one")
+    }
+
     // MARK: A new book
 
     private let openings = #"[{"layout":"story","params":{"heading":"A \"trip\""}},{"pages":{"right":{"layout":"page"}}},{"pages":{"left":{},"right":{}}}]"#
@@ -133,7 +207,7 @@ final class TemplateLibraryTests: LibraryTestCase {
         let library = library(openings: openings)
         _ = await library.add(try template("source")) { _ in true }
         for withOpenings in [true, false] {
-            let (entry, documents, files) = try await library.book(from: "travel", title: "My trip", withOpeningSpreads: withOpenings)
+            let (entry, _, documents, files) = try await library.book(from: "travel", title: "My trip", withOpeningSpreads: withOpenings)
             XCTAssertEqual(entry.openingSpreads, 3)
             XCTAssertEqual(files.keys.sorted(), ["template/fonts/a.woff2", "template/index.tsx"])
             let project = try XCTUnwrap(JSONSerialization.jsonObject(with: documents["project.json"]!) as? [String: Any]), spreads = project["spreads"] as! [[String: Any]]

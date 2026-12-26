@@ -77,7 +77,7 @@ final class AppTemplates {
 
     /// The sites that a book made from this template may reach without the user being asked again: all that it declares, or nil where the user is to be asked.
     func trusted(_ template: LibraryTemplate) -> [String]? {
-        template.isBuiltIn || BookSites.isOwn(template.hash) || trust.allows(template.network, hash: template.hash) ? template.network : nil
+        trust.sites(of: template, isOwn: BookSites.isOwn(template.hash))
     }
     /// Allow network access, or no longer. It is about the books that are made from now on.
     func allow(_ isAllowed: Bool, _ template: LibraryTemplate) throws {
@@ -93,8 +93,8 @@ final class AppTemplates {
         let before = drawing
         drawing = Task {
             await before?.value
-            for template in templates ?? [] where template.picture == nil && template.unavailable == nil {
-                guard let sites = trusted(template), tried.insert([template.hash] + sites).inserted else { continue }
+            for template in templates ?? [] {
+                guard let sites = trust.sitesToDraw(template, isOwn: BookSites.isOwn(template.hash)), tried.insert([template.hash] + sites).inserted else { continue }
                 do { if let picture = try await picture(of: template, reaching: sites) { await library.keep(picture, of: template) } } catch {
                     Logs.failed("A picture of the template \(template.id) could not be drawn", error)
                 }
@@ -102,16 +102,15 @@ final class AppTemplates {
         }
     }
 
-    /// The first spread that a new book of it has, as a JPEG; nil for one that starts with none.
+    /// The first spread that a new book of it has, as a JPEG. Of this very version, whose sites these are: the library may have another by now, whose were not allowed.
     private func picture(of template: LibraryTemplate, reaching sites: [String]) async throws -> Data? {
-        guard template.openingSpreads > 0 else { return nil }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-template-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let place = folder.appendingPathComponent("Template.imageflow", isDirectory: true), locations = BookLocations(books: folder.appendingPathComponent("state", isDirectory: true))
-        let start = try await library.book(from: template.id, title: template.label, withOpeningSpreads: true)
+        let start = try await library.book(from: template.id, hash: template.hash, title: template.label, withOpeningSpreads: true)
         try await NewBook(documents: start.documents, files: start.files).write(to: place, locations: locations)
-        let compiled = try await TemplatePages.compiled(TemplateSnapshot(folder: template.folder))
+        let compiled = try await TemplatePages.compiled(start.source)
         guard let drawn = await Task.detached(operation: { PageTemplate(file: compiled) }).value else { return nil }
         let parts = BookParts(engine), session = try await BookSession.open(place, locations: locations, rules: parts.rules, access: .readOnly)
         let book = await session.current.snapshot

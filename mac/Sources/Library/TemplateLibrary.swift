@@ -56,6 +56,12 @@ public actor TemplateLibrary {
         return own.filter { !ids.contains($0.id) } + imported.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
     public func template(_ id: String) async -> LibraryTemplate? { await templates().first { $0.id == id } }
+    /// The one that an import with this ID would replace: that in the folder of this name, as the volume reads names (most take `travel` for `Travel`), or else a built-in one.
+    private func replaced(by id: String) async -> LibraryTemplate? {
+        func file(_ folder: URL) -> NSObject? { (try? folder.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject }
+        let all = await templates(), place = file(root.appendingPathComponent(id, isDirectory: true))
+        return all.first { !$0.isBuiltIn && place != nil && file($0.folder.deletingLastPathComponent()) == place } ?? all.first { $0.id == id }
+    }
 
     private func entryNames() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
@@ -136,17 +142,19 @@ public actor TemplateLibrary {
 
     // MARK: Making a book
 
-    /// What a new book of this template begins with. Read at once, so that all of it is of one version, also when the library gets another meanwhile.
-    public func book(from id: String, title: String, withOpeningSpreads: Bool) async throws -> (template: LibraryTemplate, documents: [String: Data], files: [String: Data]) {
+    /// What a new book of this template begins with. Read at once, so that all of it is of one version, also when the library gets another meanwhile. `hash`: only of this version, as for one
+    /// whose sites were looked up before. `template` and `source` are of the version that was read.
+    public func book(from id: String, hash wanted: String? = nil, title: String, withOpeningSpreads: Bool) async throws
+        -> (template: LibraryTemplate, source: TemplateSnapshot, documents: [String: Data], files: [String: Data]) {
         guard let entry = await template(id) else { throw TemplateProblem("This template is no longer in the library.") }
         if let problem = entry.unavailable { throw TemplateProblem(problem) }
         let snapshot = try Self.snapshot(entry.folder)
-        guard let hash = snapshot.templateHash, hash == entry.hash else { throw TemplateProblem("The template changed in the library just now. Try again.") }
+        guard let hash = snapshot.templateHash, hash == entry.hash, wanted == nil || wanted == hash else { throw TemplateProblem("The template changed in the library just now. Try again.") }
         let declared = try await declared(by: snapshot, hash)
         var files = snapshot.files
         // The book works without it.
         if let sdk = try? sdk?.files(for: snapshot.files) { files.merge(sdk) { own, _ in own } }
-        return (entry, NewBookDocuments.of(declared, hash: hash, title: title, withOpeningSpreads: withOpeningSpreads), Dictionary(uniqueKeysWithValues: files.map { ("template/" + $0.key, $0.value) }))
+        return (entry, snapshot, NewBookDocuments.of(declared, hash: hash, title: title, withOpeningSpreads: withOpeningSpreads), Dictionary(uniqueKeysWithValues: files.map { ("template/" + $0.key, $0.value) }))
     }
 
     // MARK: Importing
@@ -169,7 +177,7 @@ public actor TemplateLibrary {
             (id, name) = (template.id, template.label + (template.version.isEmpty ? "" : " " + template.version))
             // Asked again when the library has changed while the user was asked.
             while true {
-                let current = await self.template(template.id), kind: TemplateImport.Kind
+                let current = await replaced(by: template.id), kind: TemplateImport.Kind
                 if let current {
                     if current.hash == hash { return result(.unchanged) }
                     switch compareVersions(template.version, current.version) {
@@ -179,7 +187,7 @@ public actor TemplateLibrary {
                     }
                 } else { kind = .new }
                 guard await asks(TemplateImport(kind: kind, template: template, current: current)) else { return result(.cancelled) }
-                let now = await self.template(template.id)
+                let now = await replaced(by: template.id)
                 guard now?.hash == current?.hash, now?.isBuiltIn == current?.isBuiltIn else { continue }
                 try put(snapshot, declared, hash, from: source, over: now)
                 changed()
@@ -202,16 +210,21 @@ public actor TemplateLibrary {
                            "importedFrom": .text(ExactString(source.path)), "info": .record(declared.info)])
         if let picture = TemplatePicture.path(declared.template.preview, in: snapshot.files) { note.set("image", .text(ExactString(picture))) }
         try Data(JSONText.file(note)).write(to: staged.appendingPathComponent("library.json"))
-        let target = current.flatMap { $0.isBuiltIn ? nil : $0.folder.deletingLastPathComponent() } ?? root.appendingPathComponent(declared.template.id, isDirectory: true)
-        guard (try? target.checkResourceIsReachable()) == true else { return try files.moveItem(at: staged, to: target) }
+        let target = root.appendingPathComponent(declared.template.id, isDirectory: true), place = current.flatMap { $0.isBuiltIn ? nil : $0.folder.deletingLastPathComponent() } ?? target
+        guard (try? place.checkResourceIsReachable()) == true else { return try files.moveItem(at: staged, to: target) }
         // Aside first, so that nothing of the two is ever mixed.
         let old = root.appendingPathComponent(Self.replaced + UUID().uuidString.lowercased(), isDirectory: true)
-        try files.moveItem(at: target, to: old)
+        try files.moveItem(at: place, to: old)
         do { try files.moveItem(at: staged, to: target) } catch {
-            try? files.moveItem(at: old, to: target)
+            try? files.moveItem(at: old, to: place)
             throw error
         }
-        try? trash(old)
+        do { try trash(old) } catch {
+            // The user was told that they would find it there. If this fails too, `tidy` sees to it.
+            try files.moveItem(at: target, to: staged)
+            try files.moveItem(at: old, to: place)
+            throw TemplateProblem("The version in the library could not be moved to the Trash, so it was kept. " + error.localizedDescription)
+        }
     }
 
     /// What an import that was cut off has left: one that was moved aside comes back unless its successor is there, and then goes to the Trash; a copy that never got its name is removed.

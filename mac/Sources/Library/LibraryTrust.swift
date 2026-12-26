@@ -25,6 +25,15 @@ public final class LibraryTrust: Sendable {
     public func allowed(_ hash: String) -> [String] { lock.withLock { read()[hash]?["origins"] as? [String] ?? [] } }
     /// Whether it may reach all of these. True for a template that declares none.
     public func allows(_ sites: [String], hash: String) -> Bool { sites.isEmpty || Set(sites).isSubset(of: allowed(hash)) }
+    /// The sites that a book made from this template may reach without the user being asked again: all that it declares, or nil where they are to be asked. An imported one is not trusted for having
+    /// the ID of one of the app's. `isOwn`: its files are those of one that ImageFlow ships or has shipped.
+    public func sites(of template: LibraryTemplate, isOwn: Bool) -> [String]? {
+        template.isBuiltIn || isOwn || allows(template.network, hash: template.hash) ? template.network : nil
+    }
+    /// The sites that a picture of this template is drawn with, for one that lacks a picture. nil where none can be drawn, or not yet: without its sites it would lack something.
+    public func sitesToDraw(_ template: LibraryTemplate, isOwn: Bool) -> [String]? {
+        template.picture == nil && template.unavailable == nil && template.openingSpreads > 0 ? sites(of: template, isOwn: isOwn) : nil
+    }
     public func allow(_ sites: [String], hash: String, id: String, version: String) throws {
         try update { $0[hash] = ["origins": Set(sites).sorted(), "id": id, "version": version, "allowedAt": LibraryTime.text(Date())] }
     }

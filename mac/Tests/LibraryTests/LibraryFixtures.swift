@@ -16,6 +16,8 @@ class LibraryTestCase: XCTestCase {
     private(set) var work: URL!
     /// What was moved to the Trash, and how often a template was loaded.
     let trashed = Box<[String]>([]), probes = Box(0)
+    /// The Trash takes nothing. What happens while a template is loaded.
+    let hasNoTrash = Box(false), whileLoading = Box<(@Sendable () -> Void)?>(nil)
 
     override func setUpWithError() throws {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-library-" + UUID().uuidString, isDirectory: true)
@@ -48,12 +50,14 @@ class LibraryTestCase: XCTestCase {
     }
 
     func library(builtIns: [TemplateLibrary.BuiltIn] = [], openings: String = "[]", patience: TimeInterval = 60) -> TemplateLibrary {
-        let (trashed, probes) = (trashed, probes)
+        let (trashed, probes, hasNoTrash, whileLoading) = (trashed, probes, hasNoTrash, whileLoading)
         return TemplateLibrary(root: work.appendingPathComponent("Templates"), builtIns: builtIns, caches: work.appendingPathComponent("caches"), version: "1", sdk: nil, patience: patience, trash: { folder in
+            if hasNoTrash.value { throw CocoaError(.featureUnsupported) }
             trashed.value.append(folder.lastPathComponent)
             try FileManager.default.removeItem(at: folder)
         }) { files in
             probes.value += 1
+            whileLoading.value?()
             let words = String(decoding: files.files["index.tsx"]!, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
             if words[0] == "broken" { throw TemplateProblem("It is broken.") }
             return Self.answer(id: words[0], version: words[1], openings: openings)

@@ -47,7 +47,7 @@ final class TemplateArchiveTests: XCTestCase {
         XCTAssertEqual(found["index.tsx"], Data("code".utf8))
     }
 
-    func testWhatCouldDoHarmIsRefused() {
+    func testWhatCouldDoHarmIsRefused() throws {
         func refusal(_ data: Data, line: UInt = #line) -> String {
             do { _ = try TemplateArchive.files(in: data); XCTFail("read", line: line); return "" } catch { return error.localizedDescription }
         }
@@ -55,6 +55,13 @@ final class TemplateArchiveTests: XCTestCase {
         for name in ["../index.tsx", "/index.tsx", "a//b", "C:/a", "a\\b", "./a"] { XCTAssertEqual(refusal(zip([entry("index.tsx"), entry(name)])), start + name + " has a path outside the template.") }
         XCTAssertEqual(refusal(zip([entry("index.tsx"), entry("link", mode: 0o120777)])), start + "link is a symbolic link. Templates must contain their files.")
         XCTAssertEqual(refusal(zip([entry("index.tsx"), entry("index.tsx")])), start + "index.tsx appears twice.")
+        // Refused by what it says of itself, before anything is unpacked.
+        XCTAssertEqual(refusal(zip([entry("index.tsx")] + (0..<TemplateArchive.mostEntries).map { entry("\($0)", "") })), start + "it has too many files.")
+        // The second says that it alone is as large as all may be together.
+        var large = zip([entry("index.tsx"), entry("b")])
+        let size = try XCTUnwrap(large.range(of: Data([0x50, 0x4b, 1, 2]), options: .backwards)).lowerBound + 24
+        large.replaceSubrange(size..<(size + 4), with: withUnsafeBytes(of: UInt32(TemplateArchive.mostBytes).littleEndian) { Data($0) })
+        XCTAssertEqual(refusal(large), start + "it is too large.")
         XCTAssertEqual(refusal(zip([entry("readme.md")])), "This file is not an ImageFlow template: it has no index.tsx.")
         XCTAssertEqual(refusal(Data("no zip at all, and long enough".utf8)), start + "it is not a zip archive.")
         XCTAssertEqual(refusal(Data()), start + "it is not a zip archive.")
