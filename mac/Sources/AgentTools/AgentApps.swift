@@ -119,7 +119,8 @@ public struct AgentApps: Sendable {
         var tried = Set<String>()
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             // The PATH often has one of the installer's folders, or a link into it.
-            guard tried.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().path).inserted, let version = try? await run(path, ["--version"], timeout: 5) else { continue }
+            // The first start of a program can take many seconds on a busy Mac, and one that is given up counts as not there.
+            guard tried.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().path).inserted, let version = try? await run(path, ["--version"], timeout: 15) else { continue }
             if let minimum, !isAtLeast(version, minimum) { continue }
             return path
         }

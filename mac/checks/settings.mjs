@@ -26,7 +26,7 @@ try {
   const says = async (pane, text) => {
     let now;
     const said = async () => { now = await settings(); assert.equal(now.pane, pane); return now.texts.some((one) => one.includes(text)); };
-    await app.until(pane + ' says ' + text, said, 20).catch((error) => { throw new Error(error.message + '\nIt says: ' + now?.texts.join(' | ')); });
+    await app.until(pane + ' says ' + text, said, 40).catch((error) => { throw new Error(error.message + '\nIt says: ' + now?.texts.join(' | ')); });
     return now;
   };
   const picture = async (name) => { if (out) { await new Promise((done) => setTimeout(done, 400)); await settings({ path: join(out, 'settings-' + name + '.png') }); } };

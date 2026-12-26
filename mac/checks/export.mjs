@@ -38,6 +38,10 @@ await withApp({}, async ({ book, request, until, settled, log, quit }) => {
   const { photoPlaces } = await request({ cmd: 'assets', op: 'state' }), placed = Object.keys(photoPlaces).find((id) => photoPlaces[id].length);
   await rm(join(book, JSON.parse(await readFile(join(book, 'photos.json'), 'utf8'))[placed].path));
   await until('the photo is missed', async () => (await request({ cmd: 'assets', op: 'state' })).sourceStates[placed], (now) => now && now !== 'available', 30_000);
+  // An export ends when the book changes under it, so the loss has to have arrived everywhere: a check that knows of it has run to its end.
+  await request({ cmd: 'check', op: 'run' });
+  await until('the Book check', checked, (now) => now.ready && !now.checking && now.findings.some(({ code }) => code === 'source-unavailable'));
+  await settled();
   const print = join(folder, 'print.pdf'), asks = () => until('the question', state, (now) => now.question.length, 120_000);
   await request({ cmd: 'export', op: 'run', path: print, asks: true });
   const { question } = await asks();
