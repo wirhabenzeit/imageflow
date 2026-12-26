@@ -27,6 +27,14 @@ npm run test:mac:headless  # the part that needs no window; it also runs nightly
 
 The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
 
+### Xcode
+
+`mac/ImageFlow.xcodeproj` builds, runs, debugs and profiles the CEF app from Xcode 27. Run `npm ci` and `npm run build` first, as for `mac/build.sh`. The app's target has
+`Sources/App`, `Protocol`, `Canvas`, `Sidebar`, `Assets`, `Inspector`, `Photos`, `Navigation` and the CEF part of `Editor` as folders, so a new file there needs no change of the
+project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, which `mac/build.sh`
+uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. The WebKit build has only the script, and the unit
+tests run with `swift test`, not from the project's scheme.
+
 The CEF build needs no browser outside the app: template code runs in the app's own (see [Template code](#template-code)).
 The WebKit build has none to offer, so it needs Playwright's Chromium (`npx playwright-core install chromium`) to read a
 book's template before it can show the book, and to check and export it. So do the headless checks and the unit tests.

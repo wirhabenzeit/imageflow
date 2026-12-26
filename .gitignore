@@ -12,3 +12,4 @@ mac/service/backend.generated.*.mjs
 mac/service/page-host.generated.js
 mac/service/page-host.generated.*.js
 mac/service/build.generated.json*
+xcuserdata/
