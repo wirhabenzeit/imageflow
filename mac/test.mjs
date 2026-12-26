@@ -13,7 +13,7 @@ const unknown = given.filter((name) => !targets.includes(name));
 if (unknown.length) { console.error('No such target: ' + unknown.join(', ') + '. There are: ' + targets.join(', ')); process.exit(2); }
 
 /** Of about the same length; a new target joins the last. */
-const groups = [['SyncTests'], ['BookCoreTests', 'EditingTests'], ['BookTests', 'AgentToolsTests']];
+const groups = [['SyncTests'], ['BookCoreTests'], ['BookTests', 'AgentToolsTests']];
 groups.push(targets.filter((name) => !groups.flat().includes(name)));
 
 try { execFileSync('swift', ['build', '--package-path', mac, '--build-tests'], { stdio: 'inherit' }); } catch { process.exit(1); }
