@@ -92,6 +92,16 @@ final class LibraryToolsTests: LibraryTestCase {
         let older = try await save(tools, current)
         XCTAssertEqual(older.status, .replaced)
 
+        // One that cannot be loaded now has no version to compare with: it may be a later one.
+        let index = library.root.appendingPathComponent("travel/template/index.tsx")
+        try Data("broken".utf8).write(to: index)
+        try bookHas("travel", "9")
+        let unknown = try await save(tools), kept = await hash(library)
+        XCTAssertEqual([unknown.status == .conflict, unknown.reason == .changed, unknown.current?.hash == kept], [true, true, true])
+        XCTAssertEqual(try String(contentsOf: index, encoding: .utf8), "broken")
+        let named = try await save(tools, kept)
+        XCTAssertEqual(named.status, .replaced)
+
         try bookHas("starter", "9")
         let shipped = await hash(library, "starter"), refused = try await save(tools)
         XCTAssertEqual(refused.reason, .builtIn)

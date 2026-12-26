@@ -120,6 +120,7 @@ public struct LibraryTools: Sendable {
             case .replacedMeanwhile: notice = "replaceHash does not match the library entry with this ID, which may have changed. Call list_library_templates and decide again."
             case .builtIn: notice = "This ID belongs to a template that ships with ImageFlow. Give the template its own id, or pass replaceHash to hide the built-in template behind this one."
             case _ where current.id != id: notice = "The library has “\(current.id)” in the place of this template: their IDs differ only in upper and lower case. Give the template its own id, or pass replaceHash to replace that entry."
+            case .changed where current.unavailable != nil: notice = "The library’s entry with this ID cannot be loaded at the moment, so it may be a later version. Pass replaceHash to replace it."
             case .changed: notice = "The library has other files under this ID and version. Raise version in the template declaration and save again, or pass replaceHash to replace the entry."
             case .older: notice = "The library has a later version of this template. Raise version, or pass replaceHash to replace the later version."
             }
