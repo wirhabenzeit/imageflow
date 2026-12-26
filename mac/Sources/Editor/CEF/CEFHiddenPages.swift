@@ -63,6 +63,7 @@ private final class CEFHiddenPages: HiddenPageHost {
     }
 
     var printFolder: String?
+    var sites: ReachableSites?
 
     private var pages: [String: Page] = [:]
     /// Pages closed by name. A close can overtake its own open, which then must not make the page.
@@ -75,7 +76,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         if stopped || closed.contains(id) { return .closed }
         guard pages[id] == nil else { return .failed("A page of this name is open.") }
         guard pages.values.filter({ !$0.isView }).count < Self.maxPages else { return .failed("Too many hidden pages are open.") }
-        guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [])
+        guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [], sites: sites)
         else { return .failed("No hidden page is made for this address.") }
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(request.maxRequests), printing: request.print == true)
         guard make(id, page, url: request.url, viewport: CGSize(width: 1200, height: 900), scale: 1, load: load)
@@ -90,7 +91,7 @@ private final class CEFHiddenPages: HiddenPageHost {
     func openView(_ id: String, url: String, network: [String], viewport: CGSize, scale: Double,
                   load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? {
         guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
-              let rule = HiddenPageRule(url: url, network: network, storesPictures: true) else { return nil }
+              let rule = HiddenPageRule(url: url, network: network, sites: sites, storesPictures: true) else { return nil }
         // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
         guard make(id, page, url: url, viewport: viewport, scale: scale, load: load, answer: answer) else { return nil }
@@ -106,9 +107,25 @@ private final class CEFHiddenPages: HiddenPageHost {
         delegate.deviceScale = scale
         if let answer { Self.answer(delegate, id, page.requests, records, answer) }
         page.native = IFHiddenPage(url: url, delegate: delegate)
-        if page.native != nil { return true }
+        if let native = page.native {
+            follow(native, page.rule)
+            return true
+        }
         close(id)
         return false
+    }
+
+    /// Keeps the proxy of a page, for what no request handler sees, to the sites of now. The page is held weakly and not by its name: a closed one runs until Chromium has ended it.
+    private func follow(_ native: IFHiddenPage, _ rule: HiddenPageRule) {
+        guard let sites, !rule.origins.isEmpty else { return }
+        var known = rule.reachable
+        sites.follow { [weak native] in
+            guard let native else { return false }
+            let now = rule.reachable
+            if now != known { native.setProxy(HiddenPageProxy(now, route: HiddenPageProxy.systemRoute).preference) }
+            known = now
+            return true
+        }
     }
 
     func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply {
@@ -369,7 +386,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let records = self.records
         delegate.printing = page.printing
         delegate.isView = page.isView
-        delegate.proxy = HiddenPageProxy(rule.origins, route: HiddenPageProxy.systemRoute).preference
+        delegate.proxy = HiddenPageProxy(rule.reachable, route: HiddenPageProxy.systemRoute).preference
         delegate.localNetwork = rule.origins.contains(where: \.isLocal)
         // These three come on CEF's IO thread and must not touch the host.
         delegate.access = { @Sendable url, method in

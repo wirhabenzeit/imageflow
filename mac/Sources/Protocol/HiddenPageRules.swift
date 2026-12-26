@@ -60,8 +60,8 @@ struct HiddenPageOrigin: Equatable, Sendable {
     }
 }
 
-/// The sites that the template of one open book may reach now. Every page of the book asks here, whatever the document service says: its editor for each request, a hidden page
-/// when it is made. Safe on any thread.
+/// The sites that the template of one open book may reach now. Every page of the book asks here for each request, whatever the document service says: its editor, and a hidden page,
+/// which reaches those of them that it was made with. Safe on any thread.
 final class ReachableSites: @unchecked Sendable {
     private let lock = NSLock()
     private var names: Set<String> = [], origins: [HiddenPageOrigin] = []
@@ -84,6 +84,10 @@ final class ReachableSites: @unchecked Sendable {
     func among(_ sites: [String]) -> [String] {
         let known: Set<String> = lock.withLock { names }
         return sites.filter { known.contains($0) }
+    }
+    func among(_ sites: [HiddenPageOrigin]) -> [HiddenPageOrigin] {
+        let known: [HiddenPageOrigin] = lock.withLock { origins }
+        return sites.filter(known.contains)
     }
     func allow(_ url: URLComponents) -> Bool {
         let known: [HiddenPageOrigin] = lock.withLock { origins }
@@ -182,6 +186,8 @@ final class HiddenPageRule: @unchecked Sendable {
 
     let url: String
     let origins: [HiddenPageOrigin]
+    /// What the book may reach now, which can be less than when the page was made. Nil for a page of no open book.
+    private let sites: ReachableSites?
     private let host: String
     /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do
     /// (desktop/preview-picture-cache.ts). No other page sends anything.
@@ -192,14 +198,18 @@ final class HiddenPageRule: @unchecked Sendable {
 
     /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name. A network entry that is no
     /// origin allows nothing.
-    init?(url: String, network: [String] = [], storesPictures: Bool = false) {
+    init?(url: String, network: [String] = [], sites: ReachableSites? = nil, storesPictures: Bool = false) {
         guard let host = Self.pageHost(url) else { return nil }
         self.url = url
         self.host = host
+        self.sites = sites
         self.storesPictures = storesPictures
         destination = url
         origins = network.compactMap(HiddenPageOrigin.init)
     }
+
+    /// The origins that the page may still reach, for its proxy.
+    var reachable: [HiddenPageOrigin] { sites?.among(origins) ?? origins }
 
     private static func pageHost(_ url: String) -> String? {
         guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
@@ -217,7 +227,7 @@ final class HiddenPageRule: @unchecked Sendable {
             return method == "GET" || (method == "PUT" && storesPictures && Self.isPicture(parts.percentEncodedPath))
                 ? .own : .refused
         }
-        return origins.contains { $0.allows(parts) } ? .network : .refused
+        return origins.contains { $0.allows(parts) } && sites?.allow(parts) != false ? .network : .refused
     }
 
     /// An entry of a render's picture cache.

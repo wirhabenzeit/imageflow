@@ -45,6 +45,20 @@ final class HiddenPageRulesTests: XCTestCase {
                        "nothing without a list")
     }
 
+    func testAPageThatIsThereLosesTheSitesThatItsBookLoses() throws {
+        let sites = ReachableSites(), tile = "https://tiles.example/1.png", other = "https://other.example/"
+        sites.set(["https://tiles.example"])
+        let rule = try XCTUnwrap(HiddenPageRule(url: url, network: ["https://tiles.example"], sites: sites))
+        XCTAssertEqual(rule.access(tile, method: "GET"), .network)
+        sites.set([])
+        XCTAssertEqual(rule.access(tile, method: "GET"), .refused, "the trust was taken back")
+        XCTAssertEqual(rule.reachable, [])
+        XCTAssertEqual(rule.access(url, method: "GET"), .own)
+        sites.set(["https://tiles.example", "https://other.example"])
+        XCTAssertEqual(rule.access(tile, method: "GET"), .network)
+        XCTAssertEqual(rule.access(other, method: "GET"), .refused, "it was made without this one")
+    }
+
     func testTheProxyIsNowhereButForTheAllowedOrigins() throws {
         XCTAssertEqual(HiddenPageProxy([]), .fixed(bypass: "<-loopback>"))
         let origins = try ["https://*.maps.example", "http://localhost:8080"].map { try XCTUnwrap(HiddenPageOrigin($0)) }

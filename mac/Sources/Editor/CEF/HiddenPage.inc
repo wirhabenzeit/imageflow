@@ -47,6 +47,7 @@
   NSMutableDictionary<NSNumber *, IFHiddenPageResult> *_pending;
   NSMutableDictionary<NSNumber *, NSNumber *> *_limits;
   int _lastMessage;
+  BOOL _contextReady;  // the context has its proxy, and takes another
   BOOL _creating;  // the browser was asked for and has not arrived
   BOOL _closing;
   BOOL _closeSent;  // CEF was told to close the browser
@@ -778,6 +779,7 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
         page->_delegate.gone(@"failed", @"The page's restrictions could not be set.");
         return;
       }
+      page->_contextReady = YES;
       // The page's context is its own and in memory, so this is for this page alone.
       if (page->_delegate.localNetwork) IFHPAllowLocalNetwork(context, page->_url);
       cef_window_info_t window{};
@@ -974,6 +976,12 @@ bool IFHiddenPagesLeft() {
   _url = [url copy];
   _committed = NO;
   IFLoadURLInBrowser(_browser, url);
+}
+
+- (void)setProxy:(NSDictionary<NSString *, NSString *> *)proxy {
+  if (_closed || !gCEFInitialized || gCEFStopping) return;
+  _delegate.proxy = proxy;  // what a context that is not ready yet begins with
+  if (_contextReady && !IFHPPrefer(_context, @"proxy", proxy)) _delegate.gone(@"failed", @"The page's restrictions could not be set.");
 }
 
 - (void)resize:(CGSize)size {

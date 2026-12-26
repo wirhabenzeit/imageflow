@@ -43,6 +43,7 @@ final class SwiftPages {
 
     init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ template: BookTemplate, _ declarations: TemplatePages, _ sites: ReachableSites, _ host: HiddenPageHost) {
         (self.queue, self.pictures, self.template, self.sites, self.host) = (queue, pictures, template, sites, host)
+        host.sites = sites
         // The live page shows an edit, and asks for its pages, before they are made.
         server = BookPageServer(app: Self.editor, files: pictures?.libraries.pageFiles, store: Self.store, patience: .seconds(10))
         page = EditorPage(server, scope: scope) { [weak declarations] in
