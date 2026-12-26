@@ -110,7 +110,7 @@ struct FileStamp: Equatable, Sendable {
 
 enum PictureCacheFolder {
     /// Evicts by last use down to `maximumBytes`. Files that are neither `ours` nor `abandoned` stay as they are.
-    static func prune(_ folder: URL, maximumBytes: Int, abandoned: (String) -> Bool, before day: Double, ours: (String) -> Bool) {
+    static func prune(_ folder: URL, maximumBytes: Int, abandoned: (String) -> Bool, before day: Double, evict: (URL) -> Void = { unlink($0.path) }, ours: (String) -> Bool) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         var files: [(path: String, size: Int, used: Double)] = []
         for name in names {
@@ -125,8 +125,16 @@ enum PictureCacheFolder {
             if bytes <= maximumBytes { break }
             // A book may have been opened since the list was made.
             guard ours(URL(fileURLWithPath: file.path).lastPathComponent) else { bytes -= file.size; continue }
-            unlink(file.path)
+            evict(URL(fileURLWithPath: file.path))
             bytes -= file.size
         }
+    }
+
+    /// Before a file gets a name by which it is trusted: a power loss then leaves all of it or none. F_FULLFSYNC reaches the disk itself; some network volumes have only fsync.
+    static func sync(_ file: URL) throws {
+        let handle = open(file.path, O_RDONLY | O_CLOEXEC)
+        guard handle >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(handle) }
+        guard fcntl(handle, F_FULLFSYNC) == 0 || fsync(handle) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 }

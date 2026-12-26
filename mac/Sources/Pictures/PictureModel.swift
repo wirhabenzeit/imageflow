@@ -95,6 +95,9 @@ struct PictureRevisions: Hashable, Sendable {
     var contentRevision: String?
     /// What previews follow.
     var contentKey: String { contentRevision ?? revision }
+    /// What a picture for print follows. The hash of Lightroom's develop settings may miss an edit, so there any change counts (docs/decisions/0011-lightroom-classic.md, "never trust a
+    /// stale print render"). In Photos the content revision moves with every visual edit (0013-apple-photos.md), and the revision adds only the caption.
+    func printKey(in library: PictureProviderKind) -> String { library == .lightroom ? revision : contentKey }
 }
 
 struct PictureCapture: Hashable, Sendable {

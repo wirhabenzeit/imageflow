@@ -48,7 +48,8 @@ type_checker() {
   # It does not start without this file beside it, which it does not read. A link, since a file that is no program cannot be signed there.
   ln -sf ../Resources/template-types/lib/lib.d.ts "$1/Helpers/lib.d.ts"
   cp authoring/*.d.ts "$types/imageflow"
-  for folder in @types/react csstype; do cp "node_modules/$folder"/{LICENSE,package.json,*.d.ts} "$types/${folder##*/}"; done
+  # Whole: they are written into books too, byte for byte as the Electron app writes them (mac/Sources/TemplateCompiler/AuthoringSDK.swift).
+  for folder in @types/react csstype; do cp -R "node_modules/$folder/" "$types/${folder##*/}"; done
 }
 # The built editor app, in which the app runs templates (mac/Sources/App/TemplatePages.swift). A copy, so that the app has it wherever it is.
 editor_app() {
@@ -90,6 +91,8 @@ agent_helper() {
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
   # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
   cp resources/extension-icon.png "$1/Resources/agents/"
+  # What check_book has of the Electron app (mac/service/agent-checks.ts).
+  cp mac/service/agent-checks.generated.js "$1/Resources/agents/agent-checks.js"
   cp -R skills "$1/Resources/skills"
   # Of the packages the MCP target of the SDK names.
   for name in swift-sdk swift-log swift-crypto swift-system Yams; do

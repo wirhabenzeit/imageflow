@@ -256,6 +256,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.onExportClick = { [weak self] in self?.exportClicked() }
         chrome.onExportContent = { [weak self] in self?.exportContent() }
         chrome.onExportCover = { [weak self] in self?.exportCover() }
+        chrome.onExportProof = { [weak self] in self?.exportProof() }
         chrome.onPresent = { [weak book] in book?.togglePresentation() }
         chrome.onToggleFocusMode = { [weak self] in self?.toggleFocusMode() }
     }
@@ -349,6 +350,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     }
     @objc func exportContent() { book.jobs.export(cover: false) }
     @objc func exportCover() { book.jobs.export(cover: true) }
+    @objc func exportProof() { book.jobs.exportProof() }
 
     @objc func zoomActualSize() {
         if book.zoomsPresentation(.zoomFit) { return }
@@ -412,6 +414,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.isExporting = book.jobs.exporting
         chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
+        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExportProof
         chrome.canPresent = book.offersPresentation
         chrome.isFocusMode = book.isFocusMode
         chrome.sidebarMode = book.sidebar.mode
@@ -467,7 +470,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         }
         switch id {
         case "sidebar", "inspector": return PanelMode.allCases.map(\.title)
-        case "export": return ["Export Content PDF…", "Export Cover PDF…"]
+        case "export": return ["Export Content PDF…", "Export Cover PDF…", "Export Proof…"]
         default: return nil
         }
     }
@@ -489,10 +492,10 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
             case "export":
                 menu = NSMenu()
                 menu.autoenablesItems = false
-                for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover))].enumerated() {
+                for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover)), ("Export Proof…", #selector(exportProof))].enumerated() {
                     let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
                     item.target = self
-                    item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
+                    item.isEnabled = !book.jobs.exporting && (index == 2 ? book.jobs.canExportProof : book.jobs.canExport(cover: index == 1))
                 }
                 anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
             default:

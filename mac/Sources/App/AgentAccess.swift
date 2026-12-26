@@ -86,17 +86,19 @@ final class AgentAccess {
         do {
             switch call {
             case .listBooks: return try await AgentValue(encoding: listBooks(for: caller))
-            case .applyBookChanges(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.apply(request, by: caller) })
+            case .applyBookChanges(let request): return try await editing(request.project, request.dryRun ? nil : caller) { try await AgentValue(encoding: $0.apply(request, by: caller)) }
             case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
             case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
+            case .checkBook(let request): return try await AgentValue(encoding: book(request.project).check(request, by: caller))
+            case .rebuildDependencies(let request): return try await AgentValue(encoding: book(request.project).rebuildPackages(request))
             case .inspectBook(let request):
                 let document = try document(request.project)
                 return try await AgentValue(encoding: document.agent.inspect(request, by: caller, sync: document.agentSync))
-            case .importSources(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.importSources(request, by: caller) })
-            case .renameSource(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.renameSource(request, by: caller) })
+            case .importSources(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.importSources(request, by: caller)) }
+            case .renameSource(let request): return try await editing(request.project, caller) { try await AgentValue(encoding: $0.renameSource(request, by: caller)) }
             case .resolveSyncConflicts(let request): return try await AgentValue(encoding: resolve(request, caller))
             default:
-                let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
+                let tools = "list_books, get_authoring_context, inspect_book, check_book, rebuild_dependencies, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
                 throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
             }
         } catch let failure as AgentFailure { return failure.result }
@@ -107,10 +109,13 @@ final class AgentAccess {
     }
     private func book(_ handle: String) throws -> AgentBook { try document(handle).agent }
     /// Changes of an agent are sent soon after it has made them, not once the user has been idle.
-    private func editing<Answer>(_ handle: String, _ edit: (AgentBook) async throws -> Answer) async throws -> Answer {
-        let document = try document(handle), answer = try await edit(document.agent)
+    /// `caller`: nil for a dry run.
+    private func editing(_ handle: String, _ caller: AgentCaller?, _ edit: (AgentBook) async throws -> AgentValue) async throws -> AgentValue {
+        let document = try document(handle), sync = caller == nil ? nil : document.agentSync
+        let notice = await sync?.noticeForWrite(), answer = try await edit(document.agent)
         document.sync?.agentFinished()
-        return answer
+        guard let sync, let caller, let notice else { return answer }
+        return await sync.told(notice, in: answer, to: caller)
     }
 
     private func resolve(_ request: ResolveSyncConflictsArguments, _ caller: AgentCaller) async throws -> ResolveSyncConflictsResult {

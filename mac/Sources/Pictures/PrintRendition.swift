@@ -5,8 +5,8 @@ import ImageIO
 
 /// A picture as a printed page takes it (`photoFile` of desktop/photos.ts, rendition `export`): turned, in sRGB, and with no more pixels than the page has use for.
 enum PrintRendition {
-    /// Sharp writes these at 95 of mozjpeg's scale without subsampling the colours. ImageIO's scale is another one: see mac/README.md for how this was chosen.
-    static let quality = 0.98
+    /// As sharp writes these for the Electron app, on libjpeg's scale and with the colours at full resolution (`FullColorJPEG`).
+    static let quality = 95
 
     /// The pixels across the turned picture when it has more than `width`; nil when it is to stay as it is.
     static func scaled(_ size: (width: Int, height: Int), _ turn: PictureRenditions.Turn, to width: Int?) -> Int? {

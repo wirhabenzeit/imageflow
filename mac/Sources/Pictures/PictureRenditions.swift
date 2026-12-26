@@ -5,7 +5,7 @@ import ImageIO
 /// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
 /// previews, made by ImageIO. The folder, file names, keys and sizes are those of desktop/photos.ts and
 /// desktop/rendition-cache.ts (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
-/// app is there at once. So are those for print (`-export`, `PrintRendition`).
+/// app is there at once. Those for print have a name of their own (`-print`, `PrintRendition`): earlier versions wrote `-export` with halved colours.
 final class PictureRenditions: @unchecked Sendable {
     static let maximumBytes = 512 * 1024 * 1024
     private static let quality = 0.86
@@ -142,7 +142,7 @@ final class PictureRenditions: @unchecked Sendable {
         let lies = properties[kCGImagePropertyOrientation] as? Int ?? 1 >= 5
         let width = PrintRendition.scaled(lies ? (stored.height, stored.width) : stored, turn, to: width)
         if width == nil, turn.isUpright, PrintRendition.isUsable(asItIs: properties, type: CGImageSourceGetType(image) as String?) { return source.file }
-        let name = source.key + "-export" + (width.map { "-\($0)" } ?? "") + turn.suffix
+        let name = source.key + "-print" + (width.map { "-\($0)" } ?? "") + turn.suffix
         return try await made(name, on: printing, 1) { try self.makePrint(source, width, turn, name) }
     }
 
@@ -199,16 +199,18 @@ final class PictureRenditions: @unchecked Sendable {
         let transparent = Self.isTransparent(decoded)
         var drawn = try Self.drawn(decoded, turn, transparent: transparent)
         if let width { drawn = try PrintRendition.scale(drawn, to: width, transparent: transparent) }
-        return try write(PicturePreview.encode(drawn, as: transparent ? .png : .jpeg, quality: PrintRendition.quality), of: source, name, transparent)
+        return try write(transparent ? PicturePreview.encode(drawn, as: .png, quality: 1) : FullColorJPEG.encode(drawn, quality: PrintRendition.quality), of: source, name, transparent, isForPrint: true)
     }
     private static func isTransparent(_ image: CGImage) -> Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) }
 
-    private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool) throws -> URL {
+    private func write(_ data: Data, of source: Source, _ name: String, _ transparent: Bool, isForPrint: Bool = false) throws -> URL {
         guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
         let staging = folder.appendingPathComponent(".render-" + UUID().uuidString.lowercased() + ".tmp")
         let file = folder.appendingPathComponent(name + (transparent ? ".png" : ".jpg"))
         do {
             try data.write(to: staging, options: .withoutOverwriting)
+            // Another export will print it without a look.
+            if isForPrint { try PictureCacheFolder.sync(staging) }
             guard rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch { unlink(staging.path); throw error }
         return file
@@ -235,7 +237,7 @@ final class PictureRenditions: @unchecked Sendable {
         return made
     }
 
-    private static let names = try! NSRegularExpression(pattern: #"^[a-f0-9]{64}-(?:thumb|preview|export)(?:-\d+)?(?:-t\d+m?)?\.(?:jpg|png)$"#)
+    private static let names = try! NSRegularExpression(pattern: #"^[a-f0-9]{64}-(?:thumb|preview|export|print)(?:-\d+)?(?:-t\d+m?)?\.(?:jpg|png)$"#)
 
     /// By last use. A list that lacks one of its own then has it made again. Also what a crash left half-written over a day ago.
     func prune(maximumBytes: Int = PictureRenditions.maximumBytes) {

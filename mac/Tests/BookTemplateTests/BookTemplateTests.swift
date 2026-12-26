@@ -299,6 +299,23 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertEqual(changes.count, 3, "each rebuild that brought something was one change")
     }
 
+    func testARebuildSaysWhatItDidNotWriteBesideTheBundle() async throws {
+        let packages = Packages(), (session, _, index) = try await open("one"), folder = index.deletingLastPathComponent(), files = FileManager.default
+        let none = AuthoringSDK(types: work.appendingPathComponent("no types"), skills: work.appendingPathComponent("skills")), shared = work.appendingPathComponent("shared/skills/imageflow-templates/SKILL.md")
+        try files.createDirectory(at: shared.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: work.appendingPathComponent("skills/imageflow-templates"), withIntermediateDirectories: true)
+        try Data("Shared".utf8).write(to: shared)
+        try files.createSymbolicLink(at: folder.deletingLastPathComponent().appendingPathComponent(".claude"), withDestinationURL: work.appendingPathComponent("shared"))
+        let template = BookTemplate(session, compiler: compiler, packages: packages, sdk: none, cache: cache)
+        packages.build = PackageBuild(vendor: ["manifest.json": Data("1".utf8)])
+        let build = try await template.rebuildPackages()
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("vendor/manifest.json")), Data("1".utf8))
+        XCTAssertEqual(build.unwritten.count, 2)
+        XCTAssertTrue(build.unwritten.first?.hasPrefix("template/.imageflow-sdk could not be written: ") ?? false)
+        XCTAssertEqual(build.unwritten.last, ".claude/skills/imageflow-templates was left as it is, because .claude is a link to another place.")
+        XCTAssertEqual(try String(contentsOf: shared, encoding: .utf8), "Shared")
+    }
+
     func testAnAppWithoutPackagesSaysSoAndAClosedBookGetsNone() async throws {
         let (session, plain, index) = try await open("one"), packages = Packages()
         do { _ = try await plain.rebuildPackages(); XCTFail("rebuilt") } catch { XCTAssertEqual(error as? TemplatePackagesFailure, .unavailable("This app cannot install template packages.")) }

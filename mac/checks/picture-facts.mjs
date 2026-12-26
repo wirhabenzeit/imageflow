@@ -258,7 +258,11 @@ try {
   assert.equal(outcome, 'saved:' + pdf);
   const originals = lightroom.jobs.slice(jobs).filter(({ type }) => type === 'render');
   assert.deepEqual([originals.flatMap(job => job.uuids).sort(), originals.map(job => job.size === 'preview').some(Boolean)], [[uuid(0), uuid(1)], false]);
-  console.log('ok   an export: it got the originals of the placed pictures');
+  const again = join(work, 'Again.pdf'), rendered = lightroom.jobs.filter(({ type }) => type === 'render').length;
+  await app.tell({ cmd: 'export', op: 'run', path: again });
+  assert.equal(await until('the second export to end', async () => { const now = await app.tell({ cmd: 'export', op: 'state' }); return !now.exporting && now.outcome; }, 90), 'saved:' + again);
+  assert.equal(lightroom.jobs.filter(({ type }) => type === 'render').length, rendered, 'the originals of the first export serve again');
+  console.log('ok   an export: it got the originals of the placed pictures, and the next one had them already');
   await app.quit();
   await lightroom.quit(true);
 } catch (error) {

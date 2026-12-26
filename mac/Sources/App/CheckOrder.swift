@@ -89,6 +89,20 @@ struct CheckOrder<State: Hashable, Report> {
         if known.count > Self.mostKnown { known.removeFirst() }
     }
 
+    /// What is known of a book in this state.
+    func report(of state: State) -> Report? { known.last { $0.state == state }?.report }
+    /// A print of the book has a report too. `state`: of which book it says all that a check would, which then needs none; nil if a check is to follow.
+    /// One by hand goes on.
+    mutating func printed(_ report: Report, state: State?) {
+        guard running?.byHand != true else { return }
+        self.report = report
+        guard let state else { return }
+        (running, dueAt) = (nil, nil)
+        known.removeAll { $0.state == state }
+        known.append((state, report))
+        if known.count > Self.mostKnown { known.removeFirst() }
+    }
+
     /// The check could not be made.
     mutating func gaveUp(_ run: Run) {
         if isRunning(run) { running = nil }

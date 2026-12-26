@@ -33,7 +33,7 @@ try {
   if (out) await writeFile(join(out, 'menus-with-a-book.txt'), listed(now));
   assert.deepEqual(now.map(({ title }) => title), ['ImageFlow', 'File', 'Edit', 'Book', 'Assets', 'View', 'Window', 'Help']);
   keys(now, always);
-  keys(now, [['File › Export PDF…', '⌘E'], ['Book › New Spread', '⇧⌘N'], ['Book › Duplicate Spread', '⌘D'], ['Book › Delete Spread', ''], ['Book › Move Up', '⌥⌘↑'], ['Book › Move Down', '⌥⌘↓'],
+  keys(now, [['File › Export PDF…', '⌘E'], ['File › Export Proof…', '⌥⌘E'], ['Book › New Spread', '⇧⌘N'], ['Book › Duplicate Spread', '⌘D'], ['Book › Delete Spread', ''], ['Book › Move Up', '⌥⌘↑'], ['Book › Move Down', '⌥⌘↓'],
     ['Book › Swap Pages', ''], ['Book › Check Book', '⇧⌘K'], ['Assets › Copy Imported Files into Book', ''], ['View › Hide Sidebar', '⌃⌘S'], ['View › Hide Inspector', '⌥⌘I'], ['View › Hide Assets', '⌥⌘3'], ['View › Zoom In', '⌘+'], ['View › Presentation', '⇧W']]);
   assert.ok(find(now, 'ImageFlow', 'Services'));
   assert.equal(find(now, 'View').filter(({ title, hidden }) => title === 'Enter Full Screen' && !hidden).length, 1);

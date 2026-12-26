@@ -6,10 +6,13 @@ import ImageFlowBookCore
 /// which are the ones in docs/ (scripts/docs-topics.mjs).
 public struct AgentReference: Sendable {
     private let folder: URL, summary: URL
+    /// The code that says what a check draws and finds (`CheckScript`).
+    let checks: URL
     /// The folders `skills` and `agents` in the resources of the app.
     public init(skills: URL, agents: URL) {
         folder = skills.appendingPathComponent("imageflow-templates", isDirectory: true)
         summary = agents.appendingPathComponent("mcp-context.json")
+        checks = agents.appendingPathComponent("agent-checks.js")
     }
 
     /// Written by scripts/generate-mcp-contract.mjs from src/authoring-context.ts.

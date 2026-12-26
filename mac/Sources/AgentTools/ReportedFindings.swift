@@ -23,5 +23,10 @@ struct ReportedFindings {
         known.append((session, keys))
         if known.count > Self.maximumSessions { known.removeFirst() }
     }
-    private static func key(_ finding: AgentDiagnostic) throws -> String { try AgentValue(encoding: finding).text }
+    /// The time a slow layout took differs in every check: it is the same finding all the same.
+    private static func key(_ finding: AgentDiagnostic) throws -> String {
+        let all = try AgentValue(encoding: finding)
+        guard finding.code == "layout-slow", let fields = all.value.record else { return all.text }
+        return AgentValue(.record(Record(["code": fields["code"], "location": fields["location"], "layout": fields["details"]?.record?["layout"]]))).text
+    }
 }

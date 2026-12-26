@@ -3,6 +3,7 @@ import Foundation
 import ImageFlowAgents
 import ImageFlowBook
 import ImageFlowBookCore
+import ImageFlowTemplateCompiler
 
 /// `get_authoring_context`: what an agent has to know before it edits a template (desktop/authoring-service.ts).
 struct AuthoringContext: Sendable {
@@ -39,6 +40,14 @@ struct AuthoringContext: Sendable {
         }
         result.diagnostics = findings
         return result
+    }
+
+    static func sdk(_ state: AuthoringSDK.State) -> AgentValue {
+        var said: [(ExactString, Value)] = [("snapshot", .text(ExactString(state.rawValue)))]
+        if state == .stale {
+            said.append(("notice", .text("template/.imageflow-sdk is from an earlier ImageFlow version and lacks newer API declarations, so editor tooling may flag code that renders fine. Type checks here use the installed SDK. Call rebuild_dependencies to refresh it.")))
+        }
+        return AgentValue(.record(AgentFailure.record(said)))
     }
 
     // MARK: Files

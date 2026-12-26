@@ -259,14 +259,6 @@ final class BookInspectionTests: AgentToolsTestCase {
         XCTAssertNil(spreads.activeEditor)
     }
 
-    func testElementsAreNotThereYet() async throws {
-        let book = try await starter()
-        do {
-            _ = try await inspect(book, .elements) { $0.spread = "coast" }
-            XCTFail("There is no rendered page.")
-        } catch let failure as AgentFailure { XCTAssertEqual(failure.code, "TOOL_NOT_AVAILABLE") }
-    }
-
     func testAPhotoThatCannotBeDrawnSaysWhy() async throws {
         let book = try await starter(), ids = book.window.photos.keys.sorted()
         book.window.photos[ids[0]] = AgentPicture(fact: nil, file: nil, thumbnail: nil, problem: "The drive is not connected.")

@@ -424,6 +424,18 @@ actor BookPictures {
         return result.wanted.isEmpty ? next : state
     }
 
+    /// The revisions the libraries have of these pictures now, of those that can be read.
+    nonisolated func revisions(of all: [PictureReference]) async -> [String: PictureRevisions] {
+        await withTaskGroup(of: [String: PictureRevisions].self) { group in
+            for (kind, own) in Dictionary(grouping: all, by: \.locator.provider) {
+                guard let provider = providers[kind] else { continue }
+                group.addTask {
+                    Dictionary(zip(own, await provider.observe(own)).compactMap { picture, found in (try? found.get()).map { (picture.id, $0.revisions) } }, uniquingKeysWith: { first, _ in first })
+                }
+            }
+            return await group.reduce(into: [:]) { $0.merge($1) { first, _ in first } }
+        }
+    }
     /// Full-resolution originals, made by each picture's library into `staging`. Nothing is kept of them here.
     nonisolated func originals(of all: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
         await withTaskGroup(of: Void.self) { group in

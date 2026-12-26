@@ -59,7 +59,7 @@ final class PrintedBookTests: XCTestCase {
     func testThePagesGetTheirBoxesAndWhatAPrinterRefusesIsNamed() throws {
         let file = folder.appendingPathComponent("finished.pdf")
         let done = try PrintedBook.finish(printed(), plan(), fontNames: ["Inter-Regular"], to: file)
-        XCTAssertEqual(done.warnings, [.init(message: "W", code: nil)])
+        XCTAssertEqual(done.warnings.map { [$0.message, $0.code, $0.spread] }, [["W", nil, "a"]])
         XCTAssertEqual(done.errors.first, .init(message: "E", code: "c"))
         XCTAssertEqual(Set(done.errors.dropFirst().map(\.message)), ["Page 2 · Type 3 font Drawn.", "Page 2 · Font outside the template bundle: Helvetica.", "Page 2 · Unembedded font Inter-Regular.",
                                                                      "Page 2 · Transparency is forbidden by the format."])
@@ -112,7 +112,7 @@ final class PrintedBookTests: XCTestCase {
     /// A photo in Display P3, a third as wide, against what sharp makes of it for the Electron app.
     func testAPhotoIsScaledForPrintAsTheElectronAppDoes() async throws {
         let files = PagePictureFiles(renditions: try PictureRenditions(folder: folder.appendingPathComponent("renditions")))
-        let original = try XCTUnwrap(PrintOriginal(fixtures.appendingPathComponent("photo.jpg")))
+        let original = try XCTUnwrap(PictureSource(original: fixtures.appendingPathComponent("photo.jpg")).flatMap(PrintOriginal.init))
         XCTAssertEqual([original.width, original.height], [900, 600])
         let own = try await pixels(files.file(original.source, .print(width: 300))), other = try pixels(fixtures.appendingPathComponent("by-sharp.png"))
         XCTAssertEqual(own.size, other.size)
@@ -121,5 +121,26 @@ final class PrintedBookTests: XCTestCase {
         let ratio = 10 * log10(255 * 255 / (sum / Double(own.bytes.count / 4 * 3)))
         XCTAssertGreaterThan(ratio, 34, "dB")
         print("Scaled for print: \(ratio) dB against sharp")
+    }
+
+    /// The words of the export are made from the findings, so nothing of one may be lost on the way.
+    func testAFindingKeepsAllThatThePageSays() throws {
+        let given = text(#"{"message":"M","code":"source-unavailable","spread":"a","where":"Page 1","cover":true,"box":"b","source":"p","page":"left","details":{"count":2,"size":"x"},"sourceKind":"photo","state":"offline","problem":"P","away":"lightroom"}"#)
+        let again = try JSONEncoder().encode(JSONDecoder().decode(PrintPlan.Finding.self, from: given))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: again) as? NSDictionary, try JSONSerialization.jsonObject(with: given) as? NSDictionary)
+    }
+
+    func testTheCoverOfAProofIsItsFirstSheet() throws {
+        let sheets = folder.appendingPathComponent("sheets.pdf"), cover = folder.appendingPathComponent("cover.pdf"), bound = folder.appendingPathComponent("bound.pdf")
+        try FileManager.default.moveItem(at: printed(), to: sheets)
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let context = try XCTUnwrap(CGContext(cover as CFURL, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+        context.closePDF()
+        try PrintedBook.bind(cover: cover, before: sheets, to: bound)
+        let pdf = try XCTUnwrap(PDFDocument(url: bound))
+        XCTAssertEqual((0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.bounds(for: .mediaBox).width.rounded() }, [595, 283, 283])
+        XCTAssertThrowsError(try PrintedBook.bind(cover: folder.appendingPathComponent("none.pdf"), before: sheets, to: bound))
     }
 }

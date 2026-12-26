@@ -120,4 +120,26 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertFalse(order.isRunning(run))
         XCTAssertEqual(order.report, "A")
     }
+
+    func testWhatAPrintFoundIsTheReportOfItsBookAndNoCheckFollows() throws {
+        try check("a", says: "A")
+        XCTAssertEqual(order.report(of: "a"), "A")
+        order.changed(at: 0, quiet: 4)
+        order.printed("printed", state: "a")
+        XCTAssertFalse(order.isDue(at: 9))
+        XCTAssertEqual(order.report, "printed")
+        try check("b", says: "B")
+        XCTAssertFalse(try check("a", says: "never"))
+        XCTAssertEqual(order.report, "printed")
+        // Of a book nobody checked it says too little: a check follows.
+        order.changed(at: 0, quiet: 4)
+        order.printed("half", state: nil)
+        XCTAssertEqual(order.report, "half")
+        XCTAssertTrue(order.isDue(at: 4))
+        // What the user asked for goes on.
+        let run = try XCTUnwrap(order.beginByHand())
+        order.printed("late", state: "a")
+        XCTAssertTrue(order.isRunning(run))
+        XCTAssertEqual(order.report, "half")
+    }
 }

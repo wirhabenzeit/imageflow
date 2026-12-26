@@ -23,6 +23,8 @@ public struct PackageBuild: Equatable, Sendable {
     public var untyped: [String]
     /// Nothing was installed: an earlier installation was there, or none is needed.
     public var isReused: Bool
+    /// What the rebuild did not write into the book beside the bundle, in sentences (`AuthoringSDK.write`).
+    public var unwritten: [String] = []
 
     public init(vendor: [String: Data] = [:], lockfile: Data? = nil, editorConfiguration: Data? = nil, packages: [String: String] = [:], imports: [String] = [],
                 untyped: [String] = [], isReused: Bool = true) {

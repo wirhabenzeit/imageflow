@@ -725,18 +725,29 @@ final class TestControl {
                "assetsMode": book.assetsMode.rawValue])
     }
 
-    /// `{"cmd":"export","op":"state"|"run"|"cancel","surface":"content"|"cover","path":"/…/Book.pdf"}`: the print
-    /// export without its save panel; `run` exports to `path`.
+    /// `{"cmd":"export","op":"state"|"run"|"cancel","surface":"content"|"cover"|"proof","path":"/…/Book.pdf"}`: the
+    /// exports without their save panel; `run` exports to `path`. With `"asks":true` an export with problems asks as it does for the user, and
+    /// `"op":"answer","exports":true|false` answers. `"perSheet"` and `"cover"` are the choices of a proof, which are otherwise those made last.
     private func exportJob(_ command: [String: Any], _ book: BookWindowController) {
         let jobs = book.jobs
         switch command["op"] as? String {
         case "run":
             guard let path = command["path"] as? String else { return reply(["error": "export needs a path"]) }
-            jobs.export(cover: command["surface"] as? String == "cover", to: URL(fileURLWithPath: path))
+            jobs.asksInChecks = command["asks"] as? Bool == true
+            guard command["surface"] as? String == "proof" else {
+                jobs.export(cover: command["surface"] as? String == "cover", to: URL(fileURLWithPath: path))
+                break
+            }
+            if let density = command["perSheet"] as? Int { jobs.proofChoices.choose(spreadsPerSheet: density) }
+            if let cover = command["cover"] as? Bool { jobs.proofChoices.includesCover = cover }
+            jobs.exportProof(to: URL(fileURLWithPath: path))
+        case "answer": jobs.question.state?.answer(command["exports"] as? Bool == true)
         case "cancel": jobs.cancelExport()
         default: break
         }
-        reply(["exporting": jobs.exporting, "outcome": jobs.lastOutcome, "progress": jobs.progress?.text ?? "",
+        let asked = jobs.question.state
+        reply(["question": asked.map { [$0.title, $0.problems, $0.consequence] } ?? [], "perSheet": jobs.proofChoices.spreadsPerSheet, "withCover": jobs.proofChoices.includesCover, "canProof": jobs.canExportProof,
+               "exporting": jobs.exporting, "outcome": jobs.lastOutcome, "progress": jobs.progress?.text ?? "",
                "done": jobs.progress?.done ?? -1, "total": jobs.progress?.total ?? -1,
                "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.statusText])
     }

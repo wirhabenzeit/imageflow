@@ -106,6 +106,7 @@ public final class BookChromeState {
     public var isExporting = false
     public var canExportContent = false
     public var canExportCover = false
+    public var canExportProof = false
     /// The app can present this book at all; nil: it has no button for it.
     public var canPresent: Bool?
 
@@ -129,6 +130,7 @@ public final class BookChromeState {
     @ObservationIgnored public var onExportClick: () -> Void = {}
     @ObservationIgnored public var onExportContent: () -> Void = {}
     @ObservationIgnored public var onExportCover: () -> Void = {}
+    @ObservationIgnored public var onExportProof: () -> Void = {}
     @ObservationIgnored public var onPresent: () -> Void = {}
     @ObservationIgnored public var onToggleFocusMode: () -> Void = {}
     @ObservationIgnored public var onCancelTask: () -> Void = {}

@@ -192,14 +192,16 @@ struct PreviewSentinel {
     init() { first = (0..<3).map { _ in Bool.random() ? Int.random(in: 40...99) : 255 - Int.random(in: 40...99) } }
     private var second: [Int] { first.map { 255 - $0 } }
 
+    /// As the page is told of it, which marks what it draws with it.
+    var text: String { [first, second].map { $0.map { String(format: "%02x", $0) }.joined() }.joined(separator: "-") }
+
     /// `url` with this strip.
     func address(_ url: String, restoredOnly: Bool) -> String {
         guard var parts = URLComponents(string: url) else { return url }
-        func hex(_ color: [Int]) -> String { color.map { String(format: "%02x", $0) }.joined() }
-        var items = (parts.queryItems ?? []).filter { $0.name != "sentinel" && $0.name != "pictures" }
-        items.append(URLQueryItem(name: "sentinel", value: hex(first) + "-" + hex(second)))
+        var items = (parts.percentEncodedQueryItems ?? []).filter { $0.name != "sentinel" && $0.name != "pictures" }
+        items.append(URLQueryItem(name: "sentinel", value: text))
         if restoredOnly { items.append(URLQueryItem(name: "pictures", value: "restored")) }
-        parts.queryItems = items
+        parts.percentEncodedQueryItems = items
         return parts.string ?? url
     }
 

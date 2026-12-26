@@ -45,6 +45,20 @@ public actor AgentSync {
         if callers.count > 20 { shown[callers.removeFirst()] = nil }
     }
 
+    // MARK: Beside a write
+
+    /// What an agent that writes now has to know: the book has changes of another Mac to fetch, or differs on two Macs (`beforeAgentWrite` of desktop/agent-sync.ts). Unlike Electron,
+    /// this fetches nothing: `SyncScheduler` takes such changes as soon as it hears of them.
+    public func noticeForWrite() async -> String? { await standing()?.noticeForWrite }
+    /// The answer of a write that began with this notice.
+    public func told(_ notice: String, in answer: AgentValue, to client: AgentCaller) async -> AgentValue {
+        guard var fields = answer.value.record, fields["state"]?.text != "error", let now = await state(), var sync = now.value.value.record else { return answer }
+        sync.set("notice", .text(ExactString(notice)))
+        fields.set("sync", .record(sync))
+        wasShown(now, to: client)
+        return AgentValue(.record(fields))
+    }
+
     // MARK: resolve_sync_conflicts
 
     /// One call. What it decides is about what the agent had been shown when it came: what another call finds meanwhile, or this one, the agent does not know yet.

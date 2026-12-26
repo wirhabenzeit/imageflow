@@ -12,6 +12,15 @@ public struct PagePicture: Equatable, Sendable {
     public let original: URL?
     /// The marks its library keeps of it (ADR 0014), as a JSON object; nil without any.
     public let marks: Data?
+
+    init(report: PictureReport, digest: String?, preview: PictureSource?, original: URL?, marks: Data?) {
+        (self.report, self.digest, self.preview, self.original, self.marks) = (report, digest, preview, original, marks)
+    }
+    /// A file that is no photo of the book, but stands for one (`SyntheticPhotos`). Nil when it is not there.
+    init?(standIn file: URL, width: Int, height: Int) {
+        guard let source = PictureSource(original: file) else { return nil }
+        self.init(report: PictureReport(standInOf: width, height), digest: nil, preview: source, original: file, marks: nil)
+    }
 }
 
 /// The file a picture is drawn from.

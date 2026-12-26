@@ -666,7 +666,7 @@ What is evicted is fetched again, under rule 2, where its library can be reached
 
 ImageIO's quality 0.5 is about mozjpeg's 82: on 51 photos of a real book at 700 px, 33.2 dB to 32.6 at 9% more bytes.
 
-CMYK originals convert to slightly different colours than Electron's, as ColorSync does it here.
+CMYK originals convert to slightly different colours than Electron's, as ColorSync does it here ([how much](#print-and-export)).
 
 ### Thumbnails of the asset strip (#614)
 
@@ -684,7 +684,7 @@ For the 1,193 pictures of #614 that is about 1.3 s once and 0.06 s from then on.
 
 ### Print and export
 
-`PictureRenditions.print` makes the renditions for print (`-export`) as sharp does for the Electron app: upright, in sRGB, mirrored and
+`PictureRenditions.print` makes the renditions for print (`-print`) as sharp does for the Electron app: upright, in sRGB, mirrored and
 then turned as the box says, scaled down to the placement's width and never up, as JPEG, or as PNG with transparency. An upright
 sRGB JPEG that needs none of this is passed through. Three are made at once: a photo of 24 megapixels takes up to 0.45 GB meanwhile.
 
@@ -700,14 +700,35 @@ What the JPEG then loses, and its size:
 
 | | Island | Aurora | Peaks |
 | --- | --- | --- | --- |
-| sharp, 95, 4:4:4 | 41.4 dB, 875 KB | 41.6 dB, 785 KB | 42.6 dB, 696 KB |
-| ImageIO, 0.98 (used) | 40.2 dB, 830 KB | 41.0 dB, 751 KB | 41.6 dB, 668 KB |
-| ImageIO, 1.0 | 48.9 dB, 2221 KB | 49.0 dB, 2109 KB | 49.6 dB, 1860 KB |
+| sharp, 95, 4:4:4 | 41.4 dB, 875 KB | 41.6 dB, 784 KB | 42.6 dB, 695 KB |
+| `FullColorJPEG`, 95, 4:4:4 (used) | 41.4 dB, 879 KB | 41.7 dB, 786 KB | 42.7 dB, 706 KB |
+| ImageIO, 0.98, 4:2:0 | 39.8 dB, 817 KB | 40.7 dB, 740 KB | 41.1 dB, 660 KB |
 
-ImageIO halves the colour resolution (4:2:0) below 1.0 and has no option for it. That is the one difference left to the Electron app's print.
+ImageIO halves the colour resolution at every quality, 1.0 too, and none of its options changes that; single pixels are then wrong by up to 83 of 255, instead of 27. So `FullColorJPEG` writes the file: a baseline JPEG
+with libjpeg's tables for the quality, which are the ones in Electron's files, the fixed codes of the standard, and an sRGB profile. It works on all cores, about 70 ms for 24 megapixels.
 
-`OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library into a folder of the
-export. A photo that cannot be had is printed from its preview and its page marked.
+**CMYK originals** come out slightly different from Electron's, since ColorSync converts them here and lcms there. The same photo in the Generic CMYK profile differs by 0.9 of 255 in the mean and 12 at most, in sharp's own CMYK
+profile by 2.3 and 35. The rendering intent makes no difference, and neither of the two is the right one, so this stays.
+
+`OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library. A photo that cannot be had is printed from its preview and
+its page marked.
+
+**What a library made is kept** in `<user data>/Cache/originals` (`PictureOriginalStore`), so the next export has it at once, and the renditions made of it for print too. The name has the
+picture and a revision (`PictureRevisions.printKey`):
+
+- In Lightroom any change that it counts makes the photo anew, a rating too: the hash of the develop settings may miss an edit (ADR 0011). In Photos the content revision, which moves with every visual edit;
+  a new caption does not count. (Electron asks again for that too.) One that changes while it is made is asked for up to three times.
+- A file reaches the disk before it gets its name, as do the renditions for print, and is looked at once in each run of the app before it is printed: one that is not whole is made again.
+- A whole file is never replaced, as another export may be reading it: a photo that is in a book twice, or in two books, is printed from the same one.
+- The store holds 5 GB. The older versions of a photo, then those used longest ago, go when the app starts, and nothing goes that this run of the app has printed.
+
+**Export Proof…** (⌥⌘E) prints 1, 4 or 12 spreads to an A4 sheet, for reading. The shared page lays the sheets out (`view=proof`, `view=cover-proof`; `src/proof-sheet.ts`), with photos no
+larger than they show there. `SwiftPages.proof` draws the spreads, then the cover, in one hidden page after the other, and `PrintedBook.bind` puts the cover first. A cover that cannot be drawn is left out, which the
+notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view of an `NSSavePanel`, since SwiftUI's `fileExporter` has no place for choices; `ProofChoices` remembers them.
+
+**The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it use Electron's own words: `CheckScript` runs `src/export-errors.ts`. Originals that cannot be had are
+one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book; what the last check said of the cover and of the template's types
+stays (`BookJobs.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.
 
 ## Compiling templates in Swift
 
@@ -780,7 +801,9 @@ the other two interfaces; a platform without packages passes none. `NpmTemplateP
 - **Into the book:** `BookSession.replaceResources` exchanges `vendor/` and writes `package-lock.json` and `tsconfig.json` in one turn of the session, so all of it is one change: the template is compiled once and the page loads once. The same bundle again
   changes nothing. The template hash covers `vendor/`, and with it the key of the bundle cache.
 
-Left out: Electron's rebuild also refreshes `.imageflow-sdk` and the agent skill in the book. The agent tool `rebuild_dependencies` stays with the Electron app until the agent interface moves; this app has none.
+**For code editors and agents** the rebuild also writes this app's declarations into `template/.imageflow-sdk/` and the skill into `.claude/skills/imageflow-templates/` (`AuthoringSDK`), byte for byte as the Electron app does, so neither takes
+the other's for old. Both are no part of the book, and opening a book writes neither. The agent tool `rebuild_dependencies` is this same rebuild.
+Nothing is written through a symbolic link in the book, such as a `.claude/skills` that leads to a shared folder. What was not written, for that or another reason, the window and the tool's `notice` say; the bundle is saved all the same.
 
 `PackagesTests` compares with the Electron app's code (`service-packages.mjs`). The npm of all tests and checks is a script; none asks a registry.
 
@@ -2155,7 +2178,7 @@ swift test --package-path mac --filter AgentsTests
 
 ## Agent access
 
-Without `--document-service`, **Settings… → Agents** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book` (but for its `elements` view), `apply_book_changes`,
+Without `--document-service`, **Settings… → Agents** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book`, `check_book`, `rebuild_dependencies`, `apply_book_changes`,
 `import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. With `--document-service` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
@@ -2217,10 +2240,25 @@ whole book, so any open editor refuses them.
   edit the template with tools of their own and ask right after.
 - `BookInspection` in the document core says what is on spreads, cover and sources; `BookInspector` and `AuthoringContext` make the answers of it. The declarations come from `TemplatePages`. With a template that does not load, the book
   is described without layouts and page numbers, and `diagnostics` say why.
-- *Nothing is rendered.* `checks.layout` is always `not-run`, so findings about the layout are missing, which Electron lists here. `check_book` and the `elements` view need a rendered page and answer `TOOL_NOT_AVAILABLE`.
-  `sync` is in the `summary` view, and left out for a book that does not sync. `sdk` is left out, as in Electron for an app without its type declarations: this app has nothing yet that writes `template/.imageflow-sdk`.
+- *The layout* is in every answer, as in Electron: a book that was not drawn since it changed is drawn for it (see below), so `checks.layout` is `completed` and `diagnostics` have what the pages found. The next answers about the same book have it
+  from there. A book counts as changed when its revision is another one, or when `SwiftPages.changes` is: a photo or a linked file looks different, or the template does.
+- `sync` is in the `summary` view, and left out for a book that does not sync. `sdk` says whether `template/.imageflow-sdk` is this app's; `rebuild_dependencies` makes it so.
 - `sheet` is drawn by `PhotoSheet` from the photos' files and previews. A photo whose original is away is drawn from its preview.
 - Topics and examples are those of the skill in `Resources/skills`. `Resources/agents/mcp-context.json` has the guide, the capabilities and the list of topics; `scripts/generate-mcp-contract.mjs` writes it from `src/authoring-context.ts`.
+
+**A check** (`check_book`, the `elements` view, and the layout in other answers) draws books in hidden pages of their own, beside the window and without a trace in it:
+
+- *What to draw, and what to say of it, is the Electron app's own code.* `mac/service/agent-checks.ts` puts together its modules for checks, fixtures and diagnostics; `mac/service/build.mjs` bundles them without anything of Node, and
+  `CheckScript` runs that in JavaScriptCore, a new engine for each check. No template code is in there: it runs in the hidden pages, as always. The script asks for one drawing after the other (`BookCheck`).
+- *Drawings* (`SwiftPages.drawing`) are `check`, `cover-check`, `artwork` and `cover-artwork` of the render app, in a `PageBook` made for the check. A picture is taken only when the page shows the artwork that was asked for, whole and with its
+  photos: a strip of colours below it, another one for each request, has to be in the same capture (`PreviewSentinel`). They are taken at one pixel per CSS pixel. Electron takes them at the display's scale and makes them smaller, so
+  on a Retina display its pictures are a little crisper.
+- *Drafts* are planned by the rules like a `dryRun` (`EditQueue.draft`) and drawn, never committed. *Fixtures* are synthetic books with two photos drawn by `SyntheticPhotos`.
+- *Findings* that a connection was told of already are counted instead of listed, until `include` asks for them. Those of drafts and fixtures do not count as told.
+- One check at a time for each book. If the book changes while it is drawn, `superseded` names the new revision.
+- `typescript` is the template's own type check, which the Book check uses too.
+
+For the starter with one more sheet, 19 of 20 answers of the two apps were the same but for their revision and for places within 0.02 mm. The other is `view: elements` of the cover, which Electron’s tool refuses to send. It takes about 0.3 to 0.6 s for a call.
 
 **Sync** (`AgentSync`, `AgentSyncState`). `list_books` and the summary of `inspect_book` have `sync` for each book that syncs here; `resolve_sync_conflicts` looks at conflicts (`dryRun`) and decides them:
 
@@ -2250,7 +2288,8 @@ whole book, so any open editor refuses them.
 - *The window says* what an agent's decision has done to the book, and where the copy is, as soon as the book has it (`ConflictResolver.Decision.words`), also if the sync fails after that.
 - With nothing in conflict it is Sync Now.
 - `changed` is about the book on this Mac, and is false if that already was what was decided. Electron always says true after a merge.
-- *Not there:* what a sync took in before an agent's write (`sync`, `pulled` and `notice` of the results of writes), as this app does not sync before one. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
+- *A write* of a book that has changes to fetch, or that differs on two Macs, answers with `sync` and its `notice`, in Electron's words (`AgentSync.told`).
+- *Not there:* a sync before an agent's write, and so `pulled`: the scheduler takes changes as soon as it hears of them. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
 
 `Tests/AgentToolsTests/Generator/sync.ts` has the Electron app's own code answer for two Macs over a folder; `AgentSyncTests` (in `SyncTests`) expects the same.
 
