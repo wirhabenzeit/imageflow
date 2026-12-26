@@ -14,6 +14,8 @@ struct AddSources: BookCommand {
             if items.contains(where: { SourceLocator(libraryPhoto: $0) == nil }) { return "Invalid photo locator." }
             return items.isEmpty ? "Too small: expected array to have >=1 items" : nil
         }, isOptional: true),
+        // What the photos are to be called, for one that goes on to place them.
+        .init(name: "ids", check: Check { value in value?.array?.strings == nil ? Check.expected("array", value) : nil }, isOptional: true),
         .init(name: "files", check: Check { value in
             guard let items = value?.array?.items else { return Check.expected("array", value) }
             return items.lazy.compactMap { file.check.problem($0) }.first
@@ -26,9 +28,10 @@ struct AddSources: BookCommand {
         OperationShape.optional("linked", .onlyTrue), OperationShape.optional("title", text), OperationShape.optional("dialect", text)])
     private static let text = Check { value in value?.string == nil ? Check.expected("string", value) : nil }
 
-    private let sources: [SourceLocator], files: [JObject], passedOver: PassedOver
+    private let sources: [SourceLocator], ids: [String], files: [JObject], passedOver: PassedOver
     init(_ fields: OperationFields) throws {
         sources = fields.has("sources") ? (try fields.value("sources").array?.items ?? []).compactMap { SourceLocator(libraryPhoto: $0) } : []
+        ids = fields.has("ids") ? try fields.value("ids").array?.strings ?? [] : []
         files = fields.has("files") ? (try fields.value("files").array?.items ?? []).compactMap(\.object) : []
         passedOver = PassedOver(fields.has("passedOver") ? try fields.value("passedOver").object : nil)
     }
@@ -36,10 +39,12 @@ struct AddSources: BookCommand {
     func run(in run: inout CommandRun) throws {
         var passedOver = passedOver, held = Set(run.book.photos.record.entries.compactMap { $0.value.record.flatMap { SourceLocator($0.object)?.libraryKey } })
         var photos: [(ExactString, JObject)] = []
-        for source in sources {
+        for (at, source) in sources.enumerated() {
             guard let key = source.libraryKey, held.insert(key).inserted else { passedOver.existing += 1; continue }
             // Without a title of its own, so that it has the one its library gives it.
-            photos.append((run.newPhotoID(except: photos.map(\.0)), source.relocating(JObject())))
+            let chosen = ids.indices.contains(at) ? ExactString(ids[at]) : nil
+            if let chosen, run.book.lists(chosen) { throw CommandError("DUPLICATE_SOURCE", "The book already has a source " + chosen.text + ".") }
+            photos.append((chosen ?? run.newPhotoID(except: photos.map(\.0)), source.relocating(JObject())))
         }
         let texts = (run.book.texts.value.record?.object ?? JObject()).shallowCopy(), others = (run.book.files.value.record?.object ?? JObject()).shallowCopy()
         var added = (texts: 0, files: 0), taken = Set(photos.map(\.0))

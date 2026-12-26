@@ -4,34 +4,79 @@ extension AssetKind {
     /// What a tile of the strip has on the pasteboard while it is dragged: its kind and its ID. A type of its own, so that no text field takes it.
     static let pasteboardType = NSPasteboard.PasteboardType("ch.wirhabenzeit.imageflow.asset")
     func pasteboardText(_ id: String) -> String { rawValue + ":" + id }
+}
 
-    static func dragged(_ pasteboard: NSPasteboard) -> (kind: AssetKind, id: String)? {
-        guard let parts = pasteboard.string(forType: pasteboardType)?.split(separator: ":", maxSplits: 1), parts.count == 2,
-              let kind = AssetKind(rawValue: String(parts[0])) else { return nil }
-        return (kind, String(parts[1]))
+struct DraggedAsset: Equatable {
+    let kind: AssetKind, id: String
+
+    static func all(_ pasteboard: NSPasteboard) -> [DraggedAsset] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            guard let parts = item.string(forType: AssetKind.pasteboardType)?.split(separator: ":", maxSplits: 1), parts.count == 2,
+                  let kind = AssetKind(rawValue: String(parts[0])) else { return nil }
+            return DraggedAsset(kind: kind, id: String(parts[1]))
+        }
     }
 }
 
-/// Who places what is dragged from the strip onto the canvas. Points are of the window.
+/// The photo or text in a box of the live sheet, dragged out of it.
+struct DraggedContent: Codable, Equatable {
+    static let pasteboardType = NSPasteboard.PasteboardType("ch.wirhabenzeit.imageflow.box")
+    let isPhoto: Bool, source: String, spread: String, page: String?, box: String
+
+    var pasteboardItem: NSPasteboardItem {
+        let item = NSPasteboardItem()
+        if let data = try? JSONEncoder().encode(self) { item.setData(data, forType: Self.pasteboardType) }
+        return item
+    }
+}
+
+/// What is dragged over the canvas.
+enum CanvasDrag {
+    /// Tiles of the strip.
+    case assets([DraggedAsset])
+    case content(DraggedContent)
+    case files(DroppedFiles)
+
+    /// `accept`: the extensions that the template's file parameters take.
+    init?(_ pasteboard: NSPasteboard, accept: [String]) {
+        let assets = DraggedAsset.all(pasteboard)
+        if !assets.isEmpty { self = .assets(assets) }
+        else if let data = pasteboard.data(forType: DraggedContent.pasteboardType), let content = try? JSONDecoder().decode(DraggedContent.self, from: data) { self = .content(content) }
+        else if let files = DroppedFiles(pasteboard, accept: accept) { self = .files(files) }
+        else { return nil }
+    }
+}
+
+/// Who places what is dragged onto the canvas. Points are of the window.
 @MainActor
 protocol CanvasDropTarget: AnyObject {
-    /// Asked again and again while the pointer is there: whether a drop would be taken.
-    func canvasDragged(_ kind: AssetKind, _ id: String, at point: NSPoint) -> Bool
+    /// The extensions of the files that the book takes besides photos and texts.
+    var acceptedFileTypes: [String] { get }
+    /// Asked again and again while the pointer is there: what a drop would do, and with how many items.
+    func canvasDragged(_ drag: CanvasDrag, at point: NSPoint, _ info: NSDraggingInfo) -> (operation: NSDragOperation, count: Int)
     func canvasDragLeft()
-    func canvasDropped(_ kind: AssetKind, _ id: String, at point: NSPoint) -> Bool
+    func canvasDropped(_ drag: CanvasDrag, at point: NSPoint) -> Bool
 }
 
-/// The canvas takes the drags of the strip for all that lies in it: the live editor's view, which draws off screen, registers for none.
-extension SheetDocumentView {
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+/// The canvas takes the drags for all that lies in it, and beside its sheets: the live editor's view, which draws off screen, registers for none.
+extension CanvasScrollView {
+    /// Of the view, in points, that a drag scrolls at.
+    static let dropEdge: CGFloat = 48
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let asset = AssetKind.dragged(sender.draggingPasteboard) else { return [] }
-        scrollAtEdge(sender.draggingLocation)
-        return dropTarget?.canvasDragged(asset.kind, asset.id, at: sender.draggingLocation) == true ? .copy : []
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        drops.forget()
+        return draggingUpdated(sender)
     }
 
-    /// Also while the pointer rests: the live editor answers a moment later, and the canvas scrolls on at its edges.
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let drag = drag(sender), let dropTarget else { return [] }
+        scrollAtEdge(sender.draggingLocation)
+        let answer = dropTarget.canvasDragged(drag, at: sender.draggingLocation, sender)
+        if !answer.operation.isEmpty { sender.numberOfValidItemsForDrop = answer.count }
+        return answer.operation
+    }
+
+    /// Also while the pointer rests: the canvas scrolls on at its edges.
     override func wantsPeriodicDraggingUpdates() -> Bool { true }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { dragLeft() }
@@ -40,21 +85,26 @@ extension SheetDocumentView {
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let asset = AssetKind.dragged(sender.draggingPasteboard) else { return false }
-        return dropTarget?.canvasDropped(asset.kind, asset.id, at: sender.draggingLocation) ?? false
+        guard let drag = drag(sender) else { return false }
+        return dropTarget?.canvasDropped(drag, at: sender.draggingLocation) ?? false
     }
+
+    private func drag(_ info: NSDraggingInfo) -> CanvasDrag? { drops.read(info) { CanvasDrag($0, accept: dropTarget?.acceptedFileTypes ?? []) } }
 
     private func dragLeft() {
         edgeScroll = nil
         dropTarget?.canvasDragLeft()
     }
 
+    /// Whether a point of the window is where a drag scrolls the canvas: -1 at the top, 1 at the bottom, 0 elsewhere.
+    func dropEdge(at point: NSPoint) -> CGFloat {
+        let y = convert(point, from: nil).y, depth = isFlipped ? y : bounds.height - y
+        return depth < Self.dropEdge ? -1 : depth > bounds.height - Self.dropEdge ? 1 : 0
+    }
+
     /// Near the top or bottom the canvas scrolls, so that another sheet can be reached. Not at once: a drag from the strip comes in over the lower edge.
     private func scrollAtEdge(_ point: NSPoint) {
-        guard let scrollView = enclosingScrollView else { return }
-        let clip = scrollView.contentView, y = scrollView.convert(point, from: nil).y, height = scrollView.bounds.height, reach: CGFloat = 48
-        let depth = scrollView.isFlipped ? y : height - y
-        let direction: CGFloat = depth < reach ? -1 : depth > height - reach ? 1 : 0
+        let clip = contentView, direction = dropEdge(at: point)
         guard direction != 0 else { return edgeScroll = nil }
         let now = ProcessInfo.processInfo.systemUptime
         guard let since = edgeScroll, since.direction == direction else { return edgeScroll = (direction, now, now) }
@@ -64,6 +114,50 @@ extension SheetDocumentView {
         let origin = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: step)).origin
         guard origin != clip.bounds.origin else { return }
         clip.scroll(to: origin)
-        scrollView.reflectScrolledClipView(clip)
+        reflectScrolledClipView(clip)
+    }
+}
+
+/// What is dragged out of a box begins here once it leaves its sheet.
+extension CanvasScrollView: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { context == .withinApplication ? .move : [] }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { onContentDragEnded?() }
+}
+
+/// The outline of what would get a drop: a box, or the whole sheet. It lies over the live editor as well as over a preview.
+final class DropOutlineView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        // As thick at every zoom.
+        let width = 3 / max(0.05, enclosingScrollView?.magnification ?? 1), path = NSBezierPath(rect: bounds.insetBy(dx: width / 2, dy: width / 2))
+        NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
+        path.fill()
+        path.lineWidth = width
+        NSColor.controlAccentColor.setStroke()
+        path.stroke()
+    }
+}
+
+extension SheetDocumentView {
+    /// The sheet that would get what is dragged over it, and the box of it, in parts of the sheet's size.
+    struct DropHighlight: Equatable {
+        let sheet: Int, box: CGRect?
+    }
+
+    func showDrop() {
+        guard let drop, sheetFrames.indices.contains(drop.sheet) else {
+            dropOutline?.removeFromSuperview()
+            dropOutline = nil
+            return
+        }
+        let frame = sheetFrames[drop.sheet], outline = dropOutline ?? DropOutlineView()
+        dropOutline = outline
+        outline.frame = drop.box.map { box in
+            CGRect(x: frame.minX + box.minX * frame.width, y: frame.minY + box.minY * frame.height, width: box.width * frame.width, height: box.height * frame.height)
+        } ?? frame
+        outline.needsDisplay = true
+        // On top, also of a live editor that came meanwhile.
+        if subviews.last !== outline { addSubview(outline, positioned: .above, relativeTo: nil) }
     }
 }

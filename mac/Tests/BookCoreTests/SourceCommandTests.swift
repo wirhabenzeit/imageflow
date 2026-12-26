@@ -87,4 +87,58 @@ final class SourceCommandTests: XCTestCase {
             assertSame(try now.restored(over: then, membership: membership), try now.restoredWhole(over: then, membership: membership), "redo, round \(round)")
         }
     }
+
+    // MARK: Drops
+
+    private func plan(_ book: LiveBook, _ sources: [DroppedSource], on sheet: String = "every", page: PageSide? = nil, _ box: String?) -> DropPlan? {
+        book.plan(dropping: sources, on: ExactString(sheet), page: page, box: box.map { ExactString($0) })
+    }
+    private func photo(_ id: String) -> DroppedSource { DroppedSource(ExactString(id), isPhoto: true) }
+    private func placed(_ plan: DropPlan?) -> [String] { plan?.boxes.map { $0.box.text + "=" + $0.source.id.text } ?? [] }
+
+    /// The first source goes into the box it was dropped on, whatever is there; the others only where nothing is, and photos that are left over to a set with room.
+    func testWhereDroppedSourcesGo() throws {
+        let book = try Golden.edits(of: "everything").open()
+        let boxes = try XCTUnwrap(book.sheet("every")?.record["boxes"]?.record), sets = try XCTUnwrap(book.sheet("every")?.record["sets"]?.record)
+        XCTAssertNotNil(boxes["hero"]?.record?["photo"])
+        let text = DroppedSource("words", isPhoto: false)
+        // On a filled box: replaced. The rest finds no empty box and joins the first set with room.
+        let one = try XCTUnwrap(plan(book, [photo("a")], "hero"))
+        XCTAssertEqual(placed(one), ["hero=a"])
+        XCTAssertNil(one.set)
+        XCTAssertEqual(one.boxes[0].label, "Photo")
+        let three = try XCTUnwrap(plan(book, [photo("a"), photo("b"), photo("c")], "hero"))
+        XCTAssertEqual(placed(three), ["hero=a"])
+        XCTAssertEqual(three.photos.prefix(1), ["b"])
+        XCTAssertNotNil(three.set)
+        // A box of the other kind takes nothing, nor one that is not there, nor a sheet that is shown otherwise.
+        XCTAssertNil(plan(book, [text], "hero"))
+        XCTAssertNil(plan(book, [photo("a")], "body"))
+        XCTAssertNil(plan(book, [photo("a")], "none"))
+        XCTAssertNil(plan(book, [photo("a")], page: .left, "hero"))
+        XCTAssertNil(plan(book, [photo("a")], on: "none", nil))
+        // On a set, or an item of one: only as many as it takes, and never a text.
+        let held = sets["strip"]?.list?.count ?? 0, room = 3 - held
+        let full = try XCTUnwrap(plan(book, (0..<5).map { photo("p\($0)") }, "strip"))
+        XCTAssertEqual(full.photos.count, max(0, room))
+        XCTAssertEqual(full.full, "Strip")
+        XCTAssertNil(plan(book, [text], "strip"))
+        if let item = sets["more"]?.list?.first?.text?.text { XCTAssertEqual(plan(book, [photo("a")], item)?.set, "more") }
+    }
+
+    /// An import that goes on to place its photos of a library says what they are to be called; one that the book has keeps its ID.
+    func testLibraryPhotosGetTheIDsTheirImportNames() throws {
+        let book = try Golden.edits(of: "everything").open()
+        func photo(_ cloud: String) -> JSON { .record([("photos", .record([("cloud", .string(cloud)), ("local", .string("local-id")), ("name", .string("a.jpg"))]))]) }
+        func add(_ book: LiveBook, _ clouds: [String], _ ids: [String]) throws -> LiveBook {
+            try book.applying(.list([operation("add_sources", [("sources", .list(clouds.map(photo))), ("ids", .list(ids.map(JSON.string))), ("files", .list([]))])])).book
+        }
+        let once = try add(book, ["cloud-id-one"], ["ph-chosen"])
+        XCTAssertEqual(once.photo(cloud: "cloud-id-one"), "ph-chosen")
+        XCTAssertNil(once.photo(cloud: "cloud-id-two"))
+        let twice = try add(once, ["cloud-id-one", "cloud-id-two"], ["ph-chosen", "ph-other"])
+        XCTAssertEqual(twice.photo(cloud: "cloud-id-one"), "ph-chosen")
+        XCTAssertEqual(twice.photo(cloud: "cloud-id-two"), "ph-other")
+        XCTAssertThrowsError(try add(once, ["cloud-id-three"], ["ph-chosen"]))
+    }
 }

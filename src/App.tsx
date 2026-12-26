@@ -2250,6 +2250,7 @@ export function App() {
     const start = pendingMove.current;
     if (!start || readyId.current !== summary?.id) return;
     if (!moving && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
+    if (!moving) api?.hostEdits?.carrying({ kind: start.kind, source: start.source, spread: start.spread, page: start.page, box: start.box });
     setMoving({ kind: start.kind, source: start.source, x: event.clientX, y: event.clientY });
     const { box, setTarget } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
     setDropTarget(setTarget ? setTargetKey(setTarget) : box && !(box.spread === start.spread && box.page === start.page && box.id === start.box) ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
@@ -2265,6 +2266,7 @@ export function App() {
     pendingMove.current = undefined;
     if (!start || !moving) return;
     setMoving(undefined);
+    api?.hostEdits?.carrying();
     setDropTarget(undefined);
     // The click that follows this pointerup is part of the move.
     moved.current = true;
@@ -2307,6 +2309,7 @@ export function App() {
     const up = (event: PointerEvent) => moveDrop(event);
     const cancel = () => {
       pendingMove.current = undefined;
+      api?.hostEdits?.carrying();
       setMoving(undefined);
       setDropTarget(undefined);
     };

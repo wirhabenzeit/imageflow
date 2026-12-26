@@ -47,6 +47,7 @@ final class FileImportTests: PicturesTestCase {
         let photos = await look(.photo, []), texts = await look(.markdown, []), files = await look(.file, [".csv", ".md"])
         XCTAssertEqual(photos.files.map(\.kind), [.photo])
         XCTAssertEqual(photos.ids, [photo: photos.files[0].id, again: photos.files[0].id])
+        XCTAssertEqual(photos.taken, [.init(kind: .photo, id: photos.files[0].id)], "each once, in the order they were found")
         XCTAssertEqual(Set(texts.ids.keys), [text])
         XCTAssertEqual(files.files.map(\.kind), [.file, .file])
         XCTAssertEqual(Set(files.ids.keys), [text, table])

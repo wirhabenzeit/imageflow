@@ -730,4 +730,6 @@ export type HostEdits = {
   /** Whether the page shows this state of the document service, or a later one of the app. */
   isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
   hasShown(id: string): boolean;
+  /** The user is dragging this photo or text out of its box, or not any more: the app takes the drag over where it leaves the page. */
+  carrying(item?: { kind: 'photo' | 'text'; source: string; spread: string; page?: PageSide; box: string }): void;
 };

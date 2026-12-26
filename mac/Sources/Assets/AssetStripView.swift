@@ -135,7 +135,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onImport: (() -> Void)?
     /// Files dropped on the strip from Finder or Photos, with the mode the drop means (`copy` or `link`): the
     /// Option key inverts the book's own policy for this drop, as the Electron strip's drop does.
-    var onImportFiles: (([URL], String) -> Void)?
+    var onImportFiles: ((DroppedFiles, String) -> Void)?
     /// Locate…, the repair menu item of one chosen asset whose provider offers it.
     var onLocate: ((AssetKind, String) -> Void)?
     /// Locate Folder…, the repair menu item for any missing source the chosen folder may hold.
@@ -348,6 +348,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// What a file drag over the strip will do, as the guide's label at the window's bottom does: "Copy into
     /// the book" or "Link to the originals", changing while Option is held.
     private let dropHint = NSTextField(labelWithString: "")
+    private let drops = DropReader<DroppedFiles>()
     private var barHeightConstraint: NSLayoutConstraint!
     private var searchWidthConstraint: NSLayoutConstraint!
     private let leadingControls = NSStackView(), trailingControls = NSStackView()
@@ -532,7 +533,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         setAccessibilityLabel("Asset strip")
         // Files from Finder or Photos.app land here: the strip is the drop destination. Its own tiles drag out
         // with string tokens, which never match the file type, so an internal drag passes through untouched.
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(DroppedFiles.types)
         refreshChrome()
         updateEmptyState()
     }
@@ -1378,9 +1379,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     // MARK: - Drag source
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        // The editor's drop targets take one asset: of a multiple selection, the tile under the pointer drags.
-        if let anchor = self.collectionView.dragAnchor, anchor != indexPath { return nil }
-        guard let asset = asset(at: indexPath) else { return nil }
+        // A tile of the selection takes all of it along, any other goes alone, as in the Finder.
+        guard self.collectionView.drags(indexPath), let asset = asset(at: indexPath) else { return nil }
         let token = asset.kind.pasteboardText(asset.id)
         pendingDrag = PendingDrag(kind: asset.kind, id: asset.id, token: token)
         let pasteboardItem = NSPasteboardItem()
@@ -1416,13 +1416,19 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private func beginDrag(_ session: NSDraggingSession) {
         guard let pending = pendingDrag,
               session.draggingPasteboard.pasteboardItems?.contains(where: { $0.string(forType: AssetKind.pasteboardType) == pending.token }) == true,
-              let asset = assetWithID(pending.kind, pending.id) else {
+              assetWithID(pending.kind, pending.id) != nil else {
             pendingDrag = nil
             return
         }
         pendingDrag = nil
         activeDrag = pending
-        installDragImage(session: session, asset: asset)
+        session.draggingFormation = .stack
+        installDragImages(session)
+        // Pressing the tile selected it, which a drag is not meant to.
+        if let before = collectionView.selectionBeforeDrag, before != collectionView.selectionIndexPaths {
+            collectionView.selectionIndexPaths = before
+            refreshSelectionVisuals()
+        }
         onDragging?(true)
     }
 
@@ -1432,22 +1438,34 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         onDragging?(false)
     }
 
-    /// For checks: what is dragged from a tile.
-    func dragWriter(_ kind: AssetKind, _ id: String) -> NSPasteboardWriting? {
+    /// For checks: what is dragged when this tile is pressed and moved, with the selection as it is.
+    func dragWriters(_ kind: AssetKind, _ id: String) -> [NSPasteboardWriting] {
         for section in 0..<collectionView.numberOfSections {
             for item in 0..<collectionView.numberOfItems(inSection: section) {
                 let path = IndexPath(item: item, section: section)
-                if let one = asset(at: path), one.kind == kind, one.id == id { return collectionView(collectionView, pasteboardWriterForItemAt: path) }
+                guard let one = asset(at: path), one.kind == kind, one.id == id else { continue }
+                collectionView.press(path)
+                return (collectionView.selectionIndexPaths.union([path])).sorted().compactMap { collectionView(collectionView, pasteboardWriterForItemAt: $0) }
             }
         }
-        return nil
+        return []
     }
 
     /// A clean drag image: the decoded thumbnail, aspect-fitted over the artwork box the user grabbed, or a
     /// snapshot of the whole tile for text clips and not-yet-decoded photos.
-    private func installDragImage(session: NSDraggingSession, asset: DisplayedAsset) {
+    private func installDragImages(_ session: NSDraggingSession) {
+        session.enumerateDraggingItems(options: [], for: collectionView, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+            MainActor.assumeIsolated {
+                guard let token = (item.item as? NSPasteboardItem)?.string(forType: AssetKind.pasteboardType),
+                      let asset = self.allIndexPaths.lazy.compactMap({ self.asset(at: $0) }).first(where: { $0.kind.pasteboardText($0.id) == token }),
+                      let (frame, contents) = self.dragImage(asset), frame.width > 1, frame.height > 1 else { return }
+                item.setDraggingFrame(frame, contents: contents)
+            }
+        }
+    }
+    private func dragImage(_ asset: DisplayedAsset) -> (NSRect, NSImage)? {
         let frame: NSRect
-        let contents: NSImage?
+        let contents: NSImage
         switch asset {
         case .photo(let photo):
             let item = visibleItem(withID: photo.id) as? AssetPhotoItem
@@ -1460,21 +1478,18 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                 frame = collectionView.convert(item.view.bounds, from: item.view)
                 contents = snapshot
             } else {
-                return
+                return nil
             }
         case .text(let text):
-            guard let item = visibleItem(withID: text.id), let snapshot = assetSnapshot(of: item.view) else { return }
+            guard let item = visibleItem(withID: text.id), let snapshot = assetSnapshot(of: item.view) else { return nil }
             frame = collectionView.convert(item.view.bounds, from: item.view)
             contents = snapshot
         case .file(let file):
-            guard let item = visibleItem(withID: file.id), let snapshot = assetSnapshot(of: item.view) else { return }
+            guard let item = visibleItem(withID: file.id), let snapshot = assetSnapshot(of: item.view) else { return nil }
             frame = collectionView.convert(item.view.bounds, from: item.view)
             contents = snapshot
         }
-        guard let contents, frame.width > 1, frame.height > 1 else { return }
-        session.enumerateDraggingItems(options: [], for: collectionView, classes: [NSPasteboardItem.self], searchOptions: [:]) { draggingItem, _, _ in
-            draggingItem.setDraggingFrame(frame, contents: contents)
-        }
+        return (frame, contents)
     }
 
     private func visibleItem(withID id: String) -> NSCollectionViewItem? {
@@ -1840,24 +1855,15 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - File drop destination
 
-    /// The file URLs a drag carries, or nil when it carries none: only a real Finder or Photos drag lands here.
-    private func droppedFiles(_ info: NSDraggingInfo) -> [URL]? {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
-        return (urls?.isEmpty ?? true) ? nil : urls
-    }
+    /// The files a drag carries that the book can take, or nil when it carries none: only a drag from another app lands here.
+    private func droppedFiles(_ info: NSDraggingInfo) -> DroppedFiles? { drops.read(info) { DroppedFiles($0, accept: state.fileTypes ?? []) } }
 
-    /// What this drop does: the book's own policy, inverted while Option is held (ADR 0011, the guide's
-    /// Option-drop). `state` is the strip's book policy as the service reported it.
-    private func dropMode(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String {
-        let policy = state.importPolicy
-        return optionHeld ? (policy == "link" ? "copy" : "link") : policy
-    }
+    private func dropMode(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) -> String { DroppedFiles.mode(state, optionHeld: optionHeld) }
 
     /// The drop a drag delivered, as a test drives the same path without a dragging session.
     func performFileDrop(_ files: [URL], optionHeld: Bool) {
         guard !files.isEmpty else { return }
-        onImportFiles?(files, dropMode(optionHeld: optionHeld))
+        onImportFiles?(DroppedFiles(files, accept: state.fileTypes ?? []), dropMode(optionHeld: optionHeld))
     }
 
     /// The label the guide puts at the bottom of the window while files are dragged over it: which of copy or
@@ -1871,15 +1877,15 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard droppedFiles(sender) != nil else { return [] }
-        showDropHint()
-        return dropOperation(for: sender)
+        drops.forget()
+        return draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard droppedFiles(sender) != nil else { return [] }
+        guard let dropped = droppedFiles(sender) else { return [] }
         showDropHint()
-        return dropOperation(for: sender)
+        sender.numberOfValidItemsForDrop = dropped.accepted
+        return dropped.operation(sender.draggingSourceOperationMask, mode: dropMode())
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -1900,14 +1906,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         onImportFiles?(files, dropMode())
         return true
     }
-
-    /// The badge the pointer shows: a plus for a copy, the alias arrow for a link, either only where the
-    /// drag's source allows it.
-    private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
-        let allowed = sender.draggingSourceOperationMask
-        let wanted: NSDragOperation = dropMode() == "link" ? .link : .copy
-        return allowed.contains(wanted) ? wanted : allowed.intersection([.copy, .link])
-    }
 }
 
 private extension Array {
@@ -1919,13 +1917,19 @@ private extension Array {
 @MainActor
 private final class AssetCollectionView: NSCollectionView {
     weak var strip: AssetStripView?
-    /// The tile a mouse-down landed on: of a multiple selection, the one a drag that follows carries.
-    private(set) var dragAnchor: IndexPath?
+    /// The tile a mouse-down landed on, and what was selected then.
+    private var pressed: (tile: IndexPath, selection: Set<IndexPath>)?
+    /// What the selection was, if a tile outside it was pressed.
+    var selectionBeforeDrag: Set<IndexPath>? { pressed.flatMap { $0.selection.contains($0.tile) ? nil : $0.selection } }
+
+    func press(_ tile: IndexPath?) { pressed = tile.map { ($0, selectionIndexPaths) } }
+    /// Whether a drag of the tile that was pressed takes this one along.
+    func drags(_ tile: IndexPath) -> Bool { pressed.map { $0.tile == tile || $0.selection.contains($0.tile) } ?? true }
 
     override var acceptsFirstResponder: Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        dragAnchor = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        press(indexPathForItem(at: convert(event.locationInWindow, from: nil)))
         super.mouseDown(with: event)
     }
 

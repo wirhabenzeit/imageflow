@@ -94,6 +94,11 @@ const pageMarks = named('PageMarks', z.object({ spread: string, places: z.array(
   }))),
 }))) }));
 
+/** Where a drop on a sheet can land, in parts of the sheet's size: its boxes and the drop targets of its photo sets, in the order they are drawn. */
+const sheetPlaces = named('SheetPlaces', z.object({ spread: string, places: z.array(named('SheetPlace', z.object({
+  kind: z.enum(['photo', 'markdown', 'set']), id: string, page: page.optional(), x: number, y: number, width: number, height: number,
+}))) }));
+
 type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
 const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
 
@@ -170,6 +175,10 @@ export const pageEvents = {
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
   marks: pageMarks,
+  /** Those of the sheet the page shows, or is about to. */
+  places: sheetPlaces,
+  /** The photo or text that the user is dragging out of its box, for a drag that leaves the page. */
+  carrying: named('PageCarrying', z.object({ active: boolean, kind: z.enum(['photo', 'text']).optional(), source: string.optional(), spread: string.optional(), page: page.optional(), box: string.optional() })),
   /** What the sheets of a book that the app edits itself are called, by spread: the name its layout gives each, or the layout's label. All sheets of the
    * revision, but for those that the template failed to name. The app keeps for these what it had. */
   names: named('PageNames', z.object({ revision: string, names: z.record(string, string) })),

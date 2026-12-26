@@ -89,6 +89,8 @@ struct SheetPreview {
     let pictures: Pictures
     /// What the time went into, for the log.
     var times = ""
+    /// Where a drop on the sheet can land, where the renderer says so.
+    var places: SheetPlaces?
 }
 
 enum PreviewImage {

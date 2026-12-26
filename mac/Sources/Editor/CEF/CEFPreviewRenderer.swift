@@ -123,7 +123,8 @@ final class CEFPreviewRenderer: PreviewRenderer {
                         note("pictured")
                         let resized = try await Self.resized(png, pixelWidth: pixelWidth)
                         note("sized")
-                        return SheetPreview(png: resized, pictures: pictures, times: times.joined(separator: ", ") + "; script: " + (object["times"] as? String ?? ""))
+                        let places = object["places"].flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(SheetPlaces.self, from: $0) }
+                        return SheetPreview(png: resized, pictures: pictures, times: times.joined(separator: ", ") + "; script: " + (object["times"] as? String ?? ""), places: places)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -478,7 +479,12 @@ final class CEFPreviewRenderer: PreviewRenderer {
           const rect = sheet.getBoundingClientRect();
           // None of them drawing: settle() answers at once, with the failures.
           const pictures = !drawn ? 'drawn' : drawn.drawing() ? 'drawing' : (failures || await drawn.settle()) ? 'failed' : 'drawn';
-          return JSON.stringify({ state: 'ready', pictures, times: times.join(', '), x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+          const metadata = window.imageflowSheetMetadata?.find(({ spread }) => spread === expected.searchParams.get('spread'));
+          const at = ({ page, x, y, width, height }) => ({ ...(page ? { page } : {}), x, y, width, height });
+          const places = metadata && { spread: metadata.spread, places: [
+            ...metadata.boxes.filter(({ type }) => type === 'photo' || type === 'markdown').map((box) => ({ kind: box.type, id: box.id, ...at(box) })),
+            ...(metadata.setTargets ?? []).map((target) => ({ kind: 'set', id: target.set, ...at(target) }))] };
+          return JSON.stringify({ state: 'ready', places, pictures, times: times.join(', '), x: rect.left, y: rect.top, width: rect.width, height: rect.height });
         })()
         """
     }

@@ -8,6 +8,8 @@ import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
 import { createHostEdits } from '../../src/host-edits';
 import { createPageMenus } from './page-menus';
+import { sheetPlaces } from '../../src/sheet-places';
+import type { SheetMetadata } from '../../src/desktop';
 
 type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
 type Drag = { move(kind: string, id: string, x: number, y: number): Result<'dragMove'>;
@@ -56,6 +58,13 @@ channel.answer('placeSources', ({ keys }) => ({ ok: host.__imageflowSourceComman
 channel.answer('dragMove', ({ kind, id, x, y }) => host.__imageflowDrag?.move(kind, id, x, y) ?? { hit: false });
 channel.answer('dragDrop', ({ kind, id, x, y }) => host.__imageflowDrag?.drop(kind, id, x, y) ?? { dropped: false });
 channel.answer('dragCancel', () => host.__imageflowDrag?.cancel() ?? { cancelled: false });
+
+// The frame of a sheet says where its boxes are (`measureSheetMetadata` of src/render.tsx). The app outlines and finds them there itself where no page does.
+window.addEventListener('message', ({ data, source }: MessageEvent<{ type?: string; metadata?: SheetMetadata } | undefined>) => {
+  if (data?.type !== 'sheet-geometry' || !data.metadata) return;
+  if (![...document.querySelectorAll<HTMLIFrameElement>('iframe.canvas-live-frame')].some((frame) => frame.contentWindow === source)) return;
+  channel.event('places', sheetPlaces(data.metadata));
+});
 
 host.__imageflowMenus = createPageMenus(channel);
 host.__imageflowHostEdits = (service) => createHostEdits(channel, service);

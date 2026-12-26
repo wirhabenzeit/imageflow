@@ -13,16 +13,21 @@ extension BookEditing {
     /// Imports `paths`, which are files, folders and photos dragged out of Photos (`dragged`), as one step of Undo. `mode` is "copy" or "link". Returns what came of it, in words.
     ///
     /// Undo takes them off the book's lists; what was copied stays in the folder, for Redo, as the Electron app leaves it.
-    func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto]) async throws -> String { try await take(paths, mode: mode, dragged: dragged).words }
+    ///
+    /// `place`: a box, or a photo set, of a sheet, which gets the first of them that fits; a set gets all photos. That is the same step of Undo.
+    func importFiles(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: DropPlace? = nil) async throws -> (words: String, sources: [String], isPlaced: Bool) {
+        let (words, _, sources, isPlaced) = try await take(paths, mode: mode, dragged: dragged, onto: place)
+        return (words, sources, isPlaced)
+    }
     /// The ID of the parameter file at `path` in the book, which gets it if it has not.
     func importFile(_ path: String, mode: String) async throws -> String {
-        let (words, files) = try await take([path], mode: mode, dragged: [])
+        let (words, files, _, _) = try await take([path], mode: mode, dragged: [])
         if let new = files.first(where: { $0.kind == .file }) { return new.id }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, (sources, book) = try await queue.sources()
         guard let known = sources.files.first(where: { ($0.isLinked ? $0.path : book.url(of: $0.path).resolvingSymlinksInPath().path) == real }) else { throw SourceFailure(errorDescription: words) }
         return known.id
     }
-    private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto]) async throws -> (words: String, files: [FileImport.File]) {
+    private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: DropPlace? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
         try await settle()
         let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
@@ -36,7 +41,14 @@ extension BookEditing {
             ImportedFile(file.kind.list, id: file.id, path: file.path, isLinked: file.isLinked, title: file.kind == .photo ? file.title : nil, dialect: file.dialect)
         }
         do {
-            return (try await say(.add(added, photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, existing: found.existing, skipped: found.skipped, failed: found.failed), label: "Import assets"), found.files)
+            let live = try await queue.book().book, ids = photos.map { live.photo(cloud: $0.cloud)?.text ?? "ph-" + UUID().uuidString.lowercased().prefix(12) }
+            let sources = ids.map { DroppedSource(ExactString($0), isPhoto: true) } + found.taken.filter { $0.kind != .file }.map { DroppedSource(ExactString($0.id), isPhoto: $0.kind == .photo) }
+            let plan = place.flatMap { live.plan(placing: sources, in: $0) }
+            let words = try await say([.add(added, photos.map { .photos(cloud: $0.cloud, local: $0.local, name: $0.name) }, ids: ids, existing: found.existing, skipped: found.skipped, failed: found.failed)]
+                                      + (place.flatMap { at in plan.map { EditOperation.place($0, on: ExactString(at.spread), page: at.page(in: live)) } } ?? []), label: "Import assets")
+            // The command that places them speaks of IDs.
+            let said = [words.first ?? "", plan.map { $0.count == 1 ? "Placed in " + ($0.boxes.first?.label ?? "the book") + "." : "Placed \($0.count) of \(sources.count) assets." }].compactMap { $0 }
+            return (said.joined(separator: " "), found.files, ids + found.taken.map(\.id), plan != nil)
         } catch {
             await session.takeOut(copies)
             throw error
@@ -131,11 +143,12 @@ extension BookEditing {
         return (kind, parts[1])
     }
     private func settle() async throws { if let problem = await settlePage?() { throw SourceFailure(errorDescription: problem) } }
-    private func say(_ operation: EditOperation, label: String) async throws -> String {
+    private func say(_ operation: EditOperation, label: String) async throws -> String { try await say([operation], label: label).joined(separator: " ") }
+    private func say(_ operations: [EditOperation], label: String) async throws -> [String] {
         // It names all it is about, so it means the same in a book that has moved on.
-        switch await queue.request(EditRequest(basedOn: BookRevision(id: ""), edit: .operations([operation]), label: label, ifStale: .apply)) {
-        case .applied(let applied): return applied.messages.joined(separator: " ")
-        case .unchanged(_, _, let messages): return messages.joined(separator: " ")
+        switch await queue.request(EditRequest(basedOn: BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: .apply)) {
+        case .applied(let applied): return applied.messages
+        case .unchanged(_, _, let messages): return messages
         case .refused(let refusal): throw SourceFailure(errorDescription: Self.words(refusal))
         }
     }
