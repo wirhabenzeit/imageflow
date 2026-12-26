@@ -181,6 +181,8 @@ export const pageEvents = {
   typing: named('PageTyping', z.object({ active: boolean })),
   /** The page of the open sheet that is selected, on a sheet of two pages: the panels are about that one. */
   selection: named('PageSelected', z.object({ spread: string, page: page.optional() })),
+  /** The page wrote its backups of typed text (src/inline-draft.ts), for the `changes`th time: the app then copies them (`readDrafts`). */
+  drafts: named('PageDraftsWritten', z.object({ changes: int })),
   marks: pageMarks,
   /** Those of the sheet the page shows, or is about to. */
   places: sheetPlaces,

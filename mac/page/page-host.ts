@@ -7,6 +7,7 @@
 import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
 import { createHostEdits } from '../../src/host-edits';
+import { inlineDraftsWritten } from '../../src/inline-draft';
 import { createHostWindow, createPageMenus } from './page-menus';
 import { sheetPlaces } from '../../src/sheet-places';
 import type { SheetMetadata } from '../../src/desktop';
@@ -85,6 +86,8 @@ new MutationObserver(() => { if (typing) lookForTyping(); }).observe(document, {
 
 // The key of src/inline-draft.ts, which keeps its backups of typed text there.
 const draftKey = 'imageflow.inline-text-drafts';
+let draftChanges = 0;
+window.addEventListener(inlineDraftsWritten, () => channel.event('drafts', { changes: ++draftChanges }));
 type Draft = { session: string; at: number };
 channel.answer('readDrafts', () => ({ json: localStorage.getItem(draftKey) }));
 // The app's copies join the page's: a session the page has is the page's own, and a field keeps its newest three.

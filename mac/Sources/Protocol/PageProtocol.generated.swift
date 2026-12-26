@@ -187,6 +187,10 @@ struct PageSelected: Codable, Equatable {
     var page: String? = nil
 }
 
+struct PageDraftsWritten: Codable, Equatable {
+    let changes: Int
+}
+
 struct PageCarrying: Codable, Equatable {
     let active: Bool
     var kind: String? = nil
@@ -396,6 +400,11 @@ enum PageEventTyping: PageEvent {
 enum PageEventSelection: PageEvent {
     typealias State = PageSelected
     static let operation = "selection"
+}
+
+enum PageEventDrafts: PageEvent {
+    typealias State = PageDraftsWritten
+    static let operation = "drafts"
 }
 
 enum PageEventMarks: PageEvent {

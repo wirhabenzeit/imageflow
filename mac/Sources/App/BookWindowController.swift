@@ -304,6 +304,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
+        // Typing, saving and closing a text editor change the page's backups: the app's copy follows.
+        next.observe(PageEventDrafts.self) { [weak self] _ in self?.mirrorDrafts() }
         editing.connect(next)
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
@@ -413,15 +415,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         reportEditing(pageEditing != nil)
         guard let next = pageBar, next.version > editBarVersion else { return }
         editBarVersion = next.version
-        let wasText = editBarState.kind == .text
         editBarState = next
         editBarAppliedAt = Date()
         editBar.availableWidth = canvas.frame.width - 24
         applyToEditBar(next)
         inspector?.updateEditBarState(next)
         syncSelectionHint()
-        // Typing, saving and closing a text editor change the page's backups: the app's copy follows.
-        if next.kind == .text || wasText { mirrorDrafts() }
     }
 
     /// Whether a place in the window shows the live sheet. The browser's view is as large as the sheet: it goes on behind the asset

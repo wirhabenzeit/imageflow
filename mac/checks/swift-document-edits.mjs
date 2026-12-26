@@ -261,7 +261,8 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     await until('typing', async () => (await state()).typing, 5);
     const { number } = await state(), before = await project();
     const type = text => tell({ cmd: 'surface', text });
-    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    // As the app keeps it, beside the page: after a crash it offers this. Nothing for a text that is as it was.
+    const typed = async () => Object.values(JSON.parse((await tell({ cmd: 'drafts' })).drafts)).flat().sort((a, b) => b.at - a.at)[0]?.text;
     const heading = await typed();
     await type('typed ');
     await until('typed', async () => (await typed())?.includes('typed'), 5);
