@@ -32,6 +32,7 @@ public struct PictureReport: Equatable, Sendable {
     init(recorded fact: PictureFact, isStored: Bool) {
         (state, self.fact) = (isStored ? .available : .pending, try? fact.json.data())
     }
+    init(standInOf width: Int, _ height: Int) { (state, fact) = (.available, Data(#"{"width":\#(width),"height":\#(height)}"#.utf8)) }
 }
 
 public enum OpenBookEvent: Equatable, Sendable {

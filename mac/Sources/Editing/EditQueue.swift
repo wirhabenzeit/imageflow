@@ -146,6 +146,16 @@ public final class EditQueue: @unchecked Sendable {
         } catch { throw EditRefusal(error) }
     }
 
+    /// `book` as it would be after these operations, which it does not get. Throws an `EditRefusal`.
+    public func draft(_ operations: [EditOperation], of book: BookSnapshot, context: RulesContext) async throws -> (report: EditReport, book: BookSnapshot) {
+        do {
+            let change = try await rules.apply(EditRequest.commands(operations, label: nil), to: book, context: context)
+            var documents = book.documents
+            for (path, edit) in change.edits { if case .write(let contents) = edit { documents[path] = contents } else { documents[path] = nil } }
+            return (EditReport(change.reply), BookSnapshot(revision: book.revision, folder: book.folder, bookID: book.bookID, documents: documents, resources: book.resources, rulesState: change.rulesState))
+        } catch { throw EditRefusal(error) }
+    }
+
     /// What New Spread adds behind this one, in the book after the edits submitted so far. nil if nothing fits there, or the spread is gone.
     public func newSpread(behind spread: ExactString) async throws -> EditOperation? {
         await editsSubmitted()

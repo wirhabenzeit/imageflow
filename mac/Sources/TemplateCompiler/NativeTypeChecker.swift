@@ -10,7 +10,7 @@ public struct NativeTypeChecker: TemplateTypeChecker {
     private static let generation = 1
 
     private let executable: URL
-    private let declarations: Loaded
+    private let declarations: Loaded<TypeDeclarations>
     private let timeLimit: Double
     private let memoryLimit: UInt64
     /// For tests: the child's process ID, once it runs.
@@ -101,20 +101,6 @@ public struct NativeTypeChecker: TemplateTypeChecker {
         var projects: [Project]
     }
 
-    /// The declarations, read when first needed and then kept: they are the app's.
-    private final class Loaded: @unchecked Sendable {
-        private let lock = NSLock(), read: @Sendable () throws -> TypeDeclarations
-        private var value: TypeDeclarations?
-        init(_ read: @escaping @Sendable () throws -> TypeDeclarations) { self.read = read }
-        func get() throws -> TypeDeclarations {
-            try lock.withLock {
-                if let value { return value }
-                let new = try read()
-                value = new
-                return new
-            }
-        }
-    }
 }
 
 /// The compiler's API server: JSON-RPC, each message with a `Content-Length` header. One question at a time.

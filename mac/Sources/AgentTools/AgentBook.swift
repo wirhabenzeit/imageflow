@@ -5,6 +5,7 @@ import ImageFlowBookCore
 import ImageFlowBookRules
 import ImageFlowEditing
 import ImageFlowPictures
+import ImageFlowTemplateCompiler
 
 /// Who calls.
 public struct AgentCaller: Sendable {
@@ -26,6 +27,17 @@ public protocol AgentWindow: Sendable {
     func pictures() async -> [String: AgentPicture]
     /// What these files would be in the book, each as a source of this kind (`FileImport`). nil when the book is closed.
     func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport?
+    /// What is wrong with the types of the template as it is now.
+    func types() async -> AgentTypes
+    /// Whether the declarations that editors read in the template are this app's. nil when that cannot be said.
+    func sdk() async -> AuthoringSDK.State?
+    /// Makes the saved bundle of the template's packages anew. Whoever asks while that is under way gets the result of that one.
+    func rebuildPackages() async throws -> PackageBuild
+    /// Another number whenever the pages show something else besides the two files of the book: pictures, linked files, the template. nil where no book can be drawn.
+    func looks() async -> Int?
+    /// This book as its pages show it, in the state of the open book or in another. `fixture`: what marks it as a synthetic one, as JSON; it has the two photos of those.
+    /// Throws a `CheckDrawingFailure`.
+    func drawing(of book: BookSnapshot, fixture: Data?) async throws -> any DrawnBook
 }
 
 /// An open book for the agents: what they change and look up of it. One for as long as the book is open, since it remembers their requests.
@@ -34,9 +46,9 @@ public protocol AgentWindow: Sendable {
 /// is editing the same sheet. Before the agent is told that it is done, it is on disk and in the history of saves, so a request sent again, even after a crash, is never done twice.
 public actor AgentBook {
     private let handle: String
-    private let session: BookSession, queue: EditQueue
-    private let window: any AgentWindow
-    private let reference: AgentReference
+    let session: BookSession, queue: EditQueue
+    let window: any AgentWindow
+    let reference: AgentReference
     private let patience: Duration
 
     /// `handle` is what agents call the book by. `patience`: how long a change waits for a window that is busy.
@@ -58,7 +70,7 @@ public actor AgentBook {
         return revision
     }
     /// Refuses a change that was chosen against another book: `revisionConflict` of desktop/authoring-service.ts.
-    private func expect(_ expected: String, _ book: BookSnapshot) throws {
+    func expect(_ expected: String, _ book: BookSnapshot) throws {
         let old = told.last { $0.revision == expected }?.book, book = book.listed, current = revision(of: book)
         guard current != expected else { return }
         var changed: [String] = []
@@ -76,12 +88,14 @@ public actor AgentBook {
 
     // MARK: Reading
 
-    private var reported = ReportedFindings()
+    var reported = ReportedFindings()
+    /// Of the last check of the whole book (`AgentBook+Check.swift`), and who waits for the one that is being made.
+    var baseline: Baseline?, isChecking = false, waitingToCheck: [CheckedContinuation<Void, Never>] = []
     private static let readingAttempts = 4
 
     /// What `make` makes of the book as it is now. Nothing waits for it: an edit that is made meanwhile is simply not in it. Only the template's files are not part of the
     /// session's snapshot, so if they change before the answer is there, it is made again.
-    private func read<Answer: Sendable>(_ make: @Sendable (BookReading) async throws -> Answer) async throws -> Answer {
+    func read<Answer: Sendable>(_ make: @Sendable (BookReading) async throws -> Answer) async throws -> Answer {
         for attempt in 0..<Self.readingAttempts {
             if attempt > 0 { try await Task.sleep(for: .milliseconds(150 * attempt)) }
             // The agent may have changed the template a moment ago.
@@ -107,12 +121,12 @@ public actor AgentBook {
 
     /// `sync`: what tells how the book syncs, for its summary.
     public func inspect(_ asked: InspectBookArguments, by client: AgentCaller, sync: AgentSync? = nil) async throws -> InspectBookResult {
-        guard asked.view != .elements else {
-            throw AgentFailure("TOOL_NOT_AVAILABLE", "The elements view of inspect_book is not available in this version of ImageFlow yet. All other views are.")
-        }
-        var result = try await read { [window] reading in
-            let pictures = asked.view == .sources ? await window.pictures() : [:]
-            return try BookInspector(asked: asked, reading: reading, pictures: pictures).result()
+        var result: InspectBookResult
+        if asked.view == .elements { result = try await elements(asked) } else {
+            result = try await read { [window] reading in
+                let pictures = asked.view == .sources ? await window.pictures() : [:]
+                return try BookInspector(asked: asked, reading: await self.drawn(reading, for: asked.project), pictures: pictures).result()
+            }
         }
         if asked.view == .summary, case .editing(let editor) = await window.state() {
             result.activeEditor = .init(label: editor.label, spread: editor.spread, page: editor.page.flatMap(AgentPageSide.init), field: editor.field)
@@ -130,7 +144,8 @@ public actor AgentBook {
     public func context(_ asked: GetAuthoringContextArguments, by client: AgentCaller) async throws -> GetAuthoringContextResult {
         let context = AuthoringContext(asked: asked, reference: reference)
         if context.isAboutReference { return try context.result(root: await session.current.snapshot.folder.path) }
-        let result = try await read { try context.result($0) }
+        var result = try await read { try context.result(await self.drawn($0, for: asked.project)) }
+        if result.templateFiles != nil, let sdk = await window.sdk() { result.more = AgentMap(result.more.entries.map { ($0.key.text, $0.value) } + [("sdk", AuthoringContext.sdk(sdk))]) }
         try reported.remember(result.diagnostics ?? [], for: client.session)
         return result
     }
@@ -370,8 +385,7 @@ public actor AgentBook {
                 try wish.check()
                 var result = complete(ApplyBookChangesResult(report, isDryRun: true), book, nil)
                 if let current = result.revision, current != request.expectedRevision {
-                    result.revisionMoved = AgentRevisionMoved(expectedRevision: request.expectedRevision, revision: current)
-                    result.notice = "The book changed after expectedRevision, for example through an edit in ImageFlow, so this was planned at the current revision. Review the result; to save, pass revision as expectedRevision."
+                    (result.revisionMoved, result.notice) = Self.moved(from: request.expectedRevision, to: current)
                 }
                 return result
             } catch let refusal as EditRefusal {

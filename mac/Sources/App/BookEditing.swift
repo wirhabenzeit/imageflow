@@ -62,6 +62,7 @@ final class BookEditing: DocumentHistory {
         pictures = libraries.map { [queue] in DocumentPictures(session, queue, facts: facts, libraries: $0) }
         let template = BookTemplate(session, compiler: EsbuildTemplateCompiler.inApp(), checker: NativeTypeChecker.inApp(),
                                     packages: NpmTemplatePackages.inApp(cache: PreviewCache.folder("template-dependencies", ofTests: "template-dependencies")),
+                                    sdk: .inApp(),
                                     cache: TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")))
         self.template = template
         declarations = parts.declarations

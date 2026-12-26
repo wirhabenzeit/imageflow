@@ -29,6 +29,8 @@ public struct PageContent: Sendable {
     public var originals: [String: Original]?
     /// For the Book check only: the page draws as for print, from the previews.
     public var isForCheck = false
+    /// Marks a synthetic book for layout fixtures, as JSON (`FixtureMarking` of src/project.ts).
+    public var fixture: Data?
 
     public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int,
                 undo: String? = nil, redo: String? = nil) {
@@ -53,6 +55,8 @@ public final class PageBook: Sendable {
     /// The IDs of its sheets, and `project.json`.
     public let sheets: [String], project: Data
     public let template: PageTemplate
+    /// How its photos, texts and files are, as its pages are told: JSON.
+    public let sources: Data
     let pictures: [String: PictureSource]
     /// What the pages draw of each photo, and the photos whose picture is on its way.
     nonisolated(unsafe) private let shown: [String: JSON]
@@ -101,10 +105,11 @@ public final class PageBook: Sendable {
         awaited = Set(content.pictures.lazy.filter { $0.value.report.state == .pending }.map(\.key))
 
         let shownPhotos = Self.text(.record(photos)), files = Self.text(.record(sources.files)), shownTemplate = Self.text(Self.template(content.template, base: base))
+        self.sources = Data(statuses)
         data = Self.object([
             ("project", project), ("mode", Self.text(.string(isApart ? "export" : "edit"))), ("without", Self.text(.list(Self.without.map(JSON.string)))), ("network", Self.text(network)),
             ("photos", shownPhotos), ("texts", texts), ("files", files), ("sources", statuses), ("template", shownTemplate),
-        ])
+        ] + (content.fixture.map { [("fixture", [UInt8]($0))] } ?? []))
         guard !isApart else { summary = Data(); return }
         var known: [(String, [UInt8])] = [
             ("id", Self.text(.string(id))), ("folder", Self.text(.string(book.folder.lastPathComponent))), ("viewKey", Self.text(.string(Self.viewKey(book)))), ("project", project),

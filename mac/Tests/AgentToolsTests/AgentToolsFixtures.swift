@@ -6,6 +6,7 @@ import ImageFlowAgents
 import ImageFlowBookCore
 @testable import ImageFlowBookRules
 import ImageFlowEditing
+import ImageFlowTemplateCompiler
 @testable import ImageFlowPictures
 
 /// What `work` returns. A test that is right has it soon; one that is wrong fails here instead of hanging.
@@ -20,6 +21,8 @@ func soon<Value: Sendable>(_ what: String, _ file: StaticString = #filePath, _ l
 struct AgentCalls {
     let project: Data, photos: Data, declarations: DefaultFormatDeclarations
     let steps: [JObject], fingerprints: [JObject]
+    /// What the page says of the template, as JSON.
+    let template: String
 
     init(_ name: String = "calls") throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
@@ -27,6 +30,7 @@ struct AgentCalls {
         project = Data(try XCTUnwrap(all.string("project")).utf8)
         photos = Data(try XCTUnwrap(all.string("photos")).utf8)
         let template = try XCTUnwrap(all.object("template"))
+        self.template = String(decoding: JSONText.compact(.record(Record(template))), as: UTF8.self)
         declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
         steps = all.array("steps")?.items.compactMap(\.object) ?? []
         fingerprints = all.array("fingerprints")?.items.compactMap(\.object) ?? []
@@ -58,6 +62,18 @@ final class TestWindow: AgentWindow, @unchecked Sendable {
         return lock.withLock { fault.map(AgentTemplate.fault) ?? declared }
     }
     func pictures() async -> [String: AgentPicture] { lock.withLock { photos } }
+    func types() async -> AgentTypes { AgentTypes([], total: 0, files: []) }
+    var sdkState: AuthoringSDK.State?
+    func sdk() async -> AuthoringSDK.State? { lock.withLock { sdkState } }
+    var packages: @Sendable () async throws -> PackageBuild = { throw TemplatePackagesFailure.unavailable("No npm") }
+    func rebuildPackages() async throws -> PackageBuild { try await lock.withLock { packages }() }
+    /// Without it there are no pages to draw a book on.
+    var page: TestPage?
+    func looks() async -> Int? { lock.withLock { page?.looks } }
+    func drawing(of book: BookSnapshot, fixture: Data?) async throws -> any DrawnBook {
+        guard let page = lock.withLock({ page }) else { throw CheckDrawingFailure("No pages") }
+        return page.book(book, fixture)
+    }
     /// Where the previews of imported photos go.
     var previews: PicturePreviewStore?
     func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport? {
@@ -135,7 +151,7 @@ class AgentToolsTestCase: XCTestCase {
     }
 
     /// Nothing is saved but what is asked for.
-    func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, patience: Duration = .seconds(30), rulesPatience: TimeInterval = 20) async throws -> Open {
+    func open(_ folder: URL, _ template: any TemplateDeclarationsSource, access: BookAccess = .edit, reference: AgentReference = reference, patience: Duration = .seconds(30), rulesPatience: TimeInterval = 20) async throws -> Open {
         let rules = SwiftBookRules(template: template, patience: rulesPatience)
         var saving = BookSaving.onRequest
         saving.watches = false
@@ -144,11 +160,11 @@ class AgentToolsTestCase: XCTestCase {
         let queue = EditQueue(session, rules: rules), window = TestWindow(), handle = UUID().uuidString.lowercased()
         window.previews = try PicturePreviewStore(folder: work.appendingPathComponent("previews", isDirectory: true))
         if let template = template as? Declared { window.declared = .declared(template.declarations) }
-        return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, Self.reference, patience: patience), handle: handle)
+        return Open(folder: folder, session: session, queue: queue, window: window, agent: AgentBook(handle, session, queue, window, reference, patience: patience), handle: handle)
     }
-    func open(patience: Duration = .seconds(30)) async throws -> Open {
+    func open(reference: AgentReference = reference, patience: Duration = .seconds(30)) async throws -> Open {
         let calls = try AgentCalls()
-        return try await open(try makeBook(calls), Declared(calls.declarations), patience: patience)
+        return try await open(try makeBook(calls), Declared(calls.declarations), reference: reference, patience: patience)
     }
     struct Declared: TemplateDeclarationsSource {
         let declarations: DefaultFormatDeclarations

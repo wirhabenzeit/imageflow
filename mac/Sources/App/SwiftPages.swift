@@ -13,6 +13,8 @@ final class SwiftPages {
     private static let store = PageStore()
     static let editor = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/editor", isDirectory: true)
 
+    private static let synthetic = PreviewCache.folder("synthetic-photos", ofTests: "synthetic-photos")
+
     let server: BookPageServer
     /// The hidden pages in which the previews, the Book check and the print are drawn.
     let host: HiddenPageHost
@@ -23,7 +25,7 @@ final class SwiftPages {
     /// The sites the template may reach.
     var network: [String] = [] { didSet { if network != oldValue { changes += 1 } } }
     /// Counts what the pages show besides the two files of the book: pictures, linked files, the template.
-    private var changes = 0
+    private(set) var changes = 0
     /// Those of them that brought other pictures only. An export, which fetches originals and so learns of them, has its own copies.
     private var pictureChanges = 0
 
@@ -99,9 +101,15 @@ final class SwiftPages {
                            undo: follower.history.undo, redo: follower.history.redo)
     }
     /// The book as it is now, for one Book check. `end` it when that is done.
-    func forCheck() async throws -> (book: PageBook, end: () -> Void) {
+    /// `other`: this book instead, with the pictures and the template of the open one. `fixture` marks a synthetic one, which has photos of its own.
+    func forCheck(_ other: BookSnapshot? = nil, fixture: Data? = nil) async throws -> (book: PageBook, end: () -> Void) {
         var content = try await content()
         content.isForCheck = true
+        if let other { content.book = other }
+        if let fixture {
+            content.fixture = fixture
+            content.pictures = try await SyntheticPhotos.all(in: Self.synthetic)
+        }
         let scope = scope, own = own, all = content
         let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
         server.add(book)

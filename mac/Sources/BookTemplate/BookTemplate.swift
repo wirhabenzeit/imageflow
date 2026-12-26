@@ -47,6 +47,7 @@ public actor BookTemplate {
     private let compiler: any TemplateCompiler
     private let checker: (any TemplateTypeChecker)?
     private let packages: (any TemplatePackages)?
+    private let sdk: AuthoringSDK?
     private let cache: TemplateBundleCache
     private var rebuild: Task<PackageBuild, any Error>?
     private var run: Run?
@@ -58,8 +59,8 @@ public actor BookTemplate {
     /// The same of the type check.
     public private(set) var typesChecked = 0, typesReused = 0
 
-    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, packages: (any TemplatePackages)? = nil, cache: TemplateBundleCache) {
-        (self.session, self.compiler, self.checker, self.packages, self.cache) = (session, compiler, checker, packages, cache)
+    public init(_ session: BookSession, compiler: any TemplateCompiler, checker: (any TemplateTypeChecker)? = nil, packages: (any TemplatePackages)? = nil, sdk: AuthoringSDK? = nil, cache: TemplateBundleCache) {
+        (self.session, self.compiler, self.checker, self.packages, self.sdk, self.cache) = (session, compiler, checker, packages, sdk, cache)
     }
 
     /// Begins at once, and with every change from then on, so that a bundle is there when somebody asks.
@@ -229,12 +230,20 @@ public actor BookTemplate {
     public func rebuildPackages() async throws -> PackageBuild {
         if let rebuild { return try await rebuild.value }
         guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot install template packages.") }
-        let task = Task { [session] in
+        let task = Task { [session, sdk] in
+            // An editor's configuration that extends the one there is made from it. Whether it can be written is said when the packages are.
+            if let sdk, await session.takesEdits() { try? await sdk.write(into: session.current.snapshot.folder) }
             let build = try await packages.build(for: session.current.snapshot.url(of: "template"))
             // The book may have been moved meanwhile, or closed: then nothing is written.
             guard await session.takesEdits() else { throw BookError.closed }
             let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template)
-            do { try await session.replaceResources { try staged.install(in: $0.appendingPathComponent("template")) } } catch {
+            do {
+                try await session.replaceResources { book in
+                    try staged.install(in: book.appendingPathComponent("template"))
+                    // After the bundle, whose types it may name.
+                    try sdk?.write(into: book)
+                }
+            } catch {
                 staged.discard(in: template)
                 throw error
             }
@@ -243,6 +252,13 @@ public actor BookTemplate {
         rebuild = task
         defer { rebuild = nil }
         return try await task.value
+    }
+
+    /// Whether the declarations that editors read in the template are this app's (`AuthoringSDK`). nil when that cannot be said.
+    public func sdkState() async -> AuthoringSDK.State? {
+        guard let sdk, !isEnded else { return nil }
+        let template = await session.current.snapshot.url(of: "template")
+        return await Task.detached { sdk.state(of: template) }.value
     }
 
     /// A program that saves a file may have it away for a moment.

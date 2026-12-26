@@ -7,7 +7,7 @@ extension SwiftPages {
     /// Between two looks at a page that still draws.
     private static let pollMs = 5000, printMs = 300_000
     /// Answers "done" once the book is drawn or could not be, or after a while for how many milliseconds nothing has started or finished drawing.
-    private static let wait = """
+    static let wait = """
         new Promise((done) => { const start = Date.now(); const look = () => { if (window.imageflowRenderStatus) done('done'); \
         else if (Date.now() - start >= \(pollMs)) done(String(Date.now() - (window.imageflowRenderActivity || 0))); else setTimeout(look, 50); }; look(); })
         """
@@ -33,7 +33,7 @@ extension SwiftPages {
             reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000))
         }
     }
-    private static func timedOut(_ idleMs: Int) -> String { "Timed out rendering the book: nothing finished drawing for \(idleMs / 1000) s." }
+    static func timedOut(_ idleMs: Int) -> String { "Timed out rendering the book: nothing finished drawing for \(idleMs / 1000) s." }
     private static func value(_ reply: HiddenPageReply, timedOut: String, crashed: String) throws -> String {
         try Task.checkCancellation()
         switch reply.failure {

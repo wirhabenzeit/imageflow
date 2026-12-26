@@ -239,7 +239,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         func evaluate(_ script: String, timeout: Duration) async -> HiddenPageReply {
             let page = page
             let result: Result<HiddenPageReply, HiddenPageFailure> = await run(timeout) { host in
-                .success(await host.value(of: script, in: page, maxLength: 4 * 1024 * 1024))
+                .success(await host.value(of: script, in: page, maxLength: 32 * 1024 * 1024))
             }
             return switch result {
             case .success(let reply): reply

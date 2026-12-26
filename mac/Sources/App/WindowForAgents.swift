@@ -1,3 +1,4 @@
+import Foundation
 import ImageFlowAgents
 import ImageFlowAgentTools
 import ImageFlowBook
@@ -48,6 +49,33 @@ final class WindowForAgents: AgentWindow {
 
     func looking(at files: [String], as kind: FileSource.Kind, accept: [String], in book: BookSnapshot) async -> FileImport? {
         await document?.editing.pictures?.looking(at: files, as: kind, links: false, isExplicit: false, accept: accept, in: book)
+    }
+
+    func looks() async -> Int? { document?.editing.pages.changes }
+    func drawing(of book: BookSnapshot, fixture: Data?) async throws -> any DrawnBook {
+        guard let document, document.closing == nil else { throw AgentFailure.closed }
+        return try await document.editing.pages.drawing(of: book, fixture: fixture)
+    }
+
+    func types() async -> AgentTypes {
+        guard let editing = document?.editing else { return .failed("typescript-unavailable", "The book is closed.") }
+        switch await editing.template.types() {
+        case .report(let report):
+            let found = report.problems.map { problem in
+                AgentDiagnostic(code: "typescript-error", stage: .template, severity: .error, message: problem.message,
+                                location: problem.path.map { AgentDiagnostic.Location(path: $0, line: problem.line.map(Double.init), column: problem.column.map(Double.init)) },
+                                details: ["typescriptCode": AgentValue(.number(Double(problem.code)))])
+            }
+            return AgentTypes(found, total: report.total, files: AgentTypes.sources(of: await document?.session.current.snapshot))
+        case .failure(let failure): return .failed(failure.code, failure.localizedDescription)
+        case .unavailable(let why): return .failed("typescript-unavailable", why)
+        }
+    }
+
+    func sdk() async -> AuthoringSDK.State? { await document?.editing.template.sdkState() }
+    func rebuildPackages() async throws -> PackageBuild {
+        guard let document, document.closing == nil else { throw AgentFailure.closed }
+        return try await document.editing.template.rebuildPackages()
     }
 
     func template() async -> AgentTemplate {

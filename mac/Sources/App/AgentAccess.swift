@@ -89,6 +89,8 @@ final class AgentAccess {
             case .applyBookChanges(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.apply(request, by: caller) })
             case .listBookCheckpoints(let request): return try await AgentValue(encoding: book(request.project).checkpoints(request))
             case .getAuthoringContext(let request): return try await AgentValue(encoding: book(request.project).context(request, by: caller))
+            case .checkBook(let request): return try await AgentValue(encoding: book(request.project).check(request, by: caller))
+            case .rebuildDependencies(let request): return try await AgentValue(encoding: book(request.project).rebuildPackages(request))
             case .inspectBook(let request):
                 let document = try document(request.project)
                 return try await AgentValue(encoding: document.agent.inspect(request, by: caller, sync: document.agentSync))
@@ -96,7 +98,7 @@ final class AgentAccess {
             case .renameSource(let request): return try await AgentValue(encoding: editing(request.project) { try await $0.renameSource(request, by: caller) })
             case .resolveSyncConflicts(let request): return try await AgentValue(encoding: resolve(request, caller))
             default:
-                let tools = "list_books, get_authoring_context, inspect_book, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
+                let tools = "list_books, get_authoring_context, inspect_book, check_book, rebuild_dependencies, apply_book_changes, import_sources, rename_source, list_book_checkpoints and resolve_sync_conflicts"
                 throw LinkError("TOOL_NOT_AVAILABLE", "\(call.tool.rawValue) is not available in this version of ImageFlow yet. Only \(tools) are.")
             }
         } catch let failure as AgentFailure { return failure.result }

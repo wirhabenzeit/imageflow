@@ -1,0 +1,224 @@
+import Foundation
+@testable import ImageFlowAgentTools
+import ImageFlowAgents
+import ImageFlowBook
+import ImageFlowBookCore
+import ImageFlowTemplateCompiler
+import XCTest
+
+/// `check_book` and what the other tools say of the drawn book, with pages that a test answers for. What the script plans and words is the Electron app's own code, made
+/// from mac/service/agent-checks.ts here, since CI's tests have no built app.
+final class CheckBookTests: AgentToolsTestCase {
+    private static let script = Result { () throws -> URL in
+        let places = ["/opt/homebrew/bin", "/usr/local/bin"] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        guard let node = places.map({ $0 + "/node" }).first(where: FileManager.default.isExecutableFile) else { throw XCTSkip("No node: agent-checks.js was not made.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-checks-" + UUID().uuidString)
+        try FileManager.default.copyItem(at: sources.appendingPathComponent("mac/Sources/Agents/Resources"), to: folder)
+        let process = Process(), file = folder.appendingPathComponent("agent-checks.js")
+        process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = [sources.appendingPathComponent("mac/service/build.mjs").path, "agent-checks", file.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return folder
+    }
+    override class func tearDown() {
+        if case .success(let folder) = script { try? FileManager.default.removeItem(at: folder) }
+        super.tearDown()
+    }
+
+    /// The book of the contract's calls, on pages of `page`.
+    private func open(_ page: TestPage) async throws -> Open {
+        let open = try await open(reference: AgentReference(skills: Self.sources.appendingPathComponent("skills"), agents: Self.script.get()))
+        open.window.page = page
+        return open
+    }
+    private static let empty = #"{"message":"Photo box is empty.","code":"photo-box-empty","spread":"coast","box":"hero","where":"Pages 4–5"}"#
+    /// Pages of a book that is fine but for `warnings`.
+    private static func page(warnings: @escaping @Sendable () -> String = { empty }) -> TestPage {
+        TestPage { drawn in
+            guard let calls = try? AgentCalls("calls") else { throw CheckDrawingFailure("No fixture") }
+            let spreads = drawn.project.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+            let units = spreads.enumerated().map { #"{"side":"spread","spread":"\#($1)","where":"Pages \#($0 * 2)–\#($0 * 2 + 1)"}"# }.joined(separator: ",")
+            let inspection = drawn.page.inspect.map { _ in
+                #""inspection":{"coordinateSpace":"sheet-bleed-mm","spread":"coast","total":1,"nextOffset":null,"items":[{"kind":"photo","id":"hero","spread":"coast","source":"aurora","boundsMm":{"x":0,"y":0,"width":200,"height":100},"editPaths":["boxes.hero"]}]},"#
+            } ?? ""
+            let status = #"{"state":"ready","template":\#(calls.template),"pages":\#(spreads.count * 2),"units":[\#(units)],"errors":[],"warnings":[\#(warnings())],\#(inspection)"flow":{},"anchors":[]}"#
+            let preview = drawn.page.request.map { _ in #"{"state":"ready","metadata":{"width":1000,"height":500,"spread":"coast","side":"spread","page":{"left":4,"right":5},"widthMm":580,"heightMm":290,"bounds":"trim"}}"# }
+            return CheckDrawing(status: Data(status.utf8), preview: preview.map { Data($0.utf8) }, image: preview == nil ? nil : Data("picture".utf8))
+        }
+    }
+    private func check(_ book: Open, _ arguments: String = "{}") async throws -> Result<CheckBookResult, Error> {
+        var all = try XCTUnwrap(Value(JSONParser.parse(Data(arguments.utf8))).record)
+        all.set("project", .text(ExactString(book.handle)))
+        // As it arrives: the contract looks at it first.
+        guard case .checkBook(let asked) = try AgentContract(resources: Self.sources.appendingPathComponent("mac/Sources/Agents/Resources")).call("check_book", .object(all.object)) else { return .failure(CocoaError(.featureUnsupported)) }
+        return try await book.call { try await $0.check(asked, by: Self.caller) }
+    }
+
+    func testACheckSaysWhatThePagesFoundAndEachFindingOnce() async throws {
+        let page = Self.page(), book = try await open(page)
+        let first = try await check(book).get()
+        XCTAssertEqual(first.state, .ready)
+        XCTAssertEqual([first.checks.bundle.rawValue, first.checks.declarations.rawValue, first.checks.layout.rawValue], ["passed", "passed", "completed"])
+        XCTAssertEqual(first.checks.typescript.rawValue, "not-run")
+        XCTAssertEqual(first.diagnostics.map(\.code), ["photo-box-empty"])
+        XCTAssertEqual(first.diagnostics[0].location?.spread, "coast")
+        let revision = await book.revision
+        XCTAssertEqual(first.revision, revision)
+        XCTAssertEqual(page.drawn.map(\.page.view), ["check"])
+        // The agent has been told.
+        let second = try await check(book).get()
+        XCTAssertEqual(second.diagnostics, [])
+        XCTAssertEqual(second.more["diagnosticsUnchanged"]?.value.record?["warnings"], .number(1))
+        let listed = try await check(book, #"{"include":["occurrences"]}"#).get()
+        XCTAssertEqual(listed.diagnostics.count, 1)
+    }
+
+    func testAPreviewHasItsImageOnceAndAPageNumberNeedsTheRevisionItIsOf() async throws {
+        let page = Self.page(), book = try await open(page)
+        let result = try await check(book, #"{"preview":{"target":{"spread":"coast"}}}"#).get()
+        XCTAssertEqual(page.drawn.map(\.page.view), ["artwork"])
+        XCTAssertEqual(page.drawn[0].page.maxEdge, 1000)
+        let image = try XCTUnwrap(AgentValue(encoding: result).value.record?["image"]?.record)
+        XCTAssertEqual(image["data"], .text(ExactString(Data("picture".utf8).base64EncodedString())))
+        XCTAssertEqual(image["mimeType"], .text("image/png"))
+        XCTAssertNil(image["picture"])
+        let refusal = try await check(book, #"{"preview":{"target":{"spread":"nowhere"}}}"#).refusal
+        XCTAssertEqual(refusal?.code, "SPREAD_NOT_FOUND")
+        XCTAssertEqual(page.drawn.count, 1, "a wrong spread costs no drawing")
+        let old = try await check(book, #"{"expectedRevision":"\#(String(repeating: "0", count: 64))","preview":{"target":{"page":3}}}"#).refusal
+        XCTAssertEqual(old?.code, "REVISION_CONFLICT")
+    }
+
+    func testADraftIsDrawnAndNotSavedAndFollowsTheBook() async throws {
+        let page = Self.page(), book = try await open(page), before = try book.file("project.json")
+        let draft = #""draft":{"operations":[{"op":"duplicate_spread","spread":"coast","ref":"copy"}]},"preview":{"target":{"spread":"$copy"}}"#
+        let old = await book.revision, result = try await check(book, #"{"expectedRevision":"\#(old)",\#(draft)}"#).get(), copy = try XCTUnwrap(result.draft?.references?["copy"])
+        XCTAssertEqual(result.draft?.applied, true)
+        XCTAssertEqual(page.drawn[0].page.request?.contains(copy), true)
+        XCTAssertEqual(page.drawn[0].project.array("spreads")?.items.contains { $0.object?.string("id") == copy }, true)
+        XCTAssertEqual(try AgentValue(encoding: result).value.record?["image"]?.record?["draft"], .bool(true))
+        XCTAssertEqual(try book.file("project.json"), before)
+        // Its findings are of another book: what the agent was told of this one is as it was.
+        let own = try await check(book).get()
+        XCTAssertEqual(own.diagnostics.count, 1)
+        // Of an older revision it is planned on the book as it is, which the answer says.
+        _ = try await book.apply(book.request("title", #"[{"op":"set_title","title":"New"}]"#)).get()
+        let moved = try await check(book, #"{"expectedRevision":"\#(old)",\#(draft)}"#).get(), now = await book.revision
+        XCTAssertEqual(moved.revisionMoved, AgentRevisionMoved(expectedRevision: old, revision: now))
+        XCTAssertEqual(page.drawn.last?.project.string("title"), "New")
+        let wrong = try await check(book, #"{"expectedRevision":"\#(now)","draft":{"operations":[{"op":"remove_spread","spread":"nowhere"}]}}"#).refusal
+        XCTAssertNotNil(wrong)
+    }
+
+    func testAChangeWhileItIsDrawnIsToldAndTypesAreCheckedWhenAsked() async throws {
+        let page = Self.page(), book = try await open(page)
+        book.window.whileReading = { [queue = book.queue, session = book.session] in
+            _ = try? await session.apply(Data(String(decoding: session.current.snapshot.project, as: UTF8.self).replacingOccurrences(of: "A week on Senja in March", with: UUID().uuidString).utf8), basedOn: session.current.snapshot.revision)
+            _ = queue
+        }
+        let result = try await check(book, #"{"typescript":true}"#).get(), now = await book.revision
+        XCTAssertEqual(result.checks.typescript.rawValue, "passed")
+        XCTAssertNotNil(result.typecheck)
+        XCTAssertTrue(result.revision == now || result.superseded == AgentSuperseded(revision: now))
+    }
+
+    func testOtherToolsAreAnsweredFromTheLastCheckWhileNothingChanged() async throws {
+        let page = Self.page(), book = try await open(page), context = GetAuthoringContextArguments(project: book.handle)
+        let first = try await book.call { try await $0.context(context, by: Self.caller) }.get()
+        XCTAssertEqual(first.checks?.layout.rawValue, "completed")
+        XCTAssertEqual(first.diagnostics?.map(\.code), ["photo-box-empty"])
+        XCTAssertEqual(page.drawn.count, 1)
+        _ = try await book.call { try await $0.context(context, by: Self.caller) }.get()
+        let spreads = try await book.call { try await $0.inspect(InspectBookArguments(project: book.handle, view: .spreads, offset: 0), by: Self.caller) }.get()
+        XCTAssertEqual(spreads.checks.layout.rawValue, "completed")
+        XCTAssertEqual(page.drawn.count, 1)
+        // A picture of the book has another look, and an edit makes another book.
+        page.looks = 2
+        _ = try await book.call { try await $0.context(context, by: Self.caller) }.get()
+        XCTAssertEqual(page.drawn.count, 2)
+        _ = try await book.apply(book.request("title", #"[{"op":"set_title","title":"New"}]"#)).get()
+        _ = try await book.call { try await $0.context(context, by: Self.caller) }.get()
+        XCTAssertEqual(page.drawn.count, 3)
+    }
+
+    func testTheElementsOfASpread() async throws {
+        let page = Self.page(), book = try await open(page)
+        let result = try await book.call { try await $0.inspect(InspectBookArguments(project: book.handle, view: .elements, offset: 0, spread: "coast"), by: Self.caller) }.get()
+        let answer = try XCTUnwrap(AgentValue(encoding: result).value.record)
+        XCTAssertEqual(answer["items"]?.list?.first?.record?["id"], .text("hero"))
+        XCTAssertEqual(answer["coordinateSpace"], .text("sheet-bleed-mm"))
+        XCTAssertEqual(answer["total"], .number(1))
+        XCTAssertEqual(page.drawn.map(\.page.view), ["check"])
+        XCTAssertEqual(page.drawn[0].page.inspect?.contains(#""spread":"coast""#), true)
+        let cover = try await book.call { try await $0.inspect(InspectBookArguments(project: book.handle, view: .elements, offset: 0, cover: true), by: Self.caller) }.get()
+        XCTAssertEqual(cover.more["state"]?.value, .text("ready"))
+        XCTAssertEqual(page.drawn.last?.page.view, "cover-check")
+    }
+
+    func testABookThatCannotBeDrawn() async throws {
+        let page = TestPage { _ in throw CheckDrawingFailure(isTimeout: true, "The book took too long.") }, book = try await open(page)
+        let result = try await check(book).get()
+        XCTAssertEqual(result.state, .error)
+        XCTAssertEqual(result.checks.layout.rawValue, "failed")
+        XCTAssertEqual(result.diagnostics.map(\.code), ["render-timeout"])
+        XCTAssertEqual(result.diagnostics.map(\.message), ["The book took too long."])
+    }
+
+    func testATemplateThatDoesNotLoadIsNotDrawn() async throws {
+        let page = Self.page(), book = try await open(page)
+        book.window.fault = TemplateFault(isCompileError: true, [AgentDiagnostic(code: "template-compile-error", stage: .template, severity: .error, message: "Unexpected \"}\"")])
+        let fault = try await check(book).get()
+        XCTAssertEqual(fault.state, .error)
+        XCTAssertEqual(fault.diagnostics.map(\.code), ["template-compile-error"])
+        XCTAssertEqual(page.drawn.count, 0)
+    }
+
+    func testFixturesAreSyntheticBooksAndLeaveTheBookAlone() async throws {
+        let page = Self.page(), book = try await open(page), before = try book.file("project.json")
+        let result = try await check(book, #"{"fixtures":{"layouts":["panorama"],"cases":["empty","typical"]}}"#).get()
+        let fixtures = try XCTUnwrap(AgentValue(encoding: result).value.record?["fixtures"]?.record)
+        XCTAssertEqual(fixtures["committed"], .bool(false))
+        XCTAssertEqual(fixtures["revision"], result.revision.map { .text(ExactString($0)) })
+        XCTAssertEqual(result.checks.fixtures.rawValue, "completed")
+        // The book itself first, then one of the cases.
+        XCTAssertNil(page.drawn[0].fixture)
+        XCTAssertTrue(page.drawn.dropFirst().allSatisfy { $0.fixture != nil })
+        XCTAssertGreaterThan(page.drawn.count, 1)
+        XCTAssertEqual(try book.file("project.json"), before)
+        let wrong = try await check(book, #"{"fixtures":{"layouts":["nowhere"]}}"#).refusal
+        XCTAssertEqual(wrong?.code, "LAYOUT_NOT_FOUND")
+    }
+
+    // MARK: Packages
+
+    func testARebuildOfThePackagesAndTheDeclarationsForEditors() async throws {
+        let book = try await open(), asked = RebuildDependenciesArguments(project: book.handle)
+        book.window.packages = { PackageBuild(vendor: ["manifest.json": Data()], lockfile: Data("{}".utf8), packages: ["b": "2", "a": "1"], imports: ["a", "b"], untyped: ["b"], isReused: false) }
+        let done = try await book.call { try await $0.rebuildPackages(asked) }.get()
+        XCTAssertEqual(done.state, .ready)
+        XCTAssertEqual(done.packages, ["a": "1", "b": "2"])
+        XCTAssertEqual([done.reused, done.lockfileUpdated, done.leftoverNodeModules], [false, true, false])
+        for (failure, code) in [(TemplatePackagesFailure.unavailable("No npm"), "NPM_UNAVAILABLE"), (.failed("404"), "NPM_FAILED"), (.invalid("No package.json"), "PACKAGE_INVALID")] {
+            book.window.packages = { throw failure }
+            let refusal = try await book.call { try await $0.rebuildPackages(asked) }.refusal
+            XCTAssertEqual(refusal, AgentFailure(code, failure.localizedDescription))
+        }
+        // npm goes on, and the next call asks for the same.
+        book.window.packages = {
+            try await Task.sleep(for: .seconds(60))
+            return PackageBuild()
+        }
+        let waiting = try await book.call { try await $0.rebuildPackages(asked, limit: .milliseconds(50)) }.get()
+        XCTAssertEqual(waiting.state, .installing)
+        XCTAssertNotNil(waiting.notice)
+
+        book.window.sdkState = .stale
+        let context = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle), by: Self.caller) }.get(), sdk = context.more["sdk"]?.value.record
+        XCTAssertEqual(sdk?["snapshot"], .text("stale"))
+        XCTAssertNotNil(sdk?["notice"])
+        let sources = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle, includeSource: ["template/index.tsx"]), by: Self.caller) }.get()
+        XCTAssertNil(sources.more["sdk"])
+    }
+}

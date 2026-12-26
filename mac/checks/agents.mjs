@@ -1,6 +1,6 @@
 // Agent access of the app: the switch in Settings, and the real MCP client over stdio with the helper of the built app: `initialize` and
 // `tools/list` while the app is closed, `list_books`, changes of the book by an agent (in the window, beside the user's typing, taken back, sent twice) and its history of saves,
-// what it sees of the book and its template, before and after an edit, a text it imports and one it renames, a tool that is not there yet, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
+// what it sees of the book and its template, before and after an edit, what it has drawn (`check_book`), the template's packages and declarations, a text it imports and one it renames, arguments nobody can read, calls that are too large, a wrong token, the app closed and started again, a crash, and the invocation of agents
 // that were connected to the Electron app.
 // Everything is in a temporary folder; no configuration of an agent is read or written.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/agents.mjs
@@ -15,6 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { build } from 'esbuild';
+import sharp from 'sharp';
 import { windowOf } from './swift-document-edits.mjs';
 
 const contents = resolve('.build/mac/ImageFlow.app/Contents'), helper = join(contents, 'Helpers/imageflow-mcp'), executable = join(contents, 'MacOS/ImageFlow');
@@ -373,8 +374,10 @@ try {
     const inspect = async (view, more = {}) => (await ask('inspect_book', { view, ...more })).structuredContent;
     const file = await saved('project'), ids = file.spreads.map(({ id }) => id), photos = Object.keys(await saved('photos'));
     const summary = await inspect('summary');
-    assert.deepEqual([summary.revision, summary.title, summary.total, summary.diagnostics], [revision, file.title, ids.length, []], JSON.stringify(summary).slice(0, 600));
-    assert.deepEqual([summary.checks.bundle, summary.checks.declarations, summary.checks.layout], ['passed', 'passed', 'not-run']);
+    assert.deepEqual([summary.revision, summary.title, summary.total], [revision, file.title, ids.length], JSON.stringify(summary).slice(0, 600));
+    // The book was drawn for it: two boxes of the starter are empty, and the text of the dial is close to the edge.
+    assert.deepEqual([summary.checks.bundle, summary.checks.declarations, summary.checks.layout], ['passed', 'passed', 'completed']);
+    assert.deepEqual(summary.diagnostics.map(({ code }) => code).sort(), ['page-sequence', 'photo-box-empty', 'text-outside-safe-area'], JSON.stringify(summary.diagnostics));
     assert.ok(summary.pages > ids.length && summary.cover.layout);
     assert.match(summary.templateIdentity.current.hash, /^[0-9a-f]{64}$/);
     const spreads = await inspect('spreads', { limit: 100 });
@@ -417,7 +420,7 @@ try {
       assert.equal(broken.total, ids.length);
     } finally { await writeFile(template, code1); }
     const mended = await inspect('summary');
-    assert.deepEqual([mended.checks.declarations, mended.diagnostics], ['passed', []]);
+    assert.deepEqual([mended.checks.declarations, mended.checks.layout, mended.diagnostics.filter(({ severity }) => severity === 'error')], ['passed', 'completed', []]);
     assert.equal(mended.templateIdentity.current.hash, summary.templateIdentity.current.hash);
   });
   await check('an agent imports a text and renames one, on the open book', async () => {
@@ -453,11 +456,79 @@ try {
       return result?.includes('After the import') && (await shown()).isCurrent;
     }, 40);
   });
-  await check('what needs a rendered page says that it is not there yet, and wrong arguments what is wrong', async () => {
-    assert.equal(code(await call(claude, 'inspect_book', { project: first.project, view: 'elements', spread: 'coast' })), 'TOOL_NOT_AVAILABLE');
-    const result = await call(claude, 'check_book', { project: first.project });
-    assert.equal(code(result), 'TOOL_NOT_AVAILABLE');
-    assert.match(result.structuredContent.error.message, /^check_book is not available/);
+  await check('check_book draws the book in pages of its own: pictures of a spread, a page, the cover and a contact sheet, its elements, types, a draft and fixtures', async () => {
+    const ids = (await saved('project')).spreads.map(({ id }) => id), before = await readFile(join(book, 'project.json'), 'utf8');
+    const ask = async args => {
+      const result = await call(claude, 'check_book', { project: first.project, ...args }), answer = result.structuredContent;
+      assert.equal(answer.state, 'ready', JSON.stringify(answer).slice(0, 500));
+      const pictures = result.content.filter(({ type }) => type === 'image');
+      assert.equal(pictures.length, answer.image || answer.fixtures?.images?.length ? 1 : 0);
+      if (!pictures.length) return { answer };
+      const { data, info } = await sharp(Buffer.from(pictures[0].data, 'base64')).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const at = (x, y) => [...data.subarray((Math.floor(y * info.height) * info.width + Math.floor(x * info.width)) * 3).subarray(0, 3)];
+      return { answer, info, at, mimeType: pictures[0].mimeType, colours: new Set(Array.from({ length: 400 }, (_, i) => at((i % 20 + .5) / 20, (Math.floor(i / 20) + .5) / 20).join())).size };
+    };
+    const { answer: plain } = await ask({ include: ['occurrences'] });
+    assert.deepEqual(plain.checks, { bundle: 'passed', declarations: 'passed', layout: 'completed', typescript: 'not-run', fixtures: 'not-run', print: 'not-run' });
+    assert.ok(plain.diagnostics.some(({ code }) => code === 'photo-box-empty'), JSON.stringify(plain.diagnostics));
+    // Its left page is a photo, its right one paper with text.
+    const { answer: spread, info, at, colours, mimeType } = await ask({ preview: { target: { spread: 'contents' } } });
+    assert.deepEqual([info.width, info.height, mimeType, spread.image.side, spread.image.page], [1000, 500, 'image/png', 'spread', { left: 2, right: 3 }]);
+    assert.ok(colours > 100, 'the photo is in the picture');
+    for (const channel of at(.98, .5)) assert.ok(channel > 200, 'the paper is in the picture: ' + at(.98, .5));
+    const page = await ask({ expectedRevision: spread.revision, preview: { target: { page: 3 }, format: 'jpeg', maxEdge: 600 } });
+    assert.deepEqual([page.mimeType, page.info.width, page.info.height, page.answer.image.spread], ['image/jpeg', 600, 600, 'contents']);
+    assert.equal(code(await call(claude, 'check_book', { project: first.project, preview: { target: { page: 3 } } })), 'INVALID_TOOL_ARGUMENTS');
+    assert.equal((await ask({ preview: { target: { cover: true } } })).answer.image.cover, true);
+    const sheet = await ask({ preview: { target: { spreads: ids.slice(0, 3), columns: 3 } } });
+    assert.deepEqual(sheet.answer.image.cells.map(({ spread }) => spread), ids.slice(0, 3));
+    assert.equal(code(await call(claude, 'check_book', { project: first.project, preview: { target: { spread: 'nowhere-at-all' } } })), 'SPREAD_NOT_FOUND');
+
+    const { answer: inspected } = await ask({ inspect: { spread: 'contents' } }), { structuredContent: elements } = await call(claude, 'inspect_book', { project: first.project, view: 'elements', spread: 'contents' });
+    assert.deepEqual(elements.items, inspected.render.inspection.items);
+    assert.deepEqual([elements.items[0].kind, elements.items[0].editPaths, elements.checks.layout], ['photo', ['boxes.hero.caption'], 'completed']);
+    const { answer: typed } = await ask({ typescript: true });
+    // The dial this check adds counts with a parameter whose type it does not look at.
+    assert.deepEqual([typed.checks.typescript, typed.diagnostics[0]?.code, typed.diagnostics[0]?.location.path], ['failed', 'typescript-error', 'template/index.tsx']);
+    const draft = await ask({ expectedRevision: plain.revision, draft: { operations: [{ op: 'duplicate_spread', spread: 'contents', ref: 'copy' }] }, preview: { target: { spread: '$copy' } } });
+    assert.deepEqual([draft.answer.draft.applied, draft.answer.image.draft, draft.answer.image.spread], [true, true, draft.answer.draft.references.copy]);
+    const { answer: { fixtures } } = await ask({ fixtures: { layouts: ['dial', 'photo'], cases: ['typical'], preview: {} } });
+    assert.deepEqual([fixtures.committed, fixtures.coverage.failed, fixtures.coverage.rendered > 0], [false, 0, true], JSON.stringify(fixtures.coverage));
+    assert.equal(await readFile(join(book, 'project.json'), 'utf8'), before);
+    assert.equal((await now()).revision, plain.revision);
+  });
+  await check('rebuild_dependencies of a template without packages: the declarations for editors and the skill are in the book', async () => {
+    const context = async () => (await call(claude, 'get_authoring_context', { project: first.project })).structuredContent;
+    await writeFile(join(book, 'template/.imageflow-sdk/api.json'), JSON.stringify({ contract: 1, sdk: 'older', generated: true }));
+    const old = await context();
+    assert.equal(old.sdk.snapshot, 'stale');
+    assert.match(old.sdk.notice, /rebuild_dependencies/);
+    // One without packages for that moment, since npm would go to the internet for the starter's; mac/checks/swift-template.mjs rebuilds with packages.
+    const vendor = join(book, 'template/vendor');
+    await cp(vendor, join(work, 'vendor'), { recursive: true });
+    try {
+      await writeFile(template, await readFile('docs/examples/minimal.tsx', 'utf8'));
+      const { structuredContent: rebuilt } = await call(claude, 'rebuild_dependencies', { project: first.project });
+      assert.deepEqual([rebuilt.state, rebuilt.imports, rebuilt.packages, rebuilt.reused], ['ready', [], {}, true], JSON.stringify(rebuilt));
+      assert.equal(await exists(vendor), false);
+      assert.deepEqual((await context()).sdk, { snapshot: 'current' });
+    } finally {
+      await cp(join(work, 'vendor'), vendor, { recursive: true });
+      await writeFile(template, code1);
+    }
+    // Byte for byte what the Electron app would write from the same checkout, so that neither takes the other's for old.
+    const { outputFiles: [{ text }] } = await build({ entryPoints: ['desktop/authoring-sdk.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
+    const { writeAuthoringSnapshot } = await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64')), types = join(work, 'types'), theirs = join(work, 'theirs');
+    await cp('authoring', types, { recursive: true });
+    await cp('node_modules/@types/react', join(types, 'react-runtime'), { recursive: true });
+    await cp('node_modules/csstype', join(types, 'csstype'), { recursive: true });
+    await mkdir(theirs);
+    await writeAuthoringSnapshot(theirs, types);
+    const same = spawnSync('diff', ['-r', join(theirs, '.imageflow-sdk'), join(book, 'template/.imageflow-sdk')], { encoding: 'utf8' });
+    assert.equal(same.status, 0, same.stdout);
+    assert.equal(await readFile(join(book, '.claude/skills/imageflow-templates/SKILL.md'), 'utf8'), await readFile('skills/imageflow-templates/SKILL.md', 'utf8'));
+  });
+  await check('wrong arguments: what is wrong', async () => {
     assert.equal(code(await call(claude, 'check_book', {})), 'INVALID_TOOL_ARGUMENTS');
     assert.equal(code(await call(claude, 'list_books', { title: '\ud800' })), 'INVALID_TOOL_ARGUMENTS');
     await assert.rejects(call(claude, 'no_such_tool'), /not found/);

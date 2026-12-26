@@ -17,7 +17,11 @@ public enum AgentTemplate: Sendable {
 struct BookReading: Sendable {
     let book: BookSnapshot, history: BookHistoryState, revision: String
     let inspection: BookInspection
-    let findings: [AgentDiagnostic], checks: AgentChecks, identity: AgentTemplateIdentity
+    /// Of the template, or of the whole book once it was drawn (`AgentBook.drawn`).
+    var findings: [AgentDiagnostic], checks: AgentChecks
+    let identity: AgentTemplateIdentity
+    /// Whether the template declares what the pages need: only then can the book be drawn.
+    var isDrawable: Bool { checks.declarations == .passed }
 
     init(_ state: BookState, revision: String, _ template: AgentTemplate) throws {
         (book, history, self.revision) = (state.snapshot, state.history, revision)
@@ -29,7 +33,6 @@ struct BookReading: Sendable {
         case .unavailable(let why): findings = [AgentDiagnostic(code: "template-not-read", stage: .template, severity: .error, message: why, suggestion: "This says nothing about the template. Try again.")]
         }
         inspection = BookInspection(try declared.map { try LiveBook(project: project, photos: photos, template: $0) } ?? LiveBook.withoutTemplate(project: project, photos: photos), hasTemplate: declared != nil)
-        // Nothing is drawn for these tools.
         checks = AgentChecks(bundle: outcomes.bundle, declarations: outcomes.declarations, layout: .notRun, typescript: .notRun, fixtures: .notRun, print: .notRun)
         var hash: String?
         do { hash = try Self.templateHash(book.url(of: "template")) } catch { findings.append(Self.unavailable("template", error)) }
