@@ -35,6 +35,8 @@ extension SwiftPages {
     private static let idleMs = 120_000
 
     private func draw(_ page: CheckPage, of book: PageBook) async throws -> CheckDrawing {
+        // One check draws several pages, and the user may have taken the trust back since the first.
+        guard book.network.allSatisfy(network.contains) else { throw CheckDrawingFailure("The template of the book may not reach its sites any more. Try again.") }
         let sentinel = PreviewSentinel(), id = "agent-" + UUID().uuidString, base = BookPageServer.origin + "/render/" + book.id
         var url = URLComponents(string: base)!
         url.queryItems = [URLQueryItem(name: "view", value: page.view)] + [("request", page.request), ("inspect", page.inspect)].compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
@@ -46,7 +48,11 @@ extension SwiftPages {
             guard let self else { throw CancellationError() }
             return try await self.answer(url, upload)
         }, answer: answer) else { throw CheckDrawingFailure("ImageFlow is drawing too many pages at once. Try again.") }
-        defer { view.close() }
+        jobs.insert(id)
+        defer {
+            jobs.remove(id)
+            view.close()
+        }
         try await wait(for: view)
         let status = try await said(by: view, "JSON.stringify(window.imageflowRenderStatus)"), preview = try await said(by: view, "JSON.stringify(window.imageflowPreview ?? null)")
         let drawing = { (image: Data?, problem: String?) in CheckDrawing(status: status, preview: preview == Data("null".utf8) ? nil : preview, image: image, problem: problem) }

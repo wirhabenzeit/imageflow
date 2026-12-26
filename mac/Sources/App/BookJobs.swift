@@ -166,6 +166,7 @@ final class BookJobs {
         }
         let again = checks.withdrawn()
         stopUselessCheck()
+        book.editing?.pages.endJobs()
         if again { runCheck() }
     }
     private var isWithdrawn = false
