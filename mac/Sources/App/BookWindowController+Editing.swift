@@ -410,7 +410,11 @@ extension BookWindowController {
                 sidebar.list.selectsNewRows = true
                 if await editing.editSheets(spreads.map { .duplicateSpread($0) }, label: count + "duplicated", basedOn: shown, ifStale: .apply) { return }
                 sidebar.list.selectsNewRows = false
-            default: await editing.edit([.moveSpreads(spreads, to: op)], label: count + "moved", basedOn: shown, ifStale: .apply)
+            default:
+                // The canvas goes along with the sheet on show. Left behind, it would select whatever now stands there, and that one alone.
+                if let ids = sidebar.state?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }
+                if await editing.edit([.moveSpreads(spreads, to: op)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
+                sheetToSelect = nil
             }
         }
     }

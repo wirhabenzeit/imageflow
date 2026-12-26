@@ -565,6 +565,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         var working = previous
         var touched = IndexSet()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // The table says that the selection changed also while its rows are on their way, when an index names no sheet.
+        isSyncingSelection = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = reduceMotion ? 0 : 0.3
             context.allowsImplicitAnimation = !reduceMotion
@@ -583,7 +585,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
                 if !rows.isEmpty { self.tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
             }
         })
-        isSyncingSelection = true
         if desiredSelection >= 0 {
             tableView.selectRowIndexes(IndexSet(integer: desiredSelection), byExtendingSelection: false)
             tableView.scrollRowToVisible(desiredSelection)

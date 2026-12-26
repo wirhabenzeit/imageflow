@@ -131,6 +131,26 @@ try {
   await listUntil('one Undo moves both back', (s) => s.ids.join() === before.join());
   console.log('ok   Move Down moves the selection, and one Undo takes it back');
 
+  // With sheets between them the rows move one past another, and the sheet on show goes along.
+  const [e, f] = before.slice(6, 8);
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 4, shift: true });
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 7, command: true });
+  await listUntil('four with a gap', (s) => s.selected.join() === [a, b, c, f].join() && s.requested === 7);
+  await choose('Book', 'Move Down');
+  await listUntil('each block moved down, still selected and on show', (s) => s.ids.slice(2, 7).join() === [d, a, b, c, e].join()
+    && s.selected.join() === [a, b, c, f].join() && s.ids[s.requested] === f);
+  await choose('Book', 'Move Up');
+  await listUntil('and up again', (s) => s.ids.join() === before.join() && s.selected.join() === [a, b, c, f].join() && s.ids[s.requested] === f);
+  await choose('Book', 'Move to End');
+  await listUntil('to the end, far from where the view was', (s) => s.ids.slice(-5, -1).join() === [a, b, c, f].join()
+    && s.selected.join() === [a, b, c, f].join() && s.ids[s.requested] === f);
+  await new Promise((done) => setTimeout(done, 800));
+  assert.deepEqual((await list()).selected, [a, b, c, f], 'and stays selected when the canvas has settled');
+  await choose('Edit', (await app.ask({ cmd: 'menus' })).menus.find(({ title }) => title === 'Edit').items.map(({ title }) => title).find((title) => title.startsWith('Undo')));
+  await listUntil('back again', (s) => s.ids.join() === before.join());
+  console.log('ok   a selection with a gap moves as blocks, and the sheet on show goes with it');
+
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
   await choose('Book', 'Duplicate Spread');
