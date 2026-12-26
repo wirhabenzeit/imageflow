@@ -34,6 +34,8 @@ actor BookFileSources {
         var poll: Duration = .seconds(10)
         /// Before a file that may still be being written is read again.
         var half: Duration = .milliseconds(700)
+        /// Before a missing text or file is looked for under another name once more; then twice as long each time, up to `renameLongest`.
+        var rename: TimeInterval = 30, renameLongest: TimeInterval = 600
     }
     static let readAtOnce = 4
 
@@ -59,6 +61,8 @@ actor BookFileSources {
     /// What could not be read, by the stamp it had: it is not read again before it changes or the user retries.
     private var failed: [String: (stamp: String, problem: PictureProblem)] = [:]
     private var isAway: Set<String> = []
+    /// When a missing one may be looked for under another name again, by its key, path and stamp.
+    private var renames: [String: (until: Date, wait: TimeInterval)] = [:]
 
     private var queued: [String: FileSource.Found] = [:]
     private var reading: [String: String] = [:]
@@ -135,7 +139,7 @@ actor BookFileSources {
         failed = failed.filter { sources[$0.key] != nil }
         queued = queued.filter { sources[$0.key] != nil }
         isAway = isAway.filter { sources[$0] != nil }
-        memory.keep(photos)
+        memory.keep(photos, linked: Set(sources.values.filter { $0.kind != .photo }.map(\.key)))
         follow()
         await look(tell: false)
         startPolling()
@@ -363,7 +367,9 @@ actor BookFileSources {
             let key = own.source.key, before = documents[key]
             var next: LinkedDocument
             switch own.found {
-            case .failure(let problem): next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
+            case .failure(let problem):
+                next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
+                await follow(renamed: own.source, problem)
             case .success(let found):
                 if before?.state == .available, before?.stamp == found.stamp {
                     if sources[key] == own.source { lookedFor[key] = own.source }
@@ -376,12 +382,14 @@ actor BookFileSources {
                     continue
                 }
                 next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), stamp: stamp)
+                memory[linked: key] = .init(path: own.source.path, stamp: stamp)
                 if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
             }
             guard sources[key] == own.source else { continue }
             (documents[key], lookedFor[key]) = (next, own.source)
             if tell || wasAsked, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
         }
+        if !readings.isEmpty { memory.save() }
         let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))
         guard !readings.isEmpty || linked != mirrored else { return }
         mirrored = linked
@@ -390,6 +398,18 @@ actor BookFileSources {
             await before?.value
             await mirror(readings, linked)
         }
+    }
+
+    /// Says where a file is now that has another name in its folder. The book says so when it is told.
+    private func follow(renamed source: FileSource, _ problem: PictureProblem) async {
+        // One that was never allowed at its path is not looked for anywhere.
+        guard [.missing, .unapproved].contains(problem.state), approvals.allows(source), let known = memory[linked: source.key], known.path == source.path else { return }
+        let looked = [source.key, source.path, known.stamp].joined(separator: "\n"), last = renames[looked]
+        guard last.map({ $0.until <= Date() }) ?? true else { return }
+        let wait = last.map { min($0.wait * 2, pace.renameLongest) } ?? pace.rename
+        renames[looked] = (Date() + wait, wait)
+        guard let path = await Self.offMain({ source.renamed(known.stamp) }), sources[source.key] == source else { return }
+        mailbox.put(.renamed([FoundOriginal(kind: source.kind, id: source.id, path: path, accept: approvals.accept(source.key), from: source.path)]))
     }
 
     private func contents(of source: FileSource, _ found: FileSource.Found) async -> (Data, String)? {
@@ -418,6 +438,9 @@ struct FileMemory {
     static let name = "pictures.json"
     private let file: URL?
     private var entries: [String: Entry]
+    /// Of the linked texts and parameter files, by key: where each was when it was read, and its stamp.
+    struct Linked: Equatable { var path: String; var stamp: String }
+    private var linked: [String: Linked]
     private var isChanged = false
 
     init(_ folder: URL?) {
@@ -427,19 +450,29 @@ struct FileMemory {
             guard let path = entry["path"]?.string, let stamp = entry["stamp"]?.string, let digest = entry["digest"]?.string else { return nil }
             return Entry(path: path, stamp: stamp, digest: digest)
         } : [:]
+        linked = json?["version"]?.integer == 1 ? (json?["linked"]?.object ?? [:]).compactMapValues { entry in
+            guard let path = entry["path"]?.string, let stamp = entry["stamp"]?.string else { return nil }
+            return Linked(path: path, stamp: stamp)
+        } : [:]
+    }
+    subscript(linked key: String) -> Linked? {
+        get { linked[key] }
+        set { if linked[key] != newValue { (linked[key], isChanged) = (newValue, true) } }
     }
     subscript(id: String) -> Entry? {
         get { entries[id] }
         set { if entries[id] != newValue { (entries[id], isChanged) = (newValue, true) } }
     }
-    mutating func keep(_ ids: Set<String>) {
-        let left = entries.filter { ids.contains($0.key) }
-        if left.count != entries.count { (entries, isChanged) = (left, true) }
+    mutating func keep(_ ids: Set<String>, linked keys: Set<String>) {
+        let left = entries.filter { ids.contains($0.key) }, others = linked.filter { keys.contains($0.key) }
+        if left.count != entries.count || others.count != linked.count { (entries, linked, isChanged) = (left, others, true) }
     }
     mutating func save() {
         guard isChanged, let file else { return }
         isChanged = false
         let photos = entries.mapValues { PictureJSON.object(["path": .string($0.path), "stamp": .string($0.stamp), "digest": .string($0.digest)]) }
-        try? PictureJSON.object(["version": .number(1), "photos": .object(photos)]).data().write(to: file, options: .atomic)
+        var all: [String: PictureJSON] = ["version": .number(1), "photos": .object(photos)]
+        if !linked.isEmpty { all["linked"] = .object(linked.mapValues { .object(["path": .string($0.path), "stamp": .string($0.stamp)]) }) }
+        try? PictureJSON.object(all).data().write(to: file, options: .atomic)
     }
 }

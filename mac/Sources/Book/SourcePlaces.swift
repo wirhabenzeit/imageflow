@@ -23,6 +23,7 @@ struct SourcePlaces: Sendable {
     /// Whether `relocate_sources` can say it.
     private static func isPlace(_ path: String, _ source: String) -> Bool {
         path.hasPrefix("/") || source.hasPrefix("text:") && path.hasPrefix("texts/") || source.hasPrefix("file:") && path.hasPrefix("files/")
+            || source.hasPrefix("photo:") && path.hasPrefix("photos/")
     }
     /// The book is another one now, by a step or by another program: what it lists is where it says. What it does not list is where it was last.
     mutating func follow(_ documents: [String: Data]) {

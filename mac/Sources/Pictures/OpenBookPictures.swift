@@ -44,6 +44,8 @@ public enum OpenBookEvent: Equatable, Sendable {
     case linked(Set<String>)
     /// `details` has thumbnails now that it had not before.
     case thumbnails
+    /// Linked texts and files that got another name in their folder. The book has them under the old one still.
+    case renamed([FoundOriginal])
 }
 
 /// The pictures of one open book, with the facts of the book, for the app: those in a library (`BookPictures`) and those that are files (`BookFileSources`), with
@@ -56,6 +58,7 @@ public final class OpenBookPictures: Sendable {
     let originalStore: PictureOriginalStore
     private let thumbnails: BookThumbnails
     private let references = References()
+    let chosen = ChosenFolders()
 
     init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore, _ renditions: PictureRenditions, _ originals: PictureOriginalStore) {
         (self.pictures, self.files, self.facts, self.store, originalStore) = (pictures, files, facts, store, originals)
@@ -213,6 +216,7 @@ public final class OpenBookPictures: Sendable {
                 case .progress(let progress): return .progress(progress)
                 case .linked(let keys): return .linked(keys)
                 case .thumbnails: return .thumbnails
+                case .renamed(let found): return .renamed(found)
                 case .status: continue
                 }
             }
@@ -245,6 +249,8 @@ public final class OpenBookPictures: Sendable {
         await facts.flush()
     }
 
+    /// What its library, or its file, says of a picture: title, caption, credit, altText.
+    func provided(_ id: String) -> [String: String] { facts.fact(id)?.facts.provided ?? [:] }
     /// The digest of what a picture held last.
     func known(_ id: String) -> String? { facts.fact(id)?.digest }
     /// Whether the book is drawn from this preview.

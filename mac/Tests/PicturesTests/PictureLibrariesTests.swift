@@ -36,6 +36,20 @@ final class PictureLibrariesTests: PicturesTestCase {
     }
     private func fetched(_ plugin: FakeLightroomPlugin) async -> Int { await plugin.types().filter { $0 == "thumbnails" || $0 == "render" }.count }
 
+    func testAPhotoIsShownInPhotos() async throws {
+        let libraries = try libraries(library)
+        let known = try await libraries.showInPhotos([("CLOUD-0001:001:x", "LOCAL-1/L0/001")]), older = try await libraries.showInPhotos([("CLOUD-0001:001:x", "GONE/L0/001"), ("CLOUD-2", nil)])
+        XCTAssertEqual(known.url.absoluteString, "photos://asset?identifier=LOCAL-1")
+        XCTAssertNil(known.words)
+        XCTAssertEqual(older.url, known.url)
+        XCTAssertEqual(older.words, "Photos shows one photo at a time: showing the first of 2.")
+        for photos in [[], [(cloud: "CLOUD-9", local: nil)]] as [[(cloud: String, local: String?)]] {
+            do { _ = try await libraries.showInPhotos(photos); XCTFail("shown") } catch { XCTAssertTrue(error is SourceProblem, "\(error)") }
+        }
+        let closed = try self.libraries(FakePhotosLibrary(status: "denied", assets: []))
+        do { _ = try await closed.showInPhotos([("CLOUD-0001:001:x", nil)]); XCTFail("shown") } catch { XCTAssertTrue(error.localizedDescription.contains("may not read")) }
+    }
+
     func testTheSecondOpeningFetchesNothing() async throws {
         let book = Book()
         do {

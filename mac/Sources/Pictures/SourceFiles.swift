@@ -24,6 +24,8 @@ struct SourceApprovals: Equatable, Sendable {
     }
     /// The types that a parameter file was approved with; nil for one that never was.
     func accept(_ key: String) -> [String]? { grants[key]?.accept }
+    /// Where the user has looked for originals, the latest last.
+    var folders: [String] { grants.filter { $0.key.hasPrefix("folder:") }.map(\.value.path).sorted() }
     /// As if the user had chosen this one, too.
     func adding(_ found: FoundOriginal) -> SourceApprovals {
         var all = self
@@ -115,6 +117,32 @@ public struct FileSource: Hashable, Sendable {
             return unreadable("Expected a regular file" + (maximum.map { " up to \($0) MB" } ?? "") + ".")
         }
         return .success(Found(file: file, stamp: stamp.text, modified: Date(timeIntervalSince1970: Double(stamp.modified) / 1e9)))
+    }
+}
+
+extension FileSource {
+    /// Where a linked file went that is not at its path any more: another name in the same folder, as apps give a note's file when its title changes, or a name that differs only in case, which a volume
+    /// may still find at the old path (desktop/renamed-originals.ts). It is known by its inode, which `stamp`, as it was last read, begins with. nil if there is none, or several.
+    func renamed(_ stamp: String) -> String? {
+        guard isLinked, let inode = stamp.split(separator: ":").first.flatMap({ UInt64($0) }), inode != 0 else { return nil }
+        func info(_ path: String) -> stat? {
+            var info = stat()
+            return lstat(path, &info) == 0 ? info : nil
+        }
+        func isFile(_ info: stat?) -> Bool { info.map { $0.st_mode & S_IFMT == S_IFREG && $0.st_ino == inode } ?? false }
+        if let actual = URL(fileURLWithPath: path).realPath?.path {
+            func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
+            return !actual.utf8.elementsEqual(path.utf8) && folded(actual) == folded(path) && isFile(info(actual)) ? actual : nil
+        }
+        let folder = (path as NSString).deletingLastPathComponent
+        // Inodes are numbered by volume.
+        var place = stat()
+        guard stat(folder, &place) == 0 else { return nil }
+        let found = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { (folder == "/" ? "" : folder) + "/" + $0 }.filter { path in
+            guard FileName.type(path) == fileExtension, let own = info(path) else { return false }
+            return isFile(own) && own.st_dev == place.st_dev
+        }
+        return found.count == 1 ? URL(fileURLWithPath: found[0]).realPath?.path : nil
     }
 }
 

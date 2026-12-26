@@ -1194,8 +1194,8 @@ public actor BookSession {
     public func copyIn(_ files: [FileToCopy], copied: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
         guard access == .edit, let state else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
         guard !files.isEmpty else { return }
-        let folder = snapshot.folder.path
-        let own = try await offMain { try BookImport.staged(files, in: folder, state, copied: copied) }
+        let folder = snapshot.folder.path, probe = BookImport.whileCopying
+        let own = try await offMain { try BookImport.$whileCopying.withValue(probe) { try BookImport.staged(files, in: folder, state, copied: copied) } }
         do { try await replaceResources { try own.moveIn($0.path) } } catch {
             try? await offMain { own.takeBack(in: folder) }
             throw error

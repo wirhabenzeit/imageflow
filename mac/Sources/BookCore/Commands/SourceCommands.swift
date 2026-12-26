@@ -5,4 +5,5 @@ let sourceCommands: [any BookCommand.Type] = [
     RemoveSources.self,
     ReplaceSource.self,
     SetPhotoMetadata.self,
+    SetTextDialect.self,
 ]

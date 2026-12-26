@@ -32,6 +32,8 @@ final class DocumentPictures {
     var onLinkedChange: ((Set<String>) -> Void)?
     /// Something that a list of them shows is another one, a thumbnail included.
     var onStripChange: (() -> Void)?
+    /// These linked texts and files have another name in their folder now.
+    var onRenamed: (([FoundOriginal]) -> Void)?
     /// How many of the previews on their way are here; nil once there are none.
     var onProgress: ((PictureProgress?) -> Void)? { didSet { onProgress?(progress) } }
     private(set) var progress: PictureProgress?
@@ -72,6 +74,7 @@ final class DocumentPictures {
                         onLinkedChange?(keys)
                         stripChanged()
                     case .thumbnails: stripChanged()
+                    case .renamed(let found): onRenamed?(found)
                     case .progress(let next):
                         progress = next
                         onProgress?(next)
