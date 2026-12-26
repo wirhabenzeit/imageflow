@@ -1,14 +1,20 @@
 // swift-tools-version: 5.9
 // The canvas and sidebar build as a library here so they can be unit tested with `swift test`.
-// The app itself (with its CEF or WebKit editor) is built by build.sh.
+// The app itself is built by build.sh (with its CEF or WebKit editor) and by ImageFlow.xcodeproj (with CEF).
 import PackageDescription
 
 let package = Package(
     name: "ImageFlowMac",
     // A string: `.v15` needs tools version 6.
     platforms: [.macOS("15.0")],
-    // For mac/AgentHelper, the program agents start.
-    products: [.library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"])],
+    products: [
+        // For mac/AgentHelper, the program agents start.
+        .library(name: "ImageFlowAgentLink", targets: ["ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowBookCore"]),
+        // For the app (ImageFlow.xcodeproj): the modules it imports. What only the tests take as modules are sources of the app itself.
+        .library(name: "ImageFlowModules", targets: ["ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookDocument", "ImageFlowEditing",
+            "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup",
+            "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools"]),
+    ],
     targets: [
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "ServiceRestart.swift", "SheetNames.swift"]),
