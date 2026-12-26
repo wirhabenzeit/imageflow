@@ -74,8 +74,10 @@ public struct EditTerms: Sendable {
     public var origin: @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin
     /// The last word: nothing comes between its return and the commit. What it throws refuses the edit.
     public var mayCommit: @Sendable () throws -> Void
-    public init(origin: @escaping @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin = { _ in .app }, mayCommit: @escaping @Sendable () throws -> Void = {}) {
-        (self.origin, self.mayCommit) = (origin, mayCommit)
+    /// Edits of the same documents with the same run, with none of another between them, are one step of Undo: what is typed is saved many times.
+    public var run: String?
+    public init(origin: @escaping @Sendable (_ reply: Data?) async throws -> BookCheckpoint.Origin = { _ in .app }, mayCommit: @escaping @Sendable () throws -> Void = {}, run: String? = nil) {
+        (self.origin, self.mayCommit, self.run) = (origin, mayCommit, run)
     }
 }
 
@@ -411,7 +413,10 @@ public actor BookSession {
             }
             try terms.mayCommit()
             return try commit(change, origin: origin) { history, step in
-                if change.undoable { history.record(step) }
+                guard change.undoable else { return }
+                var step = step
+                step.run = terms.run
+                history.record(step)
             }
         }
     }
@@ -1190,12 +1195,12 @@ public actor BookSession {
 
     /// Copies files into the book under new names, as `replaceResources` puts files there. The book does not list them yet: that is for the edit that follows, and
     /// `takeOut` is for the case that it is refused. Undo of that edit leaves the files where they are, for Redo.
-    /// `copied` is told, on some thread, how many of them there are so far.
-    public func copyIn(_ files: [FileToCopy], copied: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
+    /// `copied` is told, on some thread, how many of them there are so far. `isWanted` is asked before each: when it says no, none is there and this throws `CancellationError`.
+    public func copyIn(_ files: [FileToCopy], copied: @escaping @Sendable (Int) -> Void = { _ in }, isWanted: @escaping @Sendable () -> Bool = { true }) async throws {
         guard access == .edit, let state else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
         guard !files.isEmpty else { return }
         let folder = snapshot.folder.path, probe = BookImport.whileCopying
-        let own = try await offMain { try BookImport.$whileCopying.withValue(probe) { try BookImport.staged(files, in: folder, state, copied: copied) } }
+        let own = try await offMain { try BookImport.$whileCopying.withValue(probe) { try BookImport.staged(files, in: folder, state, copied: copied, isWanted: isWanted) } }
         do { try await replaceResources { try own.moveIn($0.path) } } catch {
             try? await offMain { own.takeBack(in: folder) }
             throw error
@@ -1267,15 +1272,28 @@ public actor BookSession {
     /// Names that `drop` takes away, until the session has looked at the folder: a step of Undo or Redo that comes before that is not to count on them.
     private var leaving: Set<String> = []
 
+    /// Writes a linked text of this book. The caller has made sure that the book may write there. `LinkedText.write` says what is thrown.
+    public func write(_ text: String, toLinked path: String, expecting expected: String) async throws {
+        guard access == .edit, let state else { throw BookError.readOnly }
+        let probe = LinkedText.probe
+        try await offMain { try LinkedText.$probe.withValue(probe) { try LinkedText.write(text, to: path, expecting: expected, state: state) } }
+    }
+    /// Finishes what was being written into linked texts when the app ended. Called once the book is open.
+    public func recoverLinkedTexts() async -> [LinkedText.Recovery] {
+        guard access == .edit, let state else { return [] }
+        return (try? await offMain { try LinkedText.recover(state) }) ?? []
+    }
+
     /// The user chose these files outside the book for sources of it, or this folder to look for its originals in: from now on the book may read them on this Mac.
     /// It is no edit. `approvals` has them, and `durability` says the same as before once more.
-    public func approve(_ grants: [SourceGrant], lookingIn folder: String? = nil) async throws {
+    /// `forgetting`: folders that it looks in no longer.
+    public func approve(_ grants: [SourceGrant], lookingIn folder: String? = nil, forgetting: [String] = []) async throws {
         guard access == .edit else { throw BookError.readOnly }
-        guard !grants.isEmpty || folder != nil else { return }
+        guard !grants.isEmpty || folder != nil || !forgetting.isEmpty else { return }
         try await withFiles {
             guard let state else { throw BookError.readOnly }
             let file = try await offMain {
-                let file = SourceGrant.adding(grants, folder: folder, to: try state.bytes(BookClaim.approvals))
+                let file = SourceGrant.adding(grants, folder: folder, forgetting: forgetting, to: try state.bytes(BookClaim.approvals))
                 try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: file)
                 return file
             }

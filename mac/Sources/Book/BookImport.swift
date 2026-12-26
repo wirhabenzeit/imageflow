@@ -34,7 +34,7 @@ struct BookImport: Sendable {
     }
 
     /// Makes the copies. Throws after having taken away what it made.
-    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder, copied: (Int) -> Void = { _ in }) throws -> BookImport {
+    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder, copied: (Int) -> Void = { _ in }, isWanted: () -> Bool = { true }) throws -> BookImport {
         guard files.allSatisfy({ id($0.path) != nil }) else { throw BookError.invalidChange("These files cannot be copied into the book.") }
         let name = BookFiles.newName(), own = BookImport(staging: BookPath.stagingPrefix + stagingName + name + ".tmp", paths: files.map(\.path), record: state.path + "/" + stagingName + name + ".json")
         do {
@@ -43,6 +43,7 @@ struct BookImport: Sendable {
             try BookFiles.syncDirectory(state.path)
             try BookFiles.makeNewFolder(folder + "/" + own.staging, mode: 0o755)
             for (count, file) in files.enumerated() {
+                guard isWanted() else { throw CancellationError() }
                 let copy = folder + "/" + own.place(of: file.path)
                 try Self.copy(file, to: copy)
                 guard chmod(copy, 0o644) == 0 else { throw BookFiles.failure("Copying", copy) }
@@ -163,8 +164,9 @@ public struct SourceGrant: Equatable, Sendable {
     private static let keptFolders = 8
     /// `approvals.json` with these, as desktop/source-access.ts writes it. `folder` is one that the user chose to look for originals in: the latest few are kept, the
     /// latest last. Whatever else is in the file stays.
-    static func adding(_ grants: [SourceGrant], folder: String?, to file: Data?) -> Data {
+    static func adding(_ grants: [SourceGrant], folder: String?, forgetting: [String] = [], to file: Data?) -> Data {
         var entries = file.flatMap(JSONObject.init)?.ordered ?? []
+        entries.removeAll { entry in forgetting.contains { entry.key == "folder:" + $0 } }
         func json(_ path: String, _ accept: [String]? = nil) -> Data {
             var out = Data("{\"path\":".utf8) + JSONObject.quoted(path)
             if let accept { out += Data(",\"accept\":[".utf8) + Data(accept.map(JSONObject.quoted).joined(separator: Data(",".utf8))) + Data("]".utf8) }

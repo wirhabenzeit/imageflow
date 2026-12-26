@@ -137,6 +137,12 @@ extension BookWindowController {
     /// Why it was not done; nil if it was.
     private func perform(_ ask: AppAsksSourceAction) -> String? {
         let isPhoto = ask.kind == "photo"
+        // Its window opens the text also where the original is away.
+        if ask.action == "edit", !isPhoto {
+            guard acceptsEdits else { return BookEditing.unsupported }
+            editText(ask.id)
+            return nil
+        }
         let path = isPhoto ? assets?.photos.first { $0.id == ask.id }.map { $0.originalPath ?? $0.thumbnailPath ?? "" } : assets?.texts.first { $0.id == ask.id }.map { $0.originalPath ?? "" }
         guard let path else { return "The book has no such " + ask.kind + " any more." }
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return isPhoto ? "The photo’s original is not available." : "The text’s file is missing." }
@@ -146,7 +152,8 @@ extension BookWindowController {
             if assetStrip.activeTab != (isPhoto ? .photo : .text) { assetStrip.setTab(isPhoto ? .photo : .text) }
             guard assetStrip.quickLook(id: ask.id) else { return "The file cannot be shown." }
         case "reveal": if !BookJobs.automated { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-        case "edit", "open", "open-app": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
+        case "open-app": return assets?.texts.first { $0.id == ask.id }.flatMap(openText)
+        case "open": if !BookJobs.automated, !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return "No app could open " + (path as NSString).lastPathComponent + "." }
         default: return "Not available in the native editor yet."
         }
         return nil

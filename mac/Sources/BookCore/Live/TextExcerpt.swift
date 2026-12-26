@@ -9,7 +9,7 @@ public struct TextExcerpt: Equatable, Sendable {
 
     /// `dialect`: what the text is written in besides Markdown; one that is not known counts as none.
     public init(_ text: String, dialect: String?) {
-        let source = Markdown(text), body = String(decoding: source.body, as: UTF8.self), printed = dialect == "obsidian" ? Self.printedByObsidian(body) : body
+        let source = Markdown(text), printed = Self.printed(String(decoding: source.body, as: UTF8.self), dialect: dialect)
         words = printed.unicodeScalars.split { jsSpaces.contains($0.value) }.filter { $0.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil } }.count
         var lines = printed.split(whereSeparator: \.isNewline).map { trimmed(String($0)) }.filter { !$0.isEmpty }
         // The text's own heading when it starts with one. One further down names a later section.
@@ -25,6 +25,8 @@ public struct TextExcerpt: Equatable, Sendable {
         }
         self.body = String(Self.withoutSyntax(start).prefix(Self.maximum))
     }
+    /// The Markdown that is printed of a text in this syntax: what only its program understands is gone or turned into plain Markdown.
+    static func printed(_ body: String, dialect: String?) -> String { dialect == "obsidian" ? printedByObsidian(body) : body }
     private static func unmarked(_ line: String) -> String { replaced(replaced(line, #"^#{1,6}\s+"#, ""), #"^(?:>\s*)+"#, "") }
     private static func withoutSyntax(_ text: String) -> String {
         let linked = replaced(text, #"!?\[([^\]]*)\]\([^)]*\)"#, "$1")

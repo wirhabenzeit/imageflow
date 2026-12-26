@@ -12,7 +12,16 @@ extension BookWindowController {
         guard let editing else { return }
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
-        editing.onCopied = { [weak self] progress in self?.jobs.importing = progress.map { ServiceProgress(text: "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total) } }
+        editing.onCopied = { [weak self] progress in
+            self?.jobs.importing = progress.map {
+                ServiceProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
+                                cancel: $0.stage != .importing)
+            }
+        }
+        editing.pictures?.onRenamed = { [weak editing] found in Task { await editing?.follow(found) } }
+        editing.pictures?.onFollowed = { [weak self, weak editing] in
+            Task { if let words = await editing?.lookInChosenFolders() { self?.report(words) } }
+        }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
             NSSound.beep()
@@ -32,6 +41,13 @@ extension BookWindowController {
             return await self.trustQuestion.ask(sites, in: self.window)
         }
         editing.sites.onNotice = { [weak self] in self?.report($0) }
+        // What was being written into an original outside the book when the app ended.
+        Task { [weak self] in
+            for recovery in await editing.session.recoverLinkedTexts() {
+                guard let self, !self.coordinator.isClosing else { return }
+                if case .changed = recovery { self.alertSheet("A text was not saved", detail: recovery.words) } else { self.report(recovery.words) }
+            }
+        }
         assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
@@ -127,6 +143,7 @@ extension BookWindowController {
         refreshLayouts()
         refreshInspector()
         if concernsSources { refreshAssetsSoon() }
+        textEditors.refresh()
     }
 
     /// Shows the sheets of the book as it is now. Their pictures follow with a drawing.

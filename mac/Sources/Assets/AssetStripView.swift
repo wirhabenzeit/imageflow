@@ -116,8 +116,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Rename…, for one chosen text or file the book owns, with its current name: the host prompts and runs
     /// the change (C-13).
     var onRename: ((AssetKind, String, String) -> Void)?
-    /// The pencil and Edit Text for a text with a file at the path: the host's editor, else the default app.
-    var onEditText: ((String) -> Void)?
+    /// The pencil and Edit Text…: the host's editor.
+    var onEditText: ((TextAsset) -> Void)?
+    /// Whether the host edits a text whose original is away: from the book's copy of it.
+    var editsAwayTexts = false
+    /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
+    var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
     var onNewText: (() -> Void)?
     /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
@@ -136,6 +140,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onRetry: (() -> Void)?
     /// The photos' library is to hand them over anew.
     var onRefresh: (([String]) -> Void)?
+    /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
+    var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
+    /// Show in Photos, for chosen photos of the library of Apple Photos.
+    var onShowInPhotos: (([String]) -> Void)?
     /// Show in Lightroom Classic, for chosen photos of a reachable catalog.
     var onShowInLightroom: ((AssetKind, [String]) -> Void)?
     /// Open Lightroom Classic, the repair menu item while its photos are offline.
@@ -1048,16 +1056,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         }
     }
 
-    /// The pencil's edit handler for one text (C-7): the default app opens the file, as no in-app editor
-    /// exists in the native shell yet.
+    /// The pencil's edit handler for one text (C-7).
     private func editHandler(for text: TextAsset) -> (() -> Void)? {
-        guard let path = text.originalPath else { return nil }
-        return { [weak self] in self?.editText(path: path) }
+        guard canEdit(text) else { return nil }
+        return { [weak self] in self?.onEditText?(text) }
     }
-
-    private func editText(path: String) {
-        if let onEditText { onEditText(path) } else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-    }
+    private func canEdit(_ text: TextAsset) -> Bool { text.originalPath != nil || editsAwayTexts && text.provider == "linked" }
 
     /// An item's position in the whole list, for its accessibility identifier.
     private func flatIndex(of indexPath: IndexPath) -> Int {
@@ -1424,9 +1428,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         // A text's own way in: the pencil's action, the in-app editor where one exists, the default app
         // otherwise (C-7, C-13).
         if chosen.count == 1, case .text(let text) = first {
-            menu.addItem(AssetMenuItem("Edit Text", enabled: text.originalPath != nil) { [weak self] in
-                if let path = text.originalPath { self?.editText(path: path) }
-            })
+            menu.addItem(AssetMenuItem("Edit Text…", enabled: canEdit(text)) { [weak self] in self?.onEditText?(text) })
         }
         let previewable = chosen.contains { $0.path != nil }
         menu.addItem(AssetMenuItem(chosen.count > 1 ? "Quick Look \(chosen.count) Items" : "Quick Look “\(first.title)”",
@@ -1452,8 +1454,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                 menu.addItem(item)
             }
         }
-        // Rename…, where the book owns the file: a linked original keeps its name (the Electron menu's
-        // "Copy into Book First" rule, C-13).
+        // Rename…, where the book owns the file: a linked original keeps its name (C-13).
         if chosen.count == 1, first.kind != .photo, let onRename {
             let linked = first.provider == "linked"
             let fileName: String
@@ -1462,10 +1463,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             case .file(let file): fileName = file.fileName
             case .photo: fileName = ""
             }
-            menu.addItem(AssetMenuItem(linked ? "Rename… (Copy into Book First)" : "Rename…",
+            menu.addItem(AssetMenuItem("Rename…",
                                        enabled: !linked && first.sourceState != "missing") {
                 onRename(first.kind, first.id, fileName)
             })
+        }
+        let outside = chosen.filter { ($0.provider ?? "package") != "package" }
+        if !outside.isEmpty, let onCopy {
+            menu.addItem(AssetMenuItem(outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…") { onCopy(outside.map { ($0.kind, $0.id) }) })
         }
         menu.addItem(.separator())
         let paths = chosen.compactMap(\.path)
@@ -1473,9 +1478,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
         })
         if chosen.count == 1, case .text(let text) = first {
-            menu.addItem(AssetMenuItem("Edit in Default App", enabled: text.originalPath != nil) {
-                if let path = text.originalPath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-            })
+            // A note in a vault opens there; any other text in the default app.
+            if let program = programOf?(text) { menu.addItem(AssetMenuItem("Open in " + program.name) { program.open() }) } else {
+                menu.addItem(AssetMenuItem("Open in Default App", enabled: text.originalPath != nil) {
+                    if let path = text.originalPath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                })
+            }
         }
         // The repair section as the Electron asset menu orders it, offered only for sources that are not
         // available and only where their provider says a repair exists (src/asset-menu.ts assetMenu).
@@ -1497,6 +1505,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let reachable = lightroom.filter { $0.sourceState == nil || $0.sourceState == "available" }
         if !reachable.isEmpty, let onRefresh {
             menu.addItem(AssetMenuItem("Refresh from Lightroom Classic") { onRefresh(reachable.map(\.id)) })
+        }
+        let inPhotos = chosen.filter { $0.provider == "photos" }
+        if !inPhotos.isEmpty, let onShowInPhotos {
+            menu.addItem(AssetMenuItem("Show in Photos", enabled: inPhotos.contains { $0.sourceState != "missing" && $0.sourceState != "denied" }) { onShowInPhotos(inPhotos.map(\.id)) })
         }
         if offers("launch"), let onLaunchLightroom {
             menu.addItem(AssetMenuItem("Open Lightroom Classic") { onLaunchLightroom() })

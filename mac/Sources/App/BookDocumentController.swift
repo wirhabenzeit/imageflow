@@ -246,7 +246,7 @@ final class BookDocumentController: NSDocumentController {
         func settle(_ documents: [BookDocument]) async -> Bool {
             for document in documents {
                 if hasWaited { document.takesInput = false }
-                guard await document.settle() else { return false }
+                guard await document.settleToClose(isLast: hasWaited) else { return false }
             }
             return true
         }

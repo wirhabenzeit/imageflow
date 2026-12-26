@@ -110,6 +110,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let notices = PageNoticeState()
     /// For the checks: what would have been opened.
     var filesOpened: [String] = []
+    /// The windows in which its texts are edited.
+    lazy var textEditors = TextEditors(self)
     /// Observable workspace chrome state shared between the status bar and toolbar.
     let chrome = BookChromeState()
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
@@ -529,24 +531,21 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.onLocate = { [weak self] kind, id in self?.locateAsset(kind: kind, id: id) }
         assetStrip.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
         assetStrip.onRetry = { [weak self] in self?.retrySources() }
-        if editing != nil { assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) } }
+        if editing != nil {
+            assetStrip.editsAwayTexts = true
+            assetStrip.programOf = { [weak self] in self?.program(of: $0) }
+            assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
+            assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map { Self.key($0.kind, $0.id) }) }
+            assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }
+        }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
         assetStrip.onAllowPhotos = { [weak self] in self?.allowPhotosAccess() }
         assetStrip.onRemove = { [weak self] kind, ids in self?.removeAssets(kind: kind, ids: ids) }
         assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
         assetStrip.onNewText = { [weak self] in self?.createText() }
-        assetStrip.onEditText = { [weak self] path in self?.editText(path: path) }
+        assetStrip.onEditText = { [weak self] in self?.edit($0) }
         assetStrip.onPreferredHeightChanged = { [weak self] in self?.assetStripResized() }
-    }
-
-    /// The service's key for an asset of the strip (`SourceEntry.key`).
-    private static func assetKey(_ kind: AssetKind, _ id: String) -> String {
-        switch kind {
-        case .photo: "photo:" + id
-        case .text: "markdown:" + id
-        case .file: "file:" + id
-        }
     }
 
     /// The strip wants another height: the canvas takes the difference, by the same resize as a window's (C-14).
@@ -575,7 +574,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
         }
         let run = { [weak self] in
-            self?.removeSources(ids.map { Self.assetKey(kind, $0) })
+            self?.removeSources(ids.map { Self.key(kind, $0) })
         }
         guard !placed.isEmpty else { run(); return }
         let alert = NSAlert()
@@ -595,12 +594,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard kind != .photo else { return }
         askForName(title: "Rename", message: "Enter a new name for “\(currentName)”.", initial: currentName, button: "Rename") { [weak self] name in
             guard name != currentName else { return }
-            self?.renameSource(Self.assetKey(kind, id), to: name)
+            self?.renameSource(Self.key(kind, id), to: name)
         }
     }
 
     /// New Text, the Texts tab's button: asks for the name, adds an empty Markdown text to the book (one undoable
-    /// step) and opens it in the default app, as no in-app text editor exists in the native shell yet.
+    /// step) and opens it.
     func createText() {
         askForName(title: "New Text", message: "Name the new text.", initial: "", button: "Create") { [weak self] name in
             let file = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".md", with: "", options: [.caseInsensitive, .anchored, .backwards]) + ".md"
@@ -613,7 +612,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// The pencil: the default app opens the text's file.
+    /// Edit Text… in a window of the document service: the default app opens the text's file.
     func editText(path: String) {
         // Checks drive the strip with the test control; they never open an editor window.
         guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] != "1" else { return }
@@ -1047,7 +1046,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.locateAsset(Self.assetKey(kind, id), at: url.path)
+            self.locateAsset(Self.key(kind, id), at: url.path)
         }
     }
 
@@ -1145,6 +1144,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         locateItem.target = self
         let folderItem = assets.addItem(withTitle: "Locate Folder…", action: #selector(locateMissingAssets), keyEquivalent: "")
         folderItem.target = self
+        if isDocumentWindow {
+            assets.addItem(.separator())
+            MainMenu.add("Copy into Book…", #selector(copyChosenIntoBook), to: assets).target = self
+            MainMenu.add("Copy All into Book…", #selector(copyAllIntoBook), to: assets).target = self
+        }
         menu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu = assets
     }
 
@@ -1964,12 +1968,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if !acceptsEdits, let action = menuItem.action, [
             #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
             #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset), #selector(toggleCopiesImports),
+            #selector(copyChosenIntoBook), #selector(copyAllIntoBook),
         ].contains(action) { return false }
         if let offered = offersPresentation(menuItem) { return offered }
         if menuItem.action == #selector(toggleCopiesImports) {
             menuItem.state = assets?.importPolicy == "link" ? .off : .on
             return editing != nil && assets != nil
         }
+        if menuItem.action == #selector(copyChosenIntoBook) { return canCopyChosen && editing?.copying == nil }
+        if menuItem.action == #selector(copyAllIntoBook) { return !question(of: nil).keys.isEmpty && editing?.copying == nil }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(exportProofPDF) { return jobs.canExportProof }
@@ -2422,6 +2429,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         _ = coordinator.beginClosing(sidebarBusy: false)
         opening?.cancel()
         bookPresentation?.end()
+        textEditors.end()
         jobs.end()
         editing?.end()
         previewsDue?.cancel()

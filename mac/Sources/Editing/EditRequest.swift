@@ -138,6 +138,27 @@ public struct EditOperation: Equatable, Sendable {
             return .record(entry)
         }))])
     }
+    /// Says that sources are copies in the book's folder now, at `path`. `provided`: what their library said of a photo, which the book keeps where it has nothing of its own. New files are
+    /// copied into the book from then on, too. Undo leaves it as it is.
+    public static func copied(_ sources: [(kind: SourceListKind, id: String, path: String, provided: [String: String])]) -> EditOperation {
+        EditOperation("relocate_sources", [("sources", .list(sources.map { source in
+            var entry = Record(), provided = Record()
+            for (key, value) in [("kind", source.kind.rawValue), ("id", source.id), ("path", source.path)] as [(ExactString, String)] { entry.set(key, .text(ExactString(value))) }
+            for (key, value) in source.provided.sorted(by: { $0.key < $1.key }) { provided.set(ExactString(key), .text(ExactString(value))) }
+            if !source.provided.isEmpty { entry.set("provided", .record(provided)) }
+            return .record(entry)
+        })), ("copies", .bool(true))])
+    }
+    /// What a text is written in: "obsidian", another name that a later version knows, or nil for Markdown.
+    public static func setTextDialect(_ text: String, _ dialect: String?) -> EditOperation {
+        EditOperation("set_text_dialect", [("text", .text(ExactString(text))), ("dialect", dialect.map { .text(ExactString($0)) } ?? .null)])
+    }
+    /// Sets fields of a photo ("title", "caption", "credit", "altText"); nil has its library's count again.
+    public static func setPhotoMetadata(_ photo: String, _ fields: [(key: String, value: String?)]) -> EditOperation {
+        var values = Record()
+        for field in fields { values.set(ExactString(field.key), field.value.map { .text(ExactString($0)) } ?? .null) }
+        return EditOperation("set_photo_metadata", [("photo", .text(ExactString(photo))), ("values", .record(values))])
+    }
     /// Whether files that are imported from now on stay where they are ("link") or are copied into the book ("copy").
     public static func importMode(_ mode: String) -> EditOperation { EditOperation("set_import_mode", [("mode", .text(ExactString(mode)))]) }
     /// Exchanges the two pages of a spread.

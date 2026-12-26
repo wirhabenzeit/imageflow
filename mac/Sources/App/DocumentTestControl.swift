@@ -27,6 +27,7 @@ import ImageFlowUI
 ///   {"cmd":"validate","book":…,"actions":[…]}    whether the menu commands are enabled, and their titles
 ///   {"cmd":"move","book":…,"path":…}             what Rename and Move To come down to
 ///   {"cmd":"coordinate","book":…,"for":"read"|"write"|"delete"}  does as another program that coordinates its access
+///   {"cmd":"text","book":…,"text":<id>}         the window that edits this text, after "do": "open", "type" ("words" at the end), "replace" (all with "words"), "undo", "find", "keep", "take", "save" or "close"; "path" saves a picture
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window, or of the sheet on it with "sheet": true
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
@@ -44,6 +45,37 @@ import ImageFlowUI
 @MainActor
 final class DocumentTestControl {
     private let controller: BookDocumentController
+
+    private func textEditor(_ command: [String: Any]) async throws -> [String: Any] {
+        guard let book = try document(command).book, let id = command["text"] as? String else { throw EditorError("No window") }
+        let editors = book.textEditors, action = command["do"] as? String ?? "", words = command["words"] as? String ?? ""
+        if action == "open" { editors.edit(id) }
+        guard let editor = editors.windows[id] else { return ["open": false] }
+        let view = editor.textView
+        switch action {
+        case "type":
+            view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+            view.insertText(words, replacementRange: view.selectedRange())
+        case "replace": view.insertText(words, replacementRange: NSRange(location: 0, length: (view.string as NSString).length))
+        case "undo": editor.window?.undoManager?.undo()
+        case "find":
+            let item = NSMenuItem()
+            item.tag = NSTextFinder.Action.showFindInterface.rawValue
+            view.performTextFinderAction(item)
+        case "keep", "take": if let seen = editor.model.conflict { await editor.model.resolve(keepingTyped: action == "keep", seen: seen) }
+        case "save": editor.saveDocument(nil)
+        case "close": editor.window?.performClose(nil)
+        default: break
+        }
+        if let path = command["path"] as? String, let window = editor.window, let image = WindowPicture.of(window, .boundsIgnoreFraming) {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        let model = editor.model
+        return ["open": editors.windows[id] != nil, "contents": view.string, "name": model.name, "original": model.linkedPath ?? NSNull(), "status": model.status.rawValue, "problem": model.problem ?? NSNull(),
+                "conflict": model.conflict ?? NSNull(), "isEdited": editor.window?.isDocumentEdited ?? false, "words": model.header.words, "fields": model.header.fields.map { [$0.name, $0.value] },
+                "headerProblem": model.header.problem?.text ?? NSNull(), "blocks": model.preview.blocks.count, "findBar": view.enclosingScrollView?.isFindBarVisible ?? false, "title": editor.window?.title ?? "",
+                "canUndo": editor.window?.undoManager?.canUndo ?? false, "sheet": editor.window?.attachedSheet?.contentView.map { Self.texts($0) } ?? NSNull()]
+    }
 
     init?(_ controller: BookDocumentController) {
         guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
@@ -317,6 +349,7 @@ final class DocumentTestControl {
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.statusText, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
                     "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "sites": editing.sites.allowed, "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]
+        case "text": return try await textEditor(command)
         case "picture":
             let window = try document(command).book!.window
             try Self.picture(command["sheet"] as? Bool == true ? window.attachedSheet : window, text("path"), ofSheet: false)

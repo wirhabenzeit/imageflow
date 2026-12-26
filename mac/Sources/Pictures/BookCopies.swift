@@ -22,6 +22,11 @@ public struct BookCopies: Sendable {
 }
 
 extension OpenBookPictures {
+    /// Where the book says that each of its sources is, by key: another answer means that it was located or replaced since.
+    public nonisolated static func places(project: Data, photos: Data) -> [String: String] {
+        let files = FileSource.all(project: project, photos: photos).map { ($0.key, ($0.isLinked ? "linked " : "own ") + $0.path) }
+        return Dictionary(files + references(in: photos).map { ("photo:" + $0.id, String(describing: $0.locator)) }, uniquingKeysWith: { first, _ in first })
+    }
     /// Finds the originals of the sources with these keys, or of all, but for those in the book's folder. `mirrored`: what the book keeps of a linked text or file. `folder` is for what is being
     /// made, and is the caller's to delete when the copies are in the book. `progress`: of the photos that the libraries make. Nothing is made if one is missing.
     public func copies(of keys: Set<String>?, project: Data, photos: Data, place: PicturesPlace, mirrored: @escaping @Sendable (String) -> Data?, into folder: URL,

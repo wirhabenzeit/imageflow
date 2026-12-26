@@ -210,9 +210,12 @@ final class BookEditing: DocumentHistory {
     private(set) var refusals: (count: Int, words: String) = (0, "")
     /// What the last import or relinking came to, for the checks: the status line may say something else by then.
     var sourceWords = ""
-    /// Told how many of the files of an import are in the book so far, and nil at its end.
-    var onCopied: (((done: Int, total: Int)?) -> Void)?
+    enum CopyStage { case importing, preparing, copying }
+    /// Told how many of the files of an import, or of Copy into Book, are in the book so far, and nil at its end. `preparing`: of the originals that the libraries make first.
+    var onCopied: (((done: Int, total: Int, stage: CopyStage)?) -> Void)?
     var isCopying = false
+    /// The copying of originals into the book that is going on (`copyIntoBook`).
+    var copying: CopyTurn?
 
     /// The book with the last edit of the app's controls in it.
     private(set) var lastApplied: BookRevision?

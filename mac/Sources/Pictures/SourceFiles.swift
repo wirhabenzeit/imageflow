@@ -67,6 +67,14 @@ public struct FileSource: Hashable, Sendable {
         return groups.flatMap { kind, entries in (entries?.object ?? [:]).compactMap { FileSource(kind, $0.key, $0.value) } }.sorted { $0.key < $1.key }
     }
 
+    /// The file, if it is there and allowed to the book in `folder` on this Mac. Throws why not, in words. Blocks.
+    public func original(in folder: URL, approvals: Data?) throws -> URL {
+        switch find(in: folder.realPath?.path ?? folder.path, SourceApprovals(approvals)) {
+        case .success(let found): return found.file
+        case .failure(let problem): throw SourceProblem(problem.text)
+        }
+    }
+
     struct Found: Equatable, Sendable {
         let file: URL
         let stamp: String
