@@ -584,7 +584,21 @@ Without `--document-service` files come into a book by the app (`BookEditing+Sou
   facts and of linked texts and parameter files from `mirror/`. Of several matches none is taken, and the message names them. The command is `relocate_sources`, which also takes a relative path, for a new name in the book's folder. **It is no step of Undo**, and Undo of another edit leaves the original where it was found.
 
 `checks/import-files.mjs` drives all of it without the panels, and compares the saved book with what Electron's own import writes for the same files.
-**Not there:** Electron also looks by itself in the folders that were chosen for Locate Folder… earlier; here they are remembered in `approvals.json`, and only looked in when chosen again.
+**Without being asked** (`SourceSearch.inChosenFolders`, once for a source or folder): originals that are missing are looked for in the folders that were chosen with Locate Folder… before, which `approvals.json` has. Only the bytes count there, never the name that the book gives, so no book has this Mac
+read a file by naming it. A folder with too much in it is forgotten. A linked text or parameter file that got another name in its folder is found by its file number (`BookFileSources.follow`). Neither is a step of Undo; the status bar says it.
+
+### Copy into Book
+
+*Copy into Book…* and *Copy All into Book…* (`BookEditing+Copies.swift`, `BookCopies`, after `collectSources` of `desktop/source-actions.ts`) copy the originals of linked files into the book's folder; photos of Lightroom Classic and Photos are made by their app in full size.
+
+- Nothing is made if one original is missing. A photo that its library cannot make stays where it is, and the answer names it.
+- The copies come into the folder as those of an import do: with the record that a crash is cleaned up by, and then one `relocate_sources`. That is refused, and the copies are taken out, if a source was located or replaced meanwhile.
+- **It is no step of Undo**, as in Electron, and the question before it says so. The originals are only read.
+
+### Files the book no longer uses
+
+Undo of an import and removing an asset leave the copy in the folder, for Redo. `BookSession.unusedFiles` lists those in `photos/`, `texts/` and `files/` that nothing names: not the book, no step of Undo or Redo, not the version of Revert to Last Opened, no import that is under way. Any string of a
+manifest counts as a name, so a field of a later version keeps its file. Manage Assets says how many there are; *Review…* lets the user choose, and what is chosen goes to the Trash, if it is still as listed and still unused. Nothing goes there by itself, and nothing is deleted.
 
 ### Pictures that are files
 
@@ -626,7 +640,12 @@ No page is asked: the page that draws a sheet says where its boxes are (`SheetPl
 What would get the drop is outlined: the box, or the sheet if its empty boxes would be filled. Where nothing is outlined, tiles and the content of a box are refused. A preview that was drawn before the app kept the places has none: its sheet
 takes tiles as if they were dropped beside its boxes. With `--document-service` only tiles are placed, one at a time: by the page on the live sheet (`AssetDragBridge`), and on another once that is in the editor.
 
-Its top edge is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
+**The Files tab** has a menu “…” with Locate Folder…, Copy All into Book… and Manage Assets…; the filter has *Needs Attention Only*. A double click is Quick Look, ⇧ with the arrows extends the selection, Home and End go to the ends.
+
+**Manage Assets** (Assets menu, `ManageAssetsWindow` around `ManageAssetsView`) lists all assets of a book in a table, with filters by kind and by what needs attention. Its commands are those of the strip, for all that is selected, and its questions appear in it. It never becomes the main
+window: menu bar and Undo stay those of the book.
+
+The top edge of the strip is dragged to make it taller, from 120 points to half the height between the toolbar and the status bar (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
 is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetStripView.fitBar`). `checks/asset-panel.mjs` holds all of this.
 
 The strip follows edits, changed files and libraries, at most every 0.3 s, or 1 s while previews come. While the template cannot be read, everything that is kept counts as used, and the spreads are numbered.
@@ -1106,6 +1125,13 @@ Windows with `--document-service` get both from the service (`service/inspector-
   picture, and one it had not is an empty card. The new pictures replace them all in one step. Grey tiles with a symbol show only where there was nothing before, or after 2 s without
   new pictures (`LayoutPickerView.patience`). The key they are kept under (`layoutTileKey`) is made of the book, so Undo finds the old pictures again.
 - **A sheet shown as pages** has settings for each. Those of the left page are shown, or of the page with the selected photo.
+- **Reset to Template Defaults** is in the context menu of the settings (`reset_parameter`). It leaves what is edited on the page.
+
+**One selected asset** takes the place of the sheet's sections (`InspectorAsset`, `AssetInspectorView`) until its × is pressed, a sheet is chosen or an editor is opened. A photo has title, credit, alternative text and caption, each with the way back to what its original says; when and with what it was
+taken, its size and up to what size it prints; and where it is placed. A text has its length, the fields of its header and what is wrong with them, its syntax, the beginning, and where it is placed. What was typed goes to the asset it was typed for, whatever is selected by then.
+
+**A photo in its box** has a bar below the canvas while its crop is edited (`EditBarContentView`): zoom, both turns, Reset Crop, and in its menu Replace Photo… (thumbnails with a search, `PhotoPicker`), Crop Values… (the middle and the zoom as numbers), the flips and Remove Photo. While the Inspector is
+closed the bar also has the settings of the box and Caption….
 
 `node mac/checks/swift-document.mjs --only panels` (`checks/swift-panels.mjs`) checks this in the app.
 
@@ -1137,8 +1163,7 @@ carried out only if everything it changes is still as the page showed it (`ifSta
 The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
 `--document-service` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
 passes them on (`spreadCommand`), and the window does what the sidebar does for them. What is about the file of a box (choosing or replacing it,
-Edit Text…, Quick Look, Show in Finder) the page hands to the app, too (`BookWindowController+Page.swift`); Edit Text… opens the default app for it. Left out, as the app cannot do them for the page yet (`missing`): Show in Assets, Show in Lightroom Classic and in Photos,
-Open in the app of a linked text, and Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
+Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). Left out, as the app cannot do it for the page yet (`missing`): Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
 
@@ -1151,6 +1176,19 @@ It is not a full-screen window of macOS, which would take a Space of its own. Wh
 the page go when it ends, with the book's window at the latest, and the editor is then on the sheet shown last. It is not offered while an editor is open on the page. A plain ⇧W is typed where a text has the keys.
 
 `checks/preview-mode.mjs` holds this, up to closing the book and quitting while it is on.
+
+### The text editor
+
+Edit Text… opens a text in a window of its own (`TextEditorWindow.swift`, around `MarkdownEditorView`), one for each text; *Open in Default App* is beside it. The text view is the system's, for its find bar (⌘F, ⌘G), spelling and Undo; the fields of the header, the words, the preview and the
+questions are SwiftUI. `MarkdownEditorModel` decides what is written and is tested without a window.
+
+- **Saved while typing**, after a short pause, on ⌘S and before the window or the book closes: only what the user typed, and only over the text that was read. The book has one step of Undo for what is typed without a pause of a minute.
+- **A version from outside** is taken over if nothing is typed that is not saved. Otherwise the window asks which to keep, and until then nothing is written.
+- **A text whose original is outside the book** asks first: *Edit Original*, or *Copy into Book* and edit that. The answer is kept while the book is open. The original is written in place (`LinkedText`), so it keeps its tags, permissions and hard links. As that cannot be done in one step, the state folder
+  records before it what was there and what is to be; the next opening finishes a write that was cut short, or, if somebody has changed the file since, keeps what was typed as a copy in the state folder and says where it is.
+- **A read-only book** offers no editor.
+
+The preview is the system's reading of Markdown, not what the page draws. `checks/text-editor.mjs` runs all this, and `checks/manage-assets.mjs` the Inspector of assets, the bar of a photo, Manage Assets, Copy into Book and unused files.
 
 ### Edits from the native controls
 

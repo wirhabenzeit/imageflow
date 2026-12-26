@@ -39,7 +39,7 @@ group needs beyond them goes into a file of its own.
 | `set_parameter` | yes | book, spreads, cover | own | |
 | `reset_parameter` | yes | book, spreads, cover | own | |
 | `insert_list_item`, `update_list_item`, `remove_list_item`, `move_list_item` | yes | book, spreads, cover | own, as a whole list | |
-| `set_import_mode` (new) | no | book | own | Nothing shared: `set(importMode:)` |
+| `set_import_mode` (new) | yes | book | own | No operation of the TypeScript rules |
 
 ## Boxes: `BoxCommands.swift`
 
@@ -58,11 +58,11 @@ group needs beyond them goes into a file of its own.
 | Command | Ported | Changes | Editor | Still needed |
 | --- | --- | --- | --- | --- |
 | `add_sources` (new) | yes | photos, texts, files; puts sources in | own, `addProvided` and `addFile` of `desktop/project.ts` | The app copies or approves the files first. No operation of the TypeScript rules, so agents cannot send it there |
-| `relocate_sources` (new) | yes | photos, texts, files; says where originals are, or that a text or file has another name in the book's folder | own, `reference` of `desktop/source-actions.ts` | No step of Undo, so no other operation may be in the batch. No operation of the TypeScript rules |
+| `relocate_sources` (new) | yes | photos, texts, files; says where originals are, that a text or file has another name in the book's folder, or that the book has a copy now | own, `reference` of `desktop/source-actions.ts` | No step of Undo, so no other operation may be in the batch. No operation of the TypeScript rules |
 | `set_photo_metadata` | yes | photos | own | |
 | `replace_source` | yes | spreads, cover, photos | – | The app has to pass `originals` (`RulesContext`); `SwiftBookRules` refuses it without them |
 | `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |
-| `set_text_dialect` (new) | no | texts | own | Nothing shared: `withDialect` of `LiveBook.swift`, `save(texts:)` |
+| `set_text_dialect` (new) | yes | texts | own | No operation of the TypeScript rules |
 
 What is still needed is needed inside one group only, so it goes into a file of that group, as an extension of
 `CommandRun` where commands share it.
