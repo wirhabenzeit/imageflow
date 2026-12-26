@@ -22,7 +22,7 @@ struct MoveSpreads: BookCommand {
 
     func run(in run: inout CommandRun) throws {
         let selected = Set(try spreads.map(run.position))
-        guard let order = Self.order(run.book.spreads, selected: selected, direction, run.format) else { return }
+        guard let order = Self.order(run.book.spreads.map(\.footprint), selected: selected, direction, run.format.positionRule) else { return }
         let ids = selected.sorted().map { run.book.spreads[$0].id }
         let moved = order.enumerated().compactMap { $0.offset != $0.element && selected.contains($0.element) ? run.book.spreads[$0.element].id : nil }
         run.reorderSpreads(order)
@@ -31,11 +31,9 @@ struct MoveSpreads: BookCommand {
 
     /// The former positions of the spreads in their new order; nil where the move would change nothing, or put a spread
     /// where the format does not allow it that was not misplaced already.
-    static func order(_ spreads: [Sheet], selected: Set<Int>, _ direction: Direction, _ format: PrintFormat) -> [Int]? {
+    static func order(_ spreads: [Sheet.Footprint], selected: Set<Int>, _ direction: Direction, _ rule: PositionRule) -> [Int]? {
         let count = spreads.count
-        func isAllowed(_ spread: Int, at position: Int) -> Bool {
-            format.allows(spreads[spread].footprint.span, sides: spreads[spread].footprint.sides, at: position, of: count)
-        }
+        func isAllowed(_ spread: Int, at position: Int) -> Bool { rule.allows(spreads[spread].span, sides: spreads[spread].sides, at: position, of: count) }
         let misplaced = Set((0..<count).filter { !isAllowed($0, at: $0) })
         func isValid(_ order: [Int]) -> Bool { order.enumerated().allSatisfy { isAllowed($0.element, at: $0.offset) || misplaced.contains($0.element) } }
         var order = Array(0..<count)

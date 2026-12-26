@@ -407,6 +407,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A command of the page's menu for a spread, as the sidebar carries it out.
     private func perform(_ ask: AppAsksSpreadCommand) -> Bool {
         guard acceptsEdits, let ids = sidebar.state?.ids, let sheet = ids.firstIndex(of: ask.spread) else { return false }
+        // Asked of one of several selected spreads, it is asked of all of them.
+        let groupOps = ["duplicate-spread": "duplicate", "delete-spread": "delete", "move-spread-up": "up", "move-spread-down": "down", "move-spread-start": "start", "move-spread-end": "end"]
+        if sidebar.list.isGroup, sidebar.list.selectedIDs.contains(ask.spread), let op = groupOps[ask.command] {
+            sidebar.list.runAction(op)
+            return true
+        }
         switch ask.command {
         case "add-spread": sidebar.perform("add", sheet: sheet)
         case "duplicate-spread": sidebar.perform("duplicate", sheet: sheet)

@@ -892,6 +892,23 @@ final class TestControl {
         let sheet = command["sheet"] as? Int ?? book.requested
         switch command["op"] as? String {
         case "select": list.onSelect?(sheet)
+        case "key", "click":
+            // A key to the list, or a click on a row with ⌘ or ⇧, by the way of real events.
+            var flags: NSEvent.ModifierFlags = []
+            if command["command"] as? Bool == true { flags.insert(.command) }
+            if command["shift"] as? Bool == true { flags.insert(.shift) }
+            if command["op"] as? String == "click" {
+                guard list.click(row: sheet, modifiers: flags) else { return reply(["error": "no row"]) }
+            } else {
+                guard let code = command["code"] as? Int, let characters = command["characters"] as? String else { return reply(["error": "key needs code and characters"]) }
+                list.press(code: UInt16(code), characters: characters, modifiers: flags)
+            }
+            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing?.undoLabel ?? NSNull()])
+        case "selection":
+            let can = list.groupActions?(Set(list.selectedIDs))
+            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing?.undoLabel ?? NSNull(),
+                          "can": can.map { ["duplicate": $0.duplicate, "delete": $0.delete, "up": $0.up, "down": $0.down, "start": $0.start, "end": $0.end] } ?? NSNull(),
+                          "menu": list.contextMenu(forRow: sheet)?.items.filter { !$0.isSeparatorItem }.map { ["title": $0.title, "enabled": $0.isEnabled] as [String: Any] } ?? []])
         case "previewClick":
             let document = book.canvas.document
             guard document.sheetFrames.indices.contains(sheet) else { return reply(["error": "no sheet"]) }

@@ -54,7 +54,7 @@ final class SwiftPanels: BookPanels {
         let (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
         return ShownSheets(number: number, revision: revision, state: SidebarState(list, names: names.names(of: rows, revision: revision.id)), info: BookInfo(facts),
-                           pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)))
+                           pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)), selections: list.selections)
     }
 
     // MARK: The layout picker

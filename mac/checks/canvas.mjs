@@ -1,5 +1,5 @@
 // What the canvas shows over and around its sheets, on a copy of the starter book: the captions, the guides of a spread and of the cover,
-// the hover outline, the menu of a sheet that is not edited, the grid, a hidden cover and Space-drag.
+// the hover outline, the menu of a sheet that is not edited, the grid, a hidden cover and Space-drag; and several spreads selected at once.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/canvas.mjs [folder for pictures of the window]
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -86,6 +86,60 @@ try {
   const pan = await canvas({ op: 'pan', by: [-40, 60] });
   assert.ok(pan.magnification > 1 && pan.moved[1] !== 0, 'Space-drag moves a zoomed canvas: ' + JSON.stringify(pan.moved));
   console.log('ok   Space-drag moves the zoomed canvas');
+  await choose('View', 'Zoom to Fit');
+
+  // Several spreads of the list at once.
+  const list = (command = {}) => app.inWindow({ cmd: 'sidebar', op: 'selection', ...command });
+  const listUntil = async (what, holds) => {
+    let last;
+    try { return await app.until(what, async () => { last = await list(); return holds(last) && last; }, 10); } catch (error) { throw new Error(error.message + ' ' + JSON.stringify(last)); }
+  };
+  await select(2);
+  const before = (await list()).ids, [a, b, c, d] = before.slice(2, 6);
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
+  await listUntil('⇧-click selects two', (s) => s.selected.join() === [a, b].join() && s.requested === 3);
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 5, command: true });
+  await listUntil('⌘-click adds a third', (s) => s.selected.join() === [a, b, d].join() && s.requested === 5);
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 5, command: true });
+  await listUntil('⌘-click takes it away again', (s) => s.selected.join() === [a, b].join());
+  await app.inWindow({ cmd: 'sidebar', op: 'key', code: 125, characters: '\uF701', shift: true });
+  await listUntil('⇧-down extends', (s) => s.selected.length === 3);
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
+  await listUntil('a plain click selects one', (s) => s.selected.join() === a && s.requested === 2);
+  await app.inWindow({ cmd: 'sidebar', op: 'key', code: 0, characters: 'a', command: true });
+  let group = await listUntil('⌘A selects the spreads, not the cover', (s) => s.selected.length === s.ids.length - 1 && !s.selected.includes('.cover'));
+  assert.equal(group.requested, 2, 'the sheet on show stays');
+  console.log('ok   ⇧-click, ⌘-click, ⇧-arrows and ⌘A select several spreads, not the cover');
+
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
+  group = await listUntil('two again', (s) => s.selected.join() === [a, b].join());
+  await picture('canvas-selection');
+  group = await list({ sheet: 3 });
+  assert.equal(group.selected.length, 2, 'a right click within the selection keeps it');
+  assert.ok(!group.menu.some(({ title }) => title === 'Change Layout' || title === 'Swap Pages'), group.menu.map(({ title }) => title).join());
+  assert.ok(group.can.down && group.can.delete && group.can.duplicate);
+  assert.equal(group.can.up, false, 'nothing goes before the opening page');
+  await choose('Book', 'Move Down');
+  group = await listUntil('both moved down', (s) => s.ids.slice(2, 5).join() === [c, a, b].join());
+  assert.deepEqual(group.selected, [a, b], 'still selected');
+  assert.equal(group.undo, '2 spreads moved');
+  const edit = (await app.ask({ cmd: 'menus' })).menus.find(({ title }) => title === 'Edit').items.map(({ title }) => title);
+  const undo = edit.find((title) => title.startsWith('Undo'));
+  console.log('     Edit offers: ' + undo);
+  await choose('Edit', undo);
+  await listUntil('one Undo moves both back', (s) => s.ids.join() === before.join());
+  console.log('ok   Move Down moves the selection, and one Undo takes it back');
+
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 3, shift: true });
+  await choose('Book', 'Duplicate Spread');
+  group = await listUntil('the copies are selected', (s) => s.ids.length === before.length + 2 && s.selected.length === 2 && !s.selected.some((id) => before.includes(id)));
+  assert.equal(group.undo, '2 spreads duplicated');
+  await choose('Book', 'Delete Spread');
+  group = await listUntil('the copies are gone', (s) => s.ids.join() === before.join() && s.selected.length === 1);
+  assert.equal(group.undo, '2 spreads deleted');
+  console.log('ok   Duplicate and Delete Spread take the selection, each as one step');
   console.log('Canvas passed.');
 } finally {
   await app.stop();
