@@ -18,6 +18,7 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
         window.title = "Synced Books"
         (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize) = (false, false, true, NSSize(width: 620, height: 280))
         window.delegate = self
+        QuietChecks.keepBack(window)
         state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         state.onCleanUp = { [weak self] in self?.clean() }
         state.onPerform = { [weak self] action, id in _ = self?.perform(action, id) }

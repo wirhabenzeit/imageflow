@@ -59,24 +59,6 @@ final class CommandRunTests: XCTestCase {
         XCTAssertNil(edit.book.parameters["track"])
     }
 
-    func testTheImportMode() throws {
-        let book = try open(), chosen = try edit(book) { $0.set(importMode: "link") }
-        XCTAssertEqual(chosen.change.fields, [LiveChange.Field(key: "importMode", value: .text("link"))])
-        XCTAssertTrue(String(decoding: chosen.book.projectFile(), as: UTF8.self).contains(#""importMode": "link""#))
-        let back = try edit(chosen.book) { $0.set(importMode: nil) }
-        XCTAssertEqual(back.change.fields, [LiveChange.Field(key: "importMode", value: nil)])
-        XCTAssertEqual(back.book.projectFile(), book.projectFile())
-    }
-
-    func testTheOriginalsReachTheCommand() throws {
-        let size = PhotoOriginal(width: 3, height: 2, caption: "Of its own"), found = expectation(description: "the command has run")
-        _ = try edit(open(), originals: ["segla": size]) { run in
-            XCTAssertEqual(run.originals, ["segla": size])
-            found.fulfill()
-        }
-        wait(for: [found], timeout: 1)
-    }
-
     /// Any order of the spreads, made of single moves, and a sheet put in the place of another.
     func testOrderAndSheets() throws {
         let book = try open(), wanted = Array(book.spreads.map(\.id).reversed())

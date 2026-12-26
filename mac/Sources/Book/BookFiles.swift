@@ -285,7 +285,7 @@ enum BookFiles {
     static func sync(_ file: Int32, _ path: String) throws { try flush(file, F_FULLFSYNC, path) }
 
     private static func flush(_ file: Int32, _ command: Int32, _ path: String) throws {
-        if call(.flush, path, { fcntl(file, command) == 0 }) { return }
+        if call(.flush, path, { DiskFlush.isLeftOut || fcntl(file, command) == 0 }) { return }
         // One that was interrupted is no reason to be content with less.
         guard !isTransient(errno), call(.flush, path, { fsync(file) == 0 }) else { throw failure("Writing", path) }
     }

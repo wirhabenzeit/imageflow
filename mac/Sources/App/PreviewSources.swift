@@ -53,7 +53,7 @@ final class ServicePreviews: PreviewSource {
     func release(_ page: String) { service.send(ReleasePreviewRequest(page: page)) { _ in } }
 }
 
-/// What a check changes of the pages of a book (mac/checks/swift-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
+/// What a check changes of the pages of a book (mac/checks/template-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`
 /// for their workers, so that only the app's own filter is left to refuse something.
 enum TestPages {
     private static let probe: String? = {

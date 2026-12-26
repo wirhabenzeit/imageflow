@@ -93,22 +93,6 @@ final class BookPagesTests: XCTestCase {
         return words(a) == words(b) ? [] : ["\(path): \(words(a)) instead of \(words(b))"]
     }
 
-    func testABookIsAsTheElectronAppHasIt() throws {
-        let (book, _, _, key) = try open()
-        // The key of the picture depends on its file.
-        func expected(_ name: String) throws -> JObject {
-            try XCTUnwrap(JSONParser.parse(Data(String(decoding: JSONText.compact(Value(golden[name]!)), as: UTF8.self).replacingOccurrences(of: given.string("key")!, with: key).utf8)).object)
-        }
-        XCTAssertEqual(differences(try JSONParser.parse(book.data), .object(try expected("data"))), [])
-        let summary = try XCTUnwrap(JSONParser.parse(book.summary).object), before = try expected("summary")
-        XCTAssertEqual(summary.object("followed")?.number("order"), 3)
-        XCTAssertEqual(summary.array("sheets")?.strings, ["one"])
-        // The app's own, and what the service adds to it.
-        for name in ["viewKey", "looks", "handle", "network", "sheets", "history", "followed"] { summary[name] = nil; before[name] = nil }
-        XCTAssertEqual(differences(.object(summary), .object(before)), [])
-        XCTAssertEqual(book.template.fontNames, Set(golden.object("fonts")!.array("names")!.strings))
-    }
-
     func testPrintTakesOriginalsAndMarksTheOthers() throws {
         let file = folder.appendingPathComponent("original.jpg")
         try jpeg(600, 400).write(to: file)

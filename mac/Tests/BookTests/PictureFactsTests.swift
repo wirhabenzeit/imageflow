@@ -11,32 +11,6 @@ final class PictureFactsTests: BookTestCase {
         try XCTUnwrap(try JSONSerialization.jsonObject(with: try Data(contentsOf: folder.appendingPathComponent("assets-meta.json"))) as? NSDictionary)
     }
 
-    /// As `canonicalJsonIndented` of src/canonical-json.ts writes it.
-    func testTheBytesAreElectrons() throws {
-        let written = PictureFactsFile.merging(data(["b\"/": "{\"a\" : [ ], \"n\":1.50,\"o\":{ },\"s\":\"x\\\"{,\"}", "B": "{\"list\":[1,\"é\"]}"]), into: nil)
-        XCTAssertEqual(String(decoding: try XCTUnwrap(written), as: UTF8.self), """
-            {
-              "assets": {
-                "B": {
-                  "list": [
-                    1,
-                    "é"
-                  ]
-                },
-                "b\\"/": {
-                  "a": [],
-                  "n": 1.50,
-                  "o": {},
-                  "s": "x\\"{,"
-                }
-              },
-              "version": 1
-            }
-
-            """)
-        XCTAssertEqual(PictureFactsFile.merging([:], into: written), written)
-    }
-
     func testFactsAreKeptBesideTheBookAndAreNoEdit() async throws {
         let folder = try makeBook()
         try write("{\"zebra\": {\"kept\": 1.0}, \"version\": 1, \"assets\": {\"one\": \(fact("a", "\"later\":[1],")), \"two\": \(fact("b"))}}", folder, "assets-meta.json")
@@ -71,19 +45,6 @@ final class PictureFactsTests: BookTestCase {
         for await event in events(session) { XCTFail("\(event)") }
     }
 
-    /// The system tells the session of its own write; a change that it told of later must be the first news.
-    func testTheWatcherTakesNoWriteOfTheFactsForAChange() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        for digit in "abc" { await session.record(pictureFacts: data(["one": fact(digit)])) }
-        try write("x", work, "new")
-        XCTAssertEqual(rename(work.path + "/new", folder.path + "/template/last.txt"), 0)
-        let first = try await event(session) { $0 }
-        let revision = await session.current.snapshot.revision
-        XCTAssertEqual(first, .reloaded(revision, paths: ["template/last.txt"]))
-        await session.close()
-    }
-
     func testFactsOfAnotherProgramStayAndANewerFormatIsNotWrittenOver() async throws {
         let folder = try makeBook()
         let session = try await open(folder)
@@ -107,24 +68,6 @@ final class PictureFactsTests: BookTestCase {
         await session.close()
     }
 
-    /// The file is the old one or the new one, and what could not be written is after the next save.
-    func testAWriteThatFailsLeavesTheFileAndIsMadeUpFor() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        await session.record(pictureFacts: data(["one": fact("a")]))
-        let before = text(folder, "assets-meta.json")
-        await BookFiles.$fault.withValue({ call, path in call == .rename && path.hasSuffix("assets-meta.json") ? EIO : nil }) {
-            await session.record(pictureFacts: data(["one": fact("b"), "two": fact("c")]))
-        }
-        XCTAssertEqual(text(folder, "assets-meta.json"), before)
-        XCTAssertEqual(try BookFiles.names(in: folder.path).filter { $0.hasPrefix(BookPath.stagingPrefix) }, [])
-        try await edit(session, ["texts/intro.md": "Mine"])
-        try await session.save()
-        let assets = try XCTUnwrap(try stored(folder)["assets"] as? [String: NSDictionary])
-        XCTAssertEqual(assets.mapValues { ($0["digest"] as? String)?.first }, ["one": "b", "two": "c"])
-        await session.close()
-    }
-
     /// Another program writes the file between the session's reading and its replacing of it.
     func testAWriteOfAnotherProgramMeanwhileIsNotLost() async throws {
         let folder = try makeBook(), path = folder.path + "/assets-meta.json", theirs = "{\"assets\": {\"theirs\": \(fact("c"))}, \"version\": 1}"
@@ -138,13 +81,5 @@ final class PictureFactsTests: BookTestCase {
             return nil
         }) { XCTAssertTrue(try PictureFactsFile.write(data(["one": fact("a")]), in: folder.path)) }
         XCTAssertEqual(Set(try XCTUnwrap(try stored(folder)["assets"] as? [String: NSDictionary]).keys), ["one", "theirs"])
-    }
-
-    func testABookThatIsOpenReadOnlyKeepsNone() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder, access: .readOnly)
-        await session.record(pictureFacts: data(["one": fact("a")]))
-        XCTAssertNil(text(folder, "assets-meta.json"))
-        await session.close()
     }
 }

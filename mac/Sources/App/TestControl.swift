@@ -9,7 +9,7 @@ import ScreenCaptureKit
 #endif
 
 /// UI tests drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`: JSON lines on stdin, each answered by a
-/// `TEST {json}` line on stderr with the window's state (see mac/checks/sidebar.mjs).
+/// `TEST {json}` line on stderr with the window's state.
 ///
 ///   {"cmd":"sidebar","op":"select"|"move"|"swap"|"undo"|"redo"|"toggle"|"divider"|"key"|"rect"|"state", ...}
 ///   {"cmd":"assets","op":"state"|"tab"|"filter"|"search"|"view"|"select"|"menu"|"toggle"|"drop", ...}   inspects and
@@ -32,7 +32,7 @@ import ScreenCaptureKit
 ///   {"cmd":"chrome"}  the toolbar's and status bar's state, with the rects a cropped capture wants
 ///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
 ///   {"cmd":"service","op":"state"|"retry"|"close"|"dismiss"|"drafts"}  the document service's pid and restarts, what the
-///                                       window says about them, and presses the banner's buttons (mac/checks/service-restart.mjs)
+///                                       window says about them, and presses the banner's buttons
 ///   {"cmd":"trust","op":"state"|"answer","trust":true|false}  the sheet that asks whether to trust the book's template
 ///                                       (its text, buttons and sites), and answers it as a click on one of its buttons
 ///   {"cmd":"photos","op":"state"|"status"|"change"|"delay","status":…,"ids":[…],"ms":…}  the Photos bridge's activity (requests
@@ -284,7 +284,8 @@ final class TestControl {
     }
 
     /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.
-    private var heldPing = ""
+    /// For all commands: each one that `DocumentTestControl` passes on has a control of its own.
+    private static var heldPing = ""
 
     /// `{"cmd":"page","op":"state"|"ping"|"hold"|"note"|"expose"|"actions"}`: the channel to the editor page. `ping` asks the page and answers with how
     /// long that took; `length` is how long the page's answer is, `send` how long the request, `waitMs` how long the page
@@ -305,11 +306,11 @@ final class TestControl {
                 reply(["failed": failure.code.rawValue, "message": failure.message, "page": page.page ?? ""])
             } catch { reply(["error": error.localizedDescription]) }
         case "hold":
-            heldPing = "waiting"
-            page.send(PageAsksPing(text: "hold", waitMs: command["waitMs"] as? Int), timeout: .seconds(60)) { [weak self] result in
+            Self.heldPing = "waiting"
+            page.send(PageAsksPing(text: "hold", waitMs: command["waitMs"] as? Int), timeout: .seconds(60)) { result in
                 switch result {
-                case .success: self?.heldPing = "answered"
-                case .failure(let failure): self?.heldPing = failure.code.rawValue
+                case .success: Self.heldPing = "answered"
+                case .failure(let failure): Self.heldPing = failure.code.rawValue
                 }
             }
             reply(["held": true])
@@ -328,7 +329,7 @@ final class TestControl {
             reply(["posted": true])
         default:
             reply(["connected": page.isConnected, "page": page.page ?? "", "refused": page.refused, "inFlight": page.inFlight,
-                   "note": book.pageNote, "held": heldPing, "bar": book.editBarState.kind.rawValue, "barVersion": book.editBarState.version,
+                   "note": book.pageNote, "held": Self.heldPing, "bar": book.editBarState.kind.rawValue, "barVersion": book.editBarState.version,
                    "barAt": book.editBarAppliedAt.timeIntervalSince1970 * 1000,
                    "editing": book.reportedEditing?.active ?? false])
         }
@@ -403,7 +404,7 @@ final class TestControl {
         reply(value)
     }
 
-    /// `{"cmd":"photos", …}`: see the list above (mac/checks/photos.mjs).
+    /// `{"cmd":"photos", …}`: see the list above.
     private func photos(_ command: [String: Any], _ book: BookWindowController) {
         let bridge = book.service?.photos
         guard let library = book.photosLibrary else { return reply(["error": "the app reads no Photos library"]) }

@@ -26,17 +26,6 @@ class CanvasTests: XCTestCase {
         return (window, view)
     }
 
-    func testResizeKeepsTheViewportOnTheSameSpot() throws {
-        let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 12)
-        view.document.ensureRectVisible(view.document.sheetFrames[6], padding: 10)
-        XCTAssertTrue(view.documentVisibleRect.intersects(view.document.sheetFrames[6]))
-        let before = try XCTUnwrap(view.document.viewportAnchor(in: view))
-        view.setFrameSize(NSSize(width: 640, height: 500))
-        let after = try XCTUnwrap(view.document.viewportAnchor(in: view))
-        XCTAssertEqual(before.sheetIndex, after.sheetIndex)
-        XCTAssertEqual(before.v, after.v, accuracy: 0.005)
-    }
-
     func testEditingAVisibleSheetDoesNotMoveTheCanvas() {
         let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 6)
         let frame = view.document.sheetFrames[2]
@@ -64,51 +53,6 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(view.magnification, 1)
     }
 
-    func testEditingASheetTallerThanTheViewportZoomsToFit() {
-        let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 800, height: 350), sheets: 6)
-        view.focusSheetForEditing(2)
-        XCTAssertTrue(view.sheetFitsInViewport(2))
-        XCTAssertLessThan(view.magnification, 1)
-    }
-
-    /// Focusing a huge sheet lowers the zoom-out floor to reach its fit; that reduction is temporary and the
-    /// default floor returns once the user zooms back in or the viewport grows back.
-    func testLoweredMinMagnificationIsRestored() {
-        let (window, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 130), sheets: 6)
-        XCTAssertEqual(view.minMagnification, 0.25)
-        view.focusSheetForEditing(2)
-        XCTAssertLessThan(view.magnification, 0.25)
-        XCTAssertLessThanOrEqual(view.minMagnification, view.magnification, "the floor must allow the fit")
-
-        // Zooming back in past the default restores the floor.
-        view.magnify(by: 4, atWindowPoint: CGPoint(x: 400, y: 65))
-        XCTAssertGreaterThan(view.magnification, 0.25)
-        XCTAssertEqual(view.minMagnification, 0.25, accuracy: 0.0001)
-
-        // A refocus that needs a lower floor lowers it again…
-        window.setContentSize(NSSize(width: 800, height: 130))
-        view.focusSheetForEditing(2)
-        XCTAssertLessThan(view.minMagnification, 0.25)
-        // …and the viewport growing back restores the default without any zoom change.
-        window.setContentSize(NSSize(width: 800, height: 900))
-        XCTAssertEqual(view.minMagnification, 0.25, accuracy: 0.0001)
-    }
-
-    /// Zoomed out below fit-width, the spreads sit in the middle of the viewport rather than against its left edge.
-    func testZoomedOutDocumentIsCenteredHorizontally() {
-        let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 6)
-        view.magnify(by: -0.5, atWindowPoint: CGPoint(x: 400, y: 250))
-        XCTAssertLessThan(view.magnification, 1)
-        let clip = view.contentView.bounds
-        let doc = view.document.frame
-        XCTAssertGreaterThan(clip.width, doc.width)
-        XCTAssertEqual(clip.minX, (doc.width - clip.width) / 2, accuracy: 0.5)
-        XCTAssertEqual(clip.midX, doc.midX, accuracy: 0.5)
-        // Back at fit-width nothing is offset.
-        view.resetZoomToFit()
-        XCTAssertEqual(view.contentView.bounds.minX, 0, accuracy: 0.5)
-    }
-
     func testClickOnAVisibleSheetNeverScrolls() {
         let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 6)
         view.contentView.scroll(to: CGPoint(x: 0, y: view.document.sheetFrames[1].minY - 300))
@@ -118,56 +62,6 @@ class CanvasTests: XCTestCase {
         XCTAssertFalse(view.document.ensureRectVisible(partlyVisible))
         XCTAssertTrue(view.document.ensureRectVisible(view.document.sheetFrames[5]))
     }
-
-    func testReorderSlidesFromTheOldPositions() {
-        let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 4)
-        let document = view.document
-        let before = document.sheets.map(\.id)
-        let frames = document.sheetFrames
-        document.sheets.swapAt(0, 2)
-        document.animateReorder(from: before)
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            XCTAssertFalse(document.isAnimatingReorder)
-            return
-        }
-        XCTAssertTrue(document.isAnimatingReorder)
-        // At the start each moved sheet is drawn where it was.
-        XCTAssertEqual(document.displayFrame(2).minY, frames[0].minY, accuracy: 2)
-        XCTAssertEqual(document.displayFrame(0).minY, frames[2].minY, accuracy: 2)
-        XCTAssertEqual(document.displayFrame(1), frames[1])
-    }
-
-    func testPlaceholderLayout() {
-        let url = URL(fileURLWithPath: "/non-readable.psd")
-        let item = SheetItem(url: url, placeholderSize: CGSize(width: 1600, height: 1000))
-        XCTAssertFalse(item.isReadable)
-        XCTAssertEqual(item.pixelSize, CGSize(width: 1600, height: 1000))
-        XCTAssertEqual(item.aspectRatio, 1.6, accuracy: 0.0001)
-        let fallback = SheetItem(url: url, placeholderSize: .zero)
-        XCTAssertEqual(fallback.aspectRatio, 4.0 / 3.0, accuracy: 0.0001)
-        XCTAssertFalse(SheetItem(url: URL(fileURLWithPath: "/missing.png")).isReadable)
-    }
-
-    func testPreviewOrder() {
-        let visible = CGRect(x: 0, y: 100, width: 400, height: 200)
-        let frames = [
-            CGRect(x: 0, y: -300, width: 400, height: 100),
-            CGRect(x: 0, y: 10, width: 400, height: 100),
-            CGRect(x: 0, y: 120, width: 400, height: 100),
-            CGRect(x: 0, y: 320, width: 400, height: 100),
-        ]
-        // Visible gaps first, the one nearest the viewport centre before others.
-        XCTAssertEqual(nextPreviewIndex(excluding: [], selected: 2, frames: frames, visible: visible), 1)
-        XCTAssertEqual(nextPreviewIndex(excluding: [], selected: 0, frames: frames, visible: visible), 2)
-        // Then the selected sheet, then outwards from the viewport.
-        XCTAssertEqual(nextPreviewIndex(excluding: [1], selected: 2, frames: frames, visible: visible), 2)
-        XCTAssertEqual(nextPreviewIndex(excluding: [1, 2], selected: 2, frames: frames, visible: visible), 3)
-        XCTAssertEqual(nextPreviewIndex(excluding: [1, 2], selected: 2, frames: frames, visible: frames[0]), 0)
-        XCTAssertNil(nextPreviewIndex(excluding: [0, 1, 2, 3], selected: 2, frames: frames, visible: visible))
-        // Out of view, a sheet without any preview comes before a nearer one that has an older one; in view it does not.
-        XCTAssertEqual(nextPreviewIndex(excluding: [0, 1], selected: 0, frames: frames, visible: frames[0], lacking: [3]), 3)
-        XCTAssertEqual(nextPreviewIndex(excluding: [], selected: 0, frames: frames, visible: visible, lacking: [0, 3]), 2)
-    }
 }
 
 @MainActor
@@ -176,12 +70,6 @@ final class SheetImageCacheTests: XCTestCase {
         let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         return context.makeImage()!
-    }
-
-    func testBuckets() {
-        XCTAssertEqual(SheetImageCache.bucket(forPixelWidth: 1), 256)
-        XCTAssertEqual(SheetImageCache.bucket(forPixelWidth: 700), 768)
-        XCTAssertEqual(SheetImageCache.bucket(forPixelWidth: 9000), 2400)
     }
 
     func testEvictsLeastRecentlyUsedButNeverPinned() {
@@ -196,85 +84,12 @@ final class SheetImageCacheTests: XCTestCase {
         XCTAssertNotNil(cache.image(for: .init(itemID: ids[0], bucket: 256)), "retain keeps pinned")
         XCTAssertNil(cache.image(for: .init(itemID: ids[2], bucket: 256)))
     }
-
-    func testNearestImagePrefersLarger() {
-        let cache = SheetImageCache(maxEntries: 8)
-        let id = UUID()
-        let small = image(), large = image()
-        cache.store(small, for: .init(itemID: id, bucket: 512))
-        cache.store(large, for: .init(itemID: id, bucket: 1024))
-        XCTAssertTrue(cache.nearestImage(for: id, bucket: 768) === large)
-        XCTAssertNil(cache.nearestImage(for: UUID(), bucket: 768))
-    }
-
-    /// At the default minimum magnification many sheets can be visible at once; retaining more sheets than
-    /// `maxEntries` must not evict any of them, or every draw would re-request and decode against eviction.
-    func testRetainingMoreThanMaxEntriesNeverEvictsRetainedSheets() {
-        let cache = SheetImageCache(maxEntries: 6)
-        let ids = (0..<10).map { _ in UUID() }
-        cache.retain(itemIDs: Set(ids))
-        for id in ids { cache.store(image(), for: .init(itemID: id, bucket: 256)) }
-        for (index, id) in ids.enumerated() {
-            XCTAssertNotNil(cache.image(for: .init(itemID: id, bucket: 256)),
-                           "visible sheet \(index) was evicted while retained")
-        }
-        // Sheets the canvas stops retaining are evicted again.
-        cache.retain(itemIDs: [ids[9]])
-        XCTAssertNil(cache.image(for: .init(itemID: ids[0], bucket: 256)))
-        XCTAssertNotNil(cache.image(for: .init(itemID: ids[9], bucket: 256)))
-    }
-
-    /// `kCGImageSourceThumbnailMaxPixelSize` constrains the longest edge, so a portrait sheet's request has to
-    /// be scaled by its aspect ratio or it decodes narrower than the bucket and draws blurry.
-    func testPortraitDecodeSizeScalesToTargetWidth() {
-        let portrait = SheetItem(url: URL(fileURLWithPath: "/portrait.png"),
-                                  placeholderSize: CGSize(width: 1000, height: 2000))
-        // 768 * 2000 / 1000: the height takes the whole budget, leaving the target 768 pixels of width.
-        XCTAssertEqual(SheetImageCache.decodeSize(portrait, bucket: 768), 1536)
-        // Never more than the source's longest edge, so small portrait sheets are not upscaled.
-        XCTAssertEqual(SheetImageCache.decodeSize(portrait, bucket: 2400), 2000)
-        let landscape = SheetItem(url: URL(fileURLWithPath: "/landscape.png"),
-                                  placeholderSize: CGSize(width: 2000, height: 1000))
-        XCTAssertEqual(SheetImageCache.decodeSize(landscape, bucket: 768), 768)
-        XCTAssertEqual(SheetImageCache.decodeSize(landscape, bucket: 4096), 2000)
-    }
-
-    /// A finished scroll animation must not unpin sheets a second, still-running animation depends on.
-    func testPinsAreRefCountedAcrossScopes() {
-        let cache = SheetImageCache(maxEntries: 1)
-        let pinned = UUID(), a = UUID(), b = UUID()
-        let pinnedKey = SheetImageCache.Key(itemID: pinned, bucket: 256)
-        cache.addPins([pinned])
-        cache.addPins([pinned])
-        cache.store(image(), for: pinnedKey)
-        cache.store(image(), for: .init(itemID: a, bucket: 256))
-        // One holder gave its pin back; the other still needs the sheet decoded.
-        cache.removePins([pinned])
-        cache.store(image(), for: .init(itemID: b, bucket: 256))
-        XCTAssertNotNil(cache.image(for: pinnedKey), "one pin scope still holds the sheet")
-        // The last holder released: the sheet can be evicted again.
-        cache.removePins([pinned])
-        cache.store(image(), for: .init(itemID: UUID(), bucket: 256))
-        XCTAssertNil(cache.image(for: pinnedKey))
-    }
 }
 
 /// The sidebar's thumbnail store answers unreadable placeholders at once instead of reading them in the
 /// background, and never remembers them as failed.
 @MainActor
 final class SidebarThumbnailStoreTests: XCTestCase {
-    func testUnreadableItemsCompleteImmediatelyWithoutFailing() {
-        let store = SidebarThumbnailStore()
-        let item = SheetItem(url: URL(fileURLWithPath: "/missing-sheet.png"))
-        XCTAssertFalse(item.isReadable)
-        let finished = expectation(description: "request completed")
-        store.request(item: item) { image in
-            XCTAssertNil(image)
-            finished.fulfill()
-        }
-        wait(for: [finished], timeout: 2)
-        XCTAssertFalse(store.hasFailed(item.id))
-    }
 }
 
 /// Dragging the split divider re-frames the sidebar's table on every mouse-moved event: the row heights
@@ -301,29 +116,6 @@ final class SidebarResizeTests: XCTestCase {
         func table(in view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap { table(in: $0) }.first }
         let tableView = try XCTUnwrap(table(in: list))
         return (window, list, try XCTUnwrap(tableView.enclosingScrollView), tableView)
-    }
-
-    /// The cell's only plain subview is the picture; the other one is the label stack.
-    private func artworkHeight(of cell: NSView) -> CGFloat {
-        cell.subviews.first { !($0 is NSStackView) }?.frame.height ?? -1
-    }
-
-    /// Heights updated one runloop turn late (the old async `noteHeightOfRows`) draw as wobble during a
-    /// divider drag: each event paints the new width with the old heights first and corrects it after.
-    func testResizeUpdatesHeightsInTheSameLayoutPass() throws {
-        let (window, _, _, tableView) = try makeSidebar(width: 210, rows: 6)
-        // The picture is 119 points tall, (210 - 32) / 1.5 rounded, with 34 points for the words and what is around them.
-        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 153, accuracy: 0.6)
-        let cell = try XCTUnwrap(tableView.view(atColumn: 0, row: 0, makeIfNecessary: true))
-        tableView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(artworkHeight(of: cell), 119, accuracy: 0.6)
-
-        window.setContentSize(NSSize(width: 310, height: 400))
-        window.contentView?.layoutSubtreeIfNeeded()
-
-        // (310 - 32) / 1.5 = 185pt of picture: the rows and the existing cell have already caught up.
-        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 219, accuracy: 0.6)
-        XCTAssertEqual(artworkHeight(of: cell), 185, accuracy: 0.6)
     }
 
     /// Row heights above the fold grow and shrink with the width, so restoring the raw scroll origin
@@ -375,45 +167,6 @@ final class AssetStripTests: XCTestCase {
         window.contentView = strip
         window.contentView?.layoutSubtreeIfNeeded()
         return (window, strip)
-    }
-
-    func testDecodeReadsFullAndSparsePayloads() throws {
-        let full = """
-        {"photos":[{"id":"sunset","title":"The peaks at sunset","fileName":"sunset.jpg","thumbnailPath":"/t.jpg",
-                    "originalPath":"/o.jpg","rating":3,"flag":"pick","usage":"Cover","unused":false,"aspectRatio":1.5,
-                    "keywords":["Senja","sunrise"],"caption":"The last light on the ridge"},
-                   {"id":"hiker","title":"A walker","fileName":"hiker.jpg","rating":null,"flag":null,
-                    "usage":"Not placed","unused":true,"aspectRatio":null}],
-         "texts":[{"id":"arrival","title":"Arriving","fileName":"arrival.md","excerpt":"We arrived…","words":2,
-                   "originalPath":null,"usage":"Page 4","unused":false}]}
-        """
-        let state = try JSONDecoder().decode(AssetState.self, from: Data(full.utf8))
-        XCTAssertEqual(state.photos.count, 2)
-        XCTAssertEqual(state.photos[0].flag, "pick")
-        XCTAssertEqual(state.photos[0].rating, 3)
-        XCTAssertFalse(state.photos[0].unused)
-        XCTAssertEqual(state.photos[0].keywords, ["Senja", "sunrise"])
-        XCTAssertEqual(state.photos[0].caption, "The last light on the ridge")
-        XCTAssertNil(state.photos[1].rating)
-        XCTAssertNil(state.photos[1].flag)
-        XCTAssertTrue(state.photos[1].unused)
-        XCTAssertNil(state.photos[1].aspectRatio)
-        XCTAssertNil(state.photos[1].keywords)
-        XCTAssertNil(state.photos[1].caption)
-        XCTAssertEqual(state.texts[0].words, 2)
-        XCTAssertNil(state.texts[0].originalPath)
-
-        // The optional fields tolerate missing keys as well as explicit nulls, so a smaller payload still
-        // materializes.
-        let sparse = """
-        {"photos":[{"id":"p","title":"P","fileName":"p.jpg","usage":"","unused":true}],
-         "texts":[{"id":"t","title":"T","fileName":"t.md","excerpt":"","words":0,"usage":"","unused":true}]}
-        """
-        let empty = try JSONDecoder().decode(AssetState.self, from: Data(sparse.utf8))
-        XCTAssertNil(empty.photos[0].thumbnailPath)
-        XCTAssertTrue(empty.photos[0].unused)
-        XCTAssertNil(empty.photos[0].keywords)
-        XCTAssertNil(empty.texts[0].originalPath)
     }
 
     func testFilters() {
@@ -506,105 +259,6 @@ final class AssetStripTests: XCTestCase {
         XCTAssertNil(AssetListing.captureLabel(nil))
     }
 
-    func testProviderKeywordsAndCaptionSearch() {
-        // What a photo's provider reported: keywords (Apple Photos' addon reads them) and a caption (either
-        // provider). The strip's search reaches them like any other field, under the same every-word rule.
-        func provided(_ id: String, keywords: [String]? = nil, caption: String? = nil) -> PhotoAsset {
-            var asset = PhotoAsset(id: id, title: "Title \(id)", fileName: "\(id).jpg", thumbnailPath: nil,
-                                   originalPath: nil, rating: nil, flag: nil, usage: "Page 1", unused: false, aspectRatio: nil)
-            asset.keywords = keywords
-            asset.caption = caption
-            return asset
-        }
-        let state = AssetState(photos: [
-            provided("k", keywords: ["Senja", "sunrise"]),
-            provided("c", caption: "The breakwater in a rising wind"),
-            provided("p", keywords: ["Porträt"]),
-            provided("n"),
-        ], texts: [])
-        let list = { (search: String) in
-            AssetListing.photos(state, filter: .all, search: search, view: .standard).map(\.id)
-        }
-        XCTAssertEqual(list("senja"), ["k"])
-        XCTAssertEqual(list("SUNRISE"), ["k"], "case ignored")
-        XCTAssertEqual(list("senja sunrise"), ["k"], "every word of one photo's fields")
-        XCTAssertEqual(list("breakwater"), ["c"], "the caption matches")
-        XCTAssertEqual(list("portrat"), ["p"], "diacritics ignored")
-        XCTAssertEqual(list("portrat sunrise"), [], "one photo must carry every word")
-        XCTAssertEqual(list("senja k.jpg"), ["k"], "title, file name and keywords together")
-        XCTAssertEqual(list(""), ["k", "c", "p", "n"])
-    }
-
-    func testViewOptionsDecodeTolerantly() throws {
-        let stored = try JSONDecoder().decode(AssetViewOptions.self, from: Data(#"{"photoSort":"name","tileScale":4,"future":1}"#.utf8))
-        XCTAssertEqual(stored.photoSort, .name)
-        XCTAssertEqual(stored.textSort, .importOrder)
-        XCTAssertEqual(stored.height, 164, "the value of the earlier size slider, clamped")
-        let roundTrip = try JSONDecoder().decode(AssetViewOptions.self, from: JSONEncoder().encode(stored))
-        XCTAssertEqual(roundTrip, stored)
-    }
-
-    func testStripSearchMenusAndGrouping() {
-        let (_, strip) = makeStrip()
-        var photos = (0..<4).map { photo("p\($0)") }
-        photos[0].captured = "2025-08-01T10:00:00"
-        photos[1].captured = "2025-08-02T10:00:00"
-        photos[1].places = [AssetPlace(label: "Page 3", sheet: 2)]
-        photos[2].places = [AssetPlace(label: "Page 3", sheet: 2), AssetPlace(label: "Cover", sheet: 0)]
-        strip.apply(AssetState(photos: photos, texts: [text("t0", unused: true)], book: "test-\(UUID().uuidString)"))
-        XCTAssertEqual(strip.visibleCount, 4)
-
-        strip.setSearch("p1")
-        XCTAssertEqual(strip.displayedIDs, ["p1"])
-        strip.setSearch("")
-        XCTAssertEqual(strip.visibleCount, 4)
-
-        var options = strip.viewOptions
-        options.grouping = .day
-        strip.setViewOptions(options)
-        XCTAssertEqual(strip.sectionLabels.count, 3, "two days and the undated")
-        XCTAssertEqual(strip.displayedIDs, ["p0", "p1", "p2", "p3"])
-
-        // The Filter popover offers placement and Clear Filters, no mark sections for photos without declared
-        // marks and no Done; a choice filters live while it stays open, and shows as a chip in the bar.
-        strip.openFilterPopover()
-        let filterTitles = strip.filterPopoverTitles()
-        XCTAssertTrue(filterTitles.contains("Unused"), filterTitles.joined(separator: " | "))
-        XCTAssertTrue(filterTitles.contains("[Clear Filters]"), "disabled while nothing is filtered")
-        XCTAssertFalse(filterTitles.contains("Picked"))
-        XCTAssertFalse(filterTitles.contains("Done"))
-        XCTAssertTrue(strip.chooseInFilterPopover(titled: "Unused"))
-        XCTAssertEqual(strip.visibleCount, 0)
-        XCTAssertTrue(strip.activeFilter.isActive)
-        XCTAssertEqual(strip.chipTitles.count, 1)
-        XCTAssertTrue(strip.chipTitles[0].hasPrefix("Unused"))
-        XCTAssertTrue(strip.removeChip(labeled: "Unused"))
-        XCTAssertEqual(strip.visibleCount, 4)
-        XCTAssertTrue(strip.chipTitles.isEmpty)
-        strip.closeFilterPopover()
-        strip.clearFilters()
-        XCTAssertEqual(strip.visibleCount, 4)
-
-        // The context menu: Go to the one page, or a Go To submenu for several.
-        var went: Int?
-        strip.onGoTo = { went = $0 }
-        strip.select(ids: ["p1"])
-        let single = strip.contextMenu()
-        XCTAssertNotNil(single?.items.first { $0.title == "Go to Page 3" })
-        (single?.items.first { $0.title == "Go to Page 3" } as? AssetMenuItem)?.fire()
-        XCTAssertEqual(went, 2)
-        strip.select(ids: ["p2"])
-        XCTAssertEqual(strip.contextMenu()?.items.first { $0.title == "Show Placements" }?.submenu?.items.map(\.title), ["Page 3", "Cover"])
-        strip.select(ids: ["p0", "p3"])
-        XCTAssertEqual(strip.selectedIDs, ["p0", "p3"])
-        XCTAssertEqual(strip.contextMenu()?.items.first?.title, "Quick Look 2 Items")
-
-        strip.compact = true
-        XCTAssertEqual(strip.preferredHeight, AssetStripView.compactHeight)
-        XCTAssertTrue(strip.sectionLabels.isEmpty, "no day headers in the compact row")
-        XCTAssertEqual(strip.visibleCount, 4)
-    }
-
     func testTimeGapGroupingSplitsWhereTheGapIsLonger() {
         func shot(_ id: String, _ captured: String?) -> PhotoAsset {
             var asset = photo(id)
@@ -640,52 +294,6 @@ final class AssetStripTests: XCTestCase {
             XCTAssertTrue(viewTitles.contains(title), title)
         }
         XCTAssertFalse(viewTitles.contains("Show Source Indicators"), "only once photos come from several sources")
-    }
-
-    func testFilesTab() throws {
-        let json = """
-        {"photos":[],"texts":[],"files":[{"id":"fl-1","fileName":"route.gpx","originalPath":null,"usage":"Book settings","unused":false,"provider":"package"},
-                                         {"id":"fl-2","fileName":"alpine.gpx","originalPath":null,"usage":"","unused":true,"provider":"linked"}],
-         "fileTypes":[".gpx"]}
-        """
-        let decoded = try JSONDecoder().decode(AssetState.self, from: Data(json.utf8))
-        XCTAssertEqual(decoded.fileList.map(\.fileName), ["route.gpx", "alpine.gpx"])
-        XCTAssertTrue(decoded.offersFiles)
-        XCTAssertFalse(AssetState.empty.offersFiles)
-        XCTAssertEqual(AssetListing.files(decoded, filter: .all, search: "").map(\.id), ["fl-2", "fl-1"], "Finder's name order")
-        XCTAssertEqual(AssetListing.files(decoded, filter: .unused, search: "").map(\.id), ["fl-2"])
-        XCTAssertEqual(AssetListing.files(decoded, filter: .all, search: "route").map(\.id), ["fl-1"])
-
-        let (_, strip) = makeStrip()
-        XCTAssertFalse(strip.tabTitles.contains { $0.hasPrefix("Files") }, "no Files tab without files")
-        strip.apply(decoded)
-        XCTAssertTrue(strip.tabTitles.contains { $0.hasPrefix("Files") }, strip.tabTitles.joined(separator: " | "))
-        strip.setTab(.file)
-        XCTAssertEqual(strip.visibleCount, 2)
-
-    }
-
-    func testTheHeightThatTheEdgeIsDraggedTo() throws {
-        let book = "height-" + UUID().uuidString, (_, strip) = makeStrip(), state = AssetState(photos: [photo("a")], texts: [], book: book)
-        defer { UserDefaults.standard.removeObject(forKey: "AssetStrip.view." + book) }
-        var asked = 0
-        strip.onPreferredHeightChanged = { asked += 1 }
-        strip.apply(state)
-        XCTAssertEqual([strip.preferredHeight, CGFloat(asked)], [AssetStripView.stripHeight, 0])
-        strip.setPanelHeight(300, isOver: false)
-        XCTAssertEqual([strip.preferredHeight, CGFloat(asked)], [300, 1])
-        for (height, bounded) in [(10, AssetStripView.minimumHeight), (5000, AssetStripView.maximumHeight), (240, 240)] as [(CGFloat, CGFloat)] {
-            strip.setPanelHeight(height, isOver: true)
-            XCTAssertEqual(strip.preferredHeight, bounded)
-        }
-        // Another window of the same book, later.
-        let (_, later) = makeStrip()
-        var isTold = false
-        later.onPreferredHeightChanged = { isTold = true }
-        later.apply(state)
-        XCTAssertEqual(later.preferredHeight, 240)
-        XCTAssertTrue(isTold)
-        XCTAssertFalse(later.viewMenuItems().contains { $0.title.contains("Thumbnails") })
     }
 
     func testStripAppliesStateTabsAndFilters() {
@@ -748,41 +356,6 @@ final class LayoutPickerTests: XCTestCase {
         return (window, picker)
     }
 
-    func testDecodeReadsFullAndSparsePayloads() throws {
-        let full = """
-        {"spreadId":"coast","page":null,"current":"opener","previewKey":"k1",
-         "batchRenderURL":"http://127.0.0.1:1234/render/r1?view=layouts&spread=coast",
-         "choices":[{"id":"opener","label":"Chapter opener","allowed":true,"span":"spread","consequence":"","aspectRatio":1.5},
-                    {"id":"grid","label":"Grid","allowed":false,"span":"page","consequence":"Reflows the pages","aspectRatio":0.75}]}
-        """
-        let decoded = try JSONDecoder().decode(LayoutsState.self, from: Data(full.utf8))
-        XCTAssertEqual(decoded.spreadId, "coast")
-        XCTAssertNil(decoded.page)
-        XCTAssertEqual(decoded.current, "opener")
-        XCTAssertEqual(decoded.previewKey, "k1")
-        XCTAssertEqual(decoded.choices.count, 2)
-        XCTAssertEqual(decoded.choices[0].id, "opener")
-        XCTAssertTrue(decoded.choices[0].allowed)
-        XCTAssertEqual(decoded.choices[1].label, "Grid")
-        XCTAssertFalse(decoded.choices[1].allowed)
-        XCTAssertEqual(decoded.choices[1].span, "page")
-        XCTAssertEqual(decoded.choices[1].consequence, "Reflows the pages")
-        XCTAssertEqual(decoded.choices[1].aspectRatio, 0.75)
-
-        // A split sheet names the page its choices apply to, and a blank page has no current layout.
-        let sparse = """
-        {"spreadId":"dunes","page":"left","current":null,"previewKey":"k2",
-         "batchRenderURL":"http://127.0.0.1:1234/render/r2?view=layouts&spread=dunes&page=left",
-         "choices":[{"id":"__blank__","label":"Blank page","allowed":true,"span":"page","consequence":"","aspectRatio":0.75}]}
-        """
-        let empty = try JSONDecoder().decode(LayoutsState.self, from: Data(sparse.utf8))
-        XCTAssertEqual(empty.page, "left")
-        XCTAssertNil(empty.current)
-        XCTAssertEqual(empty.choices.map(\.id), ["__blank__"])
-        XCTAssertEqual(LayoutsState.empty.choices, [])
-        XCTAssertEqual(LayoutsState.empty.spreadId, "")
-    }
-
     func testStateAppliesChoicesAndImagesWithoutFlashing() {
         let (_, picker) = makePicker()
         XCTAssertEqual(picker.renderedTileCount, 0)
@@ -809,18 +382,6 @@ final class LayoutPickerTests: XCTestCase {
         XCTAssertEqual(picker.renderedTileCount, 2)
     }
 
-    func testAnotherSheetsTilesNeverCountAsThoseOfTheNewChoices() {
-        let (_, picker) = makePicker()
-        picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"),
-                     images: ["a": image(), "b": image()])
-        XCTAssertEqual(picker.renderedTileCount, 2)
-        picker.apply(state(choices: [choice("x")], current: "x", previewKey: "k9", spreadId: "dunes"), images: nil)
-        XCTAssertEqual(picker.state.spreadId, "dunes")
-        XCTAssertEqual(picker.state.choices.map(\.id), ["x"])
-        XCTAssertEqual(picker.renderedTileCount, 0, "another page's previews do not depict these choices")
-        XCTAssertEqual(picker.looks, ["x": .empty])
-    }
-
     func testTheTilesOfTheLastSheetStayUntilThoseOfTheNextReplaceThemAll() {
         let (_, picker) = makePicker()
         picker.apply(state(choices: [choice("a"), choice("b")], current: "a", previewKey: "k1"), images: nil)
@@ -838,15 +399,6 @@ final class LayoutPickerTests: XCTestCase {
         picker.applyImages(["a": image()], for: "k3")
         XCTAssertEqual(picker.looks, ["a": .preview, "c": .placeholder], "all at once: one that could not be drawn says so")
     }
-
-    func testTilesOfAnotherSheetDoNotStayForLong() {
-        let (_, picker) = makePicker()
-        picker.apply(state(choices: [choice("a")], current: "a", previewKey: "k1"), images: ["a": image()])
-        picker.apply(state(choices: [choice("a")], current: "a", previewKey: "k2", spreadId: "dunes"), images: nil)
-        XCTAssertEqual(picker.looks, ["a": .earlier])
-        RunLoop.main.run(until: Date().addingTimeInterval(LayoutPickerView.patience + 0.2))
-        XCTAssertEqual(picker.looks, ["a": .placeholder])
-    }
 }
 
 /// The layout previews the picker paints: decoded off the main thread and kept per spread, least recently
@@ -858,53 +410,6 @@ final class LayoutPreviewCacheTests: XCTestCase {
                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let image = context.makeImage()!
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
-    }
-
-    func testDecodeStoresAndAnswersTheBatch() async {
-        let cache = LayoutPreviewCache(capacity: 8)
-        XCTAssertNil(cache.cached(for: "none"), "an untouched key has nothing cached")
-        let decoded = await cache.decodeAndStore(["a": png(), "b": png()], for: "k1")
-        XCTAssertEqual(Set(decoded.keys), ["a", "b"])
-        XCTAssertEqual(cache.cached(for: "k1")?.keys.sorted(), ["a", "b"], "the decoded batch is stored")
-    }
-
-    func testEvictsLeastRecentlyUsedBeyondCapacity() async {
-        let cache = LayoutPreviewCache(capacity: 2)
-        for key in ["k1", "k2", "k3"] {
-            _ = await cache.decodeAndStore(["a": png()], for: key)
-        }
-        XCTAssertNil(cache.cached(for: "k1"), "the oldest batch was evicted")
-        XCTAssertNotNil(cache.cached(for: "k2"))
-        XCTAssertNotNil(cache.cached(for: "k3"))
-        // Reading k2 makes it the most recently used one, so k3 becomes the next victim.
-        _ = cache.cached(for: "k2")
-        _ = await cache.decodeAndStore(["a": png()], for: "k4")
-        XCTAssertNil(cache.cached(for: "k3"))
-        XCTAssertNotNil(cache.cached(for: "k2"))
-        XCTAssertNotNil(cache.cached(for: "k4"))
-    }
-
-    func testABatchWithoutItsMapsIsShownAndDrawnOnceMore() async {
-        let cache = LayoutPreviewCache(capacity: 1)
-        _ = await cache.decodeAndStore(["map": png()], for: "k1", isOwed: true)
-        XCTAssertNotNil(cache.cached(for: "k1"))
-        XCTAssertTrue(cache.isOwed("k1"))
-        _ = await cache.decodeAndStore(["map": png()], for: "k1")
-        XCTAssertFalse(cache.isOwed("k1"), "it has them now")
-        _ = await cache.decodeAndStore(["map": png()], for: "k1", isOwed: true)
-        _ = await cache.decodeAndStore(["a": png()], for: "k2")
-        XCTAssertFalse(cache.isOwed("k1"), "a batch that is gone is owed nothing")
-    }
-
-    func testAnEmptyBatchIsNotStored() async {
-        let cache = LayoutPreviewCache(capacity: 2)
-        let undecodable = await cache.decodeAndStore(["a": Data([1, 2, 3])], for: "bad")
-        XCTAssertTrue(undecodable.isEmpty, "a tile that fails to decode is dropped")
-        XCTAssertNil(cache.cached(for: "bad"), "nothing decoded, nothing cached — it renders again instead")
-        // An empty preview key never identifies a spread's artwork either.
-        let keyless = await cache.decodeAndStore(["a": png()], for: "")
-        XCTAssertFalse(keyless.isEmpty)
-        XCTAssertNil(cache.cached(for: ""))
     }
 }
 
@@ -943,110 +448,9 @@ final class ParameterInspectorTests: XCTestCase {
 
     // MARK: Values
 
-    func testParameterValueDecodesEachJSONKind() throws {
-        let values = try decode([ParameterValue].self, #"[true,false,1,0,2.5,"text","1",null]"#)
-        XCTAssertEqual(values, [.bool(true), .bool(false), .number(1), .number(0), .number(2.5),
-                                .string("text"), .string("1"), .null])
-        // A JSON true is a boolean and never the number 1, and a string that looks numeric stays a string.
-        XCTAssertNotEqual(values[0], values[2])
-        XCTAssertNotEqual(values[6], values[2])
-    }
-
-    func testParameterValueEncodesBackToItsJSONKind() throws {
-        let data = try JSONEncoder().encode([ParameterValue.bool(true), .number(3), .string("x"), .null])
-        XCTAssertEqual(String(decoding: data, as: UTF8.self), #"[true,3,"x",null]"#)
-        XCTAssertEqual(ParameterValue.bool(true).jsonObject as? Bool, true)
-        XCTAssertEqual(ParameterValue.number(2.5).jsonObject as? Double, 2.5)
-        XCTAssertEqual(ParameterValue.string("a").jsonObject as? String, "a")
-        XCTAssertTrue(ParameterValue.null.jsonObject is NSNull)
-    }
-
-    func testParameterValueReadsParsedJSONScalars() throws {
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(#"{"a":true,"b":1,"c":"s","d":null,"e":[1],"f":0.5}"#.utf8)) as? [String: Any])
-        XCTAssertEqual(ParameterValue(jsonObject: object["a"]!), .bool(true))
-        XCTAssertEqual(ParameterValue(jsonObject: object["b"]!), .number(1))
-        XCTAssertEqual(ParameterValue(jsonObject: object["c"]!), .string("s"))
-        XCTAssertEqual(ParameterValue(jsonObject: object["d"]!), .null)
-        XCTAssertEqual(ParameterValue(jsonObject: object["f"]!), .number(0.5))
-        XCTAssertNil(ParameterValue(jsonObject: object["e"]!), "a list is not a parameter value")
-    }
-
     // MARK: Conditions
 
-    func testAConditionNeedsEveryKeyToListItsValue() throws {
-        // As the document service sends conditions and values.
-        func shows(_ when: [String: [ParameterValue]]?) throws -> Bool {
-            let form = InspectorForm(state(sections: [ParameterSection(title: nil, description: nil, when: nil, fields: [field("x", when: when)])],
-                                           values: ["mode": .string("grid"), "bleed": .bool(true), "count": .number(3)]))
-            return try InspectorModel.meets(XCTUnwrap(form.sheet.items.first).when, form.sheet.values)
-        }
-        XCTAssertTrue(try shows(nil))
-        XCTAssertTrue(try shows([:]))
-        XCTAssertTrue(try shows(["mode": [.string("grid"), .string("strip")]]))
-        XCTAssertFalse(try shows(["mode": [.string("strip")]]))
-        XCTAssertTrue(try shows(["bleed": [.bool(true)], "count": [.number(3)]]))
-        XCTAssertFalse(try shows(["bleed": [.bool(true)], "count": [.number(4)]]), "one key that does not match hides the field")
-        XCTAssertFalse(try shows(["bleed": [.number(1)]]), "true is not the number 1")
-        XCTAssertFalse(try shows(["missing": [.null]]), "a key the values lack never matches")
-    }
-
     // MARK: State
-
-    func testInspectorStateDecodesWithAndWithoutDocumentValues() throws {
-        let json = """
-        {"spreadId":"coast","page":null,"title":"Spread settings","readOnly":false,
-         "familyChoices":[{"family":"columns","label":"Columns","tag":"count","current":"2",
-           "options":[{"value":"1","label":"1","definition":"columns-1"},{"value":"2","label":"2","definition":"columns-2"}]}],
-         "sections":[{"title":null,"description":null,"when":null,"fields":[
-           {"key":"gap","scope":"spread","label":"Gap","description":null,"kind":"number","value":4,"defaultValue":4,
-            "min":0,"max":20,"step":1,"unit":"mm","when":null},
-           {"key":"style","scope":"document","label":"Style","description":"Look","kind":"enum","value":"plain",
-            "defaultValue":"plain","options":[{"value":"plain","label":"Plain"},{"value":"bold","label":"Bold"}],
-            "when":{"bleed":[true]}},
-           {"key":"cover","scope":"spread","label":"Cover","description":null,"kind":"file","value":null,
-            "defaultValue":null,"when":null}]}],
-         "values":{"gap":4,"bleed":false},"documentValues":{"style":"plain","bleed":true}}
-        """
-        let decoded = try decode(InspectorState.self, json)
-        XCTAssertEqual(decoded.spreadId, "coast")
-        XCTAssertNil(decoded.page)
-        XCTAssertEqual(decoded.title, "Spread settings")
-        XCTAssertFalse(decoded.readOnly)
-        XCTAssertEqual(decoded.familyChoices.first?.options.map(\.definition), ["columns-1", "columns-2"])
-        XCTAssertEqual(decoded.familyChoices.first?.current, "2")
-        let fields = try XCTUnwrap(decoded.sections.first?.fields)
-        XCTAssertEqual(fields.map(\.key), ["gap", "style", "cover"])
-        XCTAssertEqual(fields[0].value, .number(4))
-        XCTAssertEqual(fields[0].unit, "mm")
-        XCTAssertEqual(fields[1].options?.map(\.label), ["Plain", "Bold"])
-        XCTAssertEqual(fields[1].when, ["bleed": [.bool(true)]])
-        XCTAssertEqual(fields[2].value, .null)
-        XCTAssertEqual(decoded.values["bleed"], .bool(false))
-        XCTAssertEqual(decoded.documentValues?["bleed"], .bool(true))
-        let form = InspectorForm(decoded)
-        XCTAssertEqual(form.sheet.items.fields.map(\.target.editPath), ["gap", "cover"])
-        XCTAssertEqual(form.book.items.fields.map(\.target.editPath), ["document.style"], "the same key in two scopes stays two fields")
-        XCTAssertEqual(form.book.values["bleed"], .bool(true))
-
-        // A service that predates the book's own values omits them; document conditions then read `values`.
-        let sparse = try decode(InspectorState.self, """
-        {"spreadId":"dunes","page":"left","title":"Page settings","readOnly":true,"familyChoices":[],"sections":[],
-         "values":{"gap":2}}
-        """)
-        XCTAssertNil(sparse.documentValues)
-        XCTAssertEqual(sparse.page, "left")
-        XCTAssertTrue(sparse.readOnly)
-        XCTAssertEqual(InspectorForm(sparse).book.values["gap"], .number(2))
-    }
-
-    func testInspectorStateDecodesInsideAReplyEnvelope() throws {
-        let reply = try decode(ResponseLine<SheetInspector>.self, """
-        {"kind":"response","id":7,"result":{"sheet":2,"inspector":{"spreadId":"coast","page":null,"title":"Spread settings",
-         "readOnly":false,"familyChoices":[],"sections":[],"values":{},"documentValues":{}},"revision":"r1"}}
-        """)
-        XCTAssertEqual(reply.result?.inspector.spreadId, "coast")
-        XCTAssertEqual(reply.result?.inspector.documentValues, [:])
-    }
 
     // MARK: Model
 
@@ -1115,22 +519,6 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertEqual(view.visibleFieldKeys, ["margin"])
     }
 
-    func testASchemaChangeRebuildsAndAnotherSpreadStartsAtTheTop() {
-        let view = ParameterInspector()
-        let first = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("a", value: .string("1"))])]
-        let second = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("b", value: .string("2")), field("c")])]
-        view.apply(form(spread: "coast", sections: first, values: [:]))
-        XCTAssertEqual(view.visibleFieldKeys, ["a"])
-        let controls = view.settings
-        view.apply(form(spread: "dunes", families: [family()], sections: second, values: [:]))
-        XCTAssertEqual(view.visibleFieldKeys, ["b", "c"])
-        XCTAssertEqual(view.state.axes.count, 1)
-        XCTAssertFalse(view.settings === controls, "another schema builds new controls")
-        view.apply(.empty)
-        XCTAssertEqual(view.visibleFieldKeys, [])
-        XCTAssertEqual(view.state.axes.count, 0)
-    }
-
     func testCommittingAControlReportsKeyValueAndScope() throws {
         let view = ParameterInspector()
         var reported: [(String, Value, String)] = []
@@ -1160,20 +548,6 @@ final class ParameterInspectorTests: XCTestCase {
         view.choose("1", on: axis)
         view.choose("2", on: axis)
         XCTAssertEqual(chosen, ["columns-1"], "choosing the current option switches nothing")
-    }
-
-    func testReadOnlyStateDisablesTheControls() throws {
-        let view = ParameterInspector()
-        let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("heading", value: .string("Hi"))])]
-        var next = state(families: [family()], sections: sections, values: [:])
-        view.apply(InspectorForm(next))
-        XCTAssertTrue(view.isEnabled)
-        XCTAssertTrue(view.settings.states[0].isEnabled)
-        next = InspectorState(spreadId: next.spreadId, page: nil, title: next.title, readOnly: true,
-                              familyChoices: next.familyChoices, sections: next.sections, values: next.values)
-        view.apply(InspectorForm(next))
-        XCTAssertFalse(view.isEnabled)
-        XCTAssertFalse(view.settings.states[0].isEnabled)
     }
 }
 

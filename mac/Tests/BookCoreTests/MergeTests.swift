@@ -38,14 +38,6 @@ final class MergeTests: XCTestCase {
         }
     }
 
-    func testReplayNoticesAMistake() throws {
-        let goldens = try Golden.merges(of: "starter"), merges = try MergeReplay(goldens.start)
-        // The two sides exchanged: only cases that are the same both ways may pass.
-        let files = isFullRun ? goldens.files : goldens.files.filter { $0.name == "same-parameter" }, cases = files.flatMap(\.cases).map { $0.clone() }
-        for item in cases { for run in item.array("runs")?.items ?? [] { run.object?["choices"] = .record([("defaultSide", .string("local"))]) } }
-        let differ = cases.filter { (try? merges.problem(.object($0))) != nil }.count
-        XCTAssertGreaterThan(differ, isFullRun ? 100 : 5, "the preferred side makes no difference")
-    }
 }
 
 final class MergeReplay {

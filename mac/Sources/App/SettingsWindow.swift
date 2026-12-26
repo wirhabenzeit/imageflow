@@ -32,6 +32,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         for pane in SettingsPane.allCases { tabs.add(pane, state) }
         tabs.onShow = { [weak self] pane in self?.shown(pane) }
         guard let window else { return }
+        QuietChecks.keepBack(window)
         window.contentViewController = tabs
         window.toolbarStyle = .preference
         (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.delegate) = (false, false, true, self)

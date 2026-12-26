@@ -125,7 +125,7 @@ var startFailure: String?
 do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
 LaunchClock.note("browser engine")
 let application = NSApplication.shared
-application.setActivationPolicy(.regular)
+MainActor.assumeIsolated { QuietChecks.begin(application) }
 if let startFailure {
     fputs("ImageFlow cannot start: \(startFailure)\n", stderr)
     // A check reads the line above; nobody is there to dismiss an alert.

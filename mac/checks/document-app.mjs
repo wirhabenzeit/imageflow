@@ -1,5 +1,5 @@
 // Starts the built app on a copy of a book in a temporary folder, with a home and user data of its own, and sends it the test commands of
-// mac/Sources/App/DocumentTestControl.swift. For the checks that need nothing else (menus.mjs, settings.mjs).
+// mac/Sources/App/DocumentTestControl.swift. `withApp` is for the checks of one window.
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { cp, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** `source`: the book, or null for the app without one. `prepare` gets the folders before the app starts. */
-export async function launch({ source = 'sample/starter', env = {}, prepare } = {}) {
+export async function launch({ source = 'sample/starter', env = {}, args = [], prepare } = {}) {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-app-')));
   const home = join(work, 'home'), copies = join(work, 'copies'), userData = join(home, 'Library/Application Support/ImageFlow'), book = join(copies, 'books/Book.imageflow');
   for (const folder of [userData, join(copies, 'books'), join(work, 'app')]) await mkdir(folder, { recursive: true });
@@ -19,10 +19,10 @@ export async function launch({ source = 'sample/starter', env = {}, prepare } = 
   }
   await prepare?.({ work, home, userData, book });
   const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
-    '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES'], {
+    '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES', ...args], {
     env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user'), ...env },
     stdio: ['pipe', 'ignore', 'pipe'] });
-  const app = { work, home, userData, book, log: '', ended: undefined }, waiting = new Map();
+  const app = { child, work, home, userData, book, log: '', ended: undefined }, waiting = new Map();
   let last = 0;
   child.on('exit', (code, signal) => { app.ended = { code, signal }; for (const answer of waiting.values()) answer({ error: 'The app has ended' }); });
   createInterface({ input: child.stderr }).on('line', (line) => {
@@ -47,15 +47,50 @@ export async function launch({ source = 'sample/starter', env = {}, prepare } = 
       await sleep(60);
     }
   };
-  /** The book is open and its page runs. */
-  app.opened = () => app.until('the book is open', async () => {
+  /** The book's document. A template that is not the app's own and wants to reach sites asks whether to trust it: the answer is no. */
+  app.document = async () => {
     const [document] = (await app.ask({ cmd: 'state' })).documents;
     if (document?.sheets.some(({ buttons }) => buttons.includes('Not Now'))) await app.ask({ cmd: 'press', title: 'Not Now' });
-    return document?.page;
-  }, 60);
+    return document;
+  };
+  /** The book is open and its page runs. */
+  app.opened = () => app.until('the book is open', async () => (await app.document())?.page, 60);
   app.stop = async () => {
     if (!app.ended) { child.kill('SIGKILL'); await app.until('the app has ended', () => app.ended, 5).catch(() => {}); }
     await rm(work, { recursive: true, force: true, maxRetries: 5 });
   };
   return app;
+}
+
+/**
+ * Opens a copy of the starter book, changed by `prepare(book)`, and gives `use` its window: `request` sends a command of TestControl.swift, and
+ * `until` waits for a value that `done` accepts. The app and its folder go in the end.
+ */
+export async function withApp({ prepare } = {}, use) {
+  const app = await launch({ prepare: ({ book }) => prepare?.(book) });
+  try {
+    const window = {
+      child: app.child, book: app.book, request: app.inWindow, log: () => app.log,
+      /** The value of an expression in the editor page. */
+      evaluate: async (expression) => JSON.parse((await app.inWindow({ cmd: 'eval', script: `(async () => JSON.stringify(await (${expression}) ?? null))()` })).result),
+      async until(what, read, done = Boolean, timeout = 60_000) {
+        let last;
+        try { return (await app.until(what, async () => { last = { value: await read() }; return done(last.value) && last; }, timeout / 1000)).value; }
+        catch (error) { throw new Error(error.message + '\nLast: ' + JSON.stringify(last?.value)); }
+      },
+      settled: (more = () => true) => window.until('the app settling', () => app.inWindow({ cmd: 'sidebar', op: 'state' }),
+        (now) => now.ready && now.rendered && now.aligned && more(now), 120_000),
+      async quit() {
+        // The app does not quit under a sheet, and a template that the check has changed asks for trust again.
+        await app.until('no sheet on the window', async () => !(await app.document())?.sheets.length, 10);
+        await app.ask({ cmd: 'quit' });
+        for (const end = Date.now() + 15_000; !app.ended && Date.now() < end;) await sleep(50);
+        if (app.ended?.code !== 0) throw new Error('The app did not quit: ' + JSON.stringify(app.ended ?? 'it runs'));
+      },
+    };
+    await app.opened();
+    return await use(window);
+  } finally {
+    await app.stop();
+  }
 }

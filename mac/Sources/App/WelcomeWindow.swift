@@ -44,6 +44,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
         host.sizingOptions = []
         window.contentView = host
         window.center()
+        QuietChecks.keepBack(window)
         recents.onChange = { [weak self] in self?.look() }
         synced.onChange { [weak self] in self?.show() }
         synced.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.synced.refresh() } }

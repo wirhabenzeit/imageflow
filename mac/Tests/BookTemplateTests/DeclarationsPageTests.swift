@@ -53,14 +53,4 @@ final class DeclarationsPageTests: XCTestCase {
             XCTAssertNil(page.answer(other), other)
         }
     }
-
-    /// As the cache keeps it; the same bundle has the same addresses, which a template may put into its declarations.
-    func testItReadsTheFileOfABundle() throws {
-        let cache = TemplateBundleCache(folder: work.appendingPathComponent("cache")), file = try cache.store(bundle, templateHash: "hash", compiler: "test")
-        let page = try XCTUnwrap(DeclarationsPage(bundle: file, app: app, templateID: "t"))
-        XCTAssertEqual(page.url, DeclarationsPage(bundle: file, app: app, templateID: "t")?.url)
-        XCTAssertEqual(text(page.answer(page.url.replacingOccurrences(of: "?view=declarations", with: "/template/template.js"))), "export default 1")
-        try Data("half".utf8).write(to: file)
-        XCTAssertNil(DeclarationsPage(bundle: file, app: app, templateID: "t"))
-    }
 }

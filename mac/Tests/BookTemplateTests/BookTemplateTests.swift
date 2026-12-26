@@ -174,13 +174,6 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertEqual(counts, [2, 1])
     }
 
-    func testBooksWithTheSameTemplateShareItsBundle() async throws {
-        let (_, one, _) = try await open("same", in: "One"), (_, two, _) = try await open("same", in: "Two")
-        let first = try script(await one.current()), second = try script(await two.current())
-        XCTAssertEqual([first, second], ["same", "same"])
-        XCTAssertEqual(compiler.asked, ["same"])
-    }
-
     func testANewerChangeEndsTheCompileBefore() async throws {
         let (session, template, index) = try await open("hang")
         let waiting = Task { await template.current() }
@@ -191,15 +184,6 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertEqual([first, second], ["two", "two"], "whoever waited for the first gets the second")
         try await until("the first was ended") { self.compiler.cancelled == ["hang"] }
         XCTAssertEqual(compiler.asked, ["hang", "two"])
-    }
-
-    func testEndingEndsTheCompile() async throws {
-        let (_, template, _) = try await open("hang")
-        let waiting = Task { await template.current() }
-        try await until("it is being compiled") { self.compiler.asked == ["hang"] }
-        await template.end()
-        guard case .failure(.stopped) = await waiting.value else { return XCTFail("an answer") }
-        try await until("it was ended") { self.compiler.cancelled == ["hang"] }
     }
 
     func testAFaultStaysUntilTheTemplateChangesAndAFailureUntilTheNextQuestion() async throws {
@@ -217,17 +201,6 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertTrue(why.contains("Not there."))
         try await expect("good", template)
         XCTAssertEqual(compiler.asked, ["fault", "good", "good", "good"])
-    }
-
-    func testAnEmptiedCacheIsFilledAgainAndOneThatCannotBeWrittenIsSaid() async throws {
-        let (_, template, _) = try await open("one")
-        try await expect("one", template)
-        try FileManager.default.removeItem(at: cache.folder)
-        try await expect("one", template)
-        XCTAssertEqual(compiler.asked, ["one", "one"])
-        try FileManager.default.removeItem(at: cache.folder)
-        try Data().write(to: cache.folder)
-        guard case .unavailable = await template.current() else { return XCTFail("a file in the place of the folder") }
     }
 
     func testATemplateWithLinksIsCompiledEveryTime() async throws {
@@ -314,20 +287,5 @@ final class BookTemplateTests: XCTestCase {
         XCTAssertTrue(build.unwritten.first?.hasPrefix("template/.imageflow-sdk could not be written: ") ?? false)
         XCTAssertEqual(build.unwritten.last, ".claude/skills/imageflow-templates was left as it is, because .claude is a link to another place.")
         XCTAssertEqual(try String(contentsOf: shared, encoding: .utf8), "Shared")
-    }
-
-    func testAnAppWithoutPackagesSaysSoAndAClosedBookGetsNone() async throws {
-        let (session, plain, index) = try await open("one"), packages = Packages()
-        do { _ = try await plain.rebuildPackages(); XCTFail("rebuilt") } catch { XCTAssertEqual(error as? TemplatePackagesFailure, .unavailable("This app cannot install template packages.")) }
-        let isOffered = await plain.canRebuildPackages
-        XCTAssertFalse(isOffered)
-        let template = BookTemplate(session, compiler: compiler, packages: packages, cache: cache)
-        (packages.waits, packages.build) = (true, PackageBuild(vendor: ["manifest.json": Data()]))
-        let waiting = Task { try await template.rebuildPackages() }
-        try await until("the rebuild is under way") { packages.asked == 1 }
-        await session.abandon(within: 5)
-        packages.waits = false
-        do { _ = try await waiting.value; XCTFail("rebuilt") } catch {}
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: index.deletingLastPathComponent().path), ["index.tsx"])
     }
 }

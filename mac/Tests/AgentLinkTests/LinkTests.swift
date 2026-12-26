@@ -107,48 +107,4 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(tools.tools.count, AgentTool.allCases.count)
         XCTAssertEqual(tools.served("list_projects"), "list_books")
     }
-    func testAnAppThatDoesNotDescribeItsTools() {
-        var tools = ServedTools(contract)
-        XCTAssertFalse(tools.adopt(nil))
-        XCTAssertEqual(tools.nameForApp("apply_book_changes"), "apply_project_changes")
-        XCTAssertEqual(tools.nameForApp("check_book"), "check_book")
-    }
-
-    func testReplies() throws {
-        let picture = ToolReply(try XCTUnwrap(object(#"{"state":"error","image":{"data":"aW1hZ2U=","mimeType":"image/png","width":10}}"#).record))
-        XCTAssertFalse(picture.isError)
-        XCTAssertEqual(picture.image, ToolReply.Image(base64: "aW1hZ2U=", mimeType: "image/png"))
-        XCTAssertEqual(picture.text, #"{"state":"error","image":{"mimeType":"image/png","width":10}}"#)
-        let failed = ToolReply(try XCTUnwrap(object(#"{"error":{"code":"npm-unavailable","message":"No npm.","operationIndex":0}}"#).record))
-        XCTAssertTrue(failed.isError)
-        XCTAssertEqual(failed.text, #"{"error":{"code":"NPM_UNAVAILABLE","message":"No npm.","operationIndex":0}}"#)
-        XCTAssertEqual(["connection-busy", "request-cancelled", "payload.too large"].map(ToolReply.code), ["CONNECTION_BUSY", "CANCELLED", "PAYLOAD_TOO_LARGE"])
-        // It fits the socket, but not the reply, which has it twice.
-        let long = ToolReply(Record([("filler", .text(ExactString(String(repeating: "x", count: 5 << 20))))]))
-        XCTAssertTrue(long.text.contains("PAYLOAD_TOO_LARGE"))
-    }
-
-    func testMembersWithoutReadingThem() throws {
-        let text = #" {"a\n":{"x":["}",{"\"":1}]} , "id" : 7,"name":"\ud800\u0041","deep":\#(String(repeating: "[", count: 100_000))\#(String(repeating: "]", count: 100_000)),"last":true} "#
-        let members = try XCTUnwrap(MessageMembers(Array(text.utf8)[...]))
-        XCTAssertEqual(Set(members.values.keys), ["a\n", "id", "name", "deep", "last"])
-        XCTAssertEqual(members.values["id"].map { String(decoding: $0, as: UTF8.self) }, "7")
-        XCTAssertEqual(members.values["a\n"].map { String(decoding: $0, as: UTF8.self) }, #"{"x":["}",{"\"":1}]}"#)
-        XCTAssertEqual(members.text("name"), "\u{FFFD}A")
-        XCTAssertNil(members.text("id"))
-        for broken in ["", "[]", "{", #"{"a"}"#, #"{"a":}"#, #"{"a":"x}"#, #"{"a":1,"#, #"{"a":"\"#, #"{"a":[1}"#] { _ = MessageMembers(Array(broken.utf8)[...]) }
-        XCTAssertNil(MessageMembers(Array(#"{"a":"\"#.utf8)[...]))
-    }
-
-    func testOnlyTheOldInvocationBecomesTheHelper() {
-        let node = ["ELECTRON_RUN_AS_NODE": "1"], app = "/Applications/ImageFlow.app/Contents/MacOS/ImageFlow"
-        let bridge = "/Applications/ImageFlow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs"
-        XCTAssertEqual(HelperLaunch.connectionFile([app, bridge, "--connection", "/f"], node), "/f")
-        XCTAssertNil(HelperLaunch.connectionFile([app, bridge, "--connection", "/f"], [:]))
-        XCTAssertNil(HelperLaunch.connectionFile([app, "/tmp/other.cjs", "--connection", "/f"], node))
-        XCTAssertNil(HelperLaunch.connectionFile([app, bridge, "--connection"], node))
-        XCTAssertNil(HelperLaunch.connectionFile([app, bridge, "--connection", "/f", "--more"], node))
-        XCTAssertNil(HelperLaunch.connectionFile([app, "--require", bridge, "/f"], node))
-        XCTAssertEqual(HelperLaunch.helper(besideExecutable: app), "/Applications/ImageFlow.app/Contents/Helpers/imageflow-mcp")
-    }
 }

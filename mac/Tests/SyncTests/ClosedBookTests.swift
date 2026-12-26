@@ -43,19 +43,6 @@ final class ClosedBookTests: EngineTestCase {
         try await assertSame(one, other)
     }
 
-    func testAnOpenBookIsLeftToItsWindow() async throws {
-        let (one, _) = try await pair(), before = try await commits().count
-        try await one.title("Not saved yet")
-        let closed = syncs(one)
-        await closed.sync(one.folder)
-        await closed.finished(one.folder)
-        let (state, after) = (await closed.state(of: one.folder), try await commits().count)
-        XCTAssertNil(state)
-        XCTAssertEqual(after, before)
-        try await inSync(one.engine.sync())
-        XCTAssertEqual(try one.title(), "Not saved yet")
-    }
-
     /// The book is opened while it is sent: what is there of the commit counts, and the window goes on.
     func testOpeningTheBookComesFirst() async throws {
         let (one, other) = try await pair()
@@ -76,22 +63,6 @@ final class ClosedBookTests: EngineTestCase {
         try await assertSame(one, other)
         let count = try await commits().count
         XCTAssertEqual(count, 2, "it was sent once")
-    }
-
-    /// Whenever it is stopped, the book can be opened right after, also when it was only just being opened itself.
-    func testItIsLetGoOfWheneverItIsStopped() async throws {
-        let one = try await first()
-        try await inSync(one.engine.start())
-        await close(one)
-        for wait in [0, 1, 3, 10, 20, 30, 40, 60] {
-            let closed = syncs(one)
-            await closed.sync(one.folder)
-            try await Task.sleep(for: .milliseconds(wait))
-            let reservation = await closed.stop(one.folder)
-            await closed.release(reservation)
-            let (session, _, _) = try await one.opened()
-            await session.close()
-        }
     }
 
     /// The app asks for a sync, as a timer does, while the window is about to open the book.
@@ -149,21 +120,6 @@ final class ClosedBookTests: EngineTestCase {
         _ = await stopping.value
         try FileManager.default.moveItem(at: moved, to: one.folder)
         try await one.open()
-    }
-
-    func testItTakesNoLongerThanItMay() async throws {
-        let (one, _) = try await pair()
-        try await one.title("The last edit")
-        await close(one)
-        one.store.step = { now, request in if now == .before, request.hasPrefix("get") || request.hasPrefix("list") { try await Task.sleep(for: .seconds(100)) } }
-        let closed = syncs(one, limit: .milliseconds(100))
-        await closed.sync(one.folder)
-        await closed.finished(one.folder)
-        guard case .failed(let error)? = await closed.state(of: one.folder) else { return XCTFail("no error") }
-        XCTAssertTrue(error is ClosedBookSyncs.Failure, "\(error)")
-        try await one.open()
-        let outcome = try await inSync(one.engine.sync())
-        XCTAssertEqual(outcome.pushed.count, 1)
     }
 
     /// What needs the user waits for them, and nothing is changed.

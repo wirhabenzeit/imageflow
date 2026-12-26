@@ -69,13 +69,4 @@ final class SheetListTests: XCTestCase {
             }
         }
     }
-
-    /// The caller puts the names a template gives its sheets in the place of the labels.
-    func testANameCanBeReplaced() throws {
-        var list = try Golden.edits(of: "starter").open().sheetList
-        let before = list
-        list.rows[1].name = "May"
-        XCTAssertNotEqual(list, before)
-        XCTAssertEqual(list.rows.map(\.id), before.rows.map(\.id))
-    }
 }

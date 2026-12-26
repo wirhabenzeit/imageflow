@@ -1194,8 +1194,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         window.contentView?.layoutSubtreeIfNeeded()
         sidebar.restoreModes()
         window.center()
+        QuietChecks.keepBack(window)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        QuietChecks.activate()
 
         canvas.document.integralSheetFrames = !presentation.usesDocumentSurface
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }

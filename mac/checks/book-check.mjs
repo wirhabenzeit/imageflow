@@ -1,7 +1,6 @@
-// The Book check that runs by itself, in a window of the document service and in one whose book the app edits: an edit while it runs ends it, and one of
-// the new state follows; where the app edits the book, Undo and Redo to a state that was checked show its report without a check; one by hand runs all the same. Checks cancelled while they start never end the service.
-// A check is seen by its hidden page, so this is of the CEF build.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs [--only cancel|document|service]    (opens windows; a locked screen is enough)
+// The Book check that runs by itself: an edit while it runs ends it, and one of the new state follows; Undo and Redo to a state that was checked show its
+// report without a check; one by hand runs all the same.
+// Usage: npm run build && bash mac/build.sh && node mac/checks/book-check.mjs
 //        node mac/checks/book-check.mjs --measure --book PATH [--previews PATH]    CPU of all processes while a copy of that book is edited
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -11,11 +10,8 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { connect } from './service-client.mjs';
 
 const measuring = process.argv.includes('--measure');
-/** `document` or `service`: only that window; `cancel`: only the checks cancelled without a window. */
-const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : measuring ? 'document' : undefined;
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
 /** A folder of the service's state that has the previews of the book's photos: used as a copy. */
 const previews = process.argv.includes('--previews') ? resolve(process.argv[process.argv.indexOf('--previews') + 1]) : undefined;
@@ -49,28 +45,26 @@ class App {
   pending = new Map();
   next = 1;
   log = '';
-  async start(name, swift) {
+  async start(name) {
     const folder = await copyOf(name), home = join(work, name);
     if (previews) await cp(previews, join(home, 'user'), { recursive: true, mode: constants.COPYFILE_FICLONE });
     // No access to Photos: the real library is never asked, nor the user for it.
     await writeFile(join(home, 'photos.json'), JSON.stringify({ status: 'denied', onRequest: 'denied', assets: [] }));
     const env = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_FAKE_PHOTOS: join(home, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(home, 'cache'),
       IMAGEFLOW_SERVICE_USER_DATA: join(home, 'user') };
-    if (!swift) env.IMAGEFLOW_BOOK = folder;
     this.child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', home,
-      '--use-mock-keychain', '--disable-background-networking', ...(swift ? ['--user-data', join(home, 'data'), '--copies', join(home, 'copies'), '--book', folder] : ['--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs')]),
+      '--use-mock-keychain', '--disable-background-networking', '--user-data', join(home, 'data'), '--copies', join(home, 'copies'), '--book', folder,
       '-ApplePersistenceIgnoreState', 'YES'], { env, stdio: ['pipe', 'ignore', 'pipe'] });
     this.exited = new Promise(done => this.child.on('exit', done));
     createInterface({ input: this.child.stderr }).on('line', line => {
       this.log += line + '\n';
       if (!line.startsWith('TEST ')) return;
-      const reply = JSON.parse(line.slice(5)), answer = swift ? this.pending.get(reply.id) : this.pending.values().next().value;
-      this.pending.delete(swift ? reply.id : this.pending.keys().next().value);
+      const reply = JSON.parse(line.slice(5)), answer = this.pending.get(reply.id);
+      this.pending.delete(reply.id);
       answer?.(reply);
     });
-    this.tell = command => this.request(swift ? { cmd: 'window', book: name, command } : command);
-    this.swift = swift;
-    if (swift) await until('the window', async () => {
+    this.tell = command => this.request({ cmd: 'window', book: name, command });
+    await until('the window', async () => {
       const one = (await this.request({ cmd: 'state' })).documents.find(({ book }) => book === name);
       // A template that wants to reach sites asks first. The answer is no.
       if (one?.sheets.some(({ buttons }) => buttons.includes('Not Now'))) await this.request({ cmd: 'press', title: 'Not Now' });
@@ -103,7 +97,7 @@ class App {
   }
   async stop() {
     if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    this.child.stdin.write(JSON.stringify({ cmd: this.swift ? 'quit' : 'close', id: 0 }) + '\n');
+    this.child.stdin.write(JSON.stringify({ cmd: 'quit', id: 0 }) + '\n');
     if (await Promise.race([this.exited.then(() => true), sleep(15_000, false, { ref: false })])) return;
     this.child.kill('SIGKILL');
     await this.exited;
@@ -222,55 +216,16 @@ async function measure(app) {
   usage.stop();
 }
 
-/** Checks cancelled at every moment of their start, while the book's files are read: each is answered, and the service stays. Without the app, whose
- *  own cancels cannot be timed this finely. No check gets as far as its page. */
-async function cancelled() {
-  const env = { ...process.env, IMAGEFLOW_BOOK: await copyOf('Cancelled'), IMAGEFLOW_PREVIEW_CACHE: join(work, 'cancelled-cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'cancelled-user') };
-  delete env.IMAGEFLOW_EDIT;
-  const worker = spawn(process.execPath, [resolve('mac/service/worker.mjs'), join(work, 'cancelled')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const ended = new Promise(done => worker.on('exit', done));
-  let log = '';
-  worker.stderr.on('data', chunk => { log += chunk; });
-  const service = connect(worker, { diagnostics: () => log.slice(-3000) });
-  try {
-    const opened = await service.open();
-    assert.equal(opened.error, undefined, opened.error);
-    let stopped = 0;
-    for (let run = 0; run < 120; run += 1) {
-      const cancel = new AbortController(), reply = service.request('checkBook', {}, 60000, cancel.signal);
-      reply.catch(() => {});
-      await sleep(run % 30);
-      cancel.abort();
-      const { error } = await reply;
-      if (error === 'The Book check was stopped.') stopped += 1;
-      else assert.equal(error, undefined);
-    }
-    assert.ok(stopped > 100, 'the checks were stopped: ' + stopped);
-    assert.equal(worker.exitCode, null);
-    console.log('ok   a check cancelled at any moment of its start is answered, and the service goes on (' + stopped + ' of 120 stopped)');
-  } finally {
-    worker.stdin.end();
-    await ended;
-  }
-}
-
-const apps = [];
+const app = new App();
 try {
-  if (!measuring && (!only || only === 'cancel')) await cancelled();
-  for (const swift of [true, false]) {
-    if (only && only !== (swift ? 'document' : 'service')) continue;
-    const app = new App();
-    apps.push(app);
-    console.log(swift ? 'A window whose book the app edits' : 'A window of the document service');
-    await app.start(swift ? 'Swift' : 'Service', swift);
-    await (measuring ? measure : check)(app);
-    await app.stop();
-  }
+  await app.start('Swift');
+  await (measuring ? measure : check)(app);
+  await app.stop();
 } catch (error) {
-  console.error(apps.at(-1)?.log.split('\n').filter(line => !line.startsWith('TEST ')).slice(-15).join('\n'));
+  console.error(app.log.split('\n').filter(line => !line.startsWith('TEST ')).slice(-15).join('\n'));
   throw error;
 } finally {
-  for (const app of apps) await app.stop();
+  if (app.child) await app.stop();
   await rm(work, { recursive: true, force: true, maxRetries: 5 });
 }
 if (!measuring) console.log('Book check passed.');

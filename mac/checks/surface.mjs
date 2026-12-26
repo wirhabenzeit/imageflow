@@ -1,4 +1,4 @@
-// Run by node mac/checks/assets.mjs on the disposable starter cover.
+// Run by node mac/checks/input.mjs on the disposable starter cover.
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 

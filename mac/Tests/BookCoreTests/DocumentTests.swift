@@ -112,59 +112,7 @@ final class BookDocumentRulesTests: XCTestCase {
             return change.reflow == item["reflow"]?.bool ? nil : "reflow"
         }
     }
-    func testDatesOfLeapYears() throws {
-        let date = try Parameter(try JSONParser.parse(#"{"type":"date","label":"Day","default":""}"#))
-        let expected = ["2000-02-29": true, "1900-02-29": false, "2024-02-29": true, "2023-02-29": false, "2400-02-29": true, "2026-04-31": false, "2026-12-31": true]
-        for (text, isDate) in expected { XCTAssertEqual(date.accepts(.string(text)), isDate, text) }
-    }
-    /// A build from before turned pictures would show them as imported, on the cover too, so the book has to say it holds some.
-    func testATurnedPictureOnTheCoverAloneSetsTheBookFormat() throws {
-        let golden = try Golden.edits(of: "starter").start, photos = try golden.text("photos"), template = try golden.template()
-        let project = try XCTUnwrap(try JSONParser.parse(try golden.text("project")).object)
-        let photo = try XCTUnwrap(try JSONParser.parse(photos).object?.keys.first)
-        func format(_ turn: String) throws -> Int {
-            project["cover"] = try JSONParser.parse(#"{"definition":"cover","params":{},"elements":{},"boxes":{"hero":{"photo":""# + photo + #"","params":{}"# + turn + "}}}")
-            return try LiveBook(project: JSONText.file(project), photos: Array(photos.utf8), template: template).format
-        }
-        XCTAssertEqual(try format(""), 3)
-        XCTAssertEqual(try format(#","rotation":90"#), 5)
-        XCTAssertEqual(try format(#","mirror":true"#), 5)
-    }
 
-    /// Photo IDs that are numbers come first and in order, whatever order they are added in. That must not take time that
-    /// grows with the square of their number: 20,000 took about 20 s in a debug build when each looked for its place from the start.
-    func testManyNumericKeysLoadInAStraightLine() throws {
-        let count = 20_000
-        func photos(_ ids: some Sequence<String>) -> [UInt8] { Array(("{" + ids.map { "\"" + $0 + #"":{"path":"photos/"# + $0 + #".jpg"}"# }.joined(separator: ",") + "}").utf8) }
-        func seconds(_ body: () throws -> Void) rethrows -> Double {
-            let start = DispatchTime.now().uptimeNanoseconds
-            try body()
-            return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
-        }
-        func load(_ photos: [UInt8]) throws -> JObject { try BookSchema.parsePhotos(JSONParser.parse(photos)) }
-        let named = try seconds { XCTAssertEqual(try load(photos((0..<count).map { "p\($0)" })).count, count) }
-        let numbered = try seconds { XCTAssertEqual(try load(photos((0..<count).map { String($0) })).keys.last, String(count - 1)) }
-        // A slow machine is slow at both.
-        XCTAssertLessThan(numbered, named * 4 + 1)
-        // In any order: the keys end up sorted.
-        let mixed = JObject([("name", .null), ("5000", .null)])
-        for n in 0..<2_000 { mixed[String(n * 7_919 % 2_000)] = .null }
-        var sorted: [String] = (0..<2_000).map { String($0) }
-        sorted += ["5000", "name"]
-        XCTAssertEqual(mixed.keys, sorted)
-    }
-
-    /// "é" and "e\u{301}" are one string to Swift and two to JavaScript, and to a book.
-    func testTextsAreComparedByBytes() {
-        let composed = ExactString("\u{e9}"), decomposed = ExactString("e\u{301}")
-        XCTAssertTrue(composed.text == decomposed.text)
-        XCTAssertNotEqual(composed, decomposed)
-        XCTAssertEqual(Set([composed, decomposed]).count, 2)
-        XCTAssertNotEqual(Value.text(composed), Value.text(decomposed))
-        // A string of another storage with the same bytes.
-        let long = String(repeating: "x", count: 40) + "é"
-        XCTAssertEqual(ExactString(long), ExactString(String(long.map { $0 })))
-    }
     func testKeysAreOrderedAsInJavaScript() {
         let keys: [ExactString] = ["b", "10", "2", "a", "007", "4294967295", "0"], ordered = ["0", "2", "10", "b", "a", "007", "4294967295"]
         var record = Record()

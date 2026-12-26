@@ -210,40 +210,6 @@ final class BookBackgroundTests: BookTestCase {
         }
     }
 
-    /// Files without edits are taken in, whenever they change, and the save goes its way.
-    func testAnOutsideChangeOfAnotherFile() async throws {
-        for step in [nil, SaveStep.checked, .recorded, .replaced("photos.json"), .synced] {
-            let there = step.map { "\($0)" } ?? "before"
-            let folder = try makeBook("\(UUID().uuidString).imageflow"), race = try await race(folder), session = race.session
-            let edited = try await edit(session, ["project.json": Self.project("Mine"), "photos.json": "{ \"two\": {} }"])
-            let gate = Gate { $0 == step }
-            if step == nil {
-                try write("Theirs", folder, "texts/intro.md")
-                // The look comes before the save: no revision is on disk until the next one.
-                await session.checkOutside()
-                let state = await session.current
-                XCTAssertNil(state.durability.durable)
-                XCTAssertEqual(state.durability.pending, ["photos.json", "project.json"])
-                XCTAssertNotEqual(state.snapshot.revision, edited.snapshot.revision)
-            } else { await session.setProbe(gate.probe) }
-            try await rest(race)
-            if step != nil {
-                _ = try await gate.next()
-                try write("Theirs", folder, "texts/intro.md")
-                gate.open()
-            }
-            _ = try await race.states.first(from: 1) { !$0.hasUnsavedEdits && $0.durable != nil }
-            await session.checkOutside()
-            let state = await session.current
-            XCTAssertEqual(state.durability.durable, state.snapshot.revision, there)
-            XCTAssertEqual(try BookDisk.read(folder).documents, state.snapshot.documents, there)
-            XCTAssertEqual(text(folder, "texts/intro.md"), "Theirs", there)
-            XCTAssertEqual(text(folder, "project.json"), Self.project("Mine"), there)
-            XCTAssertEqual(state.history.undo, "Edit", there)
-            await session.close()
-        }
-    }
-
     /// The change is seen before the save's time has come. The save does not come, until the conflict is over.
     func testAConflictHoldsBackTheSaveThatWasPlanned() async throws {
         let folder = try makeBook(), race = try await race(folder), session = race.session

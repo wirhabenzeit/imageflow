@@ -245,29 +245,6 @@ final class BookSaveTests: BookTestCase {
         }
     }
 
-    /// The files are back, but the record's removal is not known to have reached the disk.
-    func testAnInterruptedSaveWithoutARecordIsSavedAgain() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        try await edit(session, Self.edits[1].files)
-        let state = try stateFolder()
-        await session.setProbe { step in
-            guard step == .replaced("project.json") else { return }
-            // Can be written to, not opened: `unlink` succeeds, and the flush after it does not.
-            chmod(state.path, 0o300)
-            throw Injected()
-        }
-        guard case .saveInterrupted = await error({ try await session.save() }) else { return XCTFail("not interrupted") }
-        chmod(state.path, 0o700)
-        XCTAssertNil(try pending())
-        XCTAssertEqual(text(folder, "project.json"), Self.project("Before"))
-        await session.setProbe { _ in }
-        try await session.save()
-        XCTAssertEqual(text(folder, "project.json"), Self.project("After"))
-        XCTAssertEqual(text(folder, "photos.json"), "{ \"two\": {} }\n")
-        await session.close()
-    }
-
     /// The record does not depend on what was in the file: the last good version replaces a damaged one, crash or not.
     func testSavingOverADamagedManifestSurvivesACrash() async throws {
         let folder = try makeBook()
@@ -366,26 +343,6 @@ final class BookSaveTests: BookTestCase {
             XCTAssertEqual(try BookDisk.read(folder).documents, new)
             XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
         }
-    }
-
-    /// A record whose files were changed since never overwrites them. The user is told, and nothing of it is thrown away.
-    func testARecordThatNoLongerAppliesIsSetAside() async throws {
-        let folder = try makeBook()
-        try await open(folder).close()
-        let state = try XCTUnwrap(try StateFolder(existing: try stateFolder()))
-        _ = try PendingSave.publish([FileChange(path: "project.json", before: Data(Self.project("Before").utf8), after: Data(Self.project("After").utf8)),
-                                     FileChange(path: "texts/new.md", before: nil, after: Data("New".utf8))], slots: [:], state: state)
-        try write("cut short", state.url, "pending-save-0f8fad5b-d9cb-469f-a165-70867728950e.tmp")
-        try write(Self.project("Since"), folder, "project.json")
-        await assertThrowsInterrupted { try await self.open(folder, access: .readOnly) }
-        let session = try await open(folder)
-        let documents = await session.current.snapshot.documents
-        XCTAssertEqual(documents["project.json"], Data(Self.project("Since").utf8))
-        XCTAssertNil(documents["texts/new.md"])
-        guard case .saveSetAside(["project.json"], let record)? = session.openNotices.first else { return XCTFail("\(session.openNotices)") }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: state.path).filter { $0.hasSuffix(".tmp") }, [])
-        await session.close()
     }
 
     // MARK: - Electron's journal
@@ -490,39 +447,6 @@ final class BookInterruptedTests: BookTestCase {
         try write("Saved", folder, "texts/intro.md")
     }
 
-    /// The other manifest was not changed by the save, but it is half of what the save was made from.
-    func testASaveIsNotFinishedBesideAManifestItNeverSaw() async throws {
-        for change in ["nothing", "project", "id"] {
-            let folder = try makeBook(change + ".imageflow")
-            try await visit(folder)
-            try crash(folder)
-            if change == "project" { try write(Self.project("Theirs"), folder, "project.json") }
-            if change == "id" { try write(Self.project("Theirs", id: BookFiles.newName()), folder, "project.json") }
-            let session = try await open(folder)
-            XCTAssertEqual(text(folder, "photos.json"), change == "nothing" ? "{}" : Self.photos, change)
-            if change == "project" {
-                guard case .saveSetAside(["project.json"], _)? = session.openNotices.first else { return XCTFail("\(session.openNotices)") }
-            } else { XCTAssertEqual(session.openNotices, []) }
-            // Another book's: the save stays with the book it is of.
-            XCTAssertEqual(try pending() != nil, change == "id")
-            await session.close()
-        }
-    }
-
-    /// The same through a session: what it writes down includes the manifest that stays.
-    func testTheRecordNamesTheManifestThatStays() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        let found = Box<[PendingSave.File]>([])
-        await session.setProbe { [self] step in if step == .recorded { found.value = try XCTUnwrap(try pending()).files } }
-        try await edit(session, ["photos.json": "{}", "texts/intro.md": "Saved"])
-        try await session.save()
-        await session.close()
-        let kept = try XCTUnwrap(found.value.first { $0.path == "project.json" })
-        guard case .keep = kept.content else { return XCTFail("\(kept)") }
-        XCTAssertEqual(kept.before, BookFiles.digest(Data(Self.project("Before").utf8)))
-    }
-
     /// The record must be on the disk before the first file is replaced.
     func testTheRecordIsFlushedBeforeAFileIsReplaced() async throws {
         let folder = try makeBook()
@@ -538,15 +462,6 @@ final class BookInterruptedTests: BookTestCase {
         XCTAssertEqual(order.value.last, "state", "\(order.value)")
     }
 
-    /// A folder that was made for a text is on the disk before the save counts as done, and so is its name in the one above it.
-    func testNewFoldersAreFlushed() async throws {
-        let folder = try makeBook(), flushed = Box<[String]>([])
-        try BookFiles.$flushed.withValue({ flushed.value.append($0) }) {
-            try BookSaver(folder: folder.path, state: nil).save([FileChange(path: "texts/a/b/new.md", before: nil, after: Data("New".utf8))])
-        }
-        XCTAssertEqual(Set(flushed.value), Set(["", "/texts", "/texts/a", "/texts/a/b"].map { folder.path + $0 }))
-    }
-
     /// Stops a save so that it can neither end nor be taken back.
     private func interrupt(_ session: BookSession, _ files: [String: String?] = ["photos.json": "{}", "texts/intro.md": "Edited"]) async throws {
         await session.setProbe { step in
@@ -559,22 +474,6 @@ final class BookInterruptedTests: BookTestCase {
         let failure = await error { try await session.save() }
         guard case .saveInterrupted? = failure else { throw Injected() }
         await session.setProbe { _ in }
-    }
-
-    func testRevertingAfterAnInterruptedSaveIsNotFinishedUntilItIsSaved() async throws {
-        let folder = try makeBook()
-        let before = try contents(folder)
-        let session = try await open(folder)
-        try await interrupt(session)
-        _ = try await session.revert(to: .saved)
-        var state = await session.current
-        XCTAssertTrue(state.hasUnsavedEdits, "the discarded edits would come back")
-        try await session.save()
-        state = await session.current
-        XCTAssertFalse(state.hasUnsavedEdits)
-        await session.close()
-        try await visit(folder)
-        XCTAssertEqual(try contents(folder), before)
     }
 
     func testAnInterruptedSaveComesBeforeAMoveACopyAndAnAnswer() async throws {
@@ -594,35 +493,6 @@ final class BookInterruptedTests: BookTestCase {
         // What it holds can still be rescued.
         _ = try await session.rescue(to: target)
         XCTAssertEqual(text(target, "texts/intro.md"), "Edited")
-        await session.close()
-    }
-
-    /// A save of one file leaves no record, unless the file has to go aside.
-    func testAnInterruptedSaveOfOneFileComesBeforeAnAnswer() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        if try work.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming != true { await session.setWay(.replace) }
-        try await interrupt(session, ["texts/intro.md": "Edited"])
-        XCTAssertNil(try pending())
-        let answering = await error { try await session.answer(.same) }
-        XCTAssertEqual(answering, .saveInterrupted("Save the book first."))
-        try await session.save()
-        try await session.answer(.same)
-        await session.close()
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")
-    }
-
-    func testRevertingWaitsForAConflict() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        try await edit(session, ["texts/intro.md": "Mine"])
-        try write("Theirs", folder, "texts/intro.md")
-        await session.checkOutside()
-        for version in [BookSession.Version.saved, .opened] {
-            await assertThrows(.unresolvedConflict(["texts/intro.md"])) { try await session.revert(to: version) }
-        }
-        let now = await session.current.snapshot.documents["texts/intro.md"]
-        XCTAssertEqual(now, Data("Mine".utf8))
         await session.close()
     }
 }

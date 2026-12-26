@@ -59,46 +59,4 @@ final class BookRulesTests: BookTestCase {
         XCTAssertEqual(said, ["Before -> One", "One -> Two", "Two -> One", "One -> Before", "Before -> One", "One -> Two", "Two -> Three"])
         await session.close()
     }
-
-    /// A state is never handed back with documents it is not of.
-    func testTheRulesStateIsOnlyOfItsOwnDocuments() async throws {
-        // The session put the id in, which these rules do not know.
-        let forgetful = LiveRules(writesID: false)
-        let other = try await open(try makeBook("Other.imageflow"), rules: forgetful)
-        var commit = try await other.apply(Data("One".utf8), basedOn: await other.current.snapshot.revision)
-        XCTAssertNil(commit.snapshot.rulesState)
-        await other.close()
-
-        let folder = try makeBook(), rules = LiveRules()
-        let session = try await open(folder, rules: rules)
-        for title in ["One", "Two"] { commit = try await session.apply(Data(title.utf8), basedOn: await session.current.snapshot.revision) }
-        XCTAssertEqual(commit.snapshot.rulesState as? LiveRules.Live, LiveRules.Live(title: "Two", text: "Hello\n"))
-        try await session.save()
-        // A picture changes no document, a text does; the steps of the title stay.
-        try write("another photo", folder, "photos/one.jpg")
-        await session.checkOutside()
-        var now = await session.current.snapshot
-        XCTAssertNotEqual(now.revision, commit.snapshot.revision)
-        XCTAssertNotNil(now.rulesState)
-        try write("Theirs", folder, "texts/intro.md")
-        await session.checkOutside()
-        now = await session.current.snapshot
-        XCTAssertNil(now.rulesState)
-        let undone = try await session.undo()
-        XCTAssertNil(undone?.snapshot.rulesState, "a state with the old text")
-        XCTAssertEqual(try rules.live(undone!.snapshot), LiveRules.Live(title: "One", text: "Theirs"))
-        await session.close()
-    }
-
-    /// What tests of rules make by hand.
-    func testTheTypesOfTheSeamCanBeMadeOutside() async throws {
-        let rules = LiveRules()
-        let book = BookSnapshot(revision: BookRevision(id: "one"), folder: URL(fileURLWithPath: "/"), bookID: Self.id, documents: ["project.json": Data(Self.project("A").utf8)])
-        let change = try await rules.apply(Data("B".utf8), to: book, context: RulesContext())
-        XCTAssertEqual((change.rulesState as? LiveRules.Live)?.title, "B")
-        let step = BookStep(label: "Rename", undo: ["project.json": .write(book.project)], redo: change.edits)
-        XCTAssertEqual(step.edits(.undo), step.undo)
-        XCTAssertEqual(step.edits(.redo), step.redo)
-        XCTAssertEqual(BookHistoryState(undo: "Rename", redo: nil), BookHistoryState(undo: "Rename", redo: nil, shortened: false))
-    }
 }

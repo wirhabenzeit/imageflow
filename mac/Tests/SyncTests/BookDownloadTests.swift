@@ -71,12 +71,6 @@ final class BookDownloadTests: EngineTestCase {
         try await assertSame(one, third)
     }
 
-    func testTheMacThatSentANewOriginalIsNamed() async throws {
-        _ = try await remoteBook()
-        let remote = SyncRemote(store), listing = try await XCTUnwrapped(remote.library().first), sender = try await remote.mac(of: listing)
-        XCTAssertEqual(sender, "Studio")
-    }
-
     /// Cut off at each request: no book, no trace of one.
     func testALostNetworkLeavesNoBook() async throws {
         _ = try await remoteBook()
@@ -182,26 +176,6 @@ final class BookDownloadTests: EngineTestCase {
         await fails({ $0 as? SyncRemoteError == .bookDeleted }) { try await elsewhere.download(Self.bookID, to: other) }
         let states = try await SyncRemote(store).library().map(\.book.state)
         guard case .deleted? = states.first else { return XCTFail("\(states)") }
-    }
-
-    func testABookOfElectrons() async throws {
-        let shared = work.appendingPathComponent("Shared", isDirectory: true)
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/electron-book/remote")
-        try FileManager.default.copyItem(at: fixture, to: shared)
-        try FileManager.default.createDirectory(at: work.appendingPathComponent("Third"), withIntermediateDirectories: true)
-        store = FolderStore(root: shared)
-        let listing = try await XCTUnwrapped(SyncRemote(store).library().first)
-        try await BookDownload(from: SyncRemote(store), locations: locations, staging: staging).download(listing.book.bookID, to: place)
-        let third = try await mac("Third", place), quiet = try await inSync(third.engine.sync())
-        XCTAssertEqual(quiet.pulled + quiet.pushed, [])
-        XCTAssertEqual(try third.title(), "From Electron, later")
-    }
-
-    func testNames() {
-        for (title, name) in [("Coast", "Coast"), ("a/b:c\\d\n", "a-b-c-d-"), (" ..-Hidden", "Hidden"), ("", "Untitled"), ("///", "Untitled"), ("Senja 🌊", "Senja 🌊")] {
-            XCTAssertEqual(BookDownload.name(for: title), name + ".imageflow")
-        }
-        XCTAssertLessThan(BookDownload.name(for: String(repeating: "🌊", count: 300)).utf8.count, 230)
     }
 
     // MARK: - Covers

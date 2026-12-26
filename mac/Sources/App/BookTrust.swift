@@ -84,6 +84,8 @@ final class BookTrustQuestion {
     }
 
     private func complete(_ question: Pending, trusted: Bool) {
+        // Before the sheet ends: AppKit may call the end of `beginSheet` from within `endSheet`, and that one says no.
+        question.finish(trusted)
         Self.active[ObjectIdentifier(question.sheet)] = nil
         if pending === question { pending = nil }
         // Before the sheet ends: that calls its handler at once, which answers for a sheet that was taken away.

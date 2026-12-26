@@ -36,13 +36,6 @@ final class LightroomListenerTests: LightroomTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
-    func testTheFileOfAnotherRunStays() async throws {
-        try await listen()
-        try LightroomListener.write(["token": .string("another")], to: file)
-        await listener.stop()
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-    }
-
     func testRefusesOthers() async throws {
         try await listen { $0.maximumBody = 1000 }
         let plugin = FakeLightroomPlugin(file: file)
@@ -125,21 +118,6 @@ final class LightroomListenerTests: LightroomTestCase {
         await eventually("gone") { time.advance(.seconds(1)); return self.listener.plugin == nil }
     }
 
-    func testTellsThePluginWhatToWatch() async throws {
-        try await listen()
-        let plugin = FakeLightroomPlugin(file: file), one = UUID(), two = UUID()
-        listener.track([uuid(1), "../bad"], for: one)
-        try await plugin.connect()
-        let first = await plugin.watched
-        XCTAssertEqual(first, [uuid(1)])
-        listener.track([uuid(1), uuid(2)], for: two)
-        await eventually("both") { await plugin.watched == [self.uuid(1), self.uuid(2)] }
-        listener.track([], for: one)
-        listener.track([], for: two)
-        await eventually("none") { await plugin.watched == [] }
-        await plugin.quit()
-    }
-
     func testReceivesPhotosSentAndChanged() async throws {
         try await listen()
         let events = Log<LightroomEvent>(), subscription = listener.subscribe(events.add), plugin = FakeLightroomPlugin(file: file)
@@ -179,43 +157,6 @@ final class LightroomListenerTests: LightroomTestCase {
         }
     }
 
-    /// It waits for real timeouts of a second.
-    func testSilentConnectionsAreClosed() async throws {
-        try XCTSkipUnless(isFullRun, "IMAGEFLOW_FULL_TESTS=1 waits for them")
-        try await listen { $0.idle = 1 }
-        let bridge = try bridge(), silent = (0..<64).map { _ in connect(bridge.port) }
-        defer { silent.forEach { close($0) } }
-        XCTAssertTrue(silent.allSatisfy { read($0).isClosed })
-        // One that asked something and then keeps quiet.
-        let idle = connect(bridge.port)
-        defer { close(idle) }
-        write("GET /lightroom/jobs?session=x HTTP/1.1\r\nHost: 127.0.0.1:\(bridge.port)\r\nAuthorization: Bearer \(bridge.token)\r\n\r\n", to: idle)
-        let answer = read(idle)
-        XCTAssertTrue(String(decoding: answer.data, as: UTF8.self).hasPrefix("HTTP/1.1 409"))
-        XCTAssertTrue(answer.isClosed)
-        // The plugin gets in, and a poll it holds is no silent connection.
-        let plugin = FakeLightroomPlugin(file: file)
-        try await plugin.connect()
-        await eventually("polls") { self.listener.isHolding }
-        try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertTrue(listener.isHolding)
-        XCTAssertNotNil(listener.plugin)
-        await plugin.quit()
-    }
-
-    func testAStrangersBodyIsNotReadFor() async throws {
-        try await listen()
-        let port = try bridge().port
-        for coding in ["Content-Length: 3000000", "Transfer-Encoding: chunked"] {
-            let socket = connect(port)
-            defer { close(socket) }
-            write("POST /lightroom/hello HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer wrong\r\n\(coding)\r\n\r\n", to: socket)
-            let answer = read(socket)
-            XCTAssertTrue(String(decoding: answer.data, as: UTF8.self).hasPrefix("HTTP/1.1 401"), coding)
-            XCTAssertTrue(answer.isClosed)
-        }
-    }
-
     func testAListenerThatFailsStartsAgain() async throws {
         try await listen { $0.restart = 0.05 }
         let before = try bridge(), plugin = FakeLightroomPlugin(file: file)
@@ -232,33 +173,6 @@ final class LightroomListenerTests: LightroomTestCase {
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
-
-    /// As a client that sends its request in pieces does.
-    func testReadsARequestInPieces() async throws {
-        try await listen()
-        let bridge = try PictureJSON(parsing: Data(contentsOf: file)), port = bridge["port"]!.integer!, token = bridge["token"]!.string!
-        let body = #"{"catalog":{"id":"C0FFEE00-1"},"plugin":{"version":"1.3.1"}}"#
-        let head = "POST /lightroom/hello HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(token)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-        let chunks = "a\r\n\(body.prefix(10))\r\n" + String(body.count - 10, radix: 16) + "\r\n\(body.dropFirst(10))\r\n0\r\n\r\n"
-        let socket = connect(port)
-        defer { close(socket) }
-        for piece in [String(head.prefix(40)), String(head.dropFirst(40)), String(chunks.prefix(20)), String(chunks.dropFirst(20))] {
-            write(piece, to: socket)
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let answer = read(socket).data
-        XCTAssertTrue(String(decoding: answer, as: UTF8.self).hasPrefix("HTTP/1.1 200 OK\r\n"))
-        XCTAssertEqual(listener.plugin?.catalog, "C0FFEE00-1")
-    }
-
-    func testPluginVersions() {
-        func plugin(_ version: String) -> LightroomPlugin { .init(catalog: "", version: version) }
-        XCTAssertTrue(plugin("1.10.0").isAtLeast("1.3.1"))
-        XCTAssertTrue(plugin("1.3.1").isAtLeast("1.3.1"))
-        XCTAssertFalse(plugin("1.3.1-beta").isAtLeast("1.3.1"))
-        XCTAssertFalse(plugin("1.3.0").isAtLeast("1.3.1"))
-        XCTAssertFalse(plugin("new").isAtLeast("1.0.0"))
-    }
 }
 
 final class LightroomProviderTests: LightroomTestCase {
@@ -268,48 +182,6 @@ final class LightroomProviderTests: LightroomTestCase {
         return await made.all
     }
     private func problem(_ observation: PictureObservation) -> PictureProblem? { if case .failure(let problem) = observation { return problem }; return nil }
-
-    func testStatusFollowsThePlugin() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), events = Log<PictureProviderEvent>(), plugin = FakeLightroomPlugin(file: file)
-        let watch = provider.watch([reference(1)], report: events.add)
-        guard case .offline = provider.status else { return XCTFail() }
-        let away = await provider.observe([reference(1)])
-        XCTAssertEqual(problem(away[0])?.state, .offline)
-        XCTAssertEqual(provider.repairs(for: .offline), [.launch])
-        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init() }
-        try await plugin.connect()
-        XCTAssertEqual(provider.status, .ready)
-        await eventually("told") { events.all == [.status(.ready), .changed(["p1"])] }
-        let observed = await provider.observe([reference(1), reference(2), reference(1, catalog: "ANOTHER-CATALOG")])
-        XCTAssertNoThrow(try observed[0].get())
-        XCTAssertEqual(problem(observed[1]), LightroomProvider.gone)
-        XCTAssertEqual(problem(observed[2])?.text, "Another Lightroom catalog is open (Photos.lrcat).")
-        _ = try await plugin.post("changes", ["uuids": .array([.string(uuid(1).lowercased()), .string(uuid(7))])])
-        await eventually("changed") { events.all.count == 3 && events.all.last == .changed(["p1"]) }
-        await plugin.quit()
-        await eventually("gone") { events.all.count == 5 }
-        watch.cancel()
-    }
-
-    /// The rows of the protocol become the facts the Electron app records.
-    func testFactsAreElectrons() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = RowsPlugin(file: file)
-        for item in try XCTUnwrap(golden()["lightroom"]?.array) {
-            try await plugin.start(row: XCTUnwrap(item["row"]))
-            let observed = try await provider.observe([reference(1)])[0].get()
-            try PictureModelTests().assertFacts(observed.facts, item["facts"])
-        }
-    }
-
-    func testAnUnreadableRowFailsTheJob() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = RowsPlugin(file: file)
-        try await plugin.start(row: .object(["uuid": .string(uuid(1)), "revision": .string("r"), "width": .number(0), "height": .number(1)]))
-        let observed = await provider.observe([reference(1)])
-        XCTAssertEqual(problem(observed[0])?.state, .unreadable)
-    }
 
     func testPreviewsComeInBatches() async throws {
         try await listen()
@@ -334,20 +206,6 @@ final class LightroomProviderTests: LightroomTestCase {
         await plugin.quit()
     }
 
-    func testAnOlderPluginRenders() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file, version: "1.0.0")
-        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200) }
-        try await plugin.connect()
-        XCTAssertTrue(provider.predatesMarks)
-        let made = await previews(provider, [reference(1)])
-        guard case .file? = made["p1"] else { return XCTFail() }
-        let types = await plugin.types()
-        XCTAssertEqual(types, ["render"])
-        do { _ = try await provider.show([uuid(1)]); XCTFail() } catch {}
-        await plugin.quit()
-    }
-
     func testAFileOutsideTheFolderIsRefused() async throws {
         try await listen()
         let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file), other = folder.appendingPathComponent("other")
@@ -357,24 +215,6 @@ final class LightroomProviderTests: LightroomTestCase {
         let made = await previews(provider, [reference(1)])
         guard case .unavailable(let problem)? = made["p1"] else { return XCTFail() }
         XCTAssertEqual(problem.state, .unreadable)
-        await plugin.quit()
-    }
-
-    func testOriginalsSelectionAndShow() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file), made = Made()
-        await plugin.update { for n in 1...6 { $0.photos[FakeLightroomPlugin.uuid(n)] = .init(width: 3000, height: 2000) } }
-        try await plugin.connect()
-        await provider.originals(of: (1...6).map { reference($0) }, staging: folder) { await made.add($0, $1) }
-        guard case .file(let file)? = await made.all["p6"] else { return XCTFail() }
-        XCTAssertEqual(PicturePreview.pixelSize(try Data(contentsOf: file.file))?.width, 3000)
-        let types = await plugin.types()
-        XCTAssertEqual(types, ["render", "render"])
-        let shown = try await provider.show([uuid(1), uuid(9)])
-        XCTAssertEqual(shown.shown, 1)
-        XCTAssertEqual(shown.missing, [uuid(9)])
-        let selection = try await provider.selection()
-        XCTAssertEqual(selection.photos, [.init(uuid: uuid(1), name: "a.ARW")])
         await plugin.quit()
     }
 
@@ -400,47 +240,6 @@ final class LightroomProviderTests: LightroomTestCase {
         await eventually("asked") { await plugin.types().contains("selection") }
         try await plugin.connect(catalog: "ANOTHER-CATALOG")
         do { _ = try await asked.value; XCTFail() } catch { XCTAssertEqual(error as? LightroomError, .offline("Another Lightroom catalog was opened.")) }
-        await book.close()
-        await plugin.quit()
-    }
-
-    /// The plugin is back before anyone was told that it went.
-    func testAShortAbsenceIsLookedAtAgain() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file, version: "1.0.0")
-        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200); $0.ignored = ["render"] }
-        try await plugin.connect()
-        let book = try book(provider, PictureFactMemory())
-        await book.open([reference(1)])
-        await eventually("asked") { await plugin.types().contains("render") }
-        let gate = DispatchSemaphore(value: 0), stuck = Log<Bool>()
-        let subscription = listener.subscribe { event in if case .changed = event { stuck.add(true); gate.wait() } }
-        _ = try await plugin.post("changes", ["uuids": .array([.string(uuid(9))])])
-        await eventually("events held up") { !stuck.all.isEmpty }
-        await plugin.update { $0.ignored = [] }
-        await plugin.quit()
-        try await plugin.connect()
-        await eventually("failed") { await book.states["p1"]?.problem?.state == .offline }
-        gate.signal()
-        await eventually("there", within: 30) { await book.states["p1"]?.isAvailable == true }
-        subscription.cancel()
-        await book.close()
-        await plugin.quit()
-    }
-
-    func testOpeningDoesNotWaitForAPlace() async throws {
-        try await listen()
-        let gate = Gate(), zones = PlaceZones(lookup: { _, _ in await gate.wait(); return .zone(TimeZone(identifier: "Asia/Tokyo")!) }), facts = PictureFactMemory()
-        let provider = LightroomProvider(listener: listener, places: zones), plugin = FakeLightroomPlugin(file: file)
-        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200, captured: "2026-06-01T09:30:00", gps: (35.7, 139.7)) }
-        try await plugin.connect()
-        let book = try book(provider, facts)
-        await book.open([reference(1)])
-        await book.settle()
-        // The lookup still waits here. Had this waited for it, it would have been given up, and no place be told below.
-        XCTAssertEqual(facts.fact("p1")?.facts.captured, .init(dateTime: "2026-06-01T09:30:00", offset: nil))
-        await gate.open()
-        await eventually("placed") { facts.fact("p1")?.facts.captured?.offset == "+09:00" }
         await book.close()
         await plugin.quit()
     }

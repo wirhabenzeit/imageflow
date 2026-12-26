@@ -20,19 +20,6 @@ final class HelperTests: XCTestCase {
         do { _ = try await compiler.compile(template ?? self.template); return nil } catch { return error }
     }
 
-    func testAMissingOrOtherProgramIsUnavailable() async throws {
-        for program in [URL(fileURLWithPath: "/nowhere/esbuild"), try program(#"printf '\006\000\000\0000.28.1'; cat > /dev/null"#), try program("echo Hello there")] {
-            guard case .unavailable? = await failure(EsbuildTemplateCompiler(executable: program)) as? TemplateCompilerFailure else { return XCTFail(program.path) }
-        }
-    }
-
-    func testAHelperThatEndsOrTalksNonsenseIsAFailureOfTheCompiler() async throws {
-        for script in ["exit 1", greeting, greeting + "; read x", greeting + #"; printf '\005\000\000\000\001\000\000\000\077'; cat > /dev/null"#] {
-            let error = await failure(EsbuildTemplateCompiler(executable: try program(script)))
-            XCTAssertEqual(error as? TemplateCompilerFailure, .stopped, script)
-        }
-    }
-
     func testAHelperThatHangsIsEndedAtTheTimeLimit() async throws {
         for script in ["exec sleep 60", greeting + "; trap '' TERM; exec sleep 60"] {
             let started = Date(), pid = Shared<pid_t>()

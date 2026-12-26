@@ -26,6 +26,8 @@ const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-swift-document-')));
 const copies = join(work, 'copies'), userData = join(work, 'home/Library/Application Support/ImageFlow');
 await mkdir(join(copies, 'books'), { recursive: true });
+// `open` brings the app to the front unless it is told not to (QuietChecks.swift).
+const background = process.env.IMAGEFLOW_VISIBLE === '1' ? [] : ['-g'];
 const environment = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') };
 const reports = async () => (await readdir(join(homedir(), 'Library/Logs/DiagnosticReports')).catch(() => [])).filter(name => name.startsWith('ImageFlow'));
 const reportsBefore = new Set(await reports());
@@ -34,7 +36,8 @@ let passed = 0, apps = 0;
 const failures = [];
 async function check(name, body) {
   if (step && !step.some(words => name.includes(words)) && !name.startsWith('edits: the window shows')) return;
-  try { await body(); passed += 1; console.log('ok   ' + name); }
+  const began = Date.now();
+  try { await body(); passed += 1; console.log('ok   ' + name + ' (' + ((Date.now() - began) / 1000).toFixed(1) + ' s)'); }
   catch (error) { failures.push(name); console.log('FAIL ' + name + '\n     ' + String(error.stack ?? error).split('\n').slice(0, 6).join('\n     ')); }
 }
 async function until(what, read, seconds = 15, pause = 50) {
@@ -99,7 +102,7 @@ class App {
     this.reader = spawn('cat', [errors], { stdio: ['ignore', 'pipe', 'inherit'] });
     this.listen(this.reader.stdout);
     this.input = createWriteStream(input);
-    execFileSync('open', ['-n', '-a', bundle, book, '--stdin', input, '--stderr', errors,
+    execFileSync('open', [...background, '-n', '-a', bundle, book, '--stdin', input, '--stderr', errors,
       ...Object.entries(this.environment).filter(([name]) => name.startsWith('IMAGEFLOW_') || name === 'PATH').flatMap(([name, value]) => ['--env', `${name}=${value}`]),
       '--args', ...this.arguments, ...this.quiet]);
     this.pid = await until('the app runs', () => {
@@ -152,12 +155,6 @@ class App {
 }
 const running = [];
 const launched = app => { running.push(app); return app; };
-/** The app with the document service, which shows a copy of this book. */
-const serviceWindow = book => {
-  const app = launched(new App({ IMAGEFLOW_BOOK: book }));
-  app.arguments = ['--document-service', ...app.arguments.slice(0, 2), '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'];
-  return app;
-};
 const noRefusals = async app => assert.deepEqual((await app.state()).refusals, [], 'AppKit tried nothing itself');
 
 try {
@@ -182,7 +179,7 @@ try {
   if (!only || only === 'panels' || only === 'names') {
     const app = launched(new App());
     await app.start();
-    await checkNames({ app, copyOf, check, until, launch: serviceWindow });
+    await checkNames({ app, copyOf, check, until });
     await noRefusals(app);
     await app.request({ cmd: 'quit' });
     await app.exited();
@@ -218,9 +215,9 @@ async function documents() {
     assert.equal((await app.state()).windows, 1);
   });
   await check('another book opens in the running app, and the same one again does not', async () => {
-    execFileSync('open', ['-a', bundle, beta]);
+    execFileSync('open', [...background, '-a', bundle, beta]);
     await app.when('Beta', 'open', one => one?.visible, 40);
-    execFileSync('open', ['-a', bundle, alpha]);
+    execFileSync('open', [...background, '-a', bundle, alpha]);
     await sleep(1000);
     const state = await app.state();
     assert.deepEqual([state.documents.length, state.sessions, state.windows], [2, 2, 2]);
@@ -431,7 +428,7 @@ async function documents() {
     await app.failing('Alpha');
     await app.close('Alpha');
     await app.sheet('Alpha');
-    execFileSync('open', ['-a', bundle, alpha]);
+    execFileSync('open', [...background, '-a', bundle, alpha]);
     await sleep(500);
     assert.ok((await app.document('Alpha')).page);
     await block(alpha, false);
@@ -496,7 +493,7 @@ async function documents() {
     assert.equal((await app.state()).quitting, true);
     await app.request({ cmd: 'quit' });
     // Not awaited: commands are answered in turn, and this one waits for the end of quitting.
-    execFileSync('open', ['-a', bundle, join(copies, 'books', 'Copy.imageflow')]);
+    execFileSync('open', [...background, '-a', bundle, join(copies, 'books', 'Copy.imageflow')]);
     await sleep(500);
     assert.equal((await app.state()).documents.length, 2);
     await app.press('Beta', 'Cancel');

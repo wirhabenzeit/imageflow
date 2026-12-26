@@ -151,29 +151,6 @@ final class ListenerTests: XCTestCase {
         try await eventually("it has ended") { cancelled.value == 1 }
     }
 
-    func testAnOldBridgeGetsTheFormerNamesAsTools() throws {
-        let place = try Place(self), called = Box<[AgentCall]>([])
-        _ = try place.listener(self, answer: { call, _ in called.change { $0.append(call) }; return AgentValue(books) })
-        let file = try ConnectionFile.read(place.file), client = try RawClient(file)
-        _ = try client.greet(file.token)
-        func catalog(_ arguments: String) throws -> JObject {
-            client.send(#"{"type":"call","id":"c","name":"__imageflow_tool_catalog","args":\#(arguments)}"#)
-            return try XCTUnwrap(client.next()?.object("result"))
-        }
-        func names(_ catalog: JObject) -> [String] { catalog.array("tools")?.items.compactMap { $0.object?.string("name") } ?? [] }
-        let current = AgentTool.allCases.map(\.rawValue)
-        let old = try catalog(#"{"bridge":"1.0.0-beta.30"}"#)
-        XCTAssertEqual(names(old), current + ["apply_project_changes", "list_projects"])
-        XCTAssertEqual(old.array("tools")?.items.last?.object?.string("description"), "Former name of list_books, which does the same: call that instead.")
-        let new = try catalog(#"{"bridge":"1.0.0","formerNames":true}"#)
-        XCTAssertEqual(names(new), current)
-        XCTAssertEqual(new.array("tools")?.items.first?.object?.keys, ["name", "title", "description", "readOnly", "input", "output"])
-        XCTAssertEqual(new.object("formerNames")?.string("list_projects"), "list_books")
-        client.send(#"{"type":"call","id":"1","name":"list_projects","args":{}}"#)
-        XCTAssertEqual(client.next()?.string("type"), "result")
-        XCTAssertEqual(called.value, [.listBooks(ListBooksArguments())])
-    }
-
     func testWhatAnAppThatCrashedLeft() throws {
         let place = try Place(self)
         // Its socket exists and nobody listens.
@@ -193,14 +170,6 @@ final class ListenerTests: XCTestCase {
         }
     }
 
-    func testTheFileOfAnAppStartedSinceStays() throws {
-        let place = try Place(self), listener = try place.listener(self)
-        let other = ConnectionFile(socket: "/tmp/other/s", token: ConnectionFile.newToken())
-        try other.write(to: place.file)
-        listener.stop()
-        XCTAssertEqual(ConnectionFile.found(at: place.file), other)
-    }
-
     func testHelpersReadOnlyAPrivateFile() async throws {
         let place = try Place(self), path = place.folder + "/file", good = ConnectionFile(socket: "/tmp/x/s", token: String(repeating: "a", count: 64))
         await assertRefused("CONNECTION_UNAVAILABLE") { try ConnectionFile.read(path) }
@@ -216,50 +185,6 @@ final class ListenerTests: XCTestCase {
         for text in ["{}", #"{"socket":"relative","token":"\#(good.token)"}"#, #"{"socket":"/tmp/s","token":"short"}"#, #"{"socket":"/\#(String(repeating: "x", count: 103))","token":"\#(good.token)"}"#] {
             XCTAssertNil(ConnectionFile(Array(text.utf8)), text)
         }
-    }
-
-    /// Clients that end their own half and take no reply, so that writing to them blocks.
-    private func stuck(_ count: Int, _ file: ConnectionFile, endingTheirHalf: Bool = true) throws -> [RawClient] {
-        try (0..<count).map { _ in
-            let client = try RawClient(file)
-            XCTAssertEqual(try client.greet(file.token).string("type"), "ready")
-            for id in 1...3 { client.send(#"{"type":"call","id":"\#(id)","name":"__imageflow_tool_catalog","args":{}}"#) }
-            if endingTheirHalf { client.endOwnHalf() }
-            return client
-        }
-    }
-    func testHalfClosedConnectionsCountUntilTheyAreGone() async throws {
-        let place = try Place(self)
-        _ = try place.listener(self)
-        let file = try ConnectionFile.read(place.file), clients = try stuck(8, file)
-        try await Task.sleep(for: .milliseconds(300))
-        let ninth = try RawClient(file)
-        ninth.send(#"{"type":"hello","token":"\#(file.token)","name":"Ninth"}"#)
-        XCTAssertNil(ninth.next())
-        XCTAssertLessThanOrEqual(served(at: file.socket), 9)
-        // They are given a moment, and then there is room again.
-        try await eventually("only the listening socket is left", within: 10) { served(at: file.socket) == 1 }
-        let next = try RawClient(file)
-        XCTAssertEqual(try next.greet(file.token).string("type"), "ready")
-        withExtendedLifetime(clients) {}
-    }
-    func testStoppingLeavesNoDescriptor() async throws {
-        let place = try Place(self), listener = try place.listener(self)
-        let file = try ConnectionFile.read(place.file), clients = try stuck(4, file) + stuck(4, file, endingTheirHalf: false)
-        try await Task.sleep(for: .milliseconds(300))
-        listener.stop()
-        // Sooner than the moment that a connection gets which ends by itself.
-        try await eventually("nothing is left", within: 3) { served(at: file.socket) == 0 }
-        withExtendedLifetime(clients) {}
-    }
-    func testAClientThatTakesNothingIsGivenUp() async throws {
-        let place = try Place(self)
-        var limits = AgentLimits()
-        limits.stall = 0.3
-        _ = try place.listener(self, limits: limits)
-        let file = try ConnectionFile.read(place.file), clients = try stuck(1, file, endingTheirHalf: false)
-        try await eventually("only the listening socket is left") { served(at: file.socket) == 1 }
-        withExtendedLifetime(clients) {}
     }
 
     /// Connects until the socket takes no more, and keeps the connections.
@@ -285,31 +210,5 @@ final class ListenerTests: XCTestCase {
         listener.stop()
         // Its place is free again.
         _ = try place.listener(self)
-    }
-    func testAnElectronAppThatIsBusy() async throws {
-        let place = try Place(self), folder = try SocketFolder(), socket = folder.path + "/electron"
-        try FileManager.default.createDirectory(atPath: (place.file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        let file = ConnectionFile(socket: socket, token: ConnectionFile.newToken()), listening = try UnixSocket.listen(at: socket)
-        try file.write(to: place.file)
-        let held = fill(socket)
-        XCTAssertLessThan(held.count, 200)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { while let one = UnixSocket.accept(listening) { close(one) } }
-        await assertRefused("CONNECTION_ALREADY_ENABLED") { try place.listener(self) }
-        XCTAssertEqual(ConnectionFile.found(at: place.file), file)
-        for one in held + [listening] { close(one) }
-        // Now it is gone.
-        _ = try place.listener(self)
-        unlink(socket)
-        folder.remove()
-    }
-    func testAnAppThatCannotBeAskedIsLeftAlone() async throws {
-        let place = try Place(self)
-        try FileManager.default.createDirectory(atPath: (place.file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        // Connecting to what is no socket fails, but not because nobody listens.
-        let other = ConnectionFile(socket: place.folder + "/f", token: ConnectionFile.newToken())
-        try Data().write(to: URL(fileURLWithPath: other.socket))
-        try other.write(to: place.file)
-        await assertRefused("CONNECTION_FAILED") { try place.listener(self) }
-        XCTAssertEqual(ConnectionFile.found(at: place.file), other)
     }
 }

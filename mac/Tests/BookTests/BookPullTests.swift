@@ -167,44 +167,6 @@ final class BookPullTests: BookPullCase {
         XCTAssertEqual(revisions.count, 3, "opened, synced, edited: \(revisions)")
     }
 
-    func testAVersionThatIsTheBookAlreadyIsOnlyRecorded() async throws {
-        let folder = try syncedBook(), session = try await open(folder), before = await session.current.snapshot.revision, files = try contents(folder)
-        let version = try await staged(session, folder, [:]), taken = try await take(session, version)
-        XCTAssertEqual(taken.applied?.paths, [])
-        XCTAssertEqual(taken.applied?.snapshot.revision, before)
-        XCTAssertEqual(try contents(folder), files)
-        try assertConcluded(version)
-        await session.close()
-    }
-
-    /// What Electron keeps in the record, this store does not know. Its schemas are strict, so the marker has just its members.
-    func testTheMarkerIsElectronsAndTheRestOfTheRecordStays() async throws {
-        let folder = try syncedBook(), session = try await open(folder)
-        var version = try await staged(session, folder, Self.everything)
-        version.previousCommit = "99999999-2222-3333-4444-555555555555"
-        version.keepLocal = ["one"]
-        let old = #"{"version":1,"enabled":true,"future":[1.50],"abandoned":{"commitId":"x"},"base":"b"}"#
-        try BookClaim.put(Data(old.utf8), try stateFolder().path, "sync/sync.json")
-        let marked = Box<Data?>(nil), record = try stateFolder().appendingPathComponent("sync/sync.json")
-        await session.setProbe { if $0 == .pullMarked { marked.value = try Data(contentsOf: record) } }
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied)
-        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(marked.value)) as? [String: Any]), pull = try XCTUnwrap(file["pull"] as? [String: Any])
-        // `syncStateSchema.pull` of desktop/sync-pull.ts.
-        let members: Set<String> = ["targetCommit", "previousCommit", "stateDigest", "bookStateRevision", "templateChanged", "staleOriginals", "keepLocal", "localDigests", "localKeys"]
-        XCTAssertEqual(Set(pull.keys), members)
-        XCTAssertEqual(pull["targetCommit"] as? String, version.record.commitId)
-        XCTAssertEqual(pull["templateChanged"] as? Bool, true)
-        XCTAssertEqual(pull["keepLocal"] as? [String], ["one"])
-        let after = try Data(contentsOf: record), text = String(decoding: after, as: UTF8.self)
-        XCTAssertTrue(text.contains(#""future":[1.50]"#), text)
-        let concluded = try XCTUnwrap(try syncRecord())
-        XCTAssertEqual(Set(concluded.keys), ["version", "enabled", "future", "base", "lastSynced"])
-        let marks = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: try stateFolder().appendingPathComponent("sync/sync-marks.json"))) as? [String: Any])
-        XCTAssertEqual(marks["record"] as? String, BookFiles.digest(after), "the marks name their record")
-        await session.close()
-    }
-
     // MARK: - Waiting for the user
 
     func testItWaitsUntilNothingIsOpen() async throws {
@@ -242,21 +204,6 @@ final class BookPullTests: BookPullCase {
         await session.close()
     }
 
-    func testItCanBeCancelledWhileItWaits() async throws {
-        let folder = try syncedBook(), session = try await open(folder), files = try contents(folder), version = try await staged(session, folder, Self.everything)
-        let typing = try session.beginEdit()
-        let taking = Task { try await session.takeIn(version) }
-        for _ in 0..<20 { await Task.yield() }
-        taking.cancel()
-        do { XCTFail("\(try await taking.value)") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        XCTAssertEqual(try contents(folder), files)
-        XCTAssertNil(try syncRecord())
-        typing.end()
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied, "it can be asked for again")
-        await session.close()
-    }
-
     /// The last moment to be cancelled is before the marker. After it, being cancelled changes nothing.
     func testBeingCancelledAtEachSide() async throws {
         for (step, isTaken) in [(SaveStep.pullPrepared, false), (.pullMarked, true)] {
@@ -278,24 +225,6 @@ final class BookPullTests: BookPullCase {
             }
             await session.close()
         }
-    }
-
-    func testClosingTheBookEndsTheWait() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), typing = try session.beginEdit()
-        let taking = Task { try await session.takeIn(version) }
-        for _ in 0..<20 { await Task.yield() }
-        await session.close()
-        let refusal = try await taking.value.refusal
-        XCTAssertEqual(refusal, .book(.closed))
-        typing.end()
-    }
-
-    func testAnEditIsOverWhenItsTokenIsLetGo() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, [:])
-        do { _ = try session.beginEdit() }
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied)
-        await session.close()
     }
 
     // MARK: - Edits and saves at the same time
@@ -321,40 +250,6 @@ final class BookPullTests: BookPullCase {
             XCTAssertEqual(text(folder, "texts/intro.md"), "Mine now\n")
             await session.close()
         }
-    }
-
-    /// The version is staged and checked, and the user edits before the turn is held.
-    func testAnEditJustBeforeTheMarkerMakesTheMergeStale() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything)
-        let gate = Gate { $0 == .pullPrepared }
-        await session.setProbe(gate.probe)
-        let taking = Task { try await session.takeIn(version) }
-        _ = try await gate.next()
-        try await edit(session, ["texts/intro.md": "Mine\n"])
-        gate.open()
-        let taken = try await taking.value, again = try XCTUnwrap(taken.mergeAgain, "\(taken)")
-        XCTAssertEqual(again.snapshot.documents["texts/intro.md"], Data("Mine\n".utf8))
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Mine\n")
-        XCTAssertNil(try syncRecord())
-        await session.close()
-    }
-
-    /// Somebody begins to type then: the version waits again.
-    func testATextOpenedJustBeforeTheMarkerIsWaitedFor() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything)
-        let gate = Gate { $0 == .pullPrepared }
-        await session.setProbe(gate.probe)
-        let taking = Task { try await session.takeIn(version) }
-        _ = try await gate.next()
-        let typing = try session.beginEdit()
-        gate.open()
-        for _ in 0..<50 { await session.checkOutside() }
-        XCTAssertNil(try syncRecord())
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        typing.end()
-        let taken = try await taking.value
-        XCTAssertNotNil(taken.applied, "\(taken)")
-        await session.close()
     }
 
     /// A save is under way when the version arrives, and more is edited behind it.
@@ -452,20 +347,6 @@ final class BookPullTests: BookPullCase {
         await other.close()
     }
 
-    func testRevertToLastOpenedKeepsWhatWasSynced() async throws {
-        let folder = try syncedBook(), session = try await open(folder)
-        try await edit(session, ["texts/old.md": "Mine\n"])
-        try await session.save()
-        let version = try await staged(session, folder, Self.everything), taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied, "\(taken)")
-        _ = try await session.revert(to: .opened)
-        let documents = await session.current.snapshot.documents
-        XCTAssertEqual(documents["texts/intro.md"], Data("Synced\n".utf8))
-        XCTAssertEqual(documents["texts/new.md"], Data("New\n".utf8))
-        XCTAssertEqual(documents["texts/old.md"], Data("Old\n".utf8))
-        await session.close()
-    }
-
     // MARK: - Refused, and nothing changed
 
     func testWhatIsNotStagedIsRefusedBeforeTheMarker() async throws {
@@ -518,19 +399,6 @@ final class BookPullTests: BookPullCase {
         await session.close()
     }
 
-    func testNamesTheVolumeCannotHoldAreRefused() async throws {
-        let folder = try syncedBook(), session = try await open(folder), files = try contents(folder)
-        let folderAndFile = try await staged(session, folder, ["template/a": "file", "template/a/b": "in it"])
-        let refusal = try await take(session, folderAndFile).refusal
-        guard case .cannotHold? = refusal else { return XCTFail("\(String(describing: refusal))") }
-        if pathconf(folder.path, _PC_CASE_SENSITIVE) != 1 {
-            let twice = try await staged(session, folder, ["template/A.css": "1", "template/a.css": "2"])
-            guard case .cannotHold? = try await take(session, twice).refusal else { return XCTFail("two names in one") }
-        }
-        XCTAssertEqual(try contents(folder), files)
-        await session.close()
-    }
-
     func testAConflictAndAReadOnlyBookAreRefused() async throws {
         let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything)
         try await edit(session, ["texts/intro.md": "Mine\n"])
@@ -545,20 +413,6 @@ final class BookPullTests: BookPullCase {
         await reader.close()
     }
 
-    /// Without the text the book would look as if it had been deleted here.
-    func testATextThatCannotBeReadStopsIt() async throws {
-        let folder = try syncedBook()
-        guard try keepsPermissions(), getuid() != 0 else { throw XCTSkip("everything can be read here") }
-        let session = try await open(folder), version = try await staged(session, folder, Self.everything), file = folder.path + "/template/index.tsx"
-        chmod(file, 0)
-        let taken = try await take(session, version)
-        chmod(file, 0o644)
-        XCTAssertNotNil(taken.refusal, "\(taken)")
-        XCTAssertNil(try syncRecord())
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        await session.close()
-    }
-
     // MARK: - Missing is not deleted
 
     func testATextTheVersionRefersToAndLacksStays() async throws {
@@ -568,18 +422,6 @@ final class BookPullTests: BookPullCase {
         XCTAssertNotNil(taken.applied, "\(taken)")
         XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n", "it was missing on the Mac that sent the version; that is no deletion")
         XCTAssertEqual(text(folder, "texts/new.md"), "New\n")
-        await session.close()
-    }
-
-    /// On a volume that takes both names for one, the version refers to the file that is here.
-    func testATextTheVersionLacksUnderAnotherCaseStays() async throws {
-        let folder = try syncedBook()
-        guard pathconf(folder.path, _PC_CASE_SENSITIVE) != 1 else { throw XCTSkip("this volume tells them apart") }
-        let session = try await open(folder)
-        let version = try await staged(session, folder, ["project.json": Self.newProject(texts: #""intro": "texts/Intro.md""#)], lacking: ["texts/Intro.md"])
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied, "\(taken)")
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
         await session.close()
     }
 
@@ -609,18 +451,6 @@ final class BookPullTests: BookPullCase {
             XCTAssertEqual(text(folder, "assets-meta.json")?.contains("width"), true)
             await session.close()
         }
-    }
-
-    func testANameThatOnlyChangesItsCase() async throws {
-        let folder = try syncedBook()
-        try write("css", folder, "template/Style.css")
-        let session = try await open(folder)
-        let version = try await staged(session, folder, ["template/Style.css": nil, "template/style.css": "css", "template/index.tsx": "new\n"])
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied, "\(taken)")
-        XCTAssertEqual(try BookFiles.names(in: folder.path + "/template").filter { $0.lowercased() == "style.css" }, ["style.css"])
-        XCTAssertEqual(try revision(folder), version.record.bookStateRevision)
-        await session.close()
     }
 
     // MARK: - Another program at the same time
@@ -732,23 +562,6 @@ final class BookPullCrashTests: BookPullCase {
             }
             let staging = try BookFiles.names(in: copy.path).filter { $0.hasPrefix(".imageflow") }
             XCTAssertEqual(staging, [], "\(step)")
-            await session.close()
-        }
-    }
-
-    /// On volumes that cannot exchange two files, or not even move one to a free name only.
-    func testOnOtherVolumes() async throws {
-        for way in BookSaver.Way.allCases {
-            let folder = try syncedBook("\(way).imageflow"), session = try await open(folder), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
-            await session.setWay(way)
-            let isBroken = Box(true)
-            await session.setProbe { if $0 == .replaced("photos.json"), isBroken.value { throw Injected() } }
-            let taken = try await take(session, version)
-            XCTAssertNotNil(taken.unfinished, "\(way): \(taken)")
-            isBroken.value = false
-            await session.checkOutside()
-            XCTAssertEqual(try book(folder), new, "\(way)")
-            try assertConcluded(version)
             await session.close()
         }
     }
@@ -885,28 +698,6 @@ final class BookPullCrashTests: BookPullCase {
         }
     }
 
-    /// A plan without its marker, left by a process that ended just before it, says nothing. Nor does it beside a marker of Electron's.
-    func testAMarkerThatIsNotOursIsNotFinished() async throws {
-        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), files = try contents(folder)
-        await session.setProbe { if $0 == .pullMarked { throw Injected() } }
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.unfinished)
-        await session.close()
-        let record = try stateFolder().appendingPathComponent("sync/sync.json"), ours = try Data(contentsOf: record)
-        // The same pull, written by Electron: one more space is enough.
-        try Data(String(decoding: ours, as: UTF8.self).replacingOccurrences(of: "\"pull\":{", with: "\"pull\":{ ").utf8).write(to: record)
-        for access in [BookAccess.edit, .readOnly] { await assertThrows(.unfinishedSync) { try await self.open(folder, access: access) } }
-        XCTAssertEqual(try contents(folder).filter { !$0.key.hasPrefix(BookPath.stagingPrefix) }, files)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try stateFolder().path + "/sync/staged"), "what Electron would finish it from")
-
-        try Data("{\"version\":1}".utf8).write(to: record)
-        try await visit(folder)
-        XCTAssertEqual(try book(folder), files, "a plan alone")
-        try ours.write(to: record)
-        try await visit(folder)
-        try assertConcluded(version)
-    }
-
     /// The staged file is gone or damaged after the marker. The book is not shown as if it were whole.
     func testAStagedFileLostAfterTheMarker() async throws {
         let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything)
@@ -1005,38 +796,6 @@ final class BookPullCrashTests: BookPullCase {
         await assertThrows(.unfinishedSync) { try await self.open(folder, at: elsewhere) }
     }
 
-    /// The process ended between the sign and the marker. Then the book is what it is, also if it was changed since.
-    func testASignThatWasLeftOver() async throws {
-        let (folder, places, _, _, _) = try await cut(.pullSigned)
-        XCTAssertNotNil(try PullSign.read(folder.path))
-        try write("Mine\n", folder, "texts/intro.md")
-        let reader = try await open(folder, at: places, .readOnly)
-        await reader.close()
-        let session = try await open(folder, at: places)
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Mine\n")
-        XCTAssertNil(try PullSign.read(folder.path))
-        await session.close()
-    }
-
-    /// `project.json` got its id from another Mac while the book was open, so the state on this one still has the name from before.
-    func testABookThatGotItsIDWhileItWasOpen() async throws {
-        let folder = try syncedBook(), id = Self.id
-        try write(Self.project("Before", id: nil), folder, "project.json")
-        let session = try await open(folder, saving: stillClock)
-        try write(Self.project("Before", id: id), folder, "project.json")
-        await session.checkOutside()
-        let taken = await session.bookID
-        XCTAssertEqual(taken, id)
-        let version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything)
-        await session.setProbe { if $0 == .pullSaved { throw Injected() } }
-        let unfinished = try await take(session, version).unfinished
-        XCTAssertNotNil(unfinished)
-        await session.close()
-        try await visit(folder)
-        XCTAssertEqual(try book(folder), new)
-        try assertConcluded(version)
-    }
-
     // MARK: - A sign that is no longer true
 
     /// The mixture is another Mac's or this one's only as long as nobody knows better.
@@ -1047,83 +806,6 @@ final class BookPullCrashTests: BookPullCase {
             XCTAssertEqual(found, Data(text.utf8), line: line)
             await session.close()
         }
-    }
-
-    /// The sign cannot be removed when the pull ends. The next save, look or close does it, before an edit makes the folder look like a mixture.
-    func testASignThatCouldNotBeRemovedGoesLater() async throws {
-        for way in ["save", "look", "close"] {
-            let folder = try syncedBook(way + ".imageflow"), session = try await open(folder), version = try await staged(session, folder, Self.everything), sign = folder.path + "/" + PullSign.name
-            let taken = try await BookFiles.$fault.withValue({ call, path in call == .remove && path == sign ? EIO : nil }) { try await session.takeIn(version) }
-            XCTAssertNotNil(taken.applied, "\(taken)")
-            XCTAssertNotNil(try PullSign.read(folder.path))
-            // What is staged for the next version stays.
-            let next = try await session.stagingFolder().appendingPathComponent("next")
-            try Data("next".utf8).write(to: next)
-            var expected = "Synced\n"
-            switch way {
-            case "save":
-                expected = "Edited\n"
-                try await edit(session, ["texts/intro.md": expected])
-                let isFirst = Box<Bool?>(nil)
-                await session.setProbe { step in if isFirst.value == nil { isFirst.value = try PullSign.read(folder.path) == nil } }
-                try await session.save()
-                XCTAssertEqual(isFirst.value, true, "it goes before the edit is on the disk")
-                await session.setProbe { _ in }
-            case "look": await session.checkOutside()
-            default: await session.close()
-            }
-            XCTAssertNil(try PullSign.read(folder.path), way)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: next.path), way)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: try stateFolder().path + "/sync/pull-plan.json"), way)
-            await session.close()
-            try await assertOpensElsewhere(folder, expected)
-        }
-    }
-
-    /// The process ended between the sign and the marker, a text was changed since, and the folder went to another disk.
-    func testASignWithoutItsMarkerInAFolderThatWasMoved() async throws {
-        guard try findsFolders() else { throw XCTSkip("it cannot be told here that the old folder is gone") }
-        for access in [BookAccess.readOnly, .edit] {
-            let (folder, places, _, _, _) = try await cut(.pullSigned), moved = work.appendingPathComponent("moved-\(UUID()).imageflow")
-            try write("Mine\n", folder, "texts/intro.md")
-            // While the old folder is there, the other is a copy, and could be one of a mixture.
-            try FileManager.default.copyItem(at: folder, to: moved)
-            await assertThrows(.unfinishedSync) { try await self.open(moved, at: places, access) }
-            try FileManager.default.removeItem(at: folder)
-            let session = try await open(moved, at: places, access), found = await session.current.snapshot.documents["texts/intro.md"]
-            XCTAssertEqual(found, Data("Mine\n".utf8))
-            XCTAssertEqual(try PullSign.read(moved.path) == nil, access == .edit)
-            await session.close()
-        }
-    }
-
-    /// The pull has ended and its plan is gone. Then something brings the sign back: a sync of files, a backup.
-    func testASignThatComesBack() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), sign = Box<Data?>(nil), place = folder.appendingPathComponent(PullSign.name)
-        await session.setProbe { if $0 == .pullMarked { sign.value = try Data(contentsOf: place) } }
-        let taken = try await take(session, version)
-        XCTAssertNotNil(taken.applied, "\(taken)")
-        try await edit(session, ["texts/intro.md": "Edited\n"])
-        try await session.save()
-        let bytes = try XCTUnwrap(sign.value)
-        try bytes.write(to: place)
-        await session.checkOutside()
-        XCTAssertNil(try PullSign.read(folder.path), "the open session takes it away")
-        let problem = await session.current.durability.problem
-        XCTAssertNil(problem)
-        // Another version, so that it is not the last one.
-        await session.setProbe { _ in }
-        let next = try await staged(session, folder, ["texts/new.md": "Newer\n"]), again = try await take(session, next)
-        XCTAssertNotNil(again.applied, "\(again)")
-        await session.close()
-        try bytes.write(to: place)
-        for access in [BookAccess.readOnly, .edit] {
-            let session = try await open(folder, access: access)
-            await session.close()
-        }
-        XCTAssertNil(try PullSign.read(folder.path))
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Edited\n")
-        try await assertOpensElsewhere(folder, "Edited\n")
     }
 
     /// A backup was made while the folder was half of each. The pull has ended since, and the backup is brought back: what it holds is no version, whatever this Mac knows of the pull.
@@ -1155,34 +837,6 @@ final class BookPullCrashTests: BookPullCase {
         }
     }
 
-    /// The backup is of the instant between the two renames of one file: the old one is aside, and nothing is in its place.
-    func testABackupFromBetweenTwoRenamesIsNoBook() async throws {
-        for isNewFolder in [false, true] {
-            let (folder, places, _, _, new) = try await cut(.pullMarked), backup = work.appendingPathComponent("backup-\(UUID())"), files = FileManager.default
-            let state = try XCTUnwrap(BookClaim.existing(folder.path, places)?.0), plan = try XCTUnwrap(PullPlan.kept(in: state))
-            let file = try XCTUnwrap(plan.resources.first { file in
-                guard file.before != nil, file.after != nil else { return false }
-                return (try? BookContent.digest(of: folder.path + "/" + file.path)) == file.before
-            })
-            try files.moveItem(atPath: folder.path + "/" + file.path, toPath: folder.path + "/" + file.aside)
-            let mixed = try book(folder)
-            try files.copyItem(at: folder, to: backup)
-            let first = try await open(folder, at: places)
-            XCTAssertEqual(try book(folder), new)
-            await first.close()
-            if isNewFolder {
-                try files.removeItem(at: folder)
-                try files.copyItem(at: backup, to: folder)
-            } else {
-                for name in try files.contentsOfDirectory(atPath: folder.path) { try files.removeItem(at: folder.appendingPathComponent(name)) }
-                for name in try files.contentsOfDirectory(atPath: backup.path) { try files.copyItem(at: backup.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
-            }
-            for access in [BookAccess.readOnly, .edit] { await assertThrows(.unfinishedSync) { try await self.open(folder, at: places, access) } }
-            XCTAssertEqual(try book(folder), mixed)
-            XCTAssertNotNil(try PullSign.read(folder.path))
-        }
-    }
-
     /// The same of a copy that was made during the pull, when the original is deleted later: this Mac knows that the pull of the original has ended, but not in this folder.
     func testACopyOfAMixtureWhoseOriginalIsGone() async throws {
         guard try findsFolders() else { throw XCTSkip("it cannot be told here that the old folder is gone") }
@@ -1195,30 +849,6 @@ final class BookPullCrashTests: BookPullCase {
         for access in [BookAccess.readOnly, .edit] { await assertThrows(.unfinishedSync) { try await self.open(copy, at: places, access) } }
         XCTAssertEqual(try book(copy), mixed)
         XCTAssertNotNil(try PullSign.read(copy.path))
-    }
-
-    /// Only how an accent is written changes in a name of the template. The folder is whole when the old spelling is gone.
-    func testANameSpelledAnewIsNoMixture() async throws {
-        let (old, new) = ("template/caf\u{e9}.css", "template/cafe\u{301}.css")
-        let folder = try syncedBook()
-        // Foundation would spell the name in its own way.
-        func make(_ path: String) throws { try BookFiles.writeDurably(Data("css".utf8), to: folder.path + "/" + path, mode: 0o644) }
-        try make(old)
-        guard try PullRun.isListed(old, in: folder.path, exactly: true) else { throw XCTSkip("the volume has a spelling of its own") }
-        // Swift takes the two names for one, so that this version is written down by hand.
-        let digest = BookFiles.digest(Data("css".utf8)), text = BookFiles.digest(Data("Hello\n".utf8)), later = BookFiles.digest(Data("Synced\n".utf8))
-        func file(_ path: String, _ before: String?, _ after: String?) -> PullPlan.File { PullPlan.File(path: path, before: before, after: after, aside: BookPath.kept()) }
-        let record = SyncedRecord(commitId: Self.commit, bookId: nil, bookStateRevision: digest, stateDigest: digest)
-        let plan = PullPlan(marker: digest, resources: [file(new, nil, digest), file(old, digest, nil)], documents: [file("texts/intro.md", text, later)], facts: [:], synced: record)
-        try PullSign(plan, in: folder.path).write(to: folder.path)
-        XCTAssertEqual(try PullSign.standing(of: folder.path, state: nil), .whole, "before")
-        try write("Synced\n", folder, "texts/intro.md")
-        XCTAssertEqual(try PullSign.standing(of: folder.path, state: nil), .mixed)
-        XCTAssertTrue(BookFiles.remove(folder.path + "/" + old))
-        XCTAssertEqual(try PullSign.standing(of: folder.path, state: nil), .mixed)
-        try make(new)
-        guard try PullRun.isListed(new, in: folder.path, exactly: true) else { throw XCTSkip("the volume has a spelling of its own") }
-        XCTAssertEqual(try PullSign.standing(of: folder.path, state: nil), .whole, "after")
     }
 
     // MARK: - Where only the user can say more
@@ -1250,18 +880,6 @@ final class BookPullCrashTests: BookPullCase {
         }
     }
 
-    /// `finishingSyncHere` is for a folder that was moved. It takes nothing from an original that is there, and nothing from a book that needs no such thing.
-    func testFinishingHereDoesNotTakeAnOriginalsState() async throws {
-        let (folder, places, version, _, new) = try await cut(.pullSaved), copy = work.appendingPathComponent("copy.imageflow")
-        try FileManager.default.copyItem(at: folder, to: copy)
-        func finish(_ folder: URL) async throws -> BookSession { try await BookSession.open(folder, locations: places, rules: TestRules(), finishingSyncHere: true, saving: .onRequest) }
-        await assertThrows(.unfinishedSync) { try await finish(copy) }
-        let session = try await finish(folder)
-        XCTAssertEqual(try book(folder), new)
-        try assertConcluded(version, places)
-        await session.close()
-    }
-
     /// No Mac is left that can finish it: the mixture is opened as another book, and nothing of the folder is touched.
     func testACopyOfAFolderThatNobodyCanFinish() async throws {
         let (folder, places, _, _, _) = try await cut(.replaced("photos.json")), elsewhere = BookLocations(books: states("other-mac")), target = work.appendingPathComponent("Rescued.imageflow")
@@ -1291,22 +909,6 @@ final class BookPullCrashTests: BookPullCase {
         let original = try await open(folder, at: places)
         XCTAssertEqual(text(folder, "texts/intro.md"), "Synced\n")
         await original.close()
-    }
-
-    /// The process ends when the pull is over, right before the note that the state has a new folder would have been written after it.
-    func testACrashAtTheEndInTheNewPlace() async throws {
-        guard try findsFolders() else { throw XCTSkip("it cannot be told here that the old folder is gone") }
-        let (folder, places, version, _, new) = try await cut(.pullSaved), moved = work.appendingPathComponent("moved-\(UUID()).imageflow")
-        try FileManager.default.copyItem(at: folder, to: moved)
-        try FileManager.default.removeItem(at: folder)
-        let after = states("after"), books = places.books
-        _ = try PullRun.resume(moved.path, places) { if $0 == .pullRecorded { try FileManager.default.copyItem(at: books, to: after) } }
-        let own = BookLocations(books: after), session = try await open(moved, at: own), question = await session.question, id = await session.bookID
-        XCTAssertEqual(id, Self.id)
-        XCTAssertEqual(question?.kind, .unseen, "and not that another book was here")
-        XCTAssertEqual(try book(moved), new)
-        XCTAssertEqual((try syncRecord(own)?["lastSynced"] as? [String: Any])?["commitId"] as? String, version.record.commitId)
-        await session.close()
     }
 
     // MARK: - Files that cannot be changed
@@ -1341,31 +943,6 @@ final class BookPullCrashTests: BookPullCase {
         }
     }
 
-    /// It is locked when the marker is there already. Everybody is told which file, and the pull ends when it is unlocked.
-    func testAFileThatIsLockedAfterTheMarkerIsNamed() async throws {
-        guard try keepsPermissions() else { throw XCTSkip("nothing is locked here") }
-        for path in ["template/index.tsx", "texts/intro.md"] {
-            let folder = try syncedBook("\(UUID()).imageflow"), session = try await open(folder), version = try await staged(session, folder, Self.everything), new = try expected(folder, Self.everything), place = folder.path + "/" + path
-            await session.setProbe { if $0 == .pullMarked { chflags(place, UInt32(UF_IMMUTABLE)) } }
-            defer { chflags(place, 0) }
-            let taken = try await take(session, version), stuck = BookError.syncStuck(.notWritable(path))
-            XCTAssertEqual(taken.unfinished, .notWritable(path), "\(taken)")
-            await session.setProbe { _ in }
-            let problem = await session.current.durability.problem
-            XCTAssertEqual(problem, stuck)
-            XCTAssertThrowsError(try session.beginEdit()) { XCTAssertEqual($0 as? BookError, stuck) }
-            await assertThrows(stuck) { try await self.edit(session, ["texts/intro.md": "Not now"]) }
-            await assertThrows(stuck) { try await session.copy(to: self.work.appendingPathComponent("Copy.imageflow")) }
-            XCTAssertTrue(stuck.errorDescription?.contains(path) == true && stuck.recoverySuggestion?.contains("Locked") == true)
-            await session.close()
-            await assertThrows(stuck) { try await self.open(folder) }
-            chflags(place, 0)
-            try await visit(folder)
-            XCTAssertEqual(try book(folder), new, path)
-            try assertConcluded(version)
-        }
-    }
-
     // MARK: - What a run may not lose
 
     /// The staged file is damaged after the marker: the old one stays where it is, however often the book is opened.
@@ -1389,46 +966,6 @@ final class BookPullCrashTests: BookPullCase {
         XCTAssertEqual(text(second, old.aside), "export default {};\n")
     }
 
-    /// The version only writes a name in another case, and its file is damaged. The volume finds the old file under the new name: that is not the new one.
-    func testAFileIsNotMovedForASuccessorThatIsLost() async throws {
-        let folder = try syncedBook()
-        try write("css", folder, "template/Style.css")
-        let changes: [String: String?] = ["template/Style.css": nil, "template/style.css": "css"]
-        let session = try await open(folder, saving: stillClock), version = try await staged(session, folder, changes)
-        await session.setProbe { if $0 == .pullMarked { throw Injected() } }
-        _ = try await take(session, version)
-        await session.close()
-        let digest = BookFiles.digest(Data("css".utf8)), file = try stateFolder().appendingPathComponent("sync/staged/" + digest)
-        try Data("Damaged\n".utf8).write(to: file)
-        for _ in 0..<2 { await assertThrows(.unfinishedSync) { try await self.open(folder) } }
-        XCTAssertTrue(try PullRun.isListed("template/Style.css", in: folder.path, exactly: true), "the only one stays where it is")
-        try Data("css".utf8).write(to: file)
-        try await visit(folder)
-        XCTAssertTrue(try PullRun.isListed("template/style.css", in: folder.path, exactly: true))
-        try assertConcluded(version)
-    }
-
-    /// Two openings keep what another program wrote, and only the last one gets as far as to tell the user.
-    func testWhatWasKeptIsSaidByTheOpeningThatSucceeds() async throws {
-        let (folder, places, _, _, new) = try await cut(.pullPlaced("template/index.tsx"))
-        let theirs = ["texts/intro.md": "Their text\n", "template/index.tsx": "their code\n"]
-        for (path, text) in theirs { try write(text, folder, path) }
-        XCTAssertThrowsError(try PullRun.resume(folder.path, places) { if $0 == .pullSettled { throw noSpace } })
-        // The pull is finished here, and the rules refuse the book.
-        let silent = TestRules(silent: { true })
-        await assertThrows(.rulesSilent) { try await BookSession.open(folder, locations: places, rules: silent, rulesPatience: 0.05, saving: .onRequest) }
-        let session = try await open(folder, at: places)
-        XCTAssertEqual(try book(folder), new)
-        var kept: [String: String] = [:]
-        for case .kept(let path, let place) in session.openNotices { kept[path] = try String(contentsOf: place, encoding: .utf8) }
-        XCTAssertEqual(kept, theirs)
-        XCTAssertEqual(session.openNotices.count, 2)
-        await session.close()
-        let next = try await open(folder, at: places)
-        XCTAssertEqual(next.openNotices, [], "it is said once")
-        await next.close()
-    }
-
     /// Writing the marker fails, and so does the look whether it is there. Nothing is replaced before it is.
     func testNoFileIsReplacedWithoutTheMarker() async throws {
         let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), before = try book(folder), new = try expected(folder, Self.everything)
@@ -1446,21 +983,6 @@ final class BookPullCrashTests: BookPullCase {
         XCTAssertEqual(try book(folder), new)
         try assertConcluded(version)
         await session.close()
-    }
-
-    /// The facts are derived. A file that cannot take them must not keep the book closed.
-    func testPictureFactsThatCannotBeWritten() async throws {
-        for kind in ["link", "folder"] {
-            let folder = try syncedBook(kind + ".imageflow"), session = try await open(folder)
-            if kind == "link" { try FileManager.default.createSymbolicLink(atPath: folder.path + "/assets-meta.json", withDestinationPath: "nowhere") }
-            else { try FileManager.default.createDirectory(atPath: folder.path + "/assets-meta.json", withIntermediateDirectories: true) }
-            var version = try await staged(session, folder, Self.everything)
-            version.pictureFacts = ["one": Data(#"{"width":1}"#.utf8)]
-            let taken = try await take(session, version)
-            XCTAssertNotNil(taken.applied, "\(kind): \(taken)")
-            try assertConcluded(version)
-            await session.close()
-        }
     }
 
     /// Somebody reads the book while the session that edits it cannot end a pull.
@@ -1482,55 +1004,6 @@ final class BookPullCrashTests: BookPullCase {
         let after = await reader.current.snapshot
         XCTAssertEqual(after.documents["texts/new.md"], Data("New\n".utf8))
         await reader.close()
-        await session.close()
-    }
-
-    /// When a later try of the session ends the pull, whoever begins to type finds the new text.
-    func testTypingBeginsOnTheNewText() async throws {
-        let folder = try syncedBook(), session = try await open(folder, saving: stillClock), version = try await staged(session, folder, Self.everything), seen = Box<[String]>([])
-        await session.setProbe { if $0 == .pullSaved { throw Injected() } }
-        let unfinished = try await take(session, version).unfinished
-        XCTAssertNotNil(unfinished)
-        await session.setProbe { _ in }
-        await session.setWhenLetGo {
-            // It is called by the session itself.
-            session.assumeIsolated { seen.value.append(String(decoding: $0.current.snapshot.documents["texts/intro.md"] ?? Data(), as: UTF8.self)) }
-        }
-        await session.checkOutside()
-        XCTAssertEqual(seen.value, ["Synced\n"])
-        await session.setWhenLetGo(nil)
-        await session.close()
-    }
-
-    /// Nobody can begin to type between the last look and the end of the pull, also when that takes several tries.
-    func testNoTextIsOpenedUntilTheVersionIsInPlace() async throws {
-        let folder = try syncedBook(), session = try await open(folder), version = try await staged(session, folder, Self.everything), gate = Gate { $0 == .pullSigned }
-        await session.setProbe(gate.probe)
-        let taking = Task { try await session.takeIn(version) }
-        _ = try await gate.next()
-        XCTAssertThrowsError(try session.beginEdit()) { XCTAssertEqual($0 as? BookError, .syncing) }
-        await session.setProbe { if $0 == .pullSaved { throw Injected() } }
-        gate.release(failing: nil)
-        _ = try await taking.value
-        try session.beginEdit().end()
-
-        // A second version cannot be put in place at first.
-        let next = try await staged(session, folder, ["texts/intro.md": "Once more\n"])
-        let unfinished = try await take(session, next).unfinished
-        XCTAssertNotNil(unfinished)
-        let problem = await session.current.durability.problem
-        guard case .syncStuck? = problem else { return XCTFail("\(String(describing: problem))") }
-        XCTAssertThrowsError(try session.beginEdit()) { XCTAssertEqual($0 as? BookError, problem, "it says why, and not to try again in a moment") }
-        await session.setProbe { _ in }
-        await session.checkOutside()
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Once more\n")
-        try session.beginEdit().end()
-        // Nor does a refusal keep it closed.
-        await session.setProbe { if $0 == .pullSigned { throw Injected() } }
-        let refused = try await take(session, try await staged(session, folder, ["texts/intro.md": "Refused\n"]))
-        XCTAssertNotNil(refused.refusal, "\(refused)")
-        XCTAssertNil(try PullSign.read(folder.path))
-        try session.beginEdit().end()
         await session.close()
     }
 

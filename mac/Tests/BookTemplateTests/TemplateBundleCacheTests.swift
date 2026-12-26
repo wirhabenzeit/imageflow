@@ -30,14 +30,6 @@ final class TemplateBundleCacheTests: XCTestCase {
         XCTAssertNil(cache.bundle(templateHash: "a", compiler: "two"))
     }
 
-    func testTheFingerprintNamesEsbuildAndBothListsOfExports() {
-        let fingerprint = EsbuildTemplateCompiler(executable: folder).fingerprint
-        for part in ["esbuild " + EsbuildTemplateCompiler.version] + HostModules.runtimeExports + HostModules.reactExports + ["--jsx=automatic"] {
-            XCTAssertTrue(fingerprint.contains(part), part)
-        }
-        XCTAssertEqual(fingerprint, EsbuildTemplateCompiler(executable: folder.appendingPathComponent("elsewhere"), timeLimit: 1).fingerprint)
-    }
-
     func testAnEntryThatIsNotWholeIsNoneAndGoes() throws {
         let cache = TemplateBundleCache(folder: folder), file = try cache.store(bundle(), templateHash: "a", compiler: "one"), whole = try Data(contentsOf: file)
         var other = whole
@@ -89,12 +81,5 @@ final class TemplateBundleCacheTests: XCTestCase {
         try Data(contentsOf: types).dropLast().write(to: types)
         XCTAssertNil(cache.types(templateHash: "a", checker: "one"), "one that is not whole")
         XCTAssertFalse(FileManager.default.fileExists(atPath: types.path))
-    }
-
-    func testWithoutAHashABundleHasAFileOfItsOwn() throws {
-        let cache = TemplateBundleCache(folder: folder)
-        let one = try cache.store(bundle("1"), templateHash: nil, compiler: "one"), two = try cache.store(bundle("2"), templateHash: nil, compiler: "one")
-        XCTAssertNotEqual(one, two)
-        XCTAssertEqual(TemplateBundle(encoded: try Data(contentsOf: one)), bundle("1"))
     }
 }

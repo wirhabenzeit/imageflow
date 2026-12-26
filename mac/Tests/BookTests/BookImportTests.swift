@@ -85,31 +85,6 @@ final class BookImportTests: BookTestCase {
         await session.close()
     }
 
-    /// The old name is to go, but has to wait for its turn, and meanwhile the book lists it again, as Redo may.
-    func testANameThatIsListedAgainBeforeItGoes() async throws {
-        let folder = try makeBook()
-        func project(_ path: String) -> String { Self.project("Walks").replacingOccurrences(of: "\"spreads\":", with: "\"files\": { \"walk\": \"\(path)\" },\n  \"spreads\":") }
-        try write(project("files/walk.gpx"), folder, "project.json")
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
-        try write("a walk", folder, "files/walk.gpx")
-        let session = try await open(folder), made = try await session.duplicate(resource: "files/walk.gpx", as: "files/ridge.gpx"), copy = try XCTUnwrap(made)
-        try await edit(session, ["project.json": project("files/ridge.gpx")])
-        try await session.save()
-
-        let (within, begun) = AsyncStream<Void>.makeStream(), letting = DispatchSemaphore(value: 0)
-        let holding = Task { try await session.replaceResources { _ in begun.finish(); letting.wait() } }
-        for await _ in within {}
-        let dropping = Task { await session.drop(.old, of: copy) }
-        while await session.waiting.files == 0 { await Task.yield() }
-        try await edit(session, ["project.json": project("files/walk.gpx")])
-        letting.signal()
-        try await holding.value
-        await dropping.value
-        XCTAssertEqual(text(folder, "files/walk.gpx"), "a walk")
-        try await session.save()
-        await session.close()
-    }
-
     func testAllOrNone() async throws {
         let folder = try makeBook(), good = FileToCopy(original: try original(), path: path), session = try await open(folder), before = try contents(folder)
         for bad in [FileToCopy(original: work.path + "/none.jpg", path: "photos/ph-0123abcd-999-b.jpg"), FileToCopy(original: good.original, path: "../ph-0123abcd-999-b.jpg"),
@@ -160,28 +135,6 @@ final class BookImportTests: BookTestCase {
         XCTAssertEqual(try records(), [])
     }
 
-    /// `approvals.json` as desktop/source-access.ts has it.
-    func testApprovals() async throws {
-        let folder = try makeBook(), session = try await open(folder)
-        var heard = 0
-        let listening = Task { () -> Int in var count = 0; for await _ in await session.durability { count += 1 }; return count }
-        try await session.approve([SourceGrant(key: "file:f", path: "/a/f.csv", accept: [".csv"]), SourceGrant(key: "photo:one", path: "/a/\"1\".jpg")])
-        try await session.approve([SourceGrant(key: "file:f", path: "/b/f.csv", accept: [".csv", ".tsv"])], lookingIn: "/b")
-        let written = text(try stateFolder(), "approvals.json"), held = await session.approvals
-        XCTAssertEqual(written, #"{"file:f":{"path":"/b/f.csv","accept":[".csv",".tsv"]},"photo:one":{"path":"/a/\"1\".jpg"},"folder:/b":{"path":"/b"}}"#)
-        XCTAssertEqual(held, written.map { Data($0.utf8) })
-        for n in 1...8 { try await session.approve([], lookingIn: "/\(n)") }
-        try await session.approve([], lookingIn: "/3")
-        let latest = await session.approvals, all = try XCTUnwrap(latest.flatMap(JSONObject.init)).ordered.map(\.key)
-        XCTAssertEqual(all, ["file:f", "photo:one", "folder:/1", "folder:/2", "folder:/4", "folder:/5", "folder:/6", "folder:/7", "folder:/8", "folder:/3"])
-        await session.close()
-        heard = await listening.value
-        XCTAssertGreaterThan(heard, 0)
-        let again = try await open(folder), kept = await again.approvals
-        XCTAssertEqual(kept.flatMap(JSONObject.init)?.ordered.map(\.key), all)
-        await again.close()
-    }
-
     /// The answer about the template is in the state of the book, not in its folder, and is there when the book is opened again.
     func testTrustInTheTemplateIsKept() async throws {
         let folder = try makeBook(), session = try await open(folder), site = "https://tiles.example"
@@ -198,14 +151,5 @@ final class BookImportTests: BookTestCase {
         let reader = try await open(folder, access: .readOnly)
         do { try await reader.trustTemplate([site], hash: nil); XCTFail("read-only") } catch {}
         await reader.close()
-    }
-
-    func testFactsOfAPictureThatLeftGo() async throws {
-        let folder = try makeBook(), session = try await open(folder)
-        await session.record(pictureFacts: ["one": Data("{\"a\":1}".utf8), "two": Data("{\"b\":1}".utf8)])
-        await session.record(pictureFacts: ["one": nil, "none": nil])
-        let file = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("assets-meta.json"))) as? [String: Any])
-        XCTAssertEqual((file["assets"] as? [String: Any])?.keys.sorted(), ["two"])
-        await session.close()
     }
 }

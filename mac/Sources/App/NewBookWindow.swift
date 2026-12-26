@@ -30,6 +30,7 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
         window.contentView = host
         window.delegate = self
         window.center()
+        QuietChecks.keepBack(window)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

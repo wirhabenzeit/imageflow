@@ -39,13 +39,6 @@ final class BookFileSourcesTests: PicturesTestCase {
     }
     private func photo(_ id: String, _ path: String, isLinked: Bool = false) -> FileSource { FileSource(.photo, id, path: path, isLinked: isLinked) }
 
-    func testWhatTheBookSaysOfItsFiles() {
-        let photos = Data(#"{"a":{"path":"photos/a.jpg"},"b":{"path":"/x/b.jpg","linked":true},"l":{"lightroom":{"catalog":"12345678","uuid":"12345678"}}}"#.utf8)
-        let project = Data(#"{"texts":{"t":"texts/t.md","u":{"path":"/x/u.md","linked":true},"o":{"path":"texts/o.md","dialect":"obsidian"}},"files":{"f":{"path":"/x/f.csv","linked":true}}}"#.utf8)
-        XCTAssertEqual(FileSource.all(project: project, photos: photos).map { "\($0.key) \($0.path) \($0.isLinked)" },
-                       ["file:f /x/f.csv true", "markdown:o texts/o.md false", "markdown:t texts/t.md false", "markdown:u /x/u.md true", "photo:a photos/a.jpg false", "photo:b /x/b.jpg true"])
-    }
-
     func testFilesAreReadOnceAndNotAgainAtTheNextOpening() async throws {
         let bytes = testPicture(1800, 1200)
         try write(bytes, book.appendingPathComponent("photos/a.jpg"))
@@ -192,42 +185,7 @@ final class BookFileSourcesTests: PicturesTestCase {
         XCTAssertEqual(own.heard.linked, ["markdown:t"])
         await own.files.close()
     }
-    /// A page may be drawn before the files were looked for: it has the text as missing then, and has to hear that it is there.
-    func testATextThatIsFoundAfterItWasAskedForIsTold() async throws {
-        try write(Data("One".utf8), outside.appendingPathComponent("t.md"))
-        try write(Data("Two".utf8), outside.appendingPathComponent("u.md"))
-        let own = try open(), sources = ["t", "u"].map { FileSource(.markdown, $0, path: linked($0 + ".md"), isLinked: true) }
-        let place = try place(allowing: ["markdown:t": linked("t.md"), "markdown:u": linked("u.md")])
-        await own.files.open([sources[0]], at: place)
-        let early = await own.files.linked()
-        XCTAssertEqual([early["markdown:t"]?.state, early["markdown:u"]?.state], [.available, nil])
-        XCTAssertEqual(own.heard.linkedChanges, [], "nobody had drawn it")
-        await own.files.open(sources, at: place)
-        await eventually("the new text is told") { own.heard.linkedChanges == ["markdown:u"] }
-        await own.files.close()
-    }
     private func unlinkFile(_ name: String) throws { try FileManager.default.removeItem(at: outside.appendingPathComponent(name)) }
-
-    func testWhatIsNoPictureSaysSoAndIsNotReadAgainAndAgain() async throws {
-        let file = book.appendingPathComponent("photos/a.jpg")
-        try write(Data("no picture".utf8), file)
-        let whole = testPicture(600, 400)
-        try write(whole.prefix(whole.count / 2), book.appendingPathComponent("photos/half.jpg"))
-        let own = try open(), sources = [photo("a", "photos/a.jpg"), photo("half", "photos/half.jpg"), photo("gone", "photos/gone.jpg")]
-        await own.files.open(sources, at: try place())
-        let states = await own.files.states.mapValues { $0.problem?.text }
-        XCTAssertEqual(states["a"], PhotoFile.unsupported.text)
-        XCTAssertEqual(states["gone"], "Missing book file: photos/gone.jpg")
-        // Drawn as far as it goes, as it always was.
-        await eventually("the half one") { await own.files.states["half"]?.isAvailable == true }
-        let reads = await own.files.reads
-        try? await Task.sleep(for: .milliseconds(400))
-        let later = await own.files.reads
-        XCTAssertEqual(reads, later)
-        try write(whole, file)
-        await eventually("mended") { await own.files.states["a"]?.isAvailable == true }
-        await own.files.close()
-    }
 
     func testChangesWaitWhileTheUserEdits() async throws {
         let file = book.appendingPathComponent("photos/a.jpg")

@@ -91,7 +91,6 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     return until('the Book check', async () => { const now = await window.tell({ cmd: 'check', op: 'state' }); return now.ready && !now.checking && now; }, 120);
   };
 
-  let message;
   await check('template: a book opens and is drawn from the bundle that Swift made', async () => {
     await app.start(folder);
     await app.page('Templates');
@@ -127,7 +126,7 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
   await check('template: a syntax error is said, the sheet stays, and the Book check lists it', async () => {
     const before = await window.drawn();
     await writeFile(index, code + broken);
-    message = await until('the error', async () => { const now = await window.status(); return /index\.tsx/.test(now) && now; }, 30);
+    await until('the error', async () => { const now = await window.status(); return /index\.tsx/.test(now) && now; }, 30);
     assert.deepEqual([await window.drawn(), await window.paper()], [before, '#00ff00'], 'the sheet of before is still there');
     const { state, findings } = await report();
     assert.equal(state, 'error');
@@ -145,7 +144,7 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.deepEqual(await window.counts(), [3, 2]);
     assert.deepEqual((await report()).findings.filter(one => one.code.startsWith('template-')), []);
   });
-  await check('template: a type error is in the Book check as the Node type check words it, and goes when it is mended', async () => {
+  await check('template: a type error is in the Book check with its place, and goes when it is mended', async () => {
     const isOfTypes = one => one.code.startsWith('typescript-');
     assert.deepEqual((await report()).findings.filter(isOfTypes), []);
     const [before] = await window.types();
@@ -153,13 +152,10 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await until('the template is compiled', async () => (await window.counts())[0] === 4, 30);
     await window.settled();
     const { state, findings } = await report();
-    // This is what the Electron app's agent tool answers of the same book.
-    execFileSync(process.execPath, ['mac/Tests/TemplateCompilerTests/service-types.mjs', join(work, 'types'), folder]);
-    const { diagnostics } = JSON.parse(await readFile(join(work, 'types/0.json'), 'utf8'));
-    assert.equal(diagnostics.length, 1);
     assert.equal(state, 'ready', 'the book is drawn all the same');
-    assert.deepEqual(findings.filter(isOfTypes).map(({ code, severity, message, file }) => ({ code, severity, message, file })),
-      diagnostics.map(({ code, severity, message, location }) => ({ code, severity, message, file: [location.path, location.line, location.column].join(':') })));
+    const [{ severity, message, file }] = findings.filter(isOfTypes);
+    assert.deepEqual([severity, file.split(':').slice(0, 2)], ['error', ['template/index.tsx', String(code.split('\n').length + 1)]], JSON.stringify(findings));
+    assert.match(message, /'string' is not assignable to type 'number'/);
     assert.deepEqual((await report()).findings.filter(isOfTypes).length, 1);
     assert.equal((await window.types())[0], before + 1, 'checked once for this state of the template');
     await writeFile(index, code);
@@ -207,13 +203,6 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     assert.deepEqual((await readdir(join(folder, 'template'))).filter(name => name.startsWith('.vendor')), []);
     assert.deepEqual((await report()).findings.filter(one => one.severity === 'error' && /^(template|typescript)-/.test(one.code)), []);
   });
-  await check('template: the same packages again are bundled without npm, and the page is left alone', async () => {
-    const before = [await window.counts(), await loads()];
-    await app.request({ cmd: 'action', book: 'Templates', action: rebuild });
-    await until('done', offered, 60);
-    assert.match(await window.status(), /^Rebuilt/);
-    assert.deepEqual([[await window.counts(), await loads()], (await npm.asked()).length], [before, 2]);
-  });
   const parameters = 'const documentParameters = {', probe = parameters + "\n  probe: p.string({ label: 'Probe', default: '' }),";
   let now;
   await check('template: a parameter that a template file adds can be set, and no edit of the book reads the template again', async () => {
@@ -254,13 +243,10 @@ export async function checkTemplate({ launch, copyOf, check, until, work, helper
     await until('the parameter is gone', async () => (await window.edit('probe', 'x')).outcome === 'refused', 30);
     assert.deepEqual((await report()).findings.filter(one => one.severity === 'error' && one.code.startsWith('template-')), []);
   });
-  await check('template: another book with the same template compiles nothing', async () => {
+  await check('template: one that never ends loading holds up neither an edit nor quitting', async () => {
     await app.open(twin);
     await app.page('Twin');
     await of('Twin').settled();
-    assert.deepEqual(await of('Twin').counts(), [0, 1]);
-  });
-  await check('template: one that never ends loading holds up neither an edit nor quitting', async () => {
     const file = join(twin, 'template/index.tsx'), other = of('Twin'), before = await other.declared();
     await writeFile(file, code.replace(parameters, 'for (;;) {}\n' + parameters));
     await until('the page that loads it', async () => await other.declared() === before + 1, 30);

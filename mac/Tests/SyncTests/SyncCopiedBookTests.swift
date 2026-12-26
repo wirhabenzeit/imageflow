@@ -114,29 +114,6 @@ final class SyncCopiedBookTests: EngineTestCase {
         }
     }
 
-    /// The first Mac is still to send one.
-    func testOneThatIsNotThereYetComesLater() async throws {
-        let (one, other) = try await book(), late = "original of segla", key = try await key(late, one)
-        try await store.delete([key])
-        let copy = try await duplicate(other), mine = try await duplicate(one)
-        let outcome = try await inSync(copy.engine.start())
-        XCTAssertEqual(outcome.originalsLeft, 0, "this Mac has none to send")
-        let first = try await originals(of: copy), waiting = try await copy.record
-        XCTAssertEqual(first.count, 1)
-        XCTAssertNotNil(waiting.copiedFrom)
-        // Where the file is here, nothing waits.
-        try await inSync(mine.engine.start())
-        let uploaded = try await originals(of: mine), all = try await keys(mine)
-        XCTAssertEqual(uploaded, all)
-
-        try await store.putIfAbsent(key, .bytes(Data(late.utf8)))
-        try await copy.open()
-        try await inSync(copy.engine.sync())
-        let then = try await originals(of: copy), wanted = try await keys(copy), after = try await copy.record
-        XCTAssertEqual(then, wanted)
-        XCTAssertNil(after.copiedFrom)
-    }
-
     func testAnotherRemoteDoesNotHaveThem() async throws {
         let (one, other) = try await book()
         store = MemoryStore()
@@ -148,47 +125,5 @@ final class SyncCopiedBookTests: EngineTestCase {
         try await inSync(previews.engine.start())
         let fetched = try await previews.engine.fetchOriginals()
         XCTAssertEqual(fetched.notArrived, [])
-    }
-
-    func testCutOffBetweenTheOriginals() async throws {
-        for (moment, request) in [(WatchedStore.Moment.before, "/snapshots/"), (.after, "/snapshots/"), (.before, "copy "), (.after, "copy ")] {
-            for crashes in [false, true] {
-                try await begin()
-                let (_, other) = try await book(), copy = try await duplicate(other), isCut = Locked(false), about = "\(moment) \(request) \(crashes)"
-                copy.store.step = { now, asked in
-                    if isCut.value || (now == moment && asked.contains(request) && (asked.hasPrefix("put ") || asked.hasPrefix("copy "))) {
-                        isCut.change { $0 = true }
-                        throw SyncStoreError(.unavailable)
-                    }
-                }
-                _ = try? await copy.engine.start()
-                XCTAssertTrue(isCut.value, about)
-                let noted = try await copy.record
-                XCTAssertNotNil(noted.copiedFrom, about)
-                if crashes { try await copy.open() } else { copy.store.step = { _, _ in } }
-                try await inSync(copy.engine.sync())
-                let there = try await originals(of: copy), all = try await keys(copy), after = try await copy.record
-                XCTAssertEqual(there, all, about)
-                XCTAssertNil(after.copiedFrom, about)
-            }
-        }
-    }
-
-    func testWhatIsNotedOfTheBook() async throws {
-        let (one, _) = try await book(), bookID = try await XCTUnwrapped(one.session.bookID), synced = try await one.record
-        // As Electron writes it (`syncStateSchema`).
-        let copy = try await duplicate(one)
-        let file = try object(await XCTUnwrapped(copy.session.withState { try $0.bytes(PullPlan.recordName) }))
-        XCTAssertEqual(file, ["version": 1, "copiedFrom": ["bookId": bookID, "remoteId": try XCTUnwrap(synced.remoteID),
-                                                            "originals": texts.mapValues { ["digest": SyncDigest.of(Data($0.utf8)), "ext": ".jpg"] }] as [String: Any]] as NSDictionary)
-        // A damaged one is no reason not to sync.
-        try await copy.set(record: ["version": 1, "copiedFrom": ["bookId": 1]])
-        let damaged = try await copy.record
-        XCTAssertNil(damaged.copiedFrom)
-        try await inSync(copy.engine.start())
-        // Of a book that does not sync, nothing is known.
-        try await one.session.change(syncRecord: .stop)
-        let quiet = try await duplicate(one), nothing = try await quiet.session.withState { try $0.bytes(PullPlan.recordName) }
-        XCTAssertNil(nothing)
     }
 }

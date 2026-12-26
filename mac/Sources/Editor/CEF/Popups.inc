@@ -692,6 +692,7 @@ cef_keyboard_handler_t *IFMakeKeyboardHandler(IFSurface *surface) {
       // own dispatch would find no first responder.
       NSMenuItem *item = IFMenuItemForKey(NSApp.mainMenu, native, NO);
       if (item && [view respondsToSelector:item.action]) [NSApp sendAction:item.action to:view from:item];
+      else if (item && !NSApp.keyWindow && [view.window respondsToSelector:item.action]) [NSApp sendAction:item.action to:view.window from:item];
       else [NSApp.mainMenu performKeyEquivalent:native];
     });
     return 1;

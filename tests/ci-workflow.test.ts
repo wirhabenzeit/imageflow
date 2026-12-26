@@ -31,7 +31,7 @@ test('the nightly jobs together run the complete desktop suite', async () => {
   assert.ok(smokes.length > 50 && new Set(smokes).size === smokes.length);
   // The native app's tests that need no window run nightly too, and `npm run test:mac` runs them before the rest.
   assert.match(workflow, /npm run test:mac:headless/);
-  assert.match(scripts['test:mac'], /npm run build && npm run test:mac:headless && /);
+  assert.match(scripts['test:mac'], /npm run build && node mac\/test\.mjs && /);
   // `npm run test:desktop` is all of it at once, and passes its arguments on.
   assert.match(scripts['test:desktop'], /test-unit\.mjs --full && npm run test:desktop:suite --$/);
 });
@@ -49,7 +49,7 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
     'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
-  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/service/backend.ts', 'mac/checks/service.mjs', 'mac/README.md',
+  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/service/backend.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
     'tests/mac-service-protocol.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
   assert.equal(desktopRelevant(['mac/service/backend.ts', 'src/service-protocol.ts']), true, 'the native app together with shared code');
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
@@ -69,7 +69,7 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
   for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/service.mjs', 'mac/service/backend.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/zoom.mjs', 'mac/service/backend.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
   const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);

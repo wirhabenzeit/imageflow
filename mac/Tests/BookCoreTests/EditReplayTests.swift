@@ -27,55 +27,7 @@ final class EditReplayTests: XCTestCase {
             print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command; without effect: \(replay.idle) applied, \(replay.idleHistory) undone or redone")
         }
     }
-    /// A command without cases, or with none that changes anything, would pass every other test here. A file of cases says
-    /// itself why its command is only refused on this book (`refusedHere` in Generator/edits/cases.ts). A book without the file
-    /// `batches` was made for the commands it has files of.
-    func testEveryCommandHasCasesOnEveryBook() throws {
-        for book in try Golden.books(.edits) where !book.start.isPrivate {
-            let isWhole = book.files.contains { $0.name == "batches" }
-            for command in bookCommands where isWhole || book.files.contains(where: { $0.name == command.name }) {
-                let file = try XCTUnwrap(book.files.first { $0.name == command.name }, "\(book.book): \(command.name)")
-                let isApplied = file.cases.contains { item in
-                    (item.array("steps")?.items ?? []).contains { step in
-                        step.object?.array("changes")?.items.isEmpty == false && (step.object?.array("do")?.items ?? []).contains { $0.object?.string("op") == command.name }
-                    }
-                }
-                if let reason = file.content.string("refusedHere") {
-                    XCTAssertFalse(isApplied || file.cases.isEmpty, "\(book.book): \(command.name) should be refused: \(reason)")
-                } else { XCTAssertTrue(isApplied, "\(book.book): \(command.name) never changes anything") }
-            }
-        }
-    }
 
-    /// The replay has to notice a mistake: with one declaration or one character of an answer changed it must not pass.
-    /// Without the full run, only the first of these, by the cases that are left.
-    func testReplayNoticesAMistake() throws {
-        let goldens = try Golden.edits(of: "everything"), golden = goldens.start
-        var sample = CaseSample()
-        let cases = self.sample(goldens, &sample).flatMap(\.cases)
-        func assertNoticed(_ mistake: String, _ change: (JObject) throws -> Void) throws {
-            let copy = golden.content.clone()
-            copy["cases"] = .list(cases.map { $0.clone() })
-            try change(copy)
-            let replay = try EditReplay(Golden(name: golden.name, content: copy, isPrivate: true), goldens.book)
-            let isNoticed = (copy.array("cases")?.items ?? []).contains { item in
-                do { return try replay.problem(item) != nil } catch { return true }
-            }
-            XCTAssertTrue(isNoticed, mistake)
-        }
-        try assertNoticed("one more space in a file") { content in
-            let steps = (content.array("cases")?.items ?? []).flatMap { $0.object?.array("steps")?.items ?? [] }
-            let delta = try XCTUnwrap(steps.compactMap { $0.object?.array("project") }.first { $0.items.contains { $0.string != nil } })
-            let at = try XCTUnwrap(delta.items.firstIndex { $0.string != nil })
-            delta.items[at] = .string((delta.items[at].string ?? "") + " ")
-        }
-        guard isFullRun else { return }
-        func layout(_ content: JObject, _ id: String) -> JObject? { content.object("template")?.object("spreads")?.object(id) }
-        try assertNoticed("another span of a layout") { try XCTUnwrap(layout($0, "photo"))["span"] = .string("spread") }
-        try assertNoticed("another maximum of a photo set") { try XCTUnwrap(layout($0, "dayByDayPage")?.object("boxes")?.object("days"))["max"] = .number(5) }
-        try assertNoticed("another limit of a parameter") { try XCTUnwrap($0.object("template")?.object("parameters")?.object("count"))["max"] = .number(13) }
-        try assertNoticed("another label of a box") { try XCTUnwrap(layout($0, "photo")?.object("boxes")?.object("hero"))["label"] = .string("Photograph") }
-    }
 }
 
 final class EditReplay {

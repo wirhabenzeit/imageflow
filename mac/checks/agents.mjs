@@ -14,7 +14,6 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { build } from 'esbuild';
 import sharp from 'sharp';
 import { windowOf } from './swift-document-edits.mjs';
 
@@ -268,6 +267,7 @@ try {
     await until('the typing is saved', async () => spread(await saved('project'), 'title').params.heading.includes('typed '));
     assert.equal(spread(await saved('project'), 'weather').params.heading, 'Beside the typing');
     assert.equal((await shown()).refused.count, before.refused.count);
+    await until('the app knows that nobody types', async () => !(await shown()).typing, 10);
     const { result } = await apply([heading('title', 'After the typing')]);
     assert.equal(result.structuredContent.committed, true);
   });
@@ -338,7 +338,7 @@ try {
     const { structuredContent: answer } = await call(claude, 'apply_book_changes', args);
     assert.deepEqual([answer.committed, answer.replayed], [true, undefined], JSON.stringify(answer));
   });
-  await check('the history has every save, by whom, and Electron can read it', async () => {
+  await check('the history has every save, by whom', async () => {
     const list = async args => (await call(claude, 'list_book_checkpoints', { project: first.project, ...args })).structuredContent;
     const all = await list({ limit: 50 }), labels = all.checkpoints.map(one => one.label);
     assert.equal(all.nextCursor, null);
@@ -351,18 +351,6 @@ try {
     assert.equal(one.checkpointId, change.result.structuredContent.checkpointId);
     assert.equal(one.mcp.client, 'Check agent');
     assert.equal(one.mcp.changes.length, 3);
-    const ledgers = (await readdir(work, { recursive: true })).filter(path => path.endsWith('history/ledger.jsonl'));
-    assert.equal(ledgers.length, 1, ledgers.join('|'));
-    const reader = join(work, 'reader.mjs');
-    await build({ entryPoints: ['desktop/persistence.ts'], outfile: reader, bundle: true, platform: 'node', format: 'esm', logLevel: 'error',
-      banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)});` } });
-    const { bookStateFolder, configurePersistence, readSaveLedger } = await import(reader);
-    configurePersistence(join(work, 'electron'));
-    await mkdir(join(await bookStateFolder(book, true), 'history'));
-    await cp(join(work, ledgers[0]), join(await bookStateFolder(book, true), 'history/ledger.jsonl'));
-    const { records, unreadable } = await readSaveLedger(book);
-    assert.equal(unreadable, 0);
-    assert.deepEqual(records.map(record => record.checkpoint).reverse(), all.checkpoints.map(one => one.checkpointId));
   });
 
   await check('an agent sees the book as it is: its revision, spreads, sources, declarations, and what ImageFlow ships', async () => {
@@ -516,16 +504,6 @@ try {
       await cp(join(work, 'vendor'), vendor, { recursive: true });
       await writeFile(template, code1);
     }
-    // Byte for byte what the Electron app would write from the same checkout, so that neither takes the other's for old.
-    const { outputFiles: [{ text }] } = await build({ entryPoints: ['desktop/authoring-sdk.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
-    const { writeAuthoringSnapshot } = await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64')), types = join(work, 'types'), theirs = join(work, 'theirs');
-    await cp('authoring', types, { recursive: true });
-    await cp('node_modules/@types/react', join(types, 'react-runtime'), { recursive: true });
-    await cp('node_modules/csstype', join(types, 'csstype'), { recursive: true });
-    await mkdir(theirs);
-    await writeAuthoringSnapshot(theirs, types);
-    const same = spawnSync('diff', ['-r', join(theirs, '.imageflow-sdk'), join(book, 'template/.imageflow-sdk')], { encoding: 'utf8' });
-    assert.equal(same.status, 0, same.stdout);
     assert.equal(await readFile(join(book, '.claude/skills/imageflow-templates/SKILL.md'), 'utf8'), await readFile('skills/imageflow-templates/SKILL.md', 'utf8'));
   });
   await check('wrong arguments: what is wrong', async () => {

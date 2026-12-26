@@ -1,7 +1,7 @@
 // Text input on the CEF surface: typed characters and keypress, Return, selection and word/line navigation keys,
 // Command shortcuts the page handles itself versus Edit menu ones (clipboard, undo, redo), IME composition and the
 // NSTextInputClient queries an input method makes (selection, marked range, text near the caret, caret rect).
-// Run from mac/checks/assets.mjs with its `request`, on a settled editor. The clipboard is restored afterwards.
+// Run from mac/checks/input.mjs with its `request`, on a settled editor. The clipboard is restored afterwards.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';

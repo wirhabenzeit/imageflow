@@ -21,7 +21,7 @@ await writeFile(join(work, 'photos.json'), JSON.stringify({ status: 'denied', on
 const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--user-data', join(work, 'data'), '--copies', join(work, 'copies'), '--book', book,
   '--use-mock-keychain', '--disable-background-networking', '-ApplePersistenceIgnoreState', 'YES'], {
   cwd: work, stdio: ['pipe', 'ignore', 'pipe'],
-  env: { PATH: '/usr/bin:/bin', HOME: home, CFFIXED_USER_HOME: home, TMPDIR: tmpdir(), USER: process.env.USER, IMAGEFLOW_TEST_CONTROL: '1',
+  env: { PATH: '/usr/bin:/bin', HOME: home, CFFIXED_USER_HOME: home, TMPDIR: tmpdir(), USER: process.env.USER, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_VISIBLE: process.env.IMAGEFLOW_VISIBLE ?? '',
     IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'service') },
 });
 const exited = new Promise(done => child.once('exit', (code, signal) => done({ code, signal }))), pending = new Map();

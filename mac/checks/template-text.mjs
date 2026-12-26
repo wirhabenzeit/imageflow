@@ -1,9 +1,9 @@
 // Text input in a frame of the template (the heading edited on the page), in the editor page's renderer
 // process or in one of its own: typed, inserted, replaced and composed text, and what an input method reads back: the selection, the text near
 // it, and the rectangle a candidate window goes to. checks/text-input.mjs does the same in the editor page itself.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/template-text.mjs (opens a window; the Mac must be unlocked)
+// Usage: npm run build && bash mac/build.sh && node mac/checks/template-text.mjs
 import assert from 'node:assert/strict';
-import { withApp } from './app-window.mjs';
+import { withApp } from './document-app.mjs';
 
 const RIGHT = '\uF703';
 

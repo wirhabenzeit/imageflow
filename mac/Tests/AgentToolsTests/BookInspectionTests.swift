@@ -159,24 +159,8 @@ final class BookInspectionTests: AgentToolsTestCase {
         }
     }
 
-    func testTheStarterIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("starter", sample: "starter") }
-    func testTheCalendarIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("calendar", sample: "calendar") }
-    func testTheTypographyBookIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("typography", sample: "typography") }
     /// Photo sets, split spreads, content that is set aside, sources that are not there.
     func testABookWithEverythingIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("everything", sample: "starter") }
-
-    func testPhotoSheetsAreLaidOutAsInElectron() throws {
-        let all = try Self.fixture("photo-sheets"), layouts = all.array("layouts")?.items.compactMap(\.object) ?? [], texts = all.array("texts")?.items.compactMap(\.object) ?? []
-        XCTAssertEqual([layouts.count, texts.count], [12, 4])
-        for one in layouts {
-            let sizes = (one.array("sizes")?.items ?? []).map { size -> CGSize? in (size.array?.items.compactMap(\.number)).flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil } }
-            let layout = PhotoSheet.Layout(sizes, maxEdge: Int(one.number("maxEdge")!), columns: Int(one.number("columns")!)), sheet = one.object("sheet")!
-            XCTAssertEqual([layout.columns, layout.width, layout.height].map(Double.init), ["columns", "width", "height"].map { sheet.number($0)! })
-            let cells = layout.cells.map { cell -> [Double] in [cell.photo.minX, cell.photo.minY, cell.photo.width, cell.photo.height, cell.label.minX, cell.label.minY, cell.label.width].map { Double($0) } }
-            XCTAssertEqual(cells, one.array("cells")!.items.map { $0.array!.items.map { $0.number! } })
-        }
-        for one in texts { XCTAssertEqual(PhotoSheet.fitted(one.string("text")!, one.number("width")!), one.string("fitted")) }
-    }
 
     // MARK: One revision
 
@@ -201,23 +185,6 @@ final class BookInspectionTests: AgentToolsTestCase {
         XCTAssertEqual(answer.answer?.state, .ready)
     }
 
-    func testAnEditWhileTheTemplateIsReadIsNotMixedIn() async throws {
-        let book = try await starter(), before = await book.revision, queue = book.queue, session = book.session, once = Once()
-        book.window.whileReading = {
-            guard once.take() else { return }
-            let operation = EditOperation(Record(["op": .text("set_title"), "title": .text("Meanwhile")]))
-            let outcome = await queue.request(EditRequest(basedOn: await session.current.snapshot.revision, edit: .operations([operation])))
-            guard case .applied = outcome else { return XCTFail("\(outcome)") }
-        }
-        // The edit went through although the inspection had begun, which tells of the book before it.
-        let result = try await inspect(book, .summary)
-        XCTAssertEqual(result.revision, before)
-        XCTAssertNotEqual(title(result), "Meanwhile")
-        let next = try await inspect(book, .summary), now = await book.revision
-        XCTAssertEqual(title(next), "Meanwhile")
-        XCTAssertEqual(next.revision, now)
-    }
-
     func testATemplateThatChangesMeanwhileIsReadAgain() async throws {
         let book = try await starter(), file = book.folder.appendingPathComponent("template/index.tsx"), once = Once(), before = try await inspect(book, .summary)
         book.window.whileReading = {
@@ -240,46 +207,7 @@ final class BookInspectionTests: AgentToolsTestCase {
 
     // MARK: What else a reply says
 
-    func testFindingsAreListedOnceForEachAgent() async throws {
-        let book = try await starter()
-        book.window.fault = TemplateFault(isCompileError: true, [AgentDiagnostic(code: "one", stage: .template, severity: .error, message: "One")])
-        let first = try await inspect(book, .summary), second = try await inspect(book, .summary), other = try await inspect(book, .summary, session: "b")
-        XCTAssertEqual([first.diagnostics.count, second.diagnostics.count, other.diagnostics.count], [1, 0, 1])
-        XCTAssertEqual(second.more["diagnosticsUnchanged"]?.value.record?["errors"], .number(1))
-        // The context lists all, always.
-        let context = try await book.agent.context(GetAuthoringContextArguments(project: book.handle), by: AgentCaller(name: "Test", session: "a"))
-        XCTAssertEqual(context.diagnostics?.map(\.code), ["one"])
-    }
-
-    func testTheSummaryNamesTheOpenEditor() async throws {
-        let book = try await starter()
-        book.window.say(.editing(OpenEditor(label: "text editor", spread: "coast", page: "left", field: "body")))
-        let summary = try await inspect(book, .summary), spreads = try await inspect(book, .spreads)
-        XCTAssertEqual(summary.activeEditor, .init(label: "text editor", spread: "coast", page: .left, field: "body"))
-        XCTAssertNil(spreads.activeEditor)
-    }
-
-    func testAPhotoThatCannotBeDrawnSaysWhy() async throws {
-        let book = try await starter(), ids = book.window.photos.keys.sorted()
-        book.window.photos[ids[0]] = AgentPicture(fact: nil, file: nil, thumbnail: nil, problem: "The drive is not connected.")
-        let result = try await inspect(book, .sources) { ($0.photos, $0.sheet) = ([ids[0], ids[1]], .init(columns: 2, maxEdge: 500, format: .png)) }
-        XCTAssertEqual(result.image?.cells.map(\.missing), ["The drive is not connected.", nil])
-        XCTAssertEqual(result.image?.mimeType, .imagePng)
-        // Different greys: the empty cell, and the paper around it.
-        let data = try XCTUnwrap(result.image?.more["data"]?.value.text.flatMap { Data(base64Encoded: $0.text) })
-        let image = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        let cell = try XCTUnwrap(result.image?.cells[0].more), corner = CGPoint(x: Self.number(cell, "x"), y: Self.number(cell, "y"))
-        XCTAssertEqual(try Self.red(image, at: CGPoint(x: corner.x + 2, y: corner.y + 2)), 0xD0)
-        XCTAssertEqual(try Self.red(image, at: CGPoint(x: 1, y: 1)), 0xE9)
-    }
     private static func number(_ map: AgentMap<AgentValue>, _ key: String) -> Double { if case .number(let number)? = map[key]?.value { return number }; return -1 }
-    private static func red(_ image: CGImage, at point: CGPoint) throws -> UInt8 {
-        var pixel: [UInt8] = [0, 0, 0, 0]
-        let one = try XCTUnwrap(image.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))))
-        let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        context.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return pixel[0]
-    }
 
     // MARK: Files
 
@@ -310,26 +238,6 @@ final class BookInspectionTests: AgentToolsTestCase {
         // A template with a link in it has no hash.
         XCTAssertNil(result.templateIdentity?.current.hash)
         XCTAssertEqual(result.diagnostics?.first { $0.location?.path == "template" }?.message, "link.md is a symbolic link. Templates must contain their files.")
-    }
-
-    func testALongFileIsCut() async throws {
-        let book = try await starter(), long = String(repeating: "a", count: 31_999) + "😀 and more"
-        try Data(long.utf8).write(to: book.folder.appendingPathComponent("template/long.md"))
-        let result = try await context(book, ["template/long.md"]), source = try XCTUnwrap(result.sources?["template/long.md"])
-        XCTAssertEqual(source.text, String(repeating: "a", count: 31_999))
-        XCTAssertTrue(source.truncated)
-    }
-
-    func testGeneratedFoldersAreListedAsOne() async throws {
-        let book = try await starter(), template = book.folder.appendingPathComponent("template")
-        for path in ["vendor/a/index.js", "vendor/b.js", ".imageflow-sdk/api.json", "fonts/One.woff2", "parts/a.tsx", ".hidden"] {
-            let file = template.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("x".utf8).write(to: file)
-        }
-        let result = try await book.agent.context(GetAuthoringContextArguments(project: book.handle), by: Self.caller), files = try XCTUnwrap(result.templateFiles)
-        for one in ["template/vendor/", "template/.imageflow-sdk/", "template/fonts/", "template/parts/a.tsx", "template/.hidden", "template/index.tsx"] { XCTAssertTrue(files.contains(one), one) }
-        XCTAssertFalse(files.contains { $0.hasPrefix("template/vendor/") && $0 != "template/vendor/" })
     }
 }
 

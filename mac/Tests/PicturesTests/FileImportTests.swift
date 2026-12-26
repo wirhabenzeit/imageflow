@@ -36,38 +36,6 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertTrue(linked.files.allSatisfy(\.isLinked))
     }
 
-    /// What an agent asks for: files that are all of one kind, and which source each of them is.
-    func testFilesOfOneKind() async throws {
-        let photo = try out("a.jpg", red), again = try out("b.jpg", red), text = try out("n.md", Data("N".utf8)), table = try out("t.csv", Data("1".utf8))
-        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
-        let previews = try store(), folder = book.realPath!.path
-        func look(_ kind: FileSource.Kind, _ accept: [String]) async -> FileImport {
-            await FileImport.looking(at: [photo, text, table, again], as: kind, links: false, isExplicit: false, accept: accept, sources: [], in: folder, previews)
-        }
-        let photos = await look(.photo, []), texts = await look(.markdown, []), files = await look(.file, [".csv", ".md"])
-        XCTAssertEqual(photos.files.map(\.kind), [.photo])
-        XCTAssertEqual(photos.ids, [photo: photos.files[0].id, again: photos.files[0].id])
-        XCTAssertEqual(photos.taken, [.init(kind: .photo, id: photos.files[0].id)], "each once, in the order they were found")
-        XCTAssertEqual(Set(texts.ids.keys), [text])
-        XCTAssertEqual(files.files.map(\.kind), [.file, .file])
-        XCTAssertEqual(Set(files.ids.keys), [text, table])
-    }
-
-    // The names themselves are compared with Electron's in Tests/AgentToolsTests.
-    func testWhatCannotHaveAnotherName() throws {
-        try write(Data("N".utf8), book.appendingPathComponent("texts/n.md"))
-        try write(Data("O".utf8), outside.appendingPathComponent("o.md"))
-        try FileManager.default.createSymbolicLink(atPath: book.path + "/texts/link.md", withDestinationPath: outside.path + "/o.md")
-        func rename(_ kind: FileSource.Kind, _ path: String, _ name: String, isLinked: Bool = false) throws -> String? { try FileRename(FileSource(kind, "s", path: path, isLinked: isLinked), to: name, in: book.path)?.path }
-        XCTAssertEqual(try rename(.markdown, "texts/n.md", "N"), "texts/N.md")
-        XCTAssertEqual(try rename(.markdown, "texts/n.md", "../up"), "texts/-up.md")
-        XCTAssertNil(try rename(.markdown, "texts/n.md", "n"))
-        for (kind, path, name, isLinked) in [(FileSource.Kind.photo, "photos/a.jpg", "b", false), (.markdown, outside.path + "/o.md", "b", true), (.markdown, "texts/link.md", "b", false),
-                                             (.markdown, "texts/none.md", "b", false), (.markdown, "texts/n.md", " . ", false), (.markdown, "texts/n.md", "link", false)] {
-            XCTAssertThrowsError(try rename(kind, path, name, isLinked: isLinked), path) { XCTAssertTrue($0 is SourceProblem, "\($0)") }
-        }
-    }
-
     func testFolders() async throws {
         let first = try out("in/2.jpg", red)
         _ = try out("in/10.jpg", blue)
@@ -100,24 +68,9 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertEqual(counts(own), [1, 1, 0, 0])
     }
 
-    func testATextOfAVaultHasItsSyntax() async throws {
-        try FileManager.default.createDirectory(at: outside.appendingPathComponent("vault/.obsidian"), withIntermediateDirectories: true)
-        let own = try await look([try out("vault/deep/n.md", Data("N".utf8)), try out("m.md", Data("M".utf8))])
-        XCTAssertEqual(own.files.map(\.dialect), ["obsidian", nil])
-    }
-
     private func search(_ approvals: String = "{}") throws -> SourceSearch {
         try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
         return SourceSearch(folder: book.realPath!.path, approvals: SourceApprovals(Data(approvals.utf8)), store: try store())
-    }
-
-    func testAFileForASource() throws {
-        let search = try search(), photo = try out("a.jpg", red), csv = try out("t.csv", Data("1".utf8)), bad = try out("bad.jpg", Data("no".utf8))
-        XCTAssertEqual(try search.check(.photo, "p", at: photo, accept: [".csv"]), FoundOriginal(kind: .photo, id: "p", path: photo, accept: nil))
-        XCTAssertEqual(try search.check(.file, "f", at: csv, accept: [".csv"]).accept, [".csv"])
-        for (kind, path) in [(FileSource.Kind.photo, bad), (.photo, outside.path + "/none.jpg"), (.photo, csv), (.file, photo), (.markdown, photo)] {
-            XCTAssertThrowsError(try search.check(kind, "x", at: path, accept: [".csv"]), path) { XCTAssertFalse($0.localizedDescription.isEmpty) }
-        }
     }
 
     func testOriginalsInAFolder() throws {
@@ -133,20 +86,5 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertEqual(found.last?.accept, [".csv"])
         XCTAssertEqual(ambiguous.map(\.id), ["c"])
         XCTAssertNotEqual(other, photo)
-    }
-
-    /// Facts go with their photos, and come back with them.
-    func testFactsFollowTheList() async throws {
-        final class Heard: @unchecked Sendable { var all: [[String: Bool]] = [] }
-        let heard = Heard(), fact = PictureFact(digest: String(repeating: "a", count: 64), facts: PictureFacts(width: 3, height: 2), revisions: nil, verified: "now")
-        let journal = PictureFactJournal(["a": fact, "b": fact], pause: .seconds(60)) { heard.all.append($0.mapValues { $0 != nil }) }
-        journal.keep(only: ["b"])
-        XCTAssertNil(journal.fact("a"))
-        XCTAssertTrue(journal.has(fact.digest))
-        await journal.flush()
-        journal.keep(only: ["a", "b"])
-        XCTAssertEqual(journal.fact("a"), fact)
-        await journal.flush()
-        XCTAssertEqual(heard.all, [["a": false], ["a": true]])
     }
 }

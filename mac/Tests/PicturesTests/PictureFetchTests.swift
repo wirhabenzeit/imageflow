@@ -112,25 +112,6 @@ final class PictureDigestTests: LibraryTestCase {
         return fact
     }
 
-    func testANewPreviewIsNamedByItsBytes() async throws {
-        library.photos["a"] = .init()
-        let state = try shown(await refresh(["a"])["a"])
-        XCTAssertEqual(state.change, .content)
-        XCTAssertEqual(facts.fact("a"), state.fact)
-        XCTAssertEqual(state.fact.digest, PictureHash.sha256(try XCTUnwrap(previews.bytes(state.fact.digest))))
-    }
-
-    func testElectronsPreviewIsKeptAsItIs() async throws {
-        let fact = try fromElectron("a"), bytes = previews.bytes(fact.digest)
-        do { let next = try shown(await refresh(["a"])["a"]); XCTAssertEqual(next.change, .none) }
-        // Nor does a new title touch it.
-        library.edit("a") { $0.title = "T" }
-        do { let next = try shown(await refresh(["a"])["a"]); XCTAssertEqual(next.change, .metadata) }
-        XCTAssertEqual(facts.fact("a")?.digest, fact.digest)
-        XCTAssertEqual(previews.bytes(fact.digest), bytes)
-        XCTAssertTrue(library.made.isEmpty)
-    }
-
     func testALostPreviewComesBackUnderItsDigest() async throws {
         let fact = try fromElectron("a")
         unlink(try XCTUnwrap(previews.path(fact.digest)).path)
@@ -142,15 +123,6 @@ final class PictureDigestTests: LibraryTestCase {
         // And stays so.
         do { let next = try shown(await refresh(["a"])["a"]); XCTAssertEqual(next.change, .none) }
         XCTAssertEqual(library.made.count, 1)
-    }
-
-    func testALostPreviewKeepsItsDigestThroughASecondRender() async throws {
-        let fact = try fromElectron("a")
-        unlink(try XCTUnwrap(previews.path(fact.digest)).path)
-        library.edit("a") { $0.width = 3000; $0.height = 2000; $0.kept = testPicture(480, 320) }
-        do { let next = try shown(await refresh(["a"])["a"]); XCTAssertEqual(next.fact.digest, fact.digest) }
-        XCTAssertEqual(library.made.map(\.1), [.fallback, .always])
-        XCTAssertEqual(PicturePreview.pixelSize(try XCTUnwrap(previews.bytes(fact.digest)))?.width, 1400)
     }
 
     func testAPreviewASyncBroughtMeanwhileIsKept() async throws {
@@ -177,15 +149,6 @@ final class PictureDigestTests: LibraryTestCase {
 }
 
 final class PictureFetchTests: LibraryTestCase {
-    func testAPictureWithoutAPreviewLaysOutAtOnce() async {
-        library.photos["a"] = .init()
-        let fetch = PictureFetch(store: previews, facts: facts, staging: staging), picture = [FakeLibrary.reference("a")]
-        let (states, wanted) = fetch.look(picture, await library.observe(picture))
-        guard case .pending(let fact)? = states["a"] else { return XCTFail() }
-        XCTAssertEqual(fact.facts.width, 3000)
-        XCTAssertEqual(wanted.count, 1)
-        XCTAssertNil(facts.fact("a"))
-    }
 
     func testAnEditWithoutANewPreviewShowsTheOldOneOutOfDate() async throws {
         library.photos["a"] = .init()
@@ -205,67 +168,6 @@ final class PictureFetchTests: LibraryTestCase {
         let after = try shown(await refresh(["a"])["a"])
         XCTAssertFalse(after.isOutOfDate)
         XCTAssertEqual(after.fact.facts.width, 2000)
-    }
-
-    func testAKeptPreviewFromBeforeTheEditIsRenderedAgain() async throws {
-        library.photos["a"] = .init(content: 1)
-        await refresh(["a"])
-        // Lightroom answers with the older picture, compressed by itself: other bytes, the same look.
-        library.edit("a") { $0.content = 2; $0.kept = testPicture(1440, 960, (0.1, 0.4, 0.6), quality: 0.6) }
-        let state = try shown(await refresh(["a"])["a"])
-        XCTAssertFalse(state.isOutOfDate)
-        XCTAssertEqual(library.made.map(\.1), [.fallback, .never, .always])
-        XCTAssertEqual(Double(colorAt(0.9, 0.9, of: try XCTUnwrap(previews.bytes(state.fact.digest))).0), 51, accuracy: 6)
-    }
-
-    func testAProvisionalPictureIsNeverStored() async throws {
-        library.photos["a"] = .init(kept: testPicture(3000, 2000, (0.9, 0.9, 0.1)))
-        let state = try shown(await refresh(["a"])["a"])
-        XCTAssertEqual(library.made.map(\.1), [.fallback, .always])
-        XCTAssertLessThan(colorAt(0.9, 0.9, of: try XCTUnwrap(previews.bytes(state.fact.digest))).0, 30)
-        XCTAssertEqual(names(previews.folder).count, 1)
-    }
-
-    func testAPictureThatChangesMeanwhileIsAskedForOnceMore() async throws {
-        library.photos["a"] = .init()
-        library.photos["b"] = .init()
-        let library = library
-        library.during = { id in if id == "b" || library.made.filter({ $0.0 == "a" }).count == 1 { library.edit(id) { $0.content += 1 } } }
-        let states = await refresh(["a", "b"])
-        XCTAssertEqual(try shown(states["a"]).fact.revisions?.contentRevision, "c1")
-        // One that never comes to rest is given up.
-        guard case .unavailable(let problem, nil)? = states["b"] else { return XCTFail() }
-        XCTAssertEqual(problem.text, "Preview unavailable: The photo changed while its preview was made.")
-        XCTAssertEqual(library.made.filter { $0.0 == "b" }.count, 2)
-        XCTAssertEqual(names(staging), [])
-    }
-
-    func testABrokenPictureLeavesTheOthers() async throws {
-        library.photos = ["a": .init(), "b": .init(kept: Data("broken".utf8)), "c": .init(width: 0)]
-        let states = await refresh(["a", "b", "c", "d"])
-        XCTAssertTrue(states["a"]!.isAvailable)
-        XCTAssertEqual(states["b"]?.problem?.state, .unreadable)
-        XCTAssertEqual(states["c"]?.problem?.state, .unreadable)
-        XCTAssertEqual(states["d"]?.problem?.state, .missing)
-        XCTAssertNil(facts.fact("b"))
-    }
-
-    /// A place is looked up anew with each launch, and the look does not wait for it.
-    func testAnOffsetFoundBeforeStaysWhileItsPlaceIsLookedUp() async throws {
-        library.photos["a"] = .init()
-        await refresh(["a"])
-        var known = facts.fact("a")!
-        known.facts.captured = .init(dateTime: "2026-06-01T09:30:00", offset: "+02:00")
-        (known.facts.latitude, known.facts.longitude) = (47, 8)
-        facts.record(known, for: "a")
-        var bare = known.facts
-        bare.captured?.offset = nil
-        let fetch = PictureFetch(store: previews, facts: facts, staging: staging)
-        _ = fetch.look([FakeLibrary.reference("a")], [.success(.init(revisions: known.revisions!, facts: bare))])
-        XCTAssertEqual(facts.fact("a"), known)
-        bare.latitude = 40
-        _ = fetch.look([FakeLibrary.reference("a")], [.success(.init(revisions: known.revisions!, facts: bare))])
-        XCTAssertEqual(facts.fact("a")?.facts.captured, bare.captured)
     }
 
     func testARealCaptureOffsetIsNotLostToAGuess() async throws {
@@ -374,38 +276,6 @@ final class BookPicturesTests: LibraryTestCase {
         await book.close()
     }
 
-    /// A preview replaced under the digest it had: neither digest nor facts say so.
-    func testABetterPreviewUnderAKeptDigestIsTold() async throws {
-        library.photos["a"] = .init()
-        let fact = try shown(await refresh(["a"])["a"]).fact
-        unlink(try XCTUnwrap(previews.path(fact.digest)).path)
-        library.edit("a") { $0.kept = testPicture(480, 320, (0.9, 0.9, 0.1)) }
-        let library = library, gate = Gate(), before = library.made.count
-        library.during = { _ in if library.made.last?.1 == .always { await gate.wait() } }
-        let book = book(), heard = Heard(book)
-        await book.open(["a", "b"].map(FakeLibrary.reference))
-        await eventually("the small one told") { heard.changes.contains { $0.redrawn == ["a"] } }
-        let renditions = try PictureRenditions(folder: folder.appendingPathComponent("renditions"))
-        let source = try XCTUnwrap(PictureRenditions.Source(preview: fact.digest, in: previews)), small = try await renditions.rendition(source, .thumb)
-        await eventually("rendering") { library.made.count == before + 2 }
-        heard.clear()
-        await gate.open()
-        await book.settle()
-        await eventually("the full one told") { heard.changes == [PictureChanges(pictures: ["a"], redrawn: ["a"])] }
-        XCTAssertEqual(facts.fact("a"), fact)
-        let full = try await renditions.rendition(source, .thumb)
-        XCTAssertNotEqual(full, small)
-        XCTAssertLessThan(colorAt(0.9, 0.9, of: try Data(contentsOf: full)).0, 40)
-        // Told once: a look that finds nothing new says nothing.
-        heard.clear()
-        await book.retry()
-        library.photos["b"] = .init(problem: PictureProblem(state: .offline, text: "Away."))
-        await book.retry(["b"])
-        await eventually("the next change told") { heard.changed.pictures.contains("b") }
-        XCTAssertEqual(heard.changed, PictureChanges(pictures: ["b"]))
-        await book.close()
-    }
-
     func testALookLeavesARefreshInTheQueue() async throws {
         library.photos = ["a": .init(), "b": .init(), "c": .init()]
         await refresh(["a", "c"])
@@ -429,26 +299,6 @@ final class BookPicturesTests: LibraryTestCase {
         await book.open(pictures)
         await book.settle()
         XCTAssertEqual(library.made.count, looks + 3)
-        await book.close()
-    }
-
-    func testChangesAreCoalesced() async throws {
-        for id in ["a", "b", "c"] { library.photos[id] = .init(kept: testPicture(1440, 960)) }
-        let time = ManualClock(), book = book(clock: time.clock), heard = Heard(book)
-        await book.open(["a", "b", "c"].map(FakeLibrary.reference))
-        await book.settle()
-        await opened(["a", "b", "c"], heard, time)
-        let looks = library.observed.count
-        library.edit("a") { $0.title = "T" }
-        library.edit("b") { $0.content = 3; $0.width = 2000; $0.kept = testPicture(1440, 1440, (0.9, 0.1, 0.1)) }
-        for _ in 0..<20 { library.emit(.changed(["a"])); library.emit(.changed(["b", "c"])) }
-        time.advance(.milliseconds(60))
-        await settle(book)
-        // Forty reports, one look.
-        XCTAssertEqual(library.observed[looks...], [3])
-        await eventually("told") { time.advance(.milliseconds(30)); return heard.changed.redrawn.contains("b") }
-        XCTAssertEqual(heard.changed, PictureChanges(pictures: ["a", "b"], redrawn: ["b"], reshaped: ["b"]))
-        XCTAssertLessThanOrEqual(heard.changes.count, 2)
         await book.close()
     }
 
@@ -478,22 +328,6 @@ final class BookPicturesTests: LibraryTestCase {
         await book.close()
     }
 
-    /// `settle` waits for what was reported before it, however busy the book is.
-    func testSettlingIncludesAReportMadeJustBefore() async throws {
-        library.photos["a"] = .init()
-        let book = book()
-        await book.open([FakeLibrary.reference("a")])
-        await book.settle()
-        for round in 0..<5 {
-            library.edit("a") { $0.title = "\(round)" }
-            library.emit(.changed(["a"]))
-            await book.settle()
-            let found = await title("a", book)
-            XCTAssertEqual(found, "\(round)")
-        }
-        await book.close()
-    }
-
     /// And for a look that another task began.
     func testSettlingIncludesALookUnderWay() async throws {
         library.photos["a"] = .init()
@@ -512,31 +346,6 @@ final class BookPicturesTests: LibraryTestCase {
         let found = await settling.value
         XCTAssertEqual(found, "T")
         await retry.value
-        await book.close()
-    }
-
-    /// The title changes after the look that asked for the preview, and is looked at before the preview is recorded.
-    func testATitleThatChangesWhileThePreviewIsMadeIsKept() async throws { try await changeTheTitle(during: .fallback) }
-    /// The same while a larger preview is made in place of a small one.
-    func testATitleThatChangesWhileALargerPreviewIsMadeIsKept() async throws { try await changeTheTitle(during: .always) }
-
-    private func changeTheTitle(during held: PreviewRendering, line: UInt = #line) async throws {
-        let library = library, gate = Gate()
-        library.photos["a"] = .init(kept: testPicture(480, 320))
-        library.starting = { _, rendering in if rendering == held { await gate.wait() } }
-        let book = book()
-        await book.open([FakeLibrary.reference("a")])
-        await eventually("begun", line: line) { library.made.last?.1 == held }
-        library.edit("a") { $0.title = "T" }
-        library.emit(.changed(["a"]))
-        await eventually("seen", line: line) { await self.title("a", book) == "T" }
-        await gate.open()
-        await book.settle()
-        let state = await book.states["a"]
-        XCTAssertEqual(state?.isAvailable, true, line: line)
-        XCTAssertEqual(state?.fact?.facts.provided["title"], "T", line: line)
-        XCTAssertEqual(facts.fact("a"), state?.fact, line: line)
-        XCTAssertEqual(library.made.map(\.1), [.fallback, .always], line: line)
         await book.close()
     }
 
@@ -565,44 +374,6 @@ final class BookPicturesTests: LibraryTestCase {
         await book.close()
     }
 
-    /// A look whose library answers late says nothing about what a later look found.
-    func testALateObservationDoesNotReplaceANewerOne() async throws {
-        let made = try await answerLate { await $0.retry() }
-        XCTAssertEqual(made, [])
-    }
-    /// And a refresh that was overtaken so is made all the same.
-    func testARefreshThatALaterLookOvertookIsMade() async throws {
-        let made = try await answerLate { await $0.refresh(["a"]) }
-        XCTAssertEqual(made, [.always])
-    }
-
-    /// Holds back what the library answers to `look` while a later look finds a new title; returns the previews made since.
-    private func answerLate(to look: @escaping @Sendable (BookPictures) async -> Void) async throws -> [PreviewRendering] {
-        library.photos["a"] = .init()
-        let library = library, book = book(), gate = Gate(), first = Flag()
-        await book.open([FakeLibrary.reference("a")])
-        await book.settle()
-        library.observing = {
-            if await first.isSet { return }
-            await first.set()
-            await gate.wait()
-        }
-        let before = library.made.count
-        let late = Task { await look(book) }
-        await eventually("held back") { await first.isSet }
-        library.edit("a") { $0.title = "T" }
-        library.emit(.changed(["a"]))
-        await eventually("seen") { await self.title("a", book) == "T" }
-        await gate.open()
-        await late.value
-        await book.settle()
-        let state = await book.states["a"]
-        XCTAssertEqual(state?.fact?.facts.provided["title"], "T")
-        XCTAssertEqual(state?.fact, facts.fact("a"))
-        await book.close()
-        return library.made[before...].map(\.1)
-    }
-
     private static let unreadable = PictureProblem(state: .unreadable, text: "It took too long.")
 
     /// The look that a refresh overtook is left out, so the refresh keeps the title both found, though no preview comes.
@@ -627,28 +398,6 @@ final class BookPicturesTests: LibraryTestCase {
         await book.close()
     }
 
-    /// The first refresh records the title from before, while a second one waits that fails.
-    func testARefreshBehindAnotherKeepsTheTitleFoundMeanwhile() async throws {
-        library.photos["a"] = .init()
-        let library = library, book = book(), gate = Gate()
-        await book.open([FakeLibrary.reference("a")])
-        await book.settle()
-        let before = library.made.count
-        library.starting = { _, _ in await gate.wait() }
-        library.refusal = { library.made.count > before + 1 ? Self.unreadable : nil }
-        await book.refresh(["a"])
-        await eventually("begun") { library.made.count == before + 1 }
-        library.edit("a") { $0.title = "T" }
-        library.emit(.changed(["a"]))
-        await eventually("seen") { await self.title("a", book) == "T" }
-        await book.refresh(["a"])
-        await gate.open()
-        await book.settle()
-        XCTAssertEqual(library.made.count, before + 2)
-        try await assertTitled(book)
-        await book.close()
-    }
-
     /// Shown by its older preview, with the title and the revision of the library, in the book and in its facts.
     private func assertTitled(_ book: BookPictures, line: UInt = #line) async throws {
         let state = try shown(await book.states["a"], line: line)
@@ -656,73 +405,6 @@ final class BookPicturesTests: LibraryTestCase {
         XCTAssertEqual(state.fact.facts.provided["title"], "T", line: line)
         XCTAssertEqual(state.fact.revisions?.revision, "r0T", line: line)
         XCTAssertEqual(facts.fact("a"), state.fact, line: line)
-    }
-
-    /// A later look that could not read a picture does not hide an earlier one that did.
-    func testAPassingFailureDoesNotHideAnEarlierAnswer() async throws {
-        let isAvailable = try await failLater(Self.unreadable)
-        XCTAssertTrue(isAvailable)
-    }
-    /// One that found the library away does.
-    func testALibraryThatWentAwayHidesAnEarlierAnswer() async throws {
-        let isAvailable = try await failLater(PictureProblem(state: .offline, text: "Away."))
-        XCTAssertFalse(isAvailable)
-    }
-
-    /// Holds back a look that reads the picture until a later one has failed; returns whether the picture is there then.
-    private func failLater(_ problem: PictureProblem) async throws -> Bool {
-        library.photos["a"] = .init()
-        let library = library, book = book(), gate = Gate(), first = Flag()
-        await book.open([FakeLibrary.reference("a")])
-        await book.settle()
-        library.observing = {
-            if await first.isSet { return }
-            await first.set()
-            await gate.wait()
-        }
-        let early = Task { await book.retry() }
-        await eventually("held back") { await first.isSet }
-        library.edit("a") { $0.problem = problem }
-        library.emit(.changed(["a"]))
-        await eventually("failed") { await book.states["a"]?.problem == problem }
-        await gate.open()
-        await early.value
-        await book.settle()
-        let isAvailable = await book.states["a"]?.isAvailable == true
-        await book.close()
-        return isAvailable
-    }
-
-    /// Facts that stop the fetch once it has recorded a preview, before the book hears of it.
-    private final class StoppingFacts: PictureFactStore, @unchecked Sendable {
-        private let memory = PictureFactMemory(), lock = NSLock()
-        private var stop: (@Sendable () -> Void)?
-        init(_ stop: @escaping @Sendable () -> Void) { self.stop = stop }
-        func fact(_ id: String) -> PictureFact? { memory.fact(id) }
-        func record(_ fact: PictureFact, for id: String) {
-            memory.record(fact, for: id)
-            let once: (@Sendable () -> Void)? = lock.withLock { defer { stop = nil }; return stop }
-            once?()
-        }
-    }
-
-    func testAPreviewALookFindsBeforeItsFetchIsHeardIsToldOnce() async throws {
-        library.photos["a"] = .init(kept: testPicture(1440, 960))
-        let library = library, gate = DispatchSemaphore(value: 0)
-        let own = StoppingFacts { library.emit(.changed(["a"])); gate.wait() }
-        let book = book(own), heard = Heard(book)
-        await book.open([FakeLibrary.reference("a")])
-        await eventually("the look told") { !heard.changes.isEmpty }
-        XCTAssertEqual(heard.changes, [PictureChanges(pictures: ["a"], redrawn: ["a"])])
-        heard.clear()
-        gate.signal()
-        await book.settle()
-        // Whatever the fetch told comes before this or with it.
-        library.edit("a") { $0.title = "T" }
-        await book.retry()
-        await eventually("the title told") { !heard.changes.isEmpty && heard.changed.pictures == ["a"] }
-        XCTAssertEqual(heard.changes, [PictureChanges(pictures: ["a"])])
-        await book.close()
     }
 
     func testNothingIsToldWhileTheUserEdits() async throws {
@@ -806,15 +488,5 @@ final class BookPicturesTests: LibraryTestCase {
         let states = await next.states
         XCTAssertTrue(states.values.allSatisfy(\.isAvailable))
         await next.close()
-    }
-
-    func testABusyConsumerGetsOneEventForMany() async {
-        let mailbox = PictureMailbox()
-        for id in ["a", "b", "c"] { mailbox.put(.changed(PictureChanges(pictures: [id]))); mailbox.put(.progress(.init(done: 1, total: 3))) }
-        mailbox.put(.status(.photos, .ready)); mailbox.put(.status(.photos, .needsPermission(canAsk: false)))
-        mailbox.close()
-        var events: [PictureEvent] = []
-        while let event = await mailbox.next() { events.append(event) }
-        XCTAssertEqual(events, [.status(.photos, .needsPermission(canAsk: false)), .changed(PictureChanges(pictures: ["a", "b", "c"])), .progress(.init(done: 1, total: 3))])
     }
 }

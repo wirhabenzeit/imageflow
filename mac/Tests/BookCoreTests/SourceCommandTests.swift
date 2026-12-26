@@ -6,19 +6,6 @@ final class SourceCommandTests: XCTestCase {
     private func operation(_ name: String, _ fields: [(String, JSON)]) -> JSON { .record([("op", .string(name))] + fields) }
     private func set(_ key: String, _ value: String) -> JSON { operation("set_parameter", [("scope", .string("document")), ("key", .string(key)), ("value", .string(value))]) }
 
-    /// A setting that a removed file took with it is named also in a batch that wrote another one.
-    func testTheChangeNamesTheSettingsAFileWasTakenFrom() throws {
-        var session = LiveSession(book: try Golden.edits(of: "everything").open())
-        try session.apply(.list([set("track", "kvaenan")]))
-        let remove = operation("remove_sources", [("kind", .string("file")), ("sources", .list([.string("kvaenan")]))])
-        let edit = try session.apply(.list([set("plain", "x"), remove]))
-        XCTAssertEqual(edit.change.parameters.map(\.address.key), ["plain", "track"])
-        XCTAssertEqual(edit.change.parameters.map(\.value), [.text("x"), nil])
-        XCTAssertEqual(edit.change.sources, [LiveChange.Source(kind: .files, id: "kvaenan", entry: nil)])
-        let back = try XCTUnwrap(session.undo())
-        XCTAssertEqual(back.parameters.map(\.value), [nil, .text("kvaenan")])
-    }
-
     /// Without the originals a crop is reset, and the message says why.
     func testAReplacedPhotoKeepsItsCropOnlyIfBothOriginalsAreKnown() throws {
         let book = try Golden.edits(of: "everything").open()

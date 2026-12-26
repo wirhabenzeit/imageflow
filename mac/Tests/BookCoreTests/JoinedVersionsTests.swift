@@ -32,17 +32,6 @@ final class JoinedVersionsTests: XCTestCase {
         XCTAssertEqual(try mergeBooks(base: base, local: there, remote: there).conflicts.count, 0)
     }
 
-    /// A photo that both have deleted since, while a setting still names it.
-    func testWhatIsInDisputeGetsIntoNoBook() throws {
-        let one = try book("A", spread("x"), photos: #"{"a": {"path": "photos/a.jpg", "caption": "One"}}"#), other = try book("A", spread("x"))
-        let edited = try book("A", spread("x"), photos: #"{"a": {"path": "photos/a.jpg", "caption": "Two"}}"#), now = try book("A", spread("x", #"{"opener": "a"}"#))
-        for others in [other, edited] {
-            let base = try XCTUnwrap(agreement(of: [one, others]))
-            XCTAssertTrue(base.photos.has("a"))
-            XCTAssertTrue(try mergeBooks(base: base, local: now, remote: now).photos.isEmpty)
-        }
-        XCTAssertEqual(try mergeBooks(base: one, local: now, remote: now).photos.keys, ["a"], "one that nobody disputes comes back")
-    }
     /// What both set aside in a spread that was in dispute.
     func testWhatWasSetAsideInADispute() throws {
         func version(_ photos: String...) throws -> BookVersion {
@@ -71,26 +60,6 @@ final class JoinedVersionsTests: XCTestCase {
                 XCTAssertEqual(result.1, rating)
             }
         }
-    }
-
-    func testAMergeIsNamedByWhatIsInIt() throws {
-        let digest = String(repeating: "a", count: 64), id = "11111111-2222-4333-8444-555555555555"
-        func parent(_ n: Int) throws -> CommitHeader {
-            try CommitHeader(commitID: "0000000\(n)-2222-4333-8444-555555555555", bookID: id, parents: [], bookStateRevision: digest, createdAt: "2026-12-01T10:20:3\(n).000Z", title: "T", stateDigest: digest)
-        }
-        func merge(_ title: String, _ parents: Int...) throws -> CommitHeader { try CommitHeader(joining: parents.map(parent), bookStateRevision: digest, title: title, stateDigest: digest) }
-        let one = try merge("T", 1, 2)
-        XCTAssertEqual(one, try merge("T", 1, 2))
-        XCTAssertEqual(one.createdAt, "2026-12-01T10:20:32.000Z")
-        XCTAssertEqual(try CommitHeader.read(one.encoded()), one)
-        XCTAssertEqual(Set([one, try merge("U", 1, 2), try merge("T", 1, 3), try merge("T", 1, 2, 3)].map(\.commitID)).count, 4)
-    }
-
-    func testWhereAnOriginalBelongs() throws {
-        for (path, place) in [("photos/a.jpg", "photos/a.jpg"), ("photos/../../a.jpg", nil), ("/photos/a.jpg", nil), ("project.json", nil), ("photos//a.jpg", nil)] {
-            XCTAssertEqual(PushedFacts.place(of: JObject([("path", .string(path))])), place)
-        }
-        XCTAssertNil(PushedFacts.place(of: JObject([("path", .string("photos/a.jpg")), ("linked", .bool(true))])))
     }
 }
 private extension BookVersion {

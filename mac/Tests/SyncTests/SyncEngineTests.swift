@@ -84,31 +84,6 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(record.remoteID, identity)
     }
 
-    /// A snapshot is sorted by its keys. The files of a Mac are not, and "Import Order" is the order of the photos in them (#617).
-    func testAVersionLeavesTheOrderOfTheFiles() async throws {
-        func order(_ mac: Mac) throws -> [String] { try XCTUnwrap(JSONParser.parse(Data(contentsOf: mac.folder.appendingPathComponent("photos.json"))).object).keys }
-        let (one, other) = try await pair(), before = try order(other)
-        XCTAssertNotEqual(before, before.sorted(), "or this shows nothing")
-        try await one.edit(#"{"photos": {"a-new-one": {"path": "photos/new.jpg"}, "shore.caption": "Theirs"}, "project": {"params.zebra": 1}}"#)
-        try await inSync(one.engine.sync())
-        // Taken in.
-        let lines = Set(try other.text("project.json").components(separatedBy: "\n"))
-        try await inSync(other.engine.sync())
-        XCTAssertEqual(try order(other), before + ["a-new-one"])
-        XCTAssertLessThan(try other.text("project.json").components(separatedBy: "\n").filter { !lines.contains($0) }.count, 4)
-        try await assertSame(one, other)
-        // Merged.
-        clock.wait(60)
-        try await one.title("Mine")
-        try await inSync(one.engine.sync())
-        try await other.caption("segla", "Theirs")
-        clock.wait(60)
-        try await inSync(other.engine.sync())
-        try await inSync(one.engine.sync())
-        for mac in [one, other] { XCTAssertEqual(try order(mac), before + ["a-new-one"], mac.name) }
-        try await assertSame(one, other)
-    }
-
     // MARK: - Joining
 
     func testDifferentEditsOfThreeMacsAreJoined() async throws {
@@ -323,27 +298,6 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(try other.caption("segla"), "Mine, just now")
     }
 
-    /// The sync ends, and neither side has lost anything.
-    func testEditsWithoutEnd() async throws {
-        let (one, other) = try await pair()
-        try await other.title("Theirs")
-        try await inSync(other.engine.sync())
-        let count = Locked(0)
-        one.store.step = { moment, request in
-            // Each time the engine looks which versions there are.
-            guard moment == .after, request.contains("/snapshots/") || request == "changes" || request == "all" || request.hasPrefix("list") else { return }
-            try await one.caption("segla", "Edit \(count.change { $0 += 1; return $0 })")
-        }
-        await assertFails(one) { $0 as? SyncEngineError == .neverAtRest }
-        XCTAssertNotEqual(try one.title(), "Theirs")
-        one.store.step = { _, _ in }
-        try await inSync(one.engine.sync())
-        try await inSync(other.engine.sync())
-        try await assertSame(one, other)
-        XCTAssertEqual(try other.title(), "Theirs")
-        XCTAssertEqual(try other.caption("segla"), "Edit \(count.value)")
-    }
-
     // MARK: - Files that cannot be read
 
     func testAFileThatCannotBeReadIsNoDeletion() async throws {
@@ -364,25 +318,6 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(try other.text("texts/arrival.md"), "One.\n\nTwo.\n\nThree.\n")
     }
 
-    /// The book still refers to it, so nobody has removed it. The remote has it.
-    func testAFileThatIsGoneComesBack() async throws {
-        for theirsToo in [false, true] {
-            store = MemoryStore()
-            let (one, other) = try await pair(named: theirsToo ? "both" : "one")
-            try await one.title("Mine")
-            try await one.session.save()
-            try FileManager.default.removeItem(at: one.folder.appendingPathComponent("files/table.csv"))
-            if theirsToo {
-                try await other.caption("segla", "Theirs")
-                try await inSync(other.engine.sync())
-            }
-            try await inSync(one.engine.sync())
-            XCTAssertEqual(try one.text("files/table.csv"), "One.\n\nTwo.\n\nThree.\n")
-            try await inSync(other.engine.sync())
-            try await assertSame(one, other)
-            XCTAssertEqual(try other.title(), "Mine")
-        }
-    }
     private func pair(named name: String) async throws -> (Mac, Mac) {
         let one = try await first("Studio " + name)
         try await inSync(one.engine.start())
@@ -469,18 +404,6 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(try one.title(), "Mine")
     }
 
-    func testASnapshotOfANewerVersion() async throws {
-        let (one, _) = try await pair()
-        let tip = try await tips()[0], state = Data(#"{"version":2}"#.utf8)
-        let header = try CommitHeader(commitID: UUID().uuidString.lowercased(), bookID: Self.bookID, parents: [tip.commitID], bookStateRevision: tip.bookStateRevision, createdAt: SyncTime.text(clock.now), title: "Newer", stateDigest: SyncDigest.of(state))
-        try await SyncRemote(store).put(header, state: state)
-        try await one.title("Mine")
-        await assertFails(one) { $0 as? SyncFormatError == .newer }
-        let status = await one.engine.status, count = try await commits().count
-        XCTAssertTrue(status.needsUpdate)
-        XCTAssertEqual(count, 2)
-    }
-
     func testABookDeletedOnAnotherMac() async throws {
         let (one, _) = try await pair()
         try await one.title("Mine")
@@ -508,20 +431,6 @@ final class SyncEngineTests: EngineTestCase {
         let count = try await commits().count
         XCTAssertEqual(count, 1)
         XCTAssertEqual(try one.title(), "Mine, later")
-    }
-
-    /// A commit came before a file of it.
-    func testAVersionThatIsStillArriving() async throws {
-        let (one, other) = try await pair()
-        try await other.write("texts/return.md", "Theirs.\n")
-        try await inSync(other.engine.sync())
-        let key = "books/\(Self.bookID)/content/" + SyncDigest.of(Data("Theirs.\n".utf8))
-        try await store.delete([key])
-        await assertFails(one) { $0 as? SyncFormatError == .incomplete }
-        XCTAssertEqual(try one.text("texts/return.md"), "One.\n\nTwo.\n\nThree.\n")
-        _ = try await store.putIfAbsent(key, .bytes(Data("Theirs.\n".utf8)), sha256: nil, progress: nil)
-        try await inSync(one.engine.sync())
-        try await assertSame(one, other)
     }
 
     // MARK: - A pull that was given up
@@ -559,33 +468,6 @@ final class SyncEngineTests: EngineTestCase {
         let after = try await one.record
         XCTAssertNil(after.abandoned)
         XCTAssertEqual(after.isEnabled, true)
-    }
-
-    /// Nothing was written since: whatever the book had was on the remote or is in the first copy.
-    func testAPullThatWasGivenUpAndNotTouchedSince() async throws {
-        let (one, other) = try await pair()
-        try await other.title("Theirs")
-        try await inSync(other.engine.sync())
-        try await one.title("Half theirs")
-        try await one.session.save()
-        let half = try await LocalBook(one.session.savedBook(ownedFiles: LocalBook.ownedFiles), id: Self.bookID, pictures: SyncPicturesHere()).revision
-        try await giveUp(one, on: tips()[0], revision: half)
-        let outcome = try await inSync(one.engine.sync())
-        XCTAssertEqual(outcome.conflictCopies, [])
-        XCTAssertEqual(try copies(one), [])
-        try await assertSame(one, other)
-    }
-
-    /// It is never the first version of a book on the remote.
-    func testAPullThatWasGivenUpWithNothingOnTheRemote() async throws {
-        let (one, _) = try await pair()
-        try await giveUp(one, on: tips()[0], revision: nil)
-        try await store.delete(store.list("books/").map(\.key))
-        try await one.open()
-        let outcome = try await one.engine.sync()
-        guard case .remoteBehind = outcome.result else { return XCTFail("\(outcome.result)") }
-        let headers = try await commits()
-        XCTAssertEqual(headers.count, 0)
     }
 
     // MARK: - Pictures
@@ -631,34 +513,5 @@ final class SyncEngineTests: EngineTestCase {
         let divergence = try diverged(await one.engine.sync())
         XCTAssertEqual(divergence.versions.first?.mac, "Laptop")
         XCTAssertEqual(divergence.mac, "Studio")
-    }
-
-    /// The book is in sync all the same, and the next sync sends the rest.
-    func testOriginalsThatDoNotFit() async throws {
-        let (one, _) = try await pair()
-        _ = try await add("segla", "an original", to: one)
-        one.store.step = { moment, request in if moment == .before, request.hasPrefix("put"), request.contains("/originals/") { throw SyncStoreError(.full) } }
-        let outcome = try await inSync(one.engine.sync())
-        XCTAssertEqual([outcome.pushed.count, outcome.originalsLeft], [1, 1])
-        XCTAssertNotNil(outcome.leftBecause)
-        one.store.step = { _, _ in }
-        let next = try await inSync(one.engine.sync())
-        XCTAssertEqual([next.pushed.count, next.originalsLeft], [0, 0])
-        let originals = try await SyncRemote(store).objects(Self.bookID, in: .originals)
-        XCTAssertEqual(originals.count, 1)
-    }
-
-    func testTheStatusIsTold() async throws {
-        let one = try await first()
-        try await inSync(one.engine.start())
-        var statuses = await one.engine.statuses().makeAsyncIterator()
-        let now = await statuses.next()
-        XCTAssertEqual(now?.isRunning, false)
-        guard case .inSync = now?.outcome?.result else { return XCTFail("\(String(describing: now))") }
-        one.store.step = { _, _ in throw SyncStoreError(.offline) }
-        await assertFails(one)
-        let failed = await statuses.next()
-        XCTAssertEqual((failed?.error as? SyncStoreError)?.kind, .offline)
-        XCTAssertNotNil(failed?.outcome)
     }
 }

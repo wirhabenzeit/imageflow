@@ -1,65 +1,23 @@
 // The message channel between the editor page and the app (README, "The channel between the page and the app"), in the
 // real app on a disposable starter book: the edit bar follows a selection made in the page, nothing done to a stuck page
-// is lost, a drop shows in the strip although the page goes before it can say so, a request in flight when the page
+// is lost, a drop shows in the strip although the page never answers it, a request in flight when the page
 // reloads or its renderer ends gets its error, and what template code sends from its frame is refused.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/page-channel.mjs [--webkit] [--measure]
-// (opens a window; the Mac must be unlocked). --measure also prints round-trip times and the edit bar's delay.
+// Usage: npm run build && bash mac/build.sh && node mac/checks/page-channel.mjs [--measure]
+// --measure also prints round-trip times and the edit bar's delay.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { appendFile, mkdtemp, rm } from 'node:fs/promises';
-import { loadavg, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
+import { appendFile } from 'node:fs/promises';
+import { loadavg } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { withApp } from './document-app.mjs';
 
-const webkit = process.argv.includes('--webkit');
-let child, dir, exited, pending, book;
-async function launch() {
-  dir = await mkdtemp(join(tmpdir(), 'imageflow-page-channel-'));
-  pending = book = undefined;
-  child = spawn(resolve(`.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`),
-    ['--work', dir, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
-      ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking'])],
-    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') },
-      stdio: ['pipe', 'ignore', 'pipe'], detached: true });
-  exited = new Promise(done => child.once('exit', done));
-  createInterface({ input: child.stderr }).on('line', line => {
-    if (line.startsWith('TEST ')) return pending?.(JSON.parse(line.slice(5)));
-    console.error(line);
-    book ??= /^ImageFlow document service book: (.+)$/.exec(line)?.[1];
-  });
-}
-async function end() {
-  if (child?.exitCode === null) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
-  }
-  await rm(dir, { recursive: true, force: true });
-}
-function request(command) {
-  return new Promise((done, reject) => {
-    const timer = setTimeout(() => reject(new Error('No reply to ' + JSON.stringify(command))), 30000);
-    pending = result => {
-      clearTimeout(timer);
-      pending = undefined;
-      if (result.error) reject(new Error(result.error));
-      else done(result);
-    };
-    child.stdin.write(JSON.stringify(command) + '\n');
-  });
-}
+let app;
+const request = command => app.request(command);
 const evaluate = async script => (await request({ cmd: 'eval', script })).result;
 const page = (op, more) => request({ cmd: 'page', op, ...more });
 const sidebar = (op, more) => request({ cmd: 'sidebar', op, ...more });
-async function until(what, read, done, timeout = 60000) {
-  const deadline = Date.now() + timeout;
-  let value;
-  do {
-    value = await read();
-    if (done(value)) return value;
-    await sleep(100);
-  } while (Date.now() < deadline);
-  throw new Error(what + ' did not happen: ' + JSON.stringify(value));
-}
+const until = (...what) => app.until(...what);
 const settled = (more = () => true) => until('The app settling', () => sidebar('state'),
   state => state.ready && state.rendered && state.aligned && more(state), 120000);
 const live = spread => until('The live sheet', () => evaluate(
@@ -88,9 +46,9 @@ async function checkRequests() {
   }
   assert.equal((await page('ping', { send: 3_000_000 })).failed, 'too-large');
   assert.equal((await page('ping', { length: 3_000_000 })).failed, 'too-large');
-  // The page asks the app: one request it answers, one of a kind that is only kept for the edit path.
+  // The page asks the app: one request it answers, one of a kind that is only reserved.
   await evaluate(`(window.__asked = [], void window.__imageflowChannel.request('ping', { text: 'from the page “ü” 📷' }).then(r => __asked.push(r.text)),
-    void window.__imageflowChannel.request('requestEdit', {}).catch(e => __asked.push(e.code)))`);
+    void window.__imageflowChannel.request('readBook', {}).catch(e => __asked.push(e.code)))`);
   assert.deepEqual(JSON.parse(await until('The app answering', () => evaluate('JSON.stringify(window.__asked)'), value => JSON.parse(value).length === 2)).sort(),
     ['from the page “ü” 📷', 'unknown-kind']);
   await page('note', { text: 'there and back' });
@@ -99,7 +57,7 @@ async function checkRequests() {
 
 async function checkEditBar(ids) {
   const open = await heroClick();
-  assert.equal(open.editing, true, 'the service is not told that the user edits');
+  assert.equal(open.editing, true, 'the app is not told that the user edits');
   assert.equal(await evaluate(closeEditor), 'true');
   assert.equal((await bar('none')).editing, false);
   const other = ids.indexOf('headlands');
@@ -128,7 +86,7 @@ async function checkSlowPage() {
   await sleep(1500);
 }
 
-/** Another sheet chosen right after zooming: the document service finishes the editor, and the zooms come first. */
+/** Another sheet chosen right after zooming: the editor is finished, and the zooms come first. */
 async function checkZoomThenSheet(ids) {
   const show = async spread => {
     const sheet = ids.indexOf(spread);
@@ -137,12 +95,6 @@ async function checkZoomThenSheet(ids) {
     await live(spread);
   };
   for (const [factor, stuck] of [[1.006, 1500], [1 / 1.006, 0]]) {
-    // WebKit does not lay out a window nobody sees (covered, or the Mac locked). The page then goes on with the places of
-    // the sheet before, and a click on a sheet it comes back to lands on that one.
-    if (factor < 1 && await evaluate('String(document.hidden)') === 'true') {
-      console.log('The window is hidden: left out the zoom on a page that is not stuck');
-      return;
-    }
     await show('headlands');
     const before = await heroZoom('headlands');
     await heroClick();
@@ -160,36 +112,17 @@ async function photoElsewhere() {
   return { sheet, id: Object.keys(photoPlaces).find(photo => !photoPlaces[photo].includes(sheet)) };
 }
 
-/** A page that takes a drop and says nothing, neither that it did nor that it saved: the strip still shows the place. */
+/** A page that takes a drop and never says that it did: the strip still shows the place. */
 async function checkDropWithoutAnswer() {
   const { sheet, id } = await photoElsewhere();
-  await evaluate(`(() => { const channel = window.__imageflowChannel, event = channel.event, bridge = window.__imageflowDrag, drop = bridge.drop;
-    channel.event = (kind, state) => { if (kind !== 'saved') event(kind, state); };
+  await evaluate(`(() => { const bridge = window.__imageflowDrag, drop = bridge.drop;
     bridge.drop = (...all) => { drop(...all); return new Promise(() => {}); };
-    window.__restore = () => { channel.event = event; bridge.drop = drop; }; return true; })()`);
+    window.__restore = () => { bridge.drop = drop; }; return true; })()`);
   const { dropped } = await request({ cmd: 'assets', op: 'drop', kind: 'photo', id, x: 0.5, y: 0.5 });
   assert.equal(dropped, false, 'the drop was answered');
   await until('The strip showing the drop nobody answered', async () => (await request({ cmd: 'assets', op: 'peek' })).photoPlaces[id],
     places => places.includes(sheet), 5000);
   await evaluate('(window.__restore(), true)');
-  await settled();
-}
-
-/** A page that goes between saving a drop and saying so: the strip shows the new place all the same. */
-async function checkDropBeforeReload() {
-  const { sheet, id } = await photoElsewhere();
-  const { page: old } = await page('state');
-  await evaluate(`(() => { const channel = window.__imageflowChannel, event = channel.event;
-    channel.event = (kind, state) => { if (kind === 'saved') location.reload(); else event(kind, state); }; return true; })()`);
-  const { dropped } = await request({ cmd: 'assets', op: 'drop', kind: 'photo', id, x: 0.5, y: 0.5 });
-  assert.equal(dropped, true, 'the editor refused the drop');
-  await until('The new page connecting', () => page('state'), state => state.connected && state.page !== old);
-  // `peek` reads nothing anew, unlike `state`.
-  await until('The strip showing where the photo is now', async () => (await request({ cmd: 'assets', op: 'peek' })).photoPlaces[id],
-    places => places.includes(sheet), 9000).catch(async error => {
-    const { photoPlaces: read } = await request({ cmd: 'assets', op: 'state' }).then(() => sleep(1000)).then(() => request({ cmd: 'assets', op: 'peek' }));
-    throw new Error(`${error.message}; ${id} on ${sheet}; read anew: ${read[id]}`);
-  });
   await settled();
 }
 
@@ -214,7 +147,7 @@ const forger = `
 
 async function checkTemplateFrame() {
   const before = await settled();
-  await appendFile(join(book, 'template/index.tsx'), forger);
+  await appendFile(join(app.book, 'template/index.tsx'), forger);
   await settled(state => state.revision !== before.revision);
   const { page: name, refused, barVersion } = await page('state');
   // The strongest forgery there is: the page's own name and a number far ahead, neither of which a frame can learn.
@@ -238,8 +171,7 @@ async function checkTemplateFrame() {
   };
   const said = await ask();
   console.log('A template frame reaches', said[0]);
-  // In CEF only the page has the function; WebKit gives its handler to every frame.
-  if (!webkit) assert.ok(said.every(frame => frame.binding === 'undefined'), 'a template frame can call the app');
+  assert.ok(said.every(frame => frame.binding === 'undefined'), 'a template frame can call the app');
   // That is one barrier. The other is that the app listens to the page's own context alone: with the function in every
   // frame there is, a blank one of the page's own origin included, each text is refused.
   await evaluate(`(document.body.append(Object.assign(document.createElement('iframe'), { id: 'forger' })), true)`);
@@ -282,7 +214,7 @@ async function checkReload() {
 function renderers() {
   return execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command=']).toString().split('\n').flatMap(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+.*--type=renderer/.exec(line);
-    return match && Number(match[2]) === child.pid ? [Number(match[1])] : [];
+    return match && Number(match[2]) === app.child.pid ? [Number(match[1])] : [];
   });
 }
 async function checkCrash() {
@@ -321,33 +253,25 @@ async function measure(ids) {
   console.log(JSON.stringify({ editBarDelay: stats(delays), load: load() }));
 }
 
-/** The app with its starter book open in the editor; the sheets' ids. */
-async function open() {
-  await launch();
-  await until('The editor opening', async () => book ? (await sidebar('state')).ready : false, Boolean, 120000);
-  const { ids } = await settled();
-  await live('title');
-  return ids;
-}
+const opened = async () => { const { ids } = await settled(); await live('title'); return ids; };
 
-try {
-  const ids = await open();
+await withApp({}, async window => {
+  app = window;
+  const ids = await opened();
   await checkRequests();
   await checkEditBar(ids);
   await checkSlowPage();
   await checkDropWithoutAnswer();
-  await checkDropBeforeReload();
   await checkTemplateFrame();
   await checkReload();
   await page('hold', { waitMs: 30000 });
-  await request({ cmd: 'close' });
-  assert.equal(await Promise.race([exited, sleep(30000, 'running')]), 0, 'the app did not quit with a request in flight');
-  await end();
-  // On an app of its own: in WebKit, a page that was reloaded in a window nobody sees takes no clicks.
-  await checkZoomThenSheet(await open());
+  await app.quit();
+});
+await withApp({}, async window => {
+  app = window;
+  const ids = await opened();
+  await checkZoomThenSheet(ids);
   if (process.argv.includes('--measure')) await measure(ids);
-  if (!webkit) await checkCrash();
-  console.log('Page channel check passed');
-} finally {
-  await end();
-}
+  await checkCrash();
+});
+console.log('Page channel check passed');

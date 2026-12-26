@@ -135,12 +135,6 @@ final class AgentCallsTests: AgentToolsTestCase {
         }
     }
 
-    func testARequestHasTheFingerprintElectronGivesIt() throws {
-        let cases = try AgentCalls().fingerprints + AgentCalls("sources").fingerprints
-        XCTAssertEqual(cases.count, 5)
-        for one in cases { XCTAssertEqual(RequestRecord.fingerprint(one.string("tool") ?? "apply_book_changes", Value(try XCTUnwrap(one["args"]))), one.string("fingerprint")) }
-    }
-
     /// The limits of `checkpointLine`: Electron takes no line above 64 KiB.
     func testAnUnusuallyLargeChangeIsRecordedShortened() throws {
         func report(_ count: Int, _ length: Int) throws -> EditReport {

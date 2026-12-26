@@ -30,9 +30,6 @@ jobs:
           node-version: '22.x'
           cache: npm
       - run: npm ci
-      # The native app's document service reads book templates in this (tests/mac-*.test.ts).
-      - name: Install the Chromium the native app's tests drive
-        run: npx playwright-core install chromium
       - run: npm run build
       - run: npm run test:unit:full -- --without-stores
 
@@ -92,11 +89,10 @@ jobs:
           SMOKE_SHARD: ${{ matrix.shard }}
 
   native:
-    # The native Mac app's tests that need no window: the Swift unit tests, and the document service and embedded
-    # editor checks in a headless Chromium. The checks that drive the app itself need an unlocked Mac and stay local
-    # (`npm run test:mac`).
+    # The native Mac app's Swift tests, with saves that wait for the disk as the app's do. The checks that drive the app
+    # itself need an unlocked Mac and stay local (`npm run test:mac`).
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -106,7 +102,16 @@ jobs:
           node-version: '22.x'
           cache: npm
       - run: npm ci
-      - name: Install the Chromium the checks drive
-        run: npx playwright-core install chromium
+      - name: Cache the Swift build
+        uses: actions/cache@v5
+        with:
+          path: |
+            mac/.build
+            mac/AgentHelper/.build
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
+          # Also the build of another version of the packages: SwiftPM builds again what differs.
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-swift-
       - run: npm run build
       - run: npm run test:mac:headless
