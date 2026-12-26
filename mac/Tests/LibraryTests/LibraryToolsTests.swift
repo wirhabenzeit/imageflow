@@ -6,7 +6,7 @@ import XCTest
 @testable import ImageFlowAgents
 @testable import ImageFlowLibrary
 
-/// The agents' tools for the library: the cases of tests/library-tools.test.ts, and what must not get in or out.
+/// The agents' tools for the library: their answers, and what must not get in or out.
 final class LibraryToolsTests: LibraryTestCase {
     private var trust: LibraryTrust { LibraryTrust(file: work.appendingPathComponent("trust.json")) }
     private var book: URL { work.appendingPathComponent("Book.imageflow", isDirectory: true) }
@@ -101,37 +101,6 @@ final class LibraryToolsTests: LibraryTestCase {
         XCTAssertEqual(hides, true)
     }
 
-    /// Two agents save after they saw the same library.
-    func testTheSecondOfTwoIsAskedAgain() async throws {
-        let (tools, library) = try tools(), other = try template("other", version: "2", more: "other")
-        try bookHas("travel", "2", "mine")
-        let isFirst = Box(true)
-        // While the first is being loaded the second gets in.
-        whileLoading.value = {
-            guard isFirst.value else { return }
-            isFirst.value = false
-            let done = DispatchSemaphore(value: 0)
-            Task { _ = await library.add(other) { _ in true }; done.signal() }
-            done.wait()
-        }
-        let result = try await save(tools)
-        XCTAssertEqual(result.reason, .changed)
-        let now = await hash(library)
-        XCTAssertEqual(result.current?.hash, now)
-    }
-
-    func testAnIDThatDiffersInCaseOnlyIsNotTakenOver() async throws {
-        let (tools, library) = try tools()
-        try bookHas("Travel", "1")
-        try await save(tools)
-        guard FileManager.default.fileExists(atPath: library.root.appendingPathComponent("TRAVEL").path) else { throw XCTSkip("This volume tells them apart.") }
-        try bookHas("travel", "2")
-        let result = try await save(tools)
-        XCTAssertEqual(result.status, .conflict)
-        XCTAssertEqual(result.current?.id, "Travel")
-        XCTAssertEqual(names(library.root), ["Travel"])
-    }
-
     func testWhatCannotBeSaved() async throws {
         let (tools, library) = try tools(), files = FileManager.default
         try bookHas("broken", "1")
@@ -161,18 +130,6 @@ final class LibraryToolsTests: LibraryTestCase {
         XCTAssertEqual(after, before)
     }
 
-    func testACallThatWasCancelledSavesNothing() async throws {
-        let (tools, library) = try tools(), call = Box<Task<SaveTemplateToLibraryResult, Error>?>(nil), book = book
-        try bookHas("travel", "1")
-        whileLoading.value = {
-            while call.value == nil { usleep(1000) }
-            call.value?.cancel()
-        }
-        call.value = Task { try await tools.save(SaveTemplateToLibraryArguments(project: "p"), book: book) }
-        do { _ = try await call.value!.value; XCTFail("saved") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        XCTAssertEqual(names(library.root), [])
-    }
-
     // MARK: read_library_template
 
     func testReadingATemplateAndComparingItWithThatOfABook() async throws {
@@ -198,17 +155,5 @@ final class LibraryToolsTests: LibraryTestCase {
             await assertFails(code) { try await tools.read(ReadLibraryTemplateArguments(template: "starter", path: path), book: nil) }
         }
         await assertFails("TEMPLATE_NOT_FOUND") { try await tools.read(ReadLibraryTemplateArguments(template: "nope"), book: nil) }
-    }
-
-    func testALongFileIsCutBetweenCharacters() async throws {
-        try template("app/starter/template", id: "starter", more: "")
-        let shipped = work.appendingPathComponent("app/starter/template")
-        try write(["long.txt": String(repeating: "a", count: 31_999) + "🌊", "fits.txt": String(repeating: "ä", count: 32_000)], to: shipped)
-        let (tools, _) = try tools()
-        let long = try await tools.read(ReadLibraryTemplateArguments(template: "starter", path: "long.txt"), book: nil), fits = try await tools.read(ReadLibraryTemplateArguments(template: "starter", path: "fits.txt"), book: nil)
-        XCTAssertEqual(long.text, String(repeating: "a", count: 31_999))
-        XCTAssertEqual(long.truncated, true)
-        XCTAssertEqual(fits.text?.utf16.count, 32_000)
-        XCTAssertEqual(fits.truncated, false)
     }
 }

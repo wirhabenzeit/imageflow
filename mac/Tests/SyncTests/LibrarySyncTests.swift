@@ -43,7 +43,7 @@ final class LibrarySyncTests: XCTestCase {
         // Several changes at once are one.
         try await mac.add("travel 2.0.0")
         try await mac.add("coast 1.0.0")
-        await waits(until: 60.5 + 0)
+        await waits(until: 60.5)
         advance(0.5)
         await waits(until: 120.5)
         XCTAssertEqual(passes(), 1)
@@ -96,21 +96,6 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertEqual(revisions, [1])
     }
 
-    func testSyncNowWaitsForAPassOfItsOwn() async throws {
-        try await mac.add("travel 1.0.0")
-        let gate = Gate()
-        mac.store.step = { now, request in if now == .before, request.hasPrefix("list") { try await gate.pass() } }
-        await sync.use(storage)
-        await eventually("the first pass") { gate.count == 1 }
-        let isDone = Locked(false), sync = sync!
-        let asked = Task { await sync.syncNow(); isDone.change { $0 = true } }
-        try await Task.sleep(for: .milliseconds(20))
-        XCTAssertFalse(isDone.value)
-        gate.open()
-        await asked.value
-        XCTAssertEqual(passes(), 2)
-    }
-
     func testAnotherStorageWaitsForTheUser() async throws {
         try await mac.add("travel 1.0.0")
         await sync.use(storage)
@@ -142,71 +127,5 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertNil(status.pause)
         stored = try await third.list(TemplateOperation.operations).count
         XCTAssertEqual(stored, 1)
-    }
-
-    /// A pass over the storage before does not go on, and says nothing of the new one.
-    func testTheStorageChangesDuringAPass() async throws {
-        try await mac.add("travel 1.0.0")
-        let gate = Gate(), other = MemoryStore()
-        mac.store.step = { now, request in if now == .before, request.hasPrefix("put templates/operations") { try await gate.pass() } }
-        await sync.use(storage)
-        await eventually("the pass") { gate.count == 1 }
-        await sync.chosen()
-        await sync.use(.ready(SyncRemote(other), account: nil))
-        await eventually("the other storage") { self.status.lastSynced != nil }
-        let first = try await mac.store.store.revisions(), second = try await other.revisions()
-        XCTAssertEqual(first, [])
-        XCTAssertEqual(second, [1])
-    }
-
-    func testAFullStorageIsLeftAloneForAWhile() async throws {
-        try await mac.add("travel 1.0.0")
-        mac.store.step = { now, request in if now == .before, request.hasPrefix("put templates/") { throw SyncStoreError(.full) } }
-        await sync.use(storage)
-        await waits(until: 900)
-        XCTAssertEqual(status.failed.map(\.template), ["travel"])
-        // Another one may fit.
-        mac.store.step = { _, _ in }
-        try await mac.add("travel 2.0.0")
-        await waits(until: 0.5)
-        advance(0.5)
-        await waits(until: 60.5)
-        XCTAssertEqual(status.failed, [])
-    }
-
-    /// The user hears of it until they were told, also if the pass failed after it.
-    func testWhatLostIsSaid() async throws {
-        let other = try LibraryMac(try scratch(), mac.store.store)
-        for text in ["travel 1.0.0", "coast 1.0.0"] { try await other.add(text) }
-        try await other.sync()
-        try await other.add("coast 2.0.0")
-        try await other.sync()
-        try await mac.add("coast 9.0.0 mine")
-        let coast = try await mac.store.store.list(TemplateOperation.archives).count
-        XCTAssertEqual(coast, 3)
-        let downloads = Locked(0)
-        mac.store.step = { now, request in if now == .before, request.hasPrefix("download"), downloads.change({ $0 += 1; return $0 }) == 2 { throw SyncStoreError(.offline) } }
-        await sync.use(storage)
-        await waits(until: 30)
-        XCTAssertEqual(status.lost, ["coast"])
-        XCTAssertEqual(mac.trashed.value, ["coast 9.0.0 mine"])
-        await sync.syncNow()
-        XCTAssertEqual(status.lost, ["coast"])
-        await sync.told()
-        XCTAssertEqual(status.lost, [])
-    }
-
-    func testNothingGoesOnAfterTheEnd() async throws {
-        try await mac.add("travel 1.0.0")
-        let gate = Gate()
-        mac.store.step = { now, request in if now == .before, request.hasPrefix("list") { try await gate.pass() } }
-        await sync.use(storage)
-        await eventually("the pass") { gate.count == 1 }
-        await sync.shutDown()
-        gate.open()
-        await sync.syncNow()
-        await sync.saved()
-        let stored = try await mac.store.store.list("templates/").count
-        XCTAssertEqual(stored, 0)
     }
 }

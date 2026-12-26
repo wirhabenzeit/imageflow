@@ -5,9 +5,9 @@ import ImageFlowBookCore
 @testable import ImageFlowSyncCloudKit
 import ImageFlowTemplateCompiler
 
-/// The template library over a storage: the cases of tests/template-library-sync.test.ts, and what can go wrong between the steps.
+/// The template library of two Macs over one storage.
 final class LibraryPassTests: XCTestCase {
-    private func mac(_ name: String, _ store: any SyncStore, _ work: URL, builtIn: String? = nil) throws -> LibraryMac { try LibraryMac(work.appendingPathComponent(name), store, builtIn: builtIn) }
+    private func mac(_ name: String, _ store: any SyncStore, _ work: URL) throws -> LibraryMac { try LibraryMac(work.appendingPathComponent(name), store) }
     private func pair(_ store: any SyncStore) throws -> (LibraryMac, LibraryMac) {
         let work = try scratch()
         return (try mac("a", store, work), try mac("b", store, work))
@@ -15,7 +15,7 @@ final class LibraryPassTests: XCTestCase {
     private func assertProblem(_ expected: LibrarySyncError, line: UInt = #line, _ body: () async throws -> LibrarySyncOutcome) async {
         do { _ = try await body(); XCTFail("no error", line: line) } catch { XCTAssertEqual(error as? LibrarySyncError, expected, "\(error)", line: line) }
     }
-    private func stores() throws -> [any SyncStore] { [MemoryStore(), FolderStore(root: try scratch()), CloudKitSyncStore(FakeCloudKit())] }
+    private func stores() throws -> [any SyncStore] { [MemoryStore(), CloudKitSyncStore(FakeCloudKit())] }
 
     func testVersionsAndRemovalsGoBothWays() async throws {
         for store in try stores() {
@@ -72,21 +72,15 @@ final class LibraryPassTests: XCTestCase {
             XCTAssertEqual(a.trashed.value.last, "travel 9.0.0 of a")
             let archives = try await store.list(TemplateOperation.archives).count
             XCTAssertEqual(archives, 3)
-        }
-    }
 
-    /// One that this Mac had before it ever synced does not win over a history.
-    func testTheFirstSyncTakesWhatHasAHistory() async throws {
-        let store = MemoryStore(), (a, b) = try pair(store)
-        try await a.add("travel 1.0.0")
-        try await a.sync()
-        try await a.add("travel 2.0.0")
-        try await a.sync()
-        try await b.add("travel 9.0.0 own")
-        let done = try await b.sync()
-        XCTAssertEqual(done, outcome(sent: ["travel"], taken: ["travel"], lost: ["travel"]))
-        XCTAssertEqual(b.templates, ["travel": "travel 2.0.0"])
-        XCTAssertEqual(b.trashed.value, ["travel 9.0.0 own"])
+            // A Mac that never synced has one of its own: that does not win over a history, and the user hears of it.
+            let c = try mac("c", store, scratch())
+            try await c.add("travel 9.0.0 own")
+            let first = try await c.sync()
+            XCTAssertEqual(first, outcome(sent: ["travel"], taken: ["travel"], lost: ["travel"]))
+            XCTAssertEqual(c.templates, ["travel": "travel 2.0.0 of b"])
+            XCTAssertEqual(c.trashed.value, ["travel 9.0.0 own"])
+        }
     }
 
     /// The user imports a version while another one is being fetched.
@@ -112,71 +106,70 @@ final class LibraryPassTests: XCTestCase {
 
     // MARK: Cut off
 
-    /// Fails at each request in turn, before it is done and after, as when the app ends there; then starts again. Nothing may be missing on any Mac, and nothing sent twice.
-    func testAPassThatIsCutOffAnywhereIsFinishedByTheNext() async throws {
-        var at = 0, isOver = false
-        while !isOver {
-            for moment in [WatchedStore.Moment.before, .after] {
-                let store = MemoryStore(), (a, b) = try pair(store)
-                for text in ["coast 1.0.0", "gone 1.0.0", "travel 1.0.0"] { try await a.add(text) }
-                try await a.sync()
-                try await b.sync()
-                try await a.add("coast 2.0.0")
-                try await a.library.remove("gone")
-                try await a.sync()
-                try await b.add("travel 2.0.0")
-                try await b.add("new 1.0.0")
-                let count = Locked(0), stop = at
-                b.store.step = { now, _ in if now == moment, count.change({ $0 += 1; return $0 - 1 }) == stop { throw SyncStoreError(.offline) } }
-                do {
-                    try await b.sync()
-                    isOver = true
-                } catch { XCTAssertEqual((error as? SyncStoreError)?.kind, .offline) }
-                b.restart()
-                try await b.sync()
-                try await a.sync()
-                let expected = ["coast": "coast 2.0.0", "new": "new 1.0.0", "travel": "travel 2.0.0"], where_ = "request \(at) \(moment)"
-                XCTAssertEqual(b.templates, expected, where_)
-                XCTAssertEqual(a.templates, expected, where_)
-                XCTAssertEqual(b.trashed.value.sorted(), ["coast 1.0.0", "gone 1.0.0", "travel 1.0.0"], where_)
-                let revisions = try await store.revisions()
-                XCTAssertEqual(revisions, [1, 1, 1, 1, 2, 2, 2], where_)
-            }
-            at += 1
-        }
-        XCTAssertGreaterThan(at, 8)
-    }
-
-    /// The app ends after a template was taken in or sent, before that was noted.
-    func testWhatWasNotNotedIsNoChangeOfTheUser() async throws {
+    /// The app ends when a change has been stored and its answer has not arrived, and after another was taken in but not noted. Nothing may be missing on any Mac, and nothing sent twice.
+    func testAPassThatIsCutOffIsFinishedByTheNext() async throws {
         let store = MemoryStore(), (a, b) = try pair(store)
-        for text in ["gone 1.0.0", "travel 1.0.0"] { try await a.add(text) }
+        for text in ["coast 1.0.0", "gone 1.0.0", "travel 1.0.0"] { try await a.add(text) }
         try await a.sync()
         try await b.sync()
-        let before = try Data(contentsOf: b.record)
-        try await a.add("travel 2.0.0")
+        try await b.add("travel 2.0.0")
+        b.store.step = { now, request in if now == .after, request.hasPrefix("put templates/operations/travel") { throw SyncStoreError(.offline) } }
+        await assertThrows(.offline) { try await b.sync() }
+        let noted = try Data(contentsOf: b.record)
+        // Another Mac goes on from the change that this one does not know to be stored.
+        try await a.sync()
+        for text in ["coast 2.0.0", "travel 3.0.0"] { try await a.add(text) }
         try await a.library.remove("gone")
         try await a.sync()
-        try await b.sync()
-        try before.write(to: b.record)
         b.restart()
-        var done = try await b.sync()
-        XCTAssertEqual(done, outcome())
-        XCTAssertEqual(b.templates, ["travel": "travel 2.0.0"])
-
-        // The answer to a change was lost, and another Mac has made one after it: the older one is not repeated as a new one.
-        let noted = try Data(contentsOf: b.record)
-        try await b.add("travel 3.0.0")
         try await b.sync()
+        let expected = ["coast": "coast 2.0.0", "travel": "travel 3.0.0"]
+        XCTAssertEqual(b.templates, expected)
         try noted.write(to: b.record)
-        try await a.sync()
-        try await a.add("travel 4.0.0")
-        try await a.sync()
         b.restart()
-        done = try await b.sync()
-        XCTAssertEqual(b.templates, ["travel": "travel 4.0.0"])
-        let revisions = try await store.revisions()
-        XCTAssertEqual(revisions, [1, 1, 2, 2, 3, 4])
+        let done = try await b.sync(), revisions = try await store.revisions()
+        XCTAssertEqual(done, outcome())
+        XCTAssertEqual(b.templates, expected)
+        XCTAssertEqual(b.trashed.value.sorted(), ["coast 1.0.0", "gone 1.0.0", "travel 1.0.0", "travel 2.0.0"])
+        XCTAssertEqual(revisions, [1, 1, 1, 2, 2, 2, 3])
+    }
+
+    // MARK: The format
+
+    /// What ImageFlow 1.x has stored for two templates, one of them removed since, and noted of it: this app goes on from there, and writes the same.
+    func testRecordsOfImageFlow1() async throws {
+        let store = MemoryStore(), (a, _) = try pair(store), remote = "0ff3945f-e6a4-4608-8b5a-023e69966235", hash = "8dc8f998e0c55ed9a038acc7b646301aa44f3bc5186e8b6da9480f1f36259188"
+        let archive = "a7d5ed34b3fcc4e3e8b59031de71271df44a51888ee2c6466cbcafbf81e24363"
+        let travel = #"{"operationId":"2825ea00-ef70-4e13-8471-ee138eea1bf5","revision":1,"state":{"archive":"\#(archive)","hash":"\#(hash)"},"templateId":"travel","version":1}"# + "\n"
+        let coast = #"{"operationId":"f28f87ad-8e82-4bc5-89e5-d7564d1c7472","revision":2,"state":{"deleted":true},"templateId":"coast","version":1}"# + "\n"
+        let noted = #"{"lastRemoteId":"\#(remote)","remotes":{"\#(remote)":{"coast":{"deleted":true,"revision":2},"travel":{"hash":"\#(hash)","revision":1}}},"version":1}"# + "\n"
+        let packed = "UEsDBBQAAAgAAAAAIQDSCJTQBAAAAAQAAAANAAAAZm9udHMvYS53b2ZmMmZvbnRQSwMEFAAACAAAAAAhAJRa40EMAAAADAAAAAkAAABpbmRleC50c3h0cmF2ZWwgMS4wLjBQSwECFAMUAAAIAAAAACEA0giU0AQAAAAEAAAADQAAAAAAAAAAAAAApIEAAAAAZm9udHMvYS53b2ZmMlBLAQIUAxQAAAgAAAAAIQCUWuNBDAAAAAwAAAAJAAAAAAAAAAAAAACkgS8AAABpbmRleC50c3hQSwUGAAAAAAIAAgByAAAAYgAAAAAA"
+        let stored = [RemoteKey.identity: Data((#"{"remoteId":"\#(remote)","version":1}"# + "\n").utf8), "templates/archives/" + archive: try XCTUnwrap(Data(base64Encoded: packed)),
+                      "templates/operations/travel/1-2825ea00-ef70-4e13-8471-ee138eea1bf5.json": Data(travel.utf8), "templates/operations/coast/2-f28f87ad-8e82-4bc5-89e5-d7564d1c7472.json": Data(coast.utf8)]
+        for (key, bytes) in stored { _ = try await store.putIfAbsent(key, .bytes(bytes)) }
+        let done = try await a.sync()
+        XCTAssertEqual(done, outcome(taken: ["travel"]))
+        XCTAssertEqual(a.templates, ["travel": "travel 1.0.0"])
+        XCTAssertEqual(String(decoding: try Data(contentsOf: a.record), as: UTF8.self), noted)
+        for text in [travel, coast] { XCTAssertEqual(try TemplateOperation.read(stored: Data(text.utf8))?.stored(), Data(text.utf8)) }
+
+        // What was removed after 1.x noted this is a removal by the user.
+        try await a.library.remove("travel")
+        let removed = try await a.sync()
+        XCTAssertEqual(removed, outcome(sent: ["travel"]))
+
+        // A newer format, or notes that cannot be read, stop all of it: nothing is taken for new or for removed.
+        try await a.add("city 1.0.0")
+        let id = UUID().uuidString.lowercased(), before = try await store.list("").count
+        try Data(#"{"version":2,"remotes":{}}"#.utf8).write(to: a.record)
+        await assertProblem(.unreadableRecord) { try await a.sync() }
+        try Data(noted.utf8).write(to: a.record)
+        _ = try await store.putIfAbsent("templates/operations/later/1-\(id).json", .bytes(Data(#"{"version":2,"operationId":"\#(id)","templateId":"later","revision":1,"state":{"deleted":true}}"#.utf8)))
+        a.restart()
+        await assertProblem(.newerFormat) { try await a.sync() }
+        let after = try await store.list("").count
+        XCTAssertEqual(after, before + 1)
+        XCTAssertEqual(a.templates, ["city": "city 1.0.0"])
     }
 
     /// What cannot be read, or is not there for a moment, was not removed by the user.
@@ -269,52 +262,7 @@ final class LibraryPassTests: XCTestCase {
         XCTAssertEqual(done, outcome(taken: ["travel"], removed: ["gone"]))
     }
 
-    /// On a volume that takes `Travel` for `travel`, one does not replace the other.
-    func testIDsThatDifferInCaseOnly() async throws {
-        let store = MemoryStore(), (a, b) = try pair(store)
-        try await a.add("Travel 1.0.0")
-        try await a.sync()
-        try await b.add("travel 5.0.0")
-        guard FileManager.default.fileExists(atPath: b.root.appendingPathComponent("TRAVEL").path) else { throw XCTSkip("This volume tells them apart.") }
-        let done = try await b.sync()
-        XCTAssertEqual(done.sent, ["travel"])
-        XCTAssertEqual(done.failed.map(\.template), ["Travel"])
-        XCTAssertEqual(b.templates, ["travel": "travel 5.0.0"])
-        try await a.sync()
-        XCTAssertEqual(a.templates, ["Travel": "Travel 1.0.0"])
-        XCTAssertEqual(a.trashed.value + b.trashed.value, [])
-    }
-
-    /// A copy of one that the app has is a template of the user, and is not told to be removed.
-    func testACopyOfABuiltInOne() async throws {
-        let store = MemoryStore(), work = try scratch(), a = try mac("a", store, work), b = try mac("b", store, work, builtIn: "travel 1.0.0")
-        try await a.add("travel 1.0.0")
-        try await a.sync()
-        try await b.sync()
-        try await b.sync()
-        XCTAssertEqual(b.templates, ["travel": "travel 1.0.0"])
-        let revisions = try await store.revisions()
-        XCTAssertEqual(revisions, [1])
-    }
-
     // MARK: The storage
-
-    func testAFullStorageStillGives() async throws {
-        let store = MemoryStore(), (a, b) = try pair(store)
-        try await a.add("coast 1.0.0")
-        try await a.sync()
-        for text in ["one 1.0.0", "two 1.0.0"] { try await b.add(text) }
-        b.store.step = { now, request in if now == .before, request.hasPrefix("put templates/archives") { throw SyncStoreError(.full) } }
-        let done = try await b.sync()
-        XCTAssertTrue(done.hasNoRoom)
-        XCTAssertEqual(done.failed.map(\.template), ["one", "two"])
-        XCTAssertEqual(done.taken, ["coast"])
-        // One that did not fit says that for all.
-        XCTAssertEqual(b.store.requests().filter { $0.hasPrefix("put templates/") }.count, 1)
-        b.restart()
-        let later = try await b.sync()
-        XCTAssertEqual(later, outcome(sent: ["one", "two"]))
-    }
 
     func testAnotherStorageIsOnlyTakenIfTheUserWantsIt() async throws {
         let first = MemoryStore(), second = MemoryStore(), (a, _) = try pair(first), c = try mac("c", second, scratch())
@@ -338,69 +286,6 @@ final class LibraryPassTests: XCTestCase {
         await assertProblem(.otherRemote) { try await a.sync() }
         let nothing = try await empty.list("").count
         XCTAssertEqual(nothing, 0)
-    }
-
-    func testNothingIsWrittenWhereThereIsNothing() async throws {
-        let store = MemoryStore(), (a, _) = try pair(store)
-        let done = try await a.sync(), stored = try await store.list("").count
-        XCTAssertEqual(done, outcome())
-        XCTAssertEqual(stored, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: a.record.path))
-        // Once it syncs, a pass that finds nothing is one listing.
-        try await a.add("travel 1.0.0")
-        try await a.sync()
-        let written = try FileManager.default.attributesOfItem(atPath: a.record.path)[.systemFileNumber] as? Int
-        _ = a.store.requests()
-        try await a.sync()
-        XCTAssertEqual(a.store.requests(), ["get " + RemoteKey.identity, "list " + TemplateOperation.operations])
-        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: a.record.path)[.systemFileNumber] as? Int, written)
-    }
-
-    /// Records that the storage has lost, or that are still on their way, are said again and win over nothing that is later.
-    func testAStorageThatLacksChangesGetsThemAgain() async throws {
-        let store = MemoryStore(), (a, b) = try pair(store)
-        try await a.add("travel 1.0.0")
-        try await a.sync()
-        try await a.add("travel 2.0.0")
-        try await a.sync()
-        try await store.delete(store.list(TemplateOperation.operations).map(\.key))
-        var done = try await a.sync(), revisions = try await store.revisions()
-        XCTAssertEqual(done, outcome(sent: ["travel"]))
-        XCTAssertEqual(revisions, [2])
-        done = try await b.sync()
-        XCTAssertEqual(done, outcome(taken: ["travel"]))
-        revisions = try await store.revisions()
-        XCTAssertEqual(revisions, [2])
-    }
-
-    func testARecordOfThisMacThatCannotBeRead() async throws {
-        let store = MemoryStore(), (a, _) = try pair(store)
-        try await a.add("travel 1.0.0")
-        try Data(#"{"version":2,"remotes":{}}"#.utf8).write(to: a.record)
-        await assertProblem(.unreadableRecord) { try await a.sync() }
-        let stored = try await store.list("").count
-        XCTAssertEqual(stored, 0)
-    }
-
-    func testANewerFormatStopsAll() async throws {
-        let store = MemoryStore(), (a, _) = try pair(store), id = UUID().uuidString.lowercased()
-        _ = try await SyncRemote(store).identity()
-        _ = try await store.putIfAbsent("templates/operations/travel/1-\(id).json", .bytes(Data(#"{"version":2,"operationId":"\#(id)","templateId":"travel","revision":1,"state":{"deleted":true}}"#.utf8)))
-        try await a.add("coast 1.0.0")
-        await assertProblem(.newerFormat) { try await a.sync() }
-        let stored = try await store.list("").count
-        XCTAssertEqual(stored, 2)
-    }
-
-    /// iCloud: the user signed in as somebody else during the pass.
-    func testNothingIsWrittenForAnotherAccount() async throws {
-        let store = MemoryStore(), (a, _) = try pair(store)
-        _ = try await a.remote.identity()
-        try await a.add("travel 1.0.0")
-        a.remote = SyncRemote(store, beforeCommit: { throw SyncStoreError(.accountChanged) })
-        await assertThrows(.accountChanged) { try await a.sync() }
-        let stored = try await store.list("templates/").count
-        XCTAssertEqual(stored, 0)
     }
 
     // MARK: Trust

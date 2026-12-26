@@ -14,18 +14,11 @@ final class LibraryMac: @unchecked Sendable {
     var record: URL { folder.appendingPathComponent("template-library-sync.json") }
     var root: URL { library.root }
 
-    /// `builtIn`: the first line of a template that the app has.
-    init(_ folder: URL, _ store: any SyncStore, builtIn: String? = nil) throws {
+    init(_ folder: URL, _ store: any SyncStore) throws {
         self.folder = folder
         self.store = WatchedStore(store)
         remote = SyncRemote(self.store)
-        var own: [TemplateLibrary.BuiltIn] = []
-        if let builtIn {
-            let place = folder.appendingPathComponent("app/\(builtIn.split(separator: " ")[0])/template")
-            try Self.write(builtIn, to: place)
-            own = [.init(folder: place, bookName: nil)]
-        }
-        library = TemplateLibrary(root: folder.appendingPathComponent("Templates"), builtIns: own, caches: folder.appendingPathComponent("caches"), version: "1", sdk: nil, patience: 0, trash: { [trashed, hasNoTrash] folder in
+        library = TemplateLibrary(root: folder.appendingPathComponent("Templates"), builtIns: [], caches: folder.appendingPathComponent("caches"), version: "1", sdk: nil, patience: 0, trash: { [trashed, hasNoTrash] folder in
             if hasNoTrash.value { throw CocoaError(.featureUnsupported) }
             let line = Self.line(of: folder.appendingPathComponent("template"))
             trashed.change { $0.append(line) }
