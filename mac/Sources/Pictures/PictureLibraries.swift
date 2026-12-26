@@ -104,6 +104,20 @@ public final class PictureLibraries: @unchecked Sendable {
         }
     }
 
+    /// The address at which Photos shows the first of these photos (desktop/photos-show.ts); it shows one at a time, which the words say. Throws why it cannot be shown. The identifier on this Mac is looked up
+    /// where the book has none, or one from before.
+    public func showInPhotos(_ photos: [(cloud: String, local: String?)]) async throws -> (url: URL, words: String?) {
+        func failure(_ text: String) -> SourceProblem { SourceProblem(text) }
+        guard let first = photos.first else { throw failure("Choose photos from Photos.") }
+        guard photosSource.status == "authorized" else { throw failure("ImageFlow may not read the Photos library. Allow it in Settings › Sources.") }
+        var local = first.local
+        if let known = local, try await photosSource.rows([known]).first.flatMap({ $0 }) == nil { local = nil }
+        if local == nil { local = try await photosSource.localIdentifiers([first.cloud]).first.flatMap { $0 } }
+        guard let id = local?.split(separator: "/").first, let escaped = String(id).addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.!~*'()"))),
+              let url = URL(string: "photos://asset?identifier=" + escaped) else { throw failure("The photo is not in the Photos library on this Mac.") }
+        return (url, photos.count > 1 ? "Photos shows one photo at a time: showing the first of \(photos.count)." : nil)
+    }
+
     // MARK: Books
 
     /// The pictures of a book that is being opened. `facts` is its `assets-meta.json`; what is learned goes to `record`, some at a time, by picture, each as

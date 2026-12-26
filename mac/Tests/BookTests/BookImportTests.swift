@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import ImageFlowBook
 
@@ -40,6 +41,26 @@ final class BookImportTests: BookTestCase {
         await session.close()
         try await visit(folder)
         XCTAssertEqual(text(folder, path), "a photo")
+    }
+
+    /// Copy into Book copies a text anew that was written since.
+    func testACopyIsComparedWithItsOriginal() async throws {
+        let folder = try makeBook(), from = try original("n.md", "One"), files = [FileToCopy(original: from, path: "texts/n-0123abcd/n.md")], session = try await open(folder)
+        try await session.copyIn(files)
+        var isCurrent = await session.areCurrent(files)
+        XCTAssert(isCurrent)
+        try write("Two", work, "n.md")
+        isCurrent = await session.areCurrent(files)
+        XCTAssertFalse(isCurrent)
+        await session.takeOut(files)
+        try await session.copyIn(files)
+        isCurrent = await session.areCurrent(files)
+        XCTAssert(isCurrent)
+        XCTAssertEqual(text(folder, "texts/n-0123abcd/n.md"), "Two")
+        try FileManager.default.removeItem(atPath: from)
+        isCurrent = await session.areCurrent(files)
+        XCTAssertFalse(isCurrent)
+        await session.close()
     }
 
     func testWhatIsRefusedIsTakenOutAgain() async throws {
@@ -133,6 +154,55 @@ final class BookImportTests: BookTestCase {
         try await visit(folder)
         XCTAssertEqual(text(folder, path), "a photo")
         XCTAssertEqual(try records(), [])
+    }
+
+    private func copies(_ names: [String], of id: String = "one") -> [FileToCopy] { names.map { FileToCopy(original: work.path + "/" + $0, path: FileToCopy.path(in: "photos", of: id, named: "a.jpg"), isExact: true) } }
+
+    func testACopyIntoTheBookThatWasCutShort() async throws {
+        let folder = try makeBook()
+        _ = try original("a", "photo a")
+        try await visit(folder)
+        let before = try contents(folder), state = try XCTUnwrap(try StateFolder(existing: stateFolder())), files = copies(["a", "a"])
+        _ = try BookImport.staged(files, in: folder.path, state)
+        try await visit(folder)
+        XCTAssertEqual(try contents(folder), before)
+        try BookImport.staged(files, in: folder.path, state).moveIn(folder.path)
+        try await visit(folder)
+        XCTAssertEqual(try contents(folder), before)
+        XCTAssertEqual(try BookFiles.names(in: folder.path + "/photos"), ["one.jpg"], "not even the folders stay")
+        XCTAssertEqual(try records(), [])
+        // The book on disk lists one of them. What somebody has put beside the other stays.
+        try BookImport.staged(files, in: folder.path, state).moveIn(folder.path)
+        try write("{ \"one\": { \"path\": \"\(files[0].path)\" } }\n", folder, "photos.json")
+        let other = (files[1].path as NSString).deletingLastPathComponent
+        try write("mine", folder, other + "/note.txt")
+        try await visit(folder)
+        XCTAssertEqual(text(folder, files[0].path), "photo a")
+        XCTAssertNil(text(folder, files[1].path))
+        XCTAssertEqual(text(folder, other + "/note.txt"), "mine")
+        XCTAssertEqual(text(work, "a"), "photo a")
+    }
+
+    func testAnOriginalThatChangesWhileItIsCopied() async throws {
+        let folder = try makeBook(), from = try original("a", "photo a"), session = try await open(folder), before = try contents(folder), files = copies(["a"])
+        let times = Box(0), limit = Box(1)
+        let writing: @Sendable (String) -> Void = { path in
+            times.value += 1
+            if times.value <= limit.value { try? Data("photo a, version \(times.value)".utf8).write(to: URL(fileURLWithPath: path)) }
+        }
+        try await BookImport.$whileCopying.withValue(writing) { try await session.copyIn(files) }
+        XCTAssertEqual(text(folder, files[0].path), "photo a, version 1", "the second try has the newer one")
+        await session.takeOut(files)
+        (times.value, limit.value) = (0, .max)
+        await BookImport.$whileCopying.withValue(writing) {
+            do { try await session.copyIn(files); XCTFail("it never ends") } catch { XCTAssertTrue(error.localizedDescription.contains("changed while it was copied"), "\(error)") }
+        }
+        XCTAssertEqual(times.value, 3)
+        XCTAssertEqual(try contents(folder), before)
+        XCTAssertEqual(try records(), [])
+        XCTAssertEqual(text(work, "a"), "photo a, version 3", "the original is as its program left it")
+        _ = from
+        await session.close()
     }
 
     /// The answer about the template is in the state of the book, not in its folder, and is there when the book is opened again.

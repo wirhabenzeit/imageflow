@@ -44,6 +44,8 @@ public struct EditBarSnapshot: Equatable {
     public var zoom: Double
     public var minZoom: Double
     public var maxZoom: Double
+    /// The middle of the part that shows, in parts of the photo; nil from a page that does not say it.
+    public var center: CGPoint?
     public var ppi: Int?
     public var resolutionStatus: EditBarResolutionStatus
     public var canReset: Bool
@@ -53,7 +55,7 @@ public struct EditBarSnapshot: Equatable {
     public var bar: EditBarDescription?
 
     public init(kind: EditBarKind = .none, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
-                ppi: Int? = nil, resolutionStatus: EditBarResolutionStatus = .ok, canReset: Bool = false,
+                center: CGPoint? = nil, ppi: Int? = nil, resolutionStatus: EditBarResolutionStatus = .ok, canReset: Bool = false,
                 canTurn: Bool = false, canRemove: Bool = false, buttons: [EditBarFormatButton] = [],
                 bar: EditBarDescription? = nil) {
         self.kind = kind
@@ -61,6 +63,7 @@ public struct EditBarSnapshot: Equatable {
         self.zoom = zoom
         self.minZoom = minZoom
         self.maxZoom = maxZoom
+        self.center = center
         self.ppi = ppi
         self.resolutionStatus = resolutionStatus
         self.canReset = canReset
@@ -73,10 +76,15 @@ public struct EditBarSnapshot: Equatable {
     public static let none = EditBarSnapshot()
 }
 
+public enum EditBarTurn: String, Sendable { case left, right, flipHorizontal = "flip-horizontal", flipVertical = "flip-vertical" }
+
 public enum EditBarCommand: Equatable {
     case zoom(value: Double, final: Bool)
     case reset
-    case turn(by: Int)
+    case turn(EditBarTurn)
+    /// The part of the photo that shows, as `centerX`, `centerY` or `zoom`.
+    case place(String, Double)
+    case caption
     case remove
     case format(id: String)
     case item(id: String, revision: Int, value: Value?)
@@ -145,6 +153,35 @@ public final class EditBarController {
         }
     }
 
+    /// The photo whose crop editor is open, as the Inspector shows it.
+    @ObservationIgnored public var photo: SelectedPhoto?
+    /// The Inspector is closed, and so the bar has the settings and the caption of the photo.
+    public var showsPhotoSettings = false
+    /// What the crop bar shows besides, one at a time.
+    public enum CropPanel: String, Sendable { case photos, values, settings }
+    public var cropPanel: CropPanel? {
+        didSet {
+            guard oldValue != cropPanel else { return }
+            if oldValue == .values { cropValues.commitPending() }
+            if oldValue == .settings { photo?.commitPending() }
+        }
+    }
+    /// The crop as numbers.
+    @ObservationIgnored public private(set) lazy var cropValues: SettingsModel = {
+        let model = SettingsModel(Self.cropFields(EditBarSnapshot()))
+        model.onCommit = { [weak self] state, value in if let number = value.number { self?.onCommand?(.place(state.field.target.key.text, number)) } }
+        return model
+    }()
+    static func cropFields(_ snapshot: EditBarSnapshot) -> [InspectorModel.Item] {
+        let numbers: [(key: String, label: String, standard: Double, least: Double, most: Double, value: Double?)] = [
+            ("centerX", "Horizontal", 0.5, 0, 1, snapshot.center.map { Double($0.x) }), ("centerY", "Vertical", 0.5, 0, 1, snapshot.center.map { Double($0.y) }), ("zoom", "Zoom", 1, 1, 20, snapshot.zoom)]
+        return numbers.compactMap { key, label, standard, least, most, value in
+            let declared: [(String, JSON)] = [("type", .string("number")), ("label", .string(label)), ("default", .number(standard)), ("min", .number(least)), ("max", .number(most)), ("step", .number(0.01))]
+            guard let parameter = try? Parameter(.record(declared)) else { return nil }
+            return .field(.init(target: ParameterAddress(sheet: nil, key: ExactString(key)), parameter: parameter, label: label, description: nil, value: .number(value ?? standard)))
+        }
+    }
+
     /// Maximum bar width supplied by the host (typically canvas width minus horizontal margin).
     public var availableWidth: CGFloat = 0 {
         didSet {
@@ -176,6 +213,7 @@ public final class EditBarController {
         snapshot = next
         if next.kind != .crop || previous.kind != .crop || previous.label != next.label {
             isTrackingZoom = false
+            cropPanel = nil
         }
         switch next.kind {
         case .none:
@@ -183,6 +221,7 @@ public final class EditBarController {
             return
         case .crop:
             applySettings(nil)
+            cropValues.show(.init(items: Self.cropFields(next)), files: nil, enabled: true, basis: nil)
             if !isTrackingZoom {
                 let target = log(max(next.zoom, 0.01))
                 if abs(sliderLogZoom - target) > 0.0001 { sliderLogZoom = target }
@@ -209,8 +248,8 @@ public final class EditBarController {
         }
     }
 
-    public func rotate(reverse: Bool) {
-        onCommand?(.turn(by: reverse ? -90 : 90))
+    public func turn(_ turn: EditBarTurn) {
+        onCommand?(.turn(turn))
     }
 
     public func resetCrop() {
@@ -568,20 +607,8 @@ public struct EditBarContentView: View {
         }
 
         if state.canTurn {
-            Button {
-                #if os(macOS)
-                let reverse = NSApp.currentEvent?.modifierFlags.contains(.option) ?? false
-                #else
-                let reverse = false
-                #endif
-                controller.rotate(reverse: reverse)
-            } label: {
-                Image(systemName: "rotate.right")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help(rotateTooltip)
-            .accessibilityLabel(rotateTooltip)
+            Button("Rotate Left", systemImage: "rotate.left") { controller.turn(.left) }.modifier(IconInBar(hint: "Rotate Left ([)"))
+            Button("Rotate Right", systemImage: "rotate.right") { controller.turn(.right) }.modifier(IconInBar(hint: "Rotate Right (])"))
         }
 
         Button("Reset Crop") {
@@ -593,25 +620,42 @@ public struct EditBarContentView: View {
         .disabled(!state.canReset)
         .help("Fit the photo to its frame")
 
-        if state.canRemove {
-            Button("Remove") {
-                controller.removePhoto()
+        if controller.showsPhotoSettings, let photo = controller.photo {
+            if photo.settings.contains(where: { !$0.visibleFields.isEmpty }) {
+                Button { controller.cropPanel = .settings } label: { Label { Text("Settings") } icon: { Self.icon("slider.horizontal.3") } }
+                    .modifier(IconInBar(hint: "Settings of the box"))
+                    .popover(isPresented: shows(.settings), arrowEdge: .top) { BoxSettings(photo: photo) }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .foregroundStyle(.red)
-            .fixedSize()
-            .help("Take the photo out of its box")
-            .padding(.trailing, 4)
+            if photo.state?.selectedPhoto?.caption?.printed == true {
+                Button("Caption…") { controller.onCommand?(.caption) }.buttonStyle(.bordered).controlSize(.small).fixedSize().help("Edit the caption of the photo")
+            }
         }
+
+        Menu {
+            if controller.photo != nil { Button("Replace Photo…") { controller.cropPanel = .photos }.disabled(controller.photo?.canReplace != true) }
+            if state.center != nil { Button("Crop Values…") { controller.cropPanel = .values } }
+            if state.canTurn {
+                Divider()
+                Button("Flip Horizontally") { controller.turn(.flipHorizontal) }
+                Button("Flip Vertically") { controller.turn(.flipVertical) }
+            }
+            if state.canRemove {
+                Divider()
+                Button("Remove Photo", role: .destructive) { controller.removePhoto() }
+            }
+        } label: { Label { Text("More photo actions") } icon: { Self.icon("ellipsis") } }
+            .labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.bordered).menuIndicator(.hidden).controlSize(.small).fixedSize()
+            .help("More photo actions")
+            .popover(isPresented: shows(.photos), arrowEdge: .top) { if let photo = controller.photo { PhotoChoices(model: photo) { controller.cropPanel = nil } } }
+            .background { Color.clear.popover(isPresented: shows(.values), arrowEdge: .top) { CropValues(settings: controller.cropValues) } }
+            .padding(.trailing, 4)
     }
 
-    private var rotateTooltip: String {
-        #if os(macOS)
-        "Rotate right (hold ⌥ for left)"
-        #else
-        "Rotate right"
-        #endif
+    /// As high as the pictures of the buttons beside it, which these are not by themselves.
+    private static func icon(_ name: String) -> some View { Image(systemName: name).frame(width: 14, height: 14) }
+
+    private func shows(_ panel: EditBarController.CropPanel) -> Binding<Bool> {
+        Binding { controller.cropPanel == panel } set: { if $0 { controller.cropPanel = panel } else if controller.cropPanel == panel { controller.cropPanel = nil } }
     }
 
     // MARK: - Text mode
@@ -717,6 +761,34 @@ public struct EditBarContentView: View {
         case "title": .primary
         default: .secondary
         }
+    }
+}
+
+private struct IconInBar: ViewModifier {
+    let hint: String
+    func body(content: Content) -> some View { content.labelStyle(.iconOnly).buttonStyle(.bordered).controlSize(.small).help(hint) }
+}
+
+/// The crop as numbers, which is all there is for a frame that the template turns.
+private struct CropValues: View {
+    let settings: SettingsModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeading("Crop Values")
+            SettingsView(settings: settings).panelControls()
+        }
+        .padding(16).frame(width: 260)
+    }
+}
+
+/// What the Inspector has of the box, while that is closed.
+private struct BoxSettings: View {
+    let photo: SelectedPhoto
+    var body: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 14) { ForEach(photo.settings.filter { !$0.visibleFields.isEmpty }) { SettingsView(settings: $0) } }.panelControls().padding(16)
+        }
+        .scrollBounceBehavior(.basedOnSize).frame(maxHeight: 440).fixedSize(horizontal: false, vertical: true).frame(width: 280)
     }
 }
 

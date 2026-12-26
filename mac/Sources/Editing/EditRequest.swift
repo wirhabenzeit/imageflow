@@ -138,6 +138,27 @@ public struct EditOperation: Equatable, Sendable {
             return .record(entry)
         }))])
     }
+    /// Says that sources are copies in the book's folder now, at `path`. `provided`: what their library said of a photo, which the book keeps where it has nothing of its own. New files are
+    /// copied into the book from then on, too. Undo leaves it as it is.
+    public static func copied(_ sources: [(kind: SourceListKind, id: String, path: String, provided: [String: String])]) -> EditOperation {
+        EditOperation("relocate_sources", [("sources", .list(sources.map { source in
+            var entry = Record(), provided = Record()
+            for (key, value) in [("kind", source.kind.rawValue), ("id", source.id), ("path", source.path)] as [(ExactString, String)] { entry.set(key, .text(ExactString(value))) }
+            for (key, value) in source.provided.sorted(by: { $0.key < $1.key }) { provided.set(ExactString(key), .text(ExactString(value))) }
+            if !source.provided.isEmpty { entry.set("provided", .record(provided)) }
+            return .record(entry)
+        })), ("copies", .bool(true))])
+    }
+    /// What a text is written in: "obsidian", another name that a later version knows, or nil for Markdown.
+    public static func setTextDialect(_ text: String, _ dialect: String?) -> EditOperation {
+        EditOperation("set_text_dialect", [("text", .text(ExactString(text))), ("dialect", dialect.map { .text(ExactString($0)) } ?? .null)])
+    }
+    /// Sets fields of a photo ("title", "caption", "credit", "altText"); nil has its library's count again.
+    public static func setPhotoMetadata(_ photo: String, _ fields: [(key: String, value: String?)]) -> EditOperation {
+        var values = Record()
+        for field in fields { values.set(ExactString(field.key), field.value.map { .text(ExactString($0)) } ?? .null) }
+        return EditOperation("set_photo_metadata", [("photo", .text(ExactString(photo))), ("values", .record(values))])
+    }
     /// Whether files that are imported from now on stay where they are ("link") or are copied into the book ("copy").
     public static func importMode(_ mode: String) -> EditOperation { EditOperation("set_import_mode", [("mode", .text(ExactString(mode)))]) }
     /// Exchanges the two pages of a spread.
@@ -149,7 +170,10 @@ public struct EditOperation: Equatable, Sendable {
     /// Chooses one of the template's print formats for the book.
     public static func selectFormat(_ format: ExactString) -> EditOperation { EditOperation("select_format", [("format", .text(format))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
-    public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
+    public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation { EditOperation("set_parameter", fields(of: address) + [("value", value)]) }
+    /// Has the template's default count again for a parameter.
+    public static func resetParameter(_ address: ParameterAddress) -> EditOperation { EditOperation("reset_parameter", fields(of: address)) }
+    private static func fields(of address: ParameterAddress) -> [(ExactString, Value)] {
         let scope: ExactString, owner: ExactString?
         switch address.owner {
         case .layout: (scope, owner) = (address.sheet == nil ? "document" : address.sheet == coverID ? "cover" : "spread", nil)
@@ -158,9 +182,10 @@ public struct EditOperation: Equatable, Sendable {
         }
         // For its own parameters the cover is the scope.
         let place = scope == "cover" ? [] : self.place(address.sheet, address.page)
-        return EditOperation("set_parameter", [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? [])
-                             + [("key", .text(address.key)), ("value", value)])
+        return [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? []) + [("key", .text(address.key))]
     }
+    /// Takes the photo or text out of a box, an item out of its photo set, or all items out of a set.
+    public static func clearBox(_ box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation { EditOperation("clear_box", place(sheet, page) + [("box", .text(box))]) }
     /// Puts a photo into a box, or in the place of an item of a photo set. The crops of the one before go, the settings of the box stay.
     public static func placePhoto(_ photo: ExactString, in box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation {
         EditOperation("assign_source", place(sheet, page) + [("box", .text(box)), ("kind", .text("photo")), ("source", .text(photo))])

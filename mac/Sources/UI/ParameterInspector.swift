@@ -12,6 +12,8 @@ public final class ParameterInspector {
     @ObservationIgnored public var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
     /// Asks the user for a file of one of these types and puts it into the book; gives its ID.
     @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
+    /// Has the template's defaults count again for these settings.
+    @ObservationIgnored public var onReset: (([InspectorModel.Field]) -> Void)?
     public let fold = PanelFold("inspector.parametersCollapsed")
 
     public private(set) var state = InspectorForm.empty
@@ -61,6 +63,12 @@ public final class ParameterInspector {
         if value != axis.current, let option = axis.options.first(where: { $0.value == value }) { onChooseLayout?(option.layout) }
     }
 
+    /// The settings of this section, those too that a condition hides, if one of them is not as the template has it.
+    public var resettable: [InspectorModel.Field] {
+        let fields = settings.states.map(\.field)
+        return isEnabled && fields.contains { $0.value != $0.parameter.defaultValue } ? fields : []
+    }
+
     /// What was entered and is not committed yet, with its field.
     public var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings.uncommitted }
     /// Types `text` into the field of that key without committing it; false when the form has no such field.
@@ -91,6 +99,11 @@ public struct ParameterSectionView: View {
                 else if state.axes.isEmpty, state.notice == nil { Text("No adjustable parameters").foregroundStyle(.secondary) }
             }
             .panelControls()
+        }
+        .contextMenu {
+            if let reset = model.onReset, !state.sheet.items.isEmpty {
+                Button("Reset to Template Defaults") { reset(model.resettable) }.disabled(model.resettable.isEmpty)
+            }
         }
     }
 }

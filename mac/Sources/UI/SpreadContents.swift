@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor @Observable
 public final class SpreadContents {
     @ObservationIgnored public var onSelect: ((InspectorContentItem) -> Void)?
+    /// Takes a photo out that its set does not show, as it has no place on the page to do it from. With the set.
+    @ObservationIgnored public var onRemove: ((InspectorContentItem, InspectorContentItem) -> Void)?
     /// The local thumbnail file of a placed photo, or nil.
     @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
     public let fold = PanelFold("inspector.spreadContentsCollapsed")
@@ -18,9 +20,12 @@ public final class SpreadContents {
     /// Counts the changes of the book's photos: one may have its thumbnail only now.
     private var photosTurn = 0
 
+    public private(set) var isEnabled = true
+
     public init() {}
 
     public func apply(_ state: InspectorForm, inlineTexts: [InspectorContentItem] = []) {
+        if isEnabled == state.readOnly { isEnabled = !state.readOnly }
         let next = inlineTexts + state.contents, nextTitle = state.contentsTitle ?? "On this spread"
         if items != next { items = next }
         if title != nextTitle { title = nextTitle }
@@ -61,7 +66,16 @@ public struct SpreadContentsView: View {
                     ForEach(model.items) { item in
                         ContentButton(model: model, item: item, name: item, isCompact: false)
                         if item.isSet, model.isOpen(item) {
-                            ForEach(item.items ?? []) { ContentButton(model: model, item: $0, name: $0, isCompact: false).padding(.leading, 18) }
+                            ForEach(item.items ?? []) { photo in
+                                HStack(spacing: 4) {
+                                    ContentButton(model: model, item: photo, name: photo, isCompact: false)
+                                    if photo.overLimit == true, let remove = model.onRemove {
+                                        Button("Remove") { remove(photo, item) }.looksLikeLink().font(.caption).fixedSize().disabled(!model.isEnabled)
+                                            .help("This layout has no place for the photo. It stays in the book’s assets.").accessibilityLabel("Remove " + photo.label)
+                                    }
+                                }
+                                .padding(.leading, 18)
+                            }
                         }
                     }
                 }

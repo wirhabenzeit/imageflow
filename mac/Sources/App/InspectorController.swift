@@ -15,6 +15,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// What the split view holds.
     let pane: InspectorPane
     let kept: InspectorKept
+    let asset: InspectorAsset
     /// Its place in the window.
     private var side: SidePane!
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
@@ -64,6 +65,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     init(_ book: BookWindowController) {
         self.book = book
         kept = InspectorKept(book, sections)
+        asset = InspectorAsset(book, sections)
         pane = InspectorPane(sections, picker: layoutPicker)
         super.init()
         for fold in [sections.layouts, sections.contents.fold] { fold.onChange = { [weak self] in self?.tilesMayBeDue() } }
@@ -84,13 +86,16 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.photo.photoChoices = { [weak book] in
             guard let book, let photos = book.assets?.photos else { return [] }
             return photos.map { photo in
-                (id: photo.id, title: photo.title, enabled: (photo.sourceState ?? "available") == "available")
+                PhotoChoice(id: photo.id, title: photo.title, isEnabled: (photo.sourceState ?? "available") == "available")
             }
         }
         sections.photo.thumbnailPath = { [weak book] photo in
             book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
         }
         sections.photo.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
+        book.editBar.settings.photo = sections.photo
+        sections.contents.onRemove = book.editing == nil ? nil : { [weak self] photo, set in self?.remove(photo, from: set) }
+        sections.parameters.onReset = book.editing == nil ? nil : { [weak self] in self?.reset($0) }
         sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
@@ -131,6 +136,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     func join(_ side: SidePane) {
         self.side = side
+        book.editBar.settings.showsPhotoSettings = side.mode != .expanded
         side.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
             self.book.window.makeFirstResponder(self.book.canvas)
@@ -139,6 +145,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.layoutPicker.compact = next == .compact
             self.sections.isCompact = next == .compact
+            self.book.editBar.settings.showsPhotoSettings = next != .expanded
             self.book.refreshChrome()
             self.tilesMayBeDue()
         }
@@ -217,6 +224,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         } else {
             next = nil
         }
+        // An editor on the sheet is open.
+        if state.kind != .none { asset.hide() }
         guard next != photoSelection else { return }
         if book.editing != nil { sections.photo.commitPending() }
         photoSelection = next
@@ -256,6 +265,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Rebuilds the photo picker when the asset strip's photos change.
     func refreshPhotoChoices() {
         sections.photo.reloadPhotoChoices()
+        asset.refresh()
         sections.contents.reloadPhotos()
         kept.refresh()
     }
@@ -382,6 +392,23 @@ final class InspectorController: NSObject, NSMenuItemValidation {
               spread: selection.spread, page: selection.page, basis: sections.photo.basis)
     }
 
+    /// Takes a photo out of a set that does not show it.
+    private func remove(_ photo: InspectorContentItem, from set: InspectorContentItem) {
+        let state = sections.parameters.state
+        change([.clearBox(ExactString(photo.id), of: ExactString(state.spreadId), page: (photo.page ?? state.page).flatMap(PageSide.init))], label: photo.value + " removed from " + set.label)
+    }
+    private func reset(_ fields: [InspectorModel.Field]) {
+        let state = sections.parameters.state
+        guard !fields.isEmpty else { return }
+        change(fields.map { .resetParameter($0.target) }, label: (state.page != nil ? "Page" : state.spreadId == coverID.text ? "Cover" : "Spread") + " settings reset")
+    }
+    /// What the user chose in the form is of the sheet it shows.
+    private func change(_ operations: [EditOperation], label: String) {
+        guard let editing = book.editing, book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.editing?.refuse(Self.notTaken) ?? NSSound.beep() }
+        sections.parameters.commitPending()
+        editing.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
+    }
+
     /// Why a value is not in the book when the window takes none.
     static let notTaken = "This change was not made: the book is being opened again. Try again in a moment."
 
@@ -479,6 +506,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.parameters.commitPending()
         book.sidebar.list.bookSettings.commitPending()
         sections.photo.commitPending()
+        sections.asset.commitPending()
     }
 
     /// The value the Inspector shows for the parameter, as the book last had it.
@@ -513,6 +541,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
         if let typed = sections.photo.uncommittedEdit { return Self.notSent(typed.value, label: typed.field.label) }
+        if let typed = sections.asset.uncommitted { return Self.notSent(.text(ExactString(typed.value)), label: typed.field.label) }
         return nil
     }
     private static func loss(of value: Value, for target: ParameterAddress, label: String, old: Value?, spread: String, page: String?) -> LostRequest<ParameterValue> {

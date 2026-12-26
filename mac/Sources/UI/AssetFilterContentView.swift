@@ -55,6 +55,7 @@ public final class AssetFilterState {
         titles.append((filter.placement == .all ? "✓ " : "") + all)
         titles.append((filter.placement == .unused ? "✓ " : "") + "Unused")
         titles.append((filter.placement == .placed ? "✓ " : "") + "Used")
+        titles.append((filter.needsAttention ? "✓ " : "") + "Needs Attention Only")
         if showsSources {
             for source in sources {
                 titles.append((filter.sources.contains(source) ? "✓ " : "") + AssetFilter.sourceTitle(source))
@@ -95,6 +96,7 @@ public final class AssetFilterState {
         if title == "All \(noun)" { apply { $0.placement = .all }; return true }
         if title == "Unused" { apply { $0.placement = .unused }; return true }
         if title == "Used" { apply { $0.placement = .placed }; return true }
+        if title == "Needs Attention Only" { apply { $0.needsAttention.toggle() }; return true }
         if let index = sources.firstIndex(where: { AssetFilter.sourceTitle($0) == title }) {
             apply { $0.sources.formSymmetricDifference([sources[index]]) }
             return true
@@ -135,6 +137,8 @@ public struct AssetFilterContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                Toggle("Needs Attention Only", isOn: Binding { state.filter.needsAttention } set: { next in state.apply { $0.needsAttention = next } })
+                    .help("Only \(state.kind.nounPlural) that are missing, cannot be reached or are out of date")
             }
 
             if state.showsSources {

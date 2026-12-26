@@ -49,7 +49,11 @@ final class StatusBarView: NSView {
         self.book = book
         chrome.onToggleAssets = { [weak book] in book?.toggleAssetStrip() }
         chrome.onChooseAssetsMode = { [weak book] mode in book?.setAssetsMode(mode) }
-        chrome.onCancelTask = { [weak book] in book?.jobs.cancelExport() }
+        chrome.onCancelTask = { [weak book] in
+            guard let book else { return }
+            // The one that is on show.
+            if book.jobs.progress != nil { book.jobs.cancelExport() } else { book.editing?.copying?.cancel() }
+        }
         chrome.onShowFindings = { [weak self] in self?.showFindings() }
         chrome.onClickSync = { [weak book] in book?.sync?.click() }
         chrome.onCancelTransfer = { [weak book] in book?.sync?.cancelOriginals() }

@@ -81,7 +81,7 @@ extension LiveBook {
 
 extension Template {
     /// `sheetLayoutLabel`, or the layout's ID if the template no longer has it.
-    fileprivate func name(of sheet: Sheet) -> String? {
+    func name(of sheet: Sheet) -> String? {
         func definition(_ page: PageSide?) -> String? { sheet.state(page)?["definition"]?.text?.text }
         if sheet.isSplit {
             return PageSide.allCases.map { side in definition(side).flatMap { layouts[$0]?.label } ?? Layout.blankPage.label }.joined(separator: " / ")

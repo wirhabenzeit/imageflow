@@ -175,6 +175,18 @@ final class TestControl {
             let bar = book.editBar
             switch command["op"] as? String {
             case "done": bar.pressDone()
+            // The crop bar: "turn" as `EditBarTurn` has it, "panel" as `CropPanel`, a value of the crop by its key, the caption.
+            case "turn": EditBarTurn(rawValue: command["by"] as? String ?? "").map(bar.settings.turn)
+            case "panel": bar.settings.cropPanel = (command["panel"] as? String).flatMap(EditBarController.CropPanel.init)
+            case "crop":
+                guard let value = command["value"] as? Double, let control = bar.settings.cropValues.states.first(where: { $0.field.target.key.text == command["key"] as? String }) else { return reply(["error": "no such value"]) }
+                return reply(["set": control.commit(.number(value))])
+            case "picture":
+                do { try DocumentTestControl.draw(bar, to: command["path"] as? String ?? "") } catch { return reply(["error": error.localizedDescription]) }
+            // A picture of the popover that is open, drawn by its views.
+            case "popover":
+                guard let view = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Popover") })?.contentView, let path = command["path"] as? String else { return reply(["error": "no popover"]) }
+                do { try DocumentTestControl.draw(view, to: path) } catch { return reply(["error": error.localizedDescription]) }
             case "more": return reply(["shown": bar.settings.openMore()])
             case "set":
                 guard let raw = command["value"], let value = Self.value(raw), let control = bar.settings.states.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
@@ -186,7 +198,8 @@ final class TestControl {
             }
             book.window.contentView?.layoutSubtreeIfNeeded()
             let frame = bar.convert(bar.bounds, to: nil), canvas = book.canvas.convert(book.canvas.bounds, to: nil)
-            reply(["kind": book.editBarState.kind.rawValue, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
+            reply(["kind": book.editBarState.kind.rawValue, "zoom": book.editBarState.zoom, "center": book.editBarState.center.map { [$0.x, $0.y] } ?? NSNull(), "panel": bar.settings.cropPanel?.rawValue ?? NSNull(),
+                   "choices": bar.settings.photo?.choices.map(\.id) ?? [], "showsSettings": bar.settings.showsPhotoSettings, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
                    "canvas": [canvas.minX, canvas.minY, canvas.width, canvas.height], "titles": bar.settings.titles,
                    "values": Dictionary(bar.settings.states.map { ($0.field.label, Self.plain($0.field.value)) }, uniquingKeysWith: { first, _ in first })])
         case "descriptions":
@@ -977,10 +990,11 @@ final class TestControl {
             if let raw = command["grouping"] as? String, let grouping = AssetViewOptions.Grouping(rawValue: raw) { options.grouping = grouping }
             if let show = command["showCaptureTime"] as? Bool { options.showCaptureTime = show }
             if let show = command["showSourceIndicators"] as? Bool { options.showSourceIndicators = show }
+            if let marks = command["hiddenMarks"] as? [String] { options.hiddenMarks = Set(marks.compactMap(AssetViewOptions.Mark.init)) }
             if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
             strip.setViewOptions(options)
         case "select":
-            strip.select(ids: command["ids"] as? [String] ?? [])
+            strip.select(ids: command["ids"] as? [String] ?? [], chooses: true)
         case "shot":
             // The strip as drawn, for the visual comparisons.
             guard let path = command["path"] as? String else { return reply(["error": "shot needs a path"]) }
@@ -1464,6 +1478,19 @@ final class TestControl {
                 return reply(["error": "set needs a key and a value"])
             }
             form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value, form.basis)
+        case "assetField":
+            // Types into a field of the selected asset; `commit` leaves the field, `revert` presses its button.
+            guard let field = inspector.sections.asset.fields.first(where: { $0.key == command["key"] as? String }) else { return reply(["error": "no such field of an asset"]) }
+            if let text = command["text"] as? String { field.text = text }
+            if command["commit"] as? Bool == true { field.commit() }
+            if command["revert"] as? Bool == true { field.revert() }
+        case "assetAct":
+            guard let title = command["title"] as? String, let action = inspector.sections.asset.actions.first(where: { $0.title == title }) else { return reply(["error": "no such button"]) }
+            inspector.sections.asset.act(action.action)
+        case "assetGoTo": inspector.sections.asset.onGoTo?(command["sheet"] as? Int ?? 0)
+        case "assetSyntax":
+            guard let id = inspector.sections.asset.item?.source else { return reply(["error": "no asset"]) }
+            inspector.sections.asset.onDialect?(id, command["value"] as? String)
         case "setSelected":
             // The selected-photo section's own commit path for a box or attached field, named by its key (or path).
             guard let raw = command["value"], let value = Self.value(raw) else {
@@ -1495,6 +1522,14 @@ final class TestControl {
             contents.fold.isOpen = !(command["collapsed"] as? Bool ?? contents.fold.isOpen)
         case "foldParameters":
             form.fold.isOpen = !(command["collapsed"] as? Bool ?? form.fold.isOpen)
+        case "removeContent":
+            // Remove beside a photo that its set does not show.
+            guard let id = command["id"] as? String, let set = contents.items.first(where: { $0.items?.contains { $0.id == id } == true }), let photo = set.items?.first(where: { $0.id == id }), photo.overLimit == true,
+                  let remove = contents.onRemove else { return reply(["error": "no such photo beyond the limit"]) }
+            remove(photo, set)
+        case "resetSettings":
+            guard !form.resettable.isEmpty, let reset = form.onReset else { return reply(["error": "nothing to reset"]) }
+            reset(form.resettable)
         case "selectContent":
             // The row's own click path: the id names a top-level item or a photo set's member.
             guard let id = command["id"] as? String else { return reply(["error": "selectContent needs an id"]) }
@@ -1585,6 +1620,15 @@ final class TestControl {
         ]
         selectedPhoto["captionButton"] = selected.captionTitle ?? NSNull()
         value["selectedPhoto"] = selectedPhoto
+        let asset = inspector.sections.asset
+        var isCopy = false, dialect: String?
+        if case .text(let text, let own, _) = asset.details { (isCopy, dialect) = (text?.isCopy == true, own) }
+        value["asset"] = [
+            "visible": inspector.sections.showsAsset, "height": inspector.sections.showsAsset ? asset.height : 0, "id": asset.item?.id ?? NSNull(), "name": asset.item?.name ?? NSNull(), "problem": asset.item?.problem ?? NSNull(),
+            "facts": Dictionary(asset.facts.map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first }), "actions": asset.actions.map(\.title), "isCopy": isCopy, "syntax": TextDialect.label(dialect),
+            "places": asset.item?.places.map { [$0.label, $0.layout ?? "", $0.isAside ? "aside" : ""] } ?? [],
+            "fields": Dictionary(uniqueKeysWithValues: asset.fields.map { ($0.key, ["text": $0.text, "placeholder": $0.placeholder, "changed": $0.isChanged] as [String: Any]) }),
+        ] as [String: Any]
         if let sheet = inspector.inspectorSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
         reply(value)
     }

@@ -42,6 +42,7 @@ import { relocate_sources } from './relocate_sources';
 import { remove_sources } from './remove_sources';
 import { replace_source } from './replace_source';
 import { set_photo_metadata } from './set_photo_metadata';
+import { set_text_dialect } from './set_text_dialect';
 
 export const editFiles: Record<string, MakeCases> = {
   batches, histories, sources,
@@ -82,6 +83,7 @@ export const editFiles: Record<string, MakeCases> = {
   remove_sources,
   replace_source,
   set_photo_metadata,
+  set_text_dialect,
 };
 
 /** The files of the book `lists` (lists.ts), which is for these commands alone. */

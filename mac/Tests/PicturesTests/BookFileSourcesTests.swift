@@ -11,6 +11,7 @@ final class BookFileSourcesTests: PicturesTestCase {
         var readings: [LinkedReading] { lock.withLock { _readings } }
         var linked: Set<String>? { lock.withLock { _linked } }
         var changed: Set<String> { lock.withLock { _events.reduce(into: []) { if case .changed(let own) = $1 { $0.formUnion(own.pictures) } } } }
+        var renamed: [FoundOriginal] { lock.withLock { _events.flatMap { event in if case .renamed(let own) = event { return own }; return [] } } }
         var linkedChanges: Set<String> { lock.withLock { _events.reduce(into: []) { if case .linked(let own) = $1 { $0.formUnion(own) } } } }
         func forget() { lock.withLock { (_events, _readings) = ([], []) } }
         func add(_ event: PictureEvent) { lock.withLock { _events.append(event) } }
@@ -185,6 +186,40 @@ final class BookFileSourcesTests: PicturesTestCase {
         XCTAssertEqual(own.heard.linked, ["markdown:t"])
         await own.files.close()
     }
+    func testATextThatIsRenamedInItsFolderIsTold() async throws {
+        let text = linked("note.md"), source = FileSource(.markdown, "n", path: text, isLinked: true), place = try place(allowing: ["markdown:n": text])
+        try write(Data("N".utf8), URL(fileURLWithPath: text))
+        let first = try open()
+        await first.files.open([source], at: place)
+        try write(Data("Newer".utf8), URL(fileURLWithPath: text))
+        await eventually("read again") { await first.files.linked()["markdown:n"]?.contents == Data("Newer".utf8) }
+        XCTAssertEqual(first.heard.renamed, [])
+        try FileManager.default.moveItem(atPath: text, toPath: linked("Title.md"))
+        await eventually("told") { !first.heard.renamed.isEmpty }
+        XCTAssertEqual(first.heard.renamed.first, FoundOriginal(kind: .markdown, id: "n", path: linked("Title.md"), accept: [".csv"], from: text))
+        await first.files.close()
+
+        try FileManager.default.moveItem(atPath: linked("Title.md"), toPath: linked("Third.md"))
+        let second = try open()
+        await second.files.open([source], at: place)
+        await eventually("told") { second.heard.renamed.map(\.path) == [self.linked("Third.md")] }
+        await second.files.close()
+        // Another file with its number, as some volumes give it again: created at another time, or, where that is not known, of another size or date.
+        let third = URL(fileURLWithPath: linked("Third.md")), now = try XCTUnwrap(FileStamp(third)), renamed = linked("Third.md")
+        XCTAssertGreaterThan(now.created, 0)
+        XCTAssertEqual(source.renamed(now.text, created: now.created), renamed)
+        XCTAssertEqual(source.renamed("\(now.inode):1:1:1", created: now.created), renamed)
+        XCTAssertNil(source.renamed(now.text, created: now.created - 1))
+        XCTAssertEqual(source.renamed(now.text, created: 0), renamed)
+        XCTAssertNil(source.renamed("\(now.inode):\(now.size):1:1", created: 0))
+        // One that is not allowed is not looked for.
+        let last = try open()
+        await last.files.open([source], at: try self.place())
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(last.heard.renamed, [])
+        await last.files.close()
+    }
+
     private func unlinkFile(_ name: String) throws { try FileManager.default.removeItem(at: outside.appendingPathComponent(name)) }
 
     func testChangesWaitWhileTheUserEdits() async throws {

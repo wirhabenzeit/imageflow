@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowPictures
+import ImageFlowUI
 
 /// What the asset strip shows of a book that the app edits itself, from the book, its pictures and its files. No service is asked.
 @MainActor
@@ -30,7 +31,37 @@ final class StripAssets {
         let before = excerpts
         let (state, read) = await Self.state(sources, book, details, linked, before)
         excerpts = read
+        known = (sources, details, state)
         return state
+    }
+    /// What `state` had to read for its last answer.
+    private var known: (sources: BookSources, details: [String: PictureDetails], state: AssetState)?
+
+    /// An asset of the last `state`, as the Inspector shows it; nil if it is gone.
+    func inspected(_ kind: AssetKind, _ id: String) async -> (item: AssetItem, details: AssetInspectorModel.Details)? {
+        guard let known, var item = known.state.items.first(where: { $0.kind == kind && $0.source == id }) else { return nil }
+        switch kind {
+        case .photo:
+            guard let photo = known.sources.photos.first(where: { $0.id == id }) else { return nil }
+            item.take(photo.use)
+            return (item, .photo(.init(known.details[id], own: photo.own, resolution: known.sources.resolution)))
+        case .text:
+            guard let text = known.sources.texts.first(where: { $0.id == id }) else { return nil }
+            item.take(text.use)
+            let contents = excerpts.texts[item.id]?.contents, isCopy = text.isLinked && !item.isAvailable
+            let shown = await Task.detached { [dialect = text.dialect] in
+                contents.map { contents in
+                    var shown = AssetInspectorModel.Text(String(decoding: contents, as: UTF8.self), dialect: dialect)
+                    shown.isCopy = isCopy
+                    return shown
+                }
+            }.value
+            return (item, .text(shown, dialect: text.dialect, program: item.isAvailable && text.isLinked && Obsidian.address(of: text.path) != nil ? "Obsidian" : nil))
+        case .file:
+            guard let file = known.sources.files.first(where: { $0.id == id }) else { return nil }
+            item.take(file.use)
+            return (item, .file)
+        }
     }
 
     /// The texts as they were read last: a strip is made anew after many an edit, and they are seldom what changed.

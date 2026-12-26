@@ -29,7 +29,7 @@ extension BookEditing {
     }
     private func take(_ paths: [String], mode: String, dragged: [DraggedPhoto], onto place: DropPlace? = nil) async throws -> (words: String, files: [FileImport.File], sources: [String], isPlaced: Bool) {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
-        try await settle()
+        try await settleForSources()
         let (photos, files) = try await PhotosDrop.split(paths, dragged, PhotosLibraries.shared)
         let (sources, book) = try await queue.sources()
         let found = await pictures.looking(at: files, links: mode == "link", isExplicit: mode != sources.importMode, accept: sources.fileTypes, in: book)
@@ -60,14 +60,14 @@ extension BookEditing {
         }
     }
 
-    private func copied(_ done: Int, of total: Int) { if isCopying { onCopied?((done, total)) } }
+    func copied(_ done: Int, of total: Int) { if isCopying { onCopied?((done, total, copying == nil ? .importing : .copying)) } }
     /// Has files that are imported from now on copied into the book, or left where they are.
     func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? "copy" : "link"), label: "Import policy changed") }
 
     /// The original of the source with this key, as `photo:<id>`, is the file at `path` now. This is no step of Undo.
     func locate(_ key: String, at path: String) async throws -> String {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
-        try await settle()
+        try await settleForSources()
         let sources = try await queue.sources().sources
         let found = try await pictures.located(key, at: path, accept: sources.fileTypes)
         // Undo may have taken it away meanwhile: the edit says so.
@@ -79,7 +79,7 @@ extension BookEditing {
     /// Finds every missing original that is in the folder at `path`, which the book may look at from now on.
     func locate(in path: String) async throws -> String {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
-        try await settle()
+        try await settleForSources()
         try await session.approve([], lookingIn: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
         let (found, ambiguous) = await pictures.originals(in: path, of: try await queue.sources().book)
         if !found.isEmpty { try await relocate(found) }
@@ -88,14 +88,14 @@ extension BookEditing {
 
     /// Takes sources with these keys, all of one kind, out of the book.
     func remove(_ keys: [String]) async throws -> String {
-        try await settle()
+        try await settleForSources()
         let named = keys.compactMap { Self.source($0) }
         guard let kind = named.first?.kind, named.allSatisfy({ $0.kind == kind }) else { throw SourceFailure(errorDescription: "Choose assets of one kind.") }
         return try await say(.removeSources(kind.list, named.map(\.id)), label: named.count == 1 ? "Remove asset" : "Remove \(named.count) assets")
     }
     /// Gives the text or file with this key, which is stored in the book, another name. No step of Undo.
     func rename(_ key: String, to name: String) async throws -> String {
-        try await settle()
+        try await settleForSources()
         guard let (kind, id) = Self.source(key) else { throw SourceFailure(errorDescription: "Unknown asset.") }
         let book = await session.current.snapshot
         guard let file = FileSource.document(id, in: book.project), file.kind == kind else { throw SourceFailure(errorDescription: "The book has no such asset any more.") }
@@ -115,13 +115,13 @@ extension BookEditing {
         if let copy, (try? await queue.saveNow(within: 10)) != nil { await session.drop(.old, of: copy) }
         return said
     }
-    /// Adds an empty text and says where it is.
-    func newText(_ file: String) async throws -> (words: String, file: URL) {
+    /// Adds an empty text and says which it is.
+    func newText(_ file: String) async throws -> (words: String, id: String) {
         let name = file.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\.md$", with: "", options: [.regularExpression, .caseInsensitive])
         guard (1...100).contains(name.count), name != ".", name != "..", !name.unicodeScalars.contains(where: { "/\\".unicodeScalars.contains($0) || $0.value < 32 }) else {
             throw SourceFailure(errorDescription: "Choose a text name of 1–100 characters without slashes.")
         }
-        try await settle()
+        try await settleForSources()
         let empty = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-text-" + UUID().uuidString + ".md")
         try Data().write(to: empty)
         defer { try? FileManager.default.removeItem(at: empty) }
@@ -131,7 +131,7 @@ extension BookEditing {
             await session.takeOut(copies)
             throw error
         }
-        return ("Added " + name + ".", await session.current.snapshot.url(of: path))
+        return ("Added " + name + ".", String(id))
     }
     /// Selects photos of the book in Lightroom Classic.
     func showInLightroom(_ ids: [String]) async throws -> String? {
@@ -141,18 +141,26 @@ extension BookEditing {
         return try await libraries.showInLightroom(ids.compactMap { photos[$0]?.lightroom.map { ($0.catalog, $0.uuid) } })
     }
 
-    private func relocate(_ found: [FoundOriginal]) async throws {
+    /// The address at which Photos shows these photos, or the first of them, and what to tell the user.
+    func photosAddress(of ids: [String]) async throws -> (url: URL, words: String?) {
+        guard let libraries = pictures?.libraries else { throw SourceFailure(errorDescription: Self.unsupported) }
+        struct Photo: Decodable { struct Place: Decodable { let cloud: String, local: String? }; let photos: Place? }
+        let photos = (try? JSONDecoder().decode([String: Photo].self, from: await session.current.snapshot.photos)) ?? [:]
+        return try await libraries.showInPhotos(ids.compactMap { photos[$0]?.photos.map { ($0.cloud, $0.local) } })
+    }
+
+    func relocate(_ found: [FoundOriginal]) async throws {
         try await session.approve(found.map { SourceGrant(key: $0.key, path: $0.path, accept: $0.accept) })
         _ = try await say(.relocate(found.map { ($0.kind.list, $0.id, $0.path) }), label: "Locate source")
     }
     /// Reads `photo:<id>`, `markdown:<id>` or `file:<id>`.
-    private static func source(_ key: String) -> (kind: FileSource.Kind, id: String)? {
+    static func source(_ key: String) -> (kind: FileSource.Kind, id: String)? {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let kind = FileSource.Kind(rawValue: parts[0]) else { return nil }
         return (kind, parts[1])
     }
-    private func settle() async throws { if let problem = await settlePage?() { throw SourceFailure(errorDescription: problem) } }
-    private func say(_ operation: EditOperation, label: String) async throws -> String { try await say([operation], label: label).joined(separator: " ") }
+    func settleForSources() async throws { if let problem = await settlePage?() { throw SourceFailure(errorDescription: problem) } }
+    func say(_ operation: EditOperation, label: String) async throws -> String { try await say([operation], label: label).joined(separator: " ") }
     private func say(_ operations: [EditOperation], label: String) async throws -> [String] {
         // It names all it is about, so it means the same in a book that has moved on.
         switch await queue.request(EditRequest(basedOn: BookRevision(id: ""), edit: .operations(operations), label: label, ifStale: .apply)) {
@@ -164,11 +172,11 @@ extension BookEditing {
 }
 
 extension FileSource.Kind {
-    fileprivate var list: SourceListKind { switch self { case .photo: return .photo; case .markdown: return .text; case .file: return .file } }
+    var list: SourceListKind { switch self { case .photo: return .photo; case .markdown: return .text; case .file: return .file } }
 }
 extension FoundOriginal { fileprivate static func fileName(_ path: String) -> String { (path as NSString).lastPathComponent } }
 extension BookSources {
-    fileprivate func name(_ kind: FileSource.Kind, _ id: String) -> String? {
+    func name(_ kind: FileSource.Kind, _ id: String) -> String? {
         switch kind {
         case .photo: return photos.first { $0.id == id }?.fileName
         case .markdown: return texts.first { $0.id == id }?.fileName

@@ -284,10 +284,15 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
       latest.current = normal(centered);
       setPlacement(latest.current);
       commit('Crop reset');
-    } else if (name === 'turn' && turn && (payload.by === 90 || payload.by === -90)) {
+    } else if (name === 'turn' && turn && (payload.by === 90 || payload.by === -90 || payload.by === 'flip-horizontal' || payload.by === 'flip-vertical')) {
       if (drag.current) pointerUp();
       else if (pending.current) commit();
-      turn(payload.by === 90 ? 'right' : 'left');
+      turn(payload.by === 90 ? 'right' : payload.by === -90 ? 'left' : payload.by);
+    } else if (name === 'place') {
+      const value = (key: 'centerX' | 'centerY' | 'zoom') => { const next = payload[key]; return typeof next === 'number' && Number.isFinite(next) ? next : latest.current[key]; };
+      latest.current = normal({ centerX: value('centerX'), centerY: value('centerY'), zoom: Math.min(maxZoom, Math.max(1, value('zoom'))) });
+      setPlacement(latest.current);
+      commit('Crop updated');
     } else if (name === 'remove' && remove) {
       clearTimeout(pending.current);
       pending.current = undefined;
@@ -301,6 +306,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
   };
   const barState = settling ? undefined : {
     kind: 'crop' as const, label, zoom: Math.round(placement.zoom * 1000) / 1000, minZoom: 1, maxZoom,
+    centerX: Math.round(placement.centerX * 1000) / 1000, centerY: Math.round(placement.centerY * 1000) / 1000,
     ppi: ppi === undefined ? null : Math.round(ppi), resolutionStatus: quality === 'low' ? 'low' as const : quality === 'fair' ? 'warn' as const : 'ok' as const,
     canReset: JSON.stringify(placement) !== JSON.stringify(normal(centered)), canTurn: !!turn, canRemove: !!remove,
     frame: { x: Math.round(frame.x), y: Math.round(frame.y), width: Math.round(frame.width), height: Math.round(frame.height) },

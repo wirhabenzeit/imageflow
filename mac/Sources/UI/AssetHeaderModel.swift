@@ -9,6 +9,11 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
     public enum PhotoSort: String, Codable, CaseIterable, Sendable { case capture, name, importOrder }
     public enum TextSort: String, Codable, CaseIterable, Sendable { case name, importOrder }
     public enum Grouping: String, Codable, Sendable { case none, day, gap }
+    /// What a photo has from its library, by the names that its provider declares (src/source-properties.ts).
+    public enum Mark: String, Codable, CaseIterable, Sendable {
+        case stars, flag, color, heart
+        public var title: String { switch self { case .stars: "Show Stars"; case .flag: "Show Flags"; case .color: "Show Color Labels"; case .heart: "Show Favorites" } }
+    }
 
     public var photoSort = PhotoSort.capture
     public var textSort = TextSort.importOrder
@@ -18,6 +23,8 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
     public var showCaptureTime = false
     /// Whether the tiles carry a badge for where an asset comes from (photo-view.ts `showSource`).
     public var showSourceIndicators = true
+    /// The marks that the tiles do not show.
+    public var hiddenMarks: Set<Mark> = []
     /// The height the panel was dragged to; nil until then.
     public var height: Double?
 
@@ -34,6 +41,7 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
         }
         showCaptureTime = (try? container.decode(Bool.self, forKey: .showCaptureTime)) ?? false
         showSourceIndicators = (try? container.decode(Bool.self, forKey: .showSourceIndicators)) ?? true
+        hiddenMarks = Set(((try? container.decode([String].self, forKey: .hiddenMarks)) ?? []).compactMap(Mark.init))
         height = try? container.decode(Double.self, forKey: .height)
         // Earlier builds kept the value of a size slider instead, from tiles of 56 pt to 120 pt.
         if height == nil, let scale = try? decoder.container(keyedBy: Earlier.self).decode(Double.self, forKey: .tileScale), scale.isFinite {
@@ -58,6 +66,7 @@ public enum AssetViewMenuAction: Equatable, Sendable {
     case customGap
     case toggleCaptureTime
     case toggleSourceIndicators
+    case toggleMark(AssetViewOptions.Mark)
 }
 
 public struct AssetViewMenuItem: Equatable, Identifiable, Sendable {
@@ -178,6 +187,11 @@ public final class AssetHeaderState {
     public var compact = false
     /// Nothing can be added to a book that is open for reading only.
     public var isReadOnly = false
+    /// The marks that the libraries of the book's photos have.
+    public var declaredMarks: Set<AssetViewOptions.Mark> = []
+    /// How many of the files have their original outside the book, and whether one is missing that a folder may have.
+    public var outsideFiles = 0
+    public var hasMissingFiles = false
 
     public var emptyMessage = ""
     public var showsClearButton = false
@@ -206,6 +220,9 @@ public final class AssetHeaderState {
     @ObservationIgnored public var onUpdateView: (((inout AssetViewOptions) -> Void) -> Void)?
     @ObservationIgnored public var onCustomGap: (() -> Void)?
     @ObservationIgnored public var onNewText: (() -> Void)?
+    @ObservationIgnored public var onLocateFolder: (() -> Void)?
+    @ObservationIgnored public var onCopyFiles: (() -> Void)?
+    @ObservationIgnored public var onManage: (() -> Void)?
     @ObservationIgnored public var onImport: (() -> Void)?
     @ObservationIgnored public var onClearEmptyState: (() -> Void)?
 
@@ -220,6 +237,9 @@ public final class AssetHeaderState {
     public var showsChips: Bool { !isPast(.withoutChips) && !chips.isEmpty }
     public var showsViewMenu: Bool { activeTab != .file }
     public var showsNewText: Bool { activeTab == .text }
+    /// The files have no other order or grouping; the menu there is for what is done with all of them.
+    public var showsFilesMenu: Bool { activeTab == .file && onManage != nil }
+    public var copyFilesTitle: String { outsideFiles == 1 ? "Copy 1 File into Book…" : "Copy All \(outsideFiles) Files into Book…" }
 
     public var searchFieldWidth: CGFloat {
         isPast(.tight) ? Self.tightSearchWidth : isPast(.smallSearch) ? Self.smallSearchWidth : Self.fullSearchWidth
@@ -310,6 +330,9 @@ public final class AssetHeaderState {
             if multipleSources {
                 toggles.append(AssetViewMenuItem(id: "show.sources", title: "Show Source Indicators", isChecked: options.showSourceIndicators, action: .toggleSourceIndicators))
             }
+            for mark in AssetViewOptions.Mark.allCases where declaredMarks.contains(mark) {
+                toggles.append(AssetViewMenuItem(id: "show." + mark.rawValue, title: mark.title, isChecked: !options.hiddenMarks.contains(mark), action: .toggleMark(mark)))
+            }
             sections.append(AssetViewMenuSection(id: "toggles", heading: nil, items: toggles))
         case .text:
             sections.append(AssetViewMenuSection(id: "sort", heading: "Sort Texts By", items: [
@@ -336,6 +359,7 @@ public final class AssetHeaderState {
         case .customGap: onCustomGap?()
         case .toggleCaptureTime: onUpdateView? { $0.showCaptureTime.toggle() }
         case .toggleSourceIndicators: onUpdateView? { $0.showSourceIndicators.toggle() }
+        case .toggleMark(let mark): onUpdateView? { $0.hiddenMarks.formSymmetricDifference([mark]) }
         }
     }
 

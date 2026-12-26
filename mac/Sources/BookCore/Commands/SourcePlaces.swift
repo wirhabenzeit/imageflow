@@ -37,6 +37,7 @@ extension CommandRun {
         }
     }
     func users(of photo: ExactString) -> [ExactString] { storedSheets.filter { $0.holds(.photo, [photo]) }.map(\.id) }
+    func users(ofText text: ExactString) -> [ExactString] { storedSheets.filter { $0.holds(.text, [text]) }.map(\.id) }
 
     /// The cover in one of the layouts that fit the format. As in TypeScript, it counts as shown also in a format that has
     /// no cover at all.

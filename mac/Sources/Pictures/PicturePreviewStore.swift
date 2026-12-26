@@ -93,15 +93,21 @@ struct FileStamp: Equatable, Sendable {
     let changed: Int64
     let used: Double
     let isFile: Bool
+    /// 0 where the volume does not say.
+    let created: Int64
 
     init?(_ url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+    init(_ info: stat) {
         func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
         inode = info.st_ino; size = info.st_size
         modified = nanoseconds(info.st_mtimespec); changed = nanoseconds(info.st_ctimespec)
         used = Double(max(nanoseconds(info.st_atimespec), modified)) / 1e9
         isFile = info.st_mode & S_IFMT == S_IFREG
+        created = max(0, nanoseconds(info.st_birthtimespec))
     }
 
     /// desktop/file-stamp.ts: without the device number, which a restart may change.

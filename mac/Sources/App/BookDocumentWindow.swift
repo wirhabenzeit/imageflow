@@ -164,6 +164,20 @@ enum DocumentMenu {
         guard let edit = menu.items.first?.submenu, let last = edit.items.firstIndex(where: { $0.action == #selector(NSText.selectAll(_:)) }) else { return menu }
         // The text's own, and the selected spread's while the list of spreads has the keys (`BookDocumentWindow`).
         edit.insertItem(NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""), at: last)
+        edit.addItem(.separator())
+        edit.addItem(MainMenu.item(find()))
+        return menu
+    }
+
+    /// Of a text that has a find bar: the window of a text (`MarkdownTextView`).
+    @MainActor
+    private static func find() -> NSMenu {
+        let menu = NSMenu(title: "Find")
+        for (title, action, key, modifiers) in [("Find…", .showFindInterface, "f", .command), ("Find and Replace…", .showReplaceInterface, "f", [.command, .option]), ("Find Next", .nextMatch, "g", .command),
+            ("Find Previous", .previousMatch, "g", [.command, .shift]), ("Use Selection for Find", .setSearchString, "", .command)] as [(String, NSTextFinder.Action, String, NSEvent.ModifierFlags)] {
+            MainMenu.add(title, #selector(NSResponder.performTextFinderAction(_:)), key, modifiers, to: menu).tag = action.rawValue
+        }
+        MainMenu.add("Jump to Selection", #selector(NSStandardKeyBindingResponding.centerSelectionInVisibleArea(_:)), "j", to: menu)
         return menu
     }
 

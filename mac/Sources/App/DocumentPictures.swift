@@ -32,13 +32,17 @@ final class DocumentPictures {
     var onLinkedChange: ((Set<String>) -> Void)?
     /// Something that a list of them shows is another one, a thumbnail included.
     var onStripChange: (() -> Void)?
+    /// These linked texts and files have another name in their folder now.
+    var onRenamed: (([FoundOriginal]) -> Void)?
+    /// The pictures and files of the book that was just opened, or of a version that came from outside, were looked for.
+    var onFollowed: (() -> Void)?
     /// How many of the previews on their way are here; nil once there are none.
     var onProgress: ((PictureProgress?) -> Void)? { didSet { onProgress?(progress) } }
     private(set) var progress: PictureProgress?
 
     private let own: OpenBookPictures
     private var following: [Task<Void, Never>] = []
-    private var haveAnswered = false
+    private var haveAnswered = false, hasLooked = false
 
     /// `facts`: the book's `assets-meta.json` as it is now.
     init(_ session: BookSession, _ queue: EditQueue, facts: Data?, libraries: PictureLibraries) {
@@ -72,6 +76,7 @@ final class DocumentPictures {
                         onLinkedChange?(keys)
                         stripChanged()
                     case .thumbnails: stripChanged()
+                    case .renamed(let found): onRenamed?(found)
                     case .progress(let next):
                         progress = next
                         onProgress?(next)
@@ -129,6 +134,10 @@ final class DocumentPictures {
             told(changed)
             // Linked texts and files that were looked for the first time are told of by nobody else.
             if changed.isEmpty { stripChanged() }
+            if !hasLooked || latest.needsReload {
+                hasLooked = true
+                onFollowed?()
+            }
         }
         turn = task
         await task.value
@@ -189,6 +198,15 @@ final class DocumentPictures {
         await turn?.value
         return try await own.collect(into: staging, mirrored: { BookMirror.copy(of: $0, in: book)?.contents }, progress: progress)
     }
+    /// Those of the folders chosen for this book before, and which of these are too large to look in (`OpenBookPictures`).
+    func originalsInChosenFolders() async -> (found: [FoundOriginal], tooLarge: [String]) {
+        let book = await session.current.snapshot, folder = book.folder
+        return await own.originalsInChosenFolders(mirrored: { BookMirror.digests(in: folder) }, project: book.project, photos: book.photos, place: Self.place(of: session))
+    }
+    /// The originals that Copy into Book copies (`BookCopies`).
+    func copies(of keys: Set<String>?, in book: BookSnapshot, into folder: URL, progress: @escaping @Sendable (Int, Int) -> Void) async -> BookCopies {
+        await own.copies(of: keys, project: book.project, photos: book.photos, place: Self.place(of: session), mirrored: { BookMirror.copy(of: $0, in: book.folder)?.contents }, into: folder, progress: progress)
+    }
     /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
     /// Has their libraries hand these photos over anew.
@@ -208,7 +226,7 @@ final class DocumentPictures {
     /// The book is closed.
     func close() {
         for task in following { task.cancel() }
-        (following, onChange, onLinkedChange, onStripChange, onProgress) = ([], nil, nil, nil, nil)
+        (following, onChange, onLinkedChange, onStripChange, onProgress, onRenamed, onFollowed) = ([], nil, nil, nil, nil, nil, nil)
         Task { [own] in await own.close() }
     }
 }

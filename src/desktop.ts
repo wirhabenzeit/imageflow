@@ -381,6 +381,8 @@ export type HostWindow = {
   showLayouts(): void;
   notice(text: string, isError: boolean): void;
   quickLook(source: { kind: 'photo' | 'text'; id: string }): void;
+  /** Shows it in the asset panel or its library, or opens it in the app it is linked from. */
+  show(source: { kind: 'photo' | 'text'; id: string }, action: 'show-assets' | 'show-lightroom' | 'show-photos' | 'open-app'): void;
   /** Files from the disk for a box. */
   chooseFiles(kind: 'photo' | 'text', target: { spread: string; box: string; page?: 'left' | 'right' }): void;
 };

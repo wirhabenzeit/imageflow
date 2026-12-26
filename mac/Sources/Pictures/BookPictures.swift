@@ -10,6 +10,7 @@ enum PictureEvent: Equatable, Sendable {
     case linked(Set<String>)
     /// Small pictures that were not there before (`BookThumbnails`).
     case thumbnails
+    case renamed([FoundOriginal])
 }
 public struct PictureProgress: Equatable, Sendable { public var done: Int; public var total: Int }
 
@@ -48,6 +49,7 @@ final class PictureMailbox: @unchecked Sendable {
     private var changes = PictureChanges()
     private var linked: Set<String> = []
     private var hasThumbnails = false
+    private var renamed: [String: FoundOriginal] = [:]
     private var progress: PictureProgress??
     /// Of the libraries and of the files.
     private var parts: [Source: PictureProgress] = [:]
@@ -63,6 +65,7 @@ final class PictureMailbox: @unchecked Sendable {
             case .changed(let more): changes.add(more)
             case .linked(let more): linked.formUnion(more)
             case .thumbnails: hasThumbnails = true
+            case .renamed(let found): for own in found { renamed[own.key] = own }
             case .progress(let now):
                 parts[source] = now
                 progress = .some(parts.isEmpty ? nil : parts.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) })
@@ -96,6 +99,7 @@ final class PictureMailbox: @unchecked Sendable {
         if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
         else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
         else if !linked.isEmpty { event = .linked(linked); linked = [] }
+        else if !renamed.isEmpty { event = .renamed(renamed.values.sorted { $0.key < $1.key }); renamed = [:] }
         else if hasThumbnails { event = .thumbnails; hasThumbnails = false }
         else if let now = progress { event = .progress(now); progress = nil }
         else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }

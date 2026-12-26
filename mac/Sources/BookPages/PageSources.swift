@@ -78,6 +78,8 @@ struct PageSources {
         } else {
             status.append(("state", .string("available")))
             if let contents { status.append(("digest", .string(BookPageServer.digest(contents)))) }
+            // The program that a linked text belongs to offers to open it (ADR 0015).
+            if source.kind == .markdown, source.isLinked, Obsidian.address(of: path) != nil { status.append(("openIn", .record([("id", .string("obsidian")), ("label", .string("Obsidian"))]))) }
         }
         statuses.append((source.key, .record(status)))
 

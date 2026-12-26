@@ -31,6 +31,8 @@ struct EditBarState: Decodable, Equatable {
     var zoom: Double
     var minZoom: Double
     var maxZoom: Double
+    /// Crop: the middle of the part that shows, in parts of the photo.
+    var center: CGPoint?
     /// Crop: the print resolution of the visible part of the photo, when the box has a print size.
     var ppi: Int?
     var resolutionStatus: ResolutionStatus
@@ -85,6 +87,7 @@ struct EditBarState: Decodable, Equatable {
                   canReset: report.canReset ?? false, canTurn: report.canTurn ?? false, canRemove: report.canRemove ?? false,
                   frame: report.frame, spread: report.spread, page: report.page, box: report.box,
                   attached: report.attached ?? [], buttons: report.buttons ?? [], draft: report.draft)
+        if let x = report.centerX, let y = report.centerY { center = CGPoint(x: x, y: y) }
         bar = report.bar.flatMap(EditBarDescription.init)
         // Controls this build cannot read are no bar.
         if bar == nil, kind == .element || kind == .popover { kind = .none }
@@ -121,6 +124,7 @@ struct EditBarState: Decodable, Equatable {
             zoom: zoom,
             minZoom: minZoom,
             maxZoom: maxZoom,
+            center: center,
             ppi: ppi,
             resolutionStatus: mappedStatus,
             canReset: canReset,

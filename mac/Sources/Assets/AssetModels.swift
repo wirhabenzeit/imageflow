@@ -30,7 +30,8 @@ extension AssetState {
 
 extension AssetFilter {
     func matches(_ photo: PhotoAsset) -> Bool {
-        guard matchesPlacement(unused: photo.unused), matchesSource(photo.provider) else { return false }
+        guard matchesPlacement(unused: photo.unused), matchesSource(photo.provider),
+              !needsAttention || Self.needsAttention(state: photo.sourceState, isPending: photo.sourcePending == true, isOutOfDate: photo.sourceOutOfDate == true) else { return false }
         if minRating > 0, photo.declares("stars"), (photo.rating ?? 0) < minRating { return false }
         if photo.declares("flag") {
             switch flag {
@@ -47,11 +48,11 @@ extension AssetFilter {
     }
 
     func matches(_ text: TextAsset) -> Bool {
-        matchesPlacement(unused: text.unused) && matchesSource(text.provider)
+        matchesPlacement(unused: text.unused) && matchesSource(text.provider) && (!needsAttention || Self.needsAttention(state: text.sourceState, isPending: false, isOutOfDate: false))
     }
 
     func matches(_ file: FileAsset) -> Bool {
-        matchesPlacement(unused: file.unused) && matchesSource(file.provider)
+        matchesPlacement(unused: file.unused) && matchesSource(file.provider) && (!needsAttention || Self.needsAttention(state: file.sourceState, isPending: false, isOutOfDate: false))
     }
 }
 
@@ -95,6 +96,21 @@ enum AssetListing {
     static func photos(_ state: AssetState, filter: AssetFilter, search: String, view: AssetViewOptions) -> [PhotoAsset] {
         let shown = state.photos.filter { filter.matches($0) && matches(search, searchFields($0)) }
         return sorted(shown, by: view.photoSort)
+    }
+
+    enum Move: Equatable { case by(Int), first, last }
+    /// What the arrow keys, Home and End select of `count` tiles in a row: from the tile that stays to the one reached, which are one and the same without ⇧.
+    /// `reach`: that of the selection, if the keys made it.
+    static func moved(_ move: Move, extending: Bool, in count: Int, selected: [Int], reach: (from: Int, to: Int)?) -> (from: Int, to: Int)? {
+        guard count > 0 else { return nil }
+        let isBack = move == .first || { if case .by(let step) = move { step < 0 } else { false } }()
+        let now = reach ?? selected.first.map { first in isBack ? (selected.last!, first) : (first, selected.last!) }
+        let to: Int = switch move {
+        case .first: 0
+        case .last: count - 1
+        case .by(let step): now.map { min(count - 1, max(0, $0.to + step)) } ?? (step > 0 ? 0 : count - 1)
+        }
+        return (extending ? now?.from ?? to : to, to)
     }
 
     /// The fields a photo's search runs over: its title and file name, then the caption and keywords its

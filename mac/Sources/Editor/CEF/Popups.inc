@@ -567,6 +567,13 @@ void IFRelease(T *object) {
   if (object) object->base.release(&object->base);
 }
 
+// "Cu&t" marks the key of a menu on Windows; "&&" is a real one.
+NSString *IFMenuTitle(NSString *label) {
+  NSMutableArray *parts = [NSMutableArray array];
+  for (NSString *part in [label componentsSeparatedByString:@"&&"]) [parts addObject:[part stringByReplacingOccurrencesOfString:@"&" withString:@""]];
+  return [parts componentsJoinedByString:@"&"];
+}
+
 NSMenu *IFBuildMenu(cef_menu_model_t *model, IFMenuTarget *target, NSMutableArray *log, int depth) {
   NSMenu *menu = [[NSMenu alloc] init];
   menu.autoenablesItems = NO;
@@ -580,7 +587,7 @@ NSMenu *IFBuildMenu(cef_menu_model_t *model, IFMenuTarget *target, NSMutableArra
         [menu addItem:NSMenuItem.separatorItem];
       continue;
     }
-    NSString *title = IFStringFromUserFree(model->get_label_at(model, i));
+    NSString *title = IFMenuTitle(IFStringFromUserFree(model->get_label_at(model, i)));
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(pick:) keyEquivalent:@""];
     item.target = target;
     item.tag = model->get_command_id_at(model, i);

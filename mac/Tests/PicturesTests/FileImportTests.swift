@@ -1,4 +1,5 @@
 import XCTest
+@testable import ImageFlowCanvas
 @testable import ImageFlowPictures
 
 /// Files that are chosen for a book, and originals that are looked for, with real files in a temporary folder.
@@ -87,4 +88,73 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertEqual(ambiguous.map(\.id), ["c"])
         XCTAssertNotEqual(other, photo)
     }
+    func testOriginalsInFoldersThatWereChosenEarlier() async throws {
+        let photo = try out("new/a.jpg", red), here = try out("new/here.md", Data("H".utf8)), note = try out("vault/deep/n.md", Data("N".utf8)), root = outside.realPath!.path
+        for name in ["new/two/t.md", "vault/t.md"] { _ = try out(name, Data("T".utf8)) }
+        let search = try search(), folders = [root + "/new", root + "/vault", root + "/vault/deep"]
+        func source(_ id: String, _ path: String) -> FileSource { FileSource(.markdown, id, path: path, isLinked: true) }
+        func digest(_ text: String) -> Set<String> { [PictureHash.sha256(Data(text.utf8))] }
+        let missing = [FileSource(.photo, "a", path: "/old/a.jpg", isLinked: true), source("n", "/old/n.md"), source("t", "/old/t.md"), source("here", here), source("other", "/old/n.md")]
+        let (found, tooLarge) = search.look(for: missing, inChosen: folders, digests: ["photo:a": [PictureHash.sha256(red)], "markdown:n": digest("N"), "markdown:t": digest("T"), "markdown:other": digest("O")])
+        // `t` is in two of them; `n`, in two folders one in the other, is one file. That the book names a file is no reason to read it.
+        XCTAssertEqual(found.map(\.key), ["photo:a", "markdown:n"])
+        XCTAssertEqual(found.map(\.path), [photo, note])
+        XCTAssertEqual(found.map(\.from), ["/old/a.jpg", "/old/n.md"])
+        XCTAssertEqual(tooLarge, [])
+        XCTAssertTrue(found.allSatisfy(\.isGone))
+        let limited = search.look(for: missing, inChosen: folders, digests: ["markdown:n": digest("N")], limit: 3)
+        XCTAssertEqual(limited.found, [])
+        XCTAssertEqual(limited.tooLarge, [root + "/new"])
+
+        // One on a disk that is not connected is not missing.
+        XCTAssertTrue(source("n", "/Volumes/ImageFlow Test Disk/n.md").isOnAbsentVolume())
+        XCTAssertTrue(source("n", root + "/vault/n.md").isOnAbsentVolume(volumes: root), "a folder that a disk has left")
+        XCTAssertFalse(source("n", "/old/n.md").isOnAbsentVolume())
+
+        // An open book looks once, and again for another source or in another folder.
+        let once = ChosenFolders()
+        XCTAssertFalse(once.begin([], in: ["/a"]))
+        XCTAssertTrue(once.begin(["x"], in: ["/a"]))
+        XCTAssertFalse(once.begin(["x"], in: ["/a"]))
+        XCTAssertTrue(once.begin(["x", "y"], in: ["/a"]))
+        XCTAssertFalse(once.begin(["y"], in: ["/a"]))
+        XCTAssertTrue(once.begin(["y"], in: ["/a", "/b"]))
+    }
+
+    func testWhatIsCopiedIntoTheBook() async throws {
+        let library = FakePhotosLibrary(status: "authorized", assets: [.init(local: "LOCAL-1/L0/001", cloud: "CLOUD-0001:001:x", width: 1600, height: 1200, color: "#336699")])
+        let libraries = try PictureLibraries(.init(userData: folder.appendingPathComponent("user"), staging: folder.appendingPathComponent("staging"), version: "test", looksUpPlaces: false), photos: PhotosLibrarySource(library))
+        let photo = try XCTUnwrap(URL(fileURLWithPath: try out("a ü?.jpg", red)).realPath).path, text = try out("n.md", Data("N".utf8)), away = outside.realPath!.path + "/away.md", made = folder.appendingPathComponent("made")
+        for own in [made, book.appendingPathComponent("photos")] { try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true) }
+        try write(blue, book.appendingPathComponent("photos/own.jpg"))
+        let photos = try JSONSerialization.data(withJSONObject: ["linked": ["path": photo, "linked": true], "own": ["path": "photos/own.jpg"], "p1": ["photos": ["cloud": "CLOUD-0001:001:x", "name": "IMG_1.HEIC"]]])
+        let project = try JSONSerialization.data(withJSONObject: ["texts": ["n": ["path": text, "linked": true], "away": ["path": away, "linked": true], "own": "texts/own.md"]])
+        let approvals = try JSONSerialization.data(withJSONObject: ["photo:linked": ["path": photo], "markdown:n": ["path": text], "markdown:away": ["path": away]])
+        let place = PicturesPlace(folder: book, approvals: approvals, state: nil), pictures = libraries.open(facts: nil) { _ in }
+        await pictures.follow(photos: photos, project: project, at: place)
+        await eventually("the previews") { await pictures.reports().values.allSatisfy { $0.state == .available } }
+        func copies(_ keys: Set<String>?, mirrored: Bool = true) async -> BookCopies {
+            await pictures.copies(of: keys, project: project, photos: photos, place: place, mirrored: { mirrored && $0 == "markdown:away" ? Data("From the mirror".utf8) : nil }, into: made) { _, _ in }
+        }
+        // All of them, but for those in the folder.
+        let all = await copies(nil)
+        XCTAssertEqual(all.items.map(\.key).sorted(), ["markdown:away", "markdown:n", "photo:linked", "photo:p1"])
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, $0.name) }), ["markdown:away": "away.md", "markdown:n": "n.md", "photo:linked": "a ü-.jpg", "photo:p1": "IMG_1.jpg"])
+        XCTAssertEqual(all.missing + all.unproduced, [])
+        XCTAssertEqual(all.items.filter(\.isOwnCopy).map(\.key), ["markdown:away"])
+        let contents = try Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, try Data(contentsOf: $0.file)) })
+        XCTAssertEqual(contents["photo:linked"], red)
+        XCTAssertEqual(contents["markdown:n"], Data("N".utf8))
+        XCTAssertEqual(contents["markdown:away"], Data("From the mirror".utf8))
+        XCTAssertTrue(PicturePreview.isWhole(try XCTUnwrap(contents["photo:p1"])))
+        // One that is nowhere: nothing is made.
+        let before = library.imageRequests.count, none = await copies(nil, mirrored: false)
+        XCTAssertEqual(none.missing, ["away.md"])
+        XCTAssertEqual(library.imageRequests.count, before)
+        let one = await copies(["markdown:n"], mirrored: false)
+        XCTAssertEqual(one.items.map(\.key), ["markdown:n"])
+        XCTAssertEqual(one.items.map(\.folder), ["texts"])
+        await pictures.close()
+    }
+
 }

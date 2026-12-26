@@ -19,9 +19,12 @@ final class BookSourcesTests: XCTestCase {
         XCTAssertEqual(photos["aurora"], "Pages 4–5, 6–7, 10–11, 14–15, 48–49")
         // The first sheet is one page, and the window counts it as the second, behind the cover.
         let sunset = try XCTUnwrap(sources.photos.first { $0.id == "sunset" })
-        XCTAssertEqual(sunset.use.places.first, .init(sheet: 1, pages: "1"))
+        XCTAssertEqual(sunset.use.places.first.map { [$0.sheet.map(String.init), $0.pages] }, ["1", "1"])
         XCTAssertEqual(sunset.use.places.map(\.label).prefix(2), ["Page 1", "Pages 8–9"])
         XCTAssertEqual([sunset.provider, sunset.path?.split(separator: "/").last.map(String.init), sunset.title], ["package", "sunset.jpg", "The peaks at sunset"])
+        XCTAssertEqual(sunset.own["title"], sunset.title)
+        XCTAssertNotNil(sunset.use.places.first?.layout)
+        XCTAssertGreaterThan(try XCTUnwrap(sources.resolution), 0)
         XCTAssertEqual(sources.texts.first { $0.id == "notebook" }?.use.label, "Pages 38–39")
         XCTAssertEqual([sources.bookID, sources.importMode], ["book", "copy"])
         XCTAssertEqual(sources.fileTypes, [".gpx", ".csv", ".json"])

@@ -1,6 +1,8 @@
 // Sources whose originals are somewhere else now: what the Electron app does when one is located (`relocateSource` of desktop/source-actions.ts), which is no step
 // of Undo. A path in the book's folder is that of a copy with another name (`renameSource`).
 import { reference } from '../../../../../desktop/source-actions';
+import { providedFieldNames } from '../../../../../src/asset-facts';
+import { relocatedEntry } from '../../../../../src/source-locator';
 import type { SourceKind } from '../../../../../src/source-locations';
 import type { ProjectFiles } from '../../../../../src/project';
 import { History } from './cases';
@@ -15,6 +17,21 @@ const relocate = (moves: Move[], spreads: (files: ProjectFiles) => string[]): Ed
     const isMoved = JSON.stringify(before) !== JSON.stringify(after);
     return { changes: isMoved ? [moves.length === 1 ? '1 asset located.' : moves.length + ' assets located.'] : [], affectedSpreads: isMoved ? spreads(before) : [], reflow: isMoved && moves.some(({ kind }) => kind === 'markdown') };
   },
+});
+/** Copy into Book: `collectSources` of desktop/source-actions.ts, with what a photo's library says of it. */
+const copy = (copies: (Move & { provided?: Record<string, string> })[], spreads: (files: ProjectFiles) => string[]): EditorCommand => ({
+  op: { op: 'relocate_sources', copies: true, sources: copies.map(({ kind, ...copied }) => ({ kind: kind === 'markdown' ? 'text' : kind, ...copied })) }, undoable: false,
+  carryOut(files) {
+    for (const { kind, id, path, provided } of copies) {
+      if (kind === 'photo') {
+        const entry = relocatedEntry(files.photoIndex[id], { provider: 'package', path });
+        for (const field of providedFieldNames) if (!Object.hasOwn(entry, field) && provided?.[field] !== undefined) entry[field] = provided[field];
+        files.photoIndex[id] = entry;
+      } else reference(files, { kind, id }, path, false);
+    }
+    files.project.importMode = 'copy';
+  },
+  answer: (before) => ({ changes: [copies.length === 1 ? '1 asset copied into the book.' : copies.length + ' assets copied into the book.'], affectedSpreads: spreads(before), reflow: copies.some(({ kind }) => kind === 'markdown') }),
 });
 const move = (kind: SourceKind, id: string, n = 1): Move => ({ kind, id, path: '/Volumes/Ä “x”/' + n + '/found.' + { photo: 'jpg', markdown: 'md', file: 'gpx' }[kind] });
 
@@ -46,6 +63,19 @@ export const relocate_sources: MakeCases = (cases) => {
   make('new names in the book', (h) => {
     later(h); h.record({ undoable: false }, (book) => { book.project.texts.copied = { path: 'texts/deep/copied.md', dialect: 'obsidian' }; });
     h.apply([title]); for (const one of renamed) h.command(relocate([one], none)); h.undo(); h.redo();
+  });
+  // Copied into the book: the linked ones, and the photo of a catalog with what the catalog says of it.
+  const copied = [{ ...named('photo', 'elsewhere', 'photos/elsewhere-0a1b2c3d/Ä “x”.jpg'), provided: { title: 'From the catalog', caption: '', credit: 'Not taken', altText: 'é' } }, named('markdown', 'spoken', 'texts/spoken-0a1b2c3e/spoken.md')];
+  const linked = (h: History) => h.record({ undoable: false }, ({ project, photoIndex }) => {
+    project.importMode = 'link';
+    project.files.moved = { path: '/old/moved.gpx', linked: true };
+    photoIndex.linked = { path: '/old/linked.jpg', linked: true, altText: 'Kept' };
+  });
+  for (const one of copied) make('one copied', (h) => { later(h); h.command(copy([one], none)); h.undo(); });
+  make('copied among other edits', (h) => {
+    later(h); linked(h); h.apply([title]);
+    h.command(copy([...copied, named('photo', 'linked', 'photos/linked-0a1b2c3f/linked.jpg'), named('file', 'moved', 'files/moved-0a1b2c40/moved.gpx')], none));
+    h.apply([{ op: 'set_photo_metadata', photo: 'elsewhere', values: { title: 'Mine' } }]); h.undo(); h.undo(); h.redo(); h.redo();
   });
   const photo = Object.keys(files.photoIndex)[0], shows = (book: ProjectFiles) => book.project.spreads.filter((spread) => JSON.stringify(spread).includes(JSON.stringify(photo))).map(({ id }) => id);
   if (files.photoIndex[photo].path && !files.project.cover) make('of a photo that is shown', (h) => h.command(relocate([move('photo', photo)], shows)));

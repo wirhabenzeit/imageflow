@@ -57,6 +57,8 @@ struct EditBarReport: Codable, Equatable {
     var zoom: Double? = nil
     var minZoom: Double? = nil
     var maxZoom: Double? = nil
+    var centerX: Double? = nil
+    var centerY: Double? = nil
     var ppi: Int? = nil
     var resolutionStatus: String? = nil
     var canReset: Bool? = nil

@@ -93,11 +93,11 @@ extension BookWindowController {
         if editing != nil { return changeSources { try await $0.rename(key, to: name) } }
         runBookChange(.source) { RenameSourceRequest(sheet: $0, key: key, name: name) }
     }
-    /// Of a book that the app edits: an empty text, which its program then opens.
+    /// Of a book that the app edits: an empty text, which is then edited.
     func addText(_ file: String) {
         changeSources { [weak self] editing in
-            let (words, place) = try await editing.newText(file)
-            self?.editText(path: place.path)
+            let (words, id) = try await editing.newText(file)
+            self?.editText(id)
             return words
         }
     }

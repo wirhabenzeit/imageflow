@@ -3,7 +3,12 @@ import Foundation
 /// A file from elsewhere that is to be copied into the book, at a new path in `photos/`, `texts/` or `files/`.
 public struct FileToCopy: Equatable, Sendable {
     public let original: String, path: String
-    public init(original: String, path: String) { (self.original, self.path) = (original, path) }
+    /// The copy takes the place of the original, so it has to be all of it: one that is written to meanwhile is copied anew, and refused if that does not end.
+    public let isExact: Bool
+    public init(original: String, path: String, isExact: Bool = false) { (self.original, self.path, self.isExact) = (original, path, isExact) }
+
+    /// Where a copy of an original goes that the book has linked until now (`managedCopy` of desktop/source-actions.ts): a folder of its own, as the ID in its name is listed already.
+    public static func path(in folder: String, of id: String, named name: String) -> String { folder + "/" + id + "-" + UUID().uuidString.lowercased().prefix(8) + "/" + name }
 }
 
 /// Copies on their way into a book. They are made beside it, whole and flushed, and then only renamed, so a save need not wait for them. Until the book on
@@ -12,19 +17,24 @@ public struct FileToCopy: Equatable, Sendable {
 struct BookImport: Sendable {
     /// In the book's folder.
     private let staging: String
-    private let paths: [String]
+    let paths: [String]
     private let record: String
 
     private static let stagingName = "import-", stem = #"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"#
     private static func matches(_ text: String, _ pattern: String) -> Bool { text.range(of: "^" + pattern + "$", options: .regularExpression) != nil }
-    /// The name of a copy holds the id of its source, which is how it is known whether the book lists it.
+    /// The name of a copy holds the id of its source, which is how it is known whether the book lists it. That of a source which the book had before is in a folder with a random name.
     private static func id(_ path: String) -> String? {
-        guard matches(path, #"(photos|texts|files)/(ph|tx|fl)-[0-9a-f-]{12}-[^/\x00]+"#), let name = path.split(separator: "/").last else { return nil }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        if parts.count == 3 {
+            guard matches(path, #"(photos|texts|files)/[A-Za-z0-9_-]{1,256}-[0-9a-f]{8}/[^/\x00]+"#), parts[2] != ".", parts[2] != ".." else { return nil }
+            return String(parts[1].suffix(9)) + "/"
+        }
+        guard matches(path, #"(photos|texts|files)/(ph|tx|fl)-[0-9a-f-]{12}-[^/\x00]+"#), let name = parts.last else { return nil }
         return String(name.prefix(15))
     }
 
     /// Makes the copies. Throws after having taken away what it made.
-    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder, copied: (Int) -> Void = { _ in }) throws -> BookImport {
+    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder, copied: (Int) -> Void = { _ in }, isWanted: () -> Bool = { true }) throws -> BookImport {
         guard files.allSatisfy({ id($0.path) != nil }) else { throw BookError.invalidChange("These files cannot be copied into the book.") }
         let name = BookFiles.newName(), own = BookImport(staging: BookPath.stagingPrefix + stagingName + name + ".tmp", paths: files.map(\.path), record: state.path + "/" + stagingName + name + ".json")
         do {
@@ -33,9 +43,9 @@ struct BookImport: Sendable {
             try BookFiles.syncDirectory(state.path)
             try BookFiles.makeNewFolder(folder + "/" + own.staging, mode: 0o755)
             for (count, file) in files.enumerated() {
+                guard isWanted() else { throw CancellationError() }
                 let copy = folder + "/" + own.place(of: file.path)
-                // Only what is in it: neither a lock nor the permissions of the original.
-                guard copyfile(file.original, copy, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL)) == 0 else { throw BookFiles.failure("Copying", file.original) }
+                try Self.copy(file, to: copy)
                 guard chmod(copy, 0o644) == 0 else { throw BookFiles.failure("Copying", copy) }
                 // The date stands in for the one of a photo that does not say when it was taken.
                 var info = stat()
@@ -49,12 +59,34 @@ struct BookImport: Sendable {
         }
         return own
     }
-    private func place(of path: String) -> String { staging + "/" + (path as NSString).lastPathComponent }
+    private static func copy(_ file: FileToCopy, to copy: String) throws {
+        /// Tells one state of a file from another.
+        func state() throws -> [Int64] {
+            var info = stat()
+            guard stat(file.original, &info) == 0 else { throw BookFiles.failure("Copying", file.original) }
+            return [Int64(info.st_dev), Int64(bitPattern: UInt64(info.st_ino)), Int64(info.st_size), Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec), Int64(info.st_ctimespec.tv_sec), Int64(info.st_ctimespec.tv_nsec)]
+        }
+        for attempt in 1... {
+            let before = file.isExact ? try state() : []
+            // Only what is in it: neither a lock nor the permissions of the original.
+            guard copyfile(file.original, copy, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL)) == 0 else { throw BookFiles.failure("Copying", file.original) }
+            whileCopying?(file.original)
+            if try !file.isExact || state() == before { return }
+            BookFiles.remove(copy)
+            guard attempt < 3 else { throw BookError.invalidChange("“\((file.original as NSString).lastPathComponent)” changed while it was copied. Try again.") }
+        }
+    }
+    /// For tests: called when the bytes are copied, before it is looked whether the original is still the same.
+    @TaskLocal static var whileCopying: (@Sendable (String) -> Void)?
+    /// Of two copies with one name, each in its folder, only the folders have names of their own.
+    private func place(of path: String) -> String { staging + "/" + (path.split(separator: "/").dropFirst().first.map(String.init) ?? path) }
+    /// The folder that a copy has for itself.
+    private static func ownFolder(_ path: String) -> String? { path.split(separator: "/").count == 3 ? (path as NSString).deletingLastPathComponent : nil }
 
     /// Gives the copies their names. If one cannot have its, none is left.
     func moveIn(_ folder: String) throws {
         do {
-            for parent in Set(paths.flatMap(BookPath.folders)) {
+            for parent in Set(paths.flatMap(BookPath.folders)).sorted() {
                 let place = folder + "/" + parent
                 if try BookFiles.infoIfPresent(place) == nil { try BookFiles.makeNewFolder(place, mode: 0o755) }
                 guard BookFiles.isDirectory(try BookFiles.info(place)) else { throw BookError.invalidChange(parent + "/ must be a folder inside the book.") }
@@ -74,9 +106,14 @@ struct BookImport: Sendable {
     }
     /// Nothing of it stays.
     func takeBack(in folder: String) {
-        for path in paths { BookFiles.remove(folder + "/" + path) }
+        for path in paths { Self.remove(path, in: folder) }
         clear(folder)
         forget()
+    }
+    private static func remove(_ path: String, in folder: String) {
+        BookFiles.remove(folder + "/" + path)
+        // Only when nothing else is in it.
+        if let own = ownFolder(path) { _ = rmdir(folder + "/" + own) }
     }
     private func clear(_ folder: String) {
         for name in (try? BookFiles.names(in: folder + "/" + staging)) ?? [] { BookFiles.remove(folder + "/" + staging + "/" + name) }
@@ -105,8 +142,8 @@ struct BookImport: Sendable {
             guard manifests.count == BookPath.manifests.count else { return }
             let own = BookImport(staging: staging, paths: targets, record: record)
             // Not through a link that has taken the place of a folder.
-            for path in targets where !own.isListed(path, manifests) && (try? BookFiles.info(folder + "/" + (path as NSString).deletingLastPathComponent)).map(BookFiles.isDirectory) == true {
-                BookFiles.remove(folder + "/" + path)
+            for path in targets where !own.isListed(path, manifests) && BookPath.folders(of: path).allSatisfy({ (try? BookFiles.info(folder + "/" + $0)).map(BookFiles.isDirectory) == true }) {
+                remove(path, in: folder)
             }
             if (try BookFiles.infoIfPresent(folder + "/" + staging)).map(BookFiles.isDirectory) == true { own.clear(folder) }
             own.forget()
@@ -127,8 +164,9 @@ public struct SourceGrant: Equatable, Sendable {
     private static let keptFolders = 8
     /// `approvals.json` with these, as desktop/source-access.ts writes it. `folder` is one that the user chose to look for originals in: the latest few are kept, the
     /// latest last. Whatever else is in the file stays.
-    static func adding(_ grants: [SourceGrant], folder: String?, to file: Data?) -> Data {
+    static func adding(_ grants: [SourceGrant], folder: String?, forgetting: [String] = [], to file: Data?) -> Data {
         var entries = file.flatMap(JSONObject.init)?.ordered ?? []
+        entries.removeAll { entry in forgetting.contains { entry.key == "folder:" + $0 } }
         func json(_ path: String, _ accept: [String]? = nil) -> Data {
             var out = Data("{\"path\":".utf8) + JSONObject.quoted(path)
             if let accept { out += Data(",\"accept\":[".utf8) + Data(accept.map(JSONObject.quoted).joined(separator: Data(",".utf8))) + Data("]".utf8) }

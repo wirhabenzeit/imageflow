@@ -17,6 +17,8 @@ public struct PictureDetails: Equatable, Sendable {
     public var revision: String?
     /// As its library has them.
     public var title: String?, caption: String?, keywords: [String] = []
+    /// All of the words its library or its file has: "title", "caption", "credit" and "altText".
+    public var provided: [String: String] = [:]
     public var rating: Int?, flag: String?, color: String?, isFavorite = false
     /// When it was taken by the camera's clock, `YYYY-MM-DDTHH:MM:SS`. `isEstimated`: when the file was last changed, by this Mac's clock.
     public var captured: String?, isEstimated = false
@@ -32,7 +34,8 @@ public struct PictureDetails: Equatable, Sendable {
         }
         (width, height) = (fact.facts.width, fact.facts.height)
         revision = fact.digest + (fact.revisions.map { " " + $0.revision } ?? "") + (report.isOutOfDate ? " outdated" : "")
-        (title, caption) = (fact.facts.provided["title"], fact.facts.provided["caption"])
+        provided = fact.facts.provided
+        (title, caption) = (provided["title"], provided["caption"])
         let extra = fact.facts.extra ?? [:]
         // As many as anyone gives a picture; more is no list of keywords.
         if let words = extra["keywords"]?.array, words.count <= 100 { keywords = words.compactMap { $0.string?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }

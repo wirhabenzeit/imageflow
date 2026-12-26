@@ -116,8 +116,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Rename…, for one chosen text or file the book owns, with its current name: the host prompts and runs
     /// the change (C-13).
     var onRename: ((AssetKind, String, String) -> Void)?
-    /// The pencil and Edit Text for a text with a file at the path: the host's editor, else the default app.
-    var onEditText: ((String) -> Void)?
+    /// The pencil and Edit Text…: the host's editor.
+    var onEditText: ((TextAsset) -> Void)?
+    /// Whether the host edits a text whose original is away: from the book's copy of it.
+    var editsAwayTexts = false
+    /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
+    var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
     var onNewText: (() -> Void)?
     /// The strip wants another height (its edge was dragged, or another book has its own): the host updates its
@@ -136,6 +140,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onRetry: (() -> Void)?
     /// The photos' library is to hand them over anew.
     var onRefresh: (([String]) -> Void)?
+    /// The user chose tiles, or none any more, or pressed one that was chosen before.
+    var onChoose: (() -> Void)?
+    /// Manage Assets…
+    var onManage: (() -> Void)? { get { headerState.onManage } set { headerState.onManage = newValue } }
+    /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
+    var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
+    /// Show in Photos, for chosen photos of the library of Apple Photos.
+    var onShowInPhotos: (([String]) -> Void)?
     /// Show in Lightroom Classic, for chosen photos of a reachable catalog.
     var onShowInLightroom: ((AssetKind, [String]) -> Void)?
     /// Open Lightroom Classic, the repair menu item while its photos are offline.
@@ -380,6 +392,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.onUpdateView = { [weak self] change in self?.updateView(change) }
         headerState.onCustomGap = { [weak self] in self?.promptForGapMinutes() }
         headerState.onNewText = { [weak self] in self?.onNewText?() }
+        headerState.onLocateFolder = { [weak self] in self?.onLocateFolder?() }
+        headerState.onCopyFiles = { [weak self] in
+            guard let self else { return }
+            onCopy?(outsideFiles.map { (AssetKind.file, $0.id) })
+        }
         headerState.onImport = { [weak self] in self?.onImport?() }
         headerState.onClearEmptyState = { [weak self] in self?.clearEmptyState() }
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
@@ -612,6 +629,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         activeTab = kind
         // IDs are per-kind, so a tab change cannot carry a selection over.
         relist(restoring: [])
+        onChoose?()
     }
 
     func setFilter(_ filter: AssetFilter) {
@@ -739,14 +757,20 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         sections.compactMap(\.label)
     }
 
-    /// Selects the shown assets with these IDs, as clicks would.
-    func select(ids: [String]) {
+    private func chose() {
+        reloadQuickLookIfOpen()
+        onChoose?()
+    }
+    func shows(_ id: String) -> Bool { allIndexPaths.contains { asset(at: $0)?.id == id } }
+    /// Selects the shown assets with these IDs. `chooses`: as clicks would.
+    func select(ids: [String], chooses: Bool = false) {
         let wanted = Set(ids)
         collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
         refreshSelectionVisuals()
         if let first = collectionView.selectionIndexPaths.min() {
             collectionView.scrollToItems(at: [first], scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge])
         }
+        if chooses { chose() }
     }
 
     /// Selects one section's assets, as a click on its heading does (C-10).
@@ -755,7 +779,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let paths = sections[section].assets.indices.map { IndexPath(item: $0, section: section) }
         collectionView.selectionIndexPaths = Set(paths)
         refreshSelectionVisuals()
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     /// Where a menu opens, in the strip's coordinates: the Filter or View button, or the first selected
@@ -917,12 +941,16 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         return titles
     }
 
+    private var outsideFiles: [FileAsset] { state.fileList.filter { ($0.provider ?? "package") != "package" } }
+
     private func refreshChrome() {
         headerState.activeTab = activeTab
         headerState.offersFiles = state.offersFiles
         headerState.photoCounts = .init(shown: shownPhotoCount, total: state.photos.count)
         headerState.textCounts = .init(shown: shownTextCount, total: state.texts.count)
         headerState.fileCounts = .init(shown: shownFileCount, total: state.fileList.count)
+        headerState.outsideFiles = outsideFiles.count
+        headerState.hasMissingFiles = state.fileList.contains { ($0.sourceState ?? "available") != "available" && ($0.repairs ?? ["locate-folder"]).contains("locate-folder") }
         headerState.tabFiltersActive = [
             .photo: (filters[.photo] ?? .all).isActive,
             .text: (filters[.text] ?? .all).isActive,
@@ -932,6 +960,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.searchText = searchText
         headerState.viewOptions = viewOptions
         headerState.multipleSources = multipleSources
+        headerState.declaredMarks = Set(state.photos.flatMap { $0.properties ?? [] }.compactMap(AssetViewOptions.Mark.init))
         headerState.compact = compact
         headerState.barWidth = bounds.width
         headerState.recomputeFit()
@@ -995,7 +1024,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var tileDetail: AssetTileDetail {
         AssetTileDetail(showSourceBadge: viewOptions.showSourceIndicators && multipleSources,
                         showCaptureTime: viewOptions.showCaptureTime,
-                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150)
+                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150, hiddenMarks: viewOptions.hiddenMarks)
     }
 
     // MARK: - Reload and reconfigure
@@ -1048,16 +1077,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         }
     }
 
-    /// The pencil's edit handler for one text (C-7): the default app opens the file, as no in-app editor
-    /// exists in the native shell yet.
+    /// The pencil's edit handler for one text (C-7).
     private func editHandler(for text: TextAsset) -> (() -> Void)? {
-        guard let path = text.originalPath else { return nil }
-        return { [weak self] in self?.editText(path: path) }
+        guard canEdit(text) else { return nil }
+        return { [weak self] in self?.onEditText?(text) }
     }
-
-    private func editText(path: String) {
-        if let onEditText { onEditText(path) } else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-    }
+    private func canEdit(_ text: TextAsset) -> Bool { !isReadOnly && (text.originalPath != nil || editsAwayTexts && text.provider == "linked") }
 
     /// An item's position in the whole list, for its accessibility identifier.
     private func flatIndex(of indexPath: IndexPath) -> Int {
@@ -1100,14 +1125,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(true)
         }
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(false)
         }
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
@@ -1168,35 +1193,39 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             default: return false
             }
         }
-        guard modifiers.isEmpty else { return false }
+        guard modifiers.isEmpty || modifiers == .shift else { return false }
         if characters == " " {
             toggleQuickLook()
             return true
         }
+        let extends = modifiers == .shift
         switch event.keyCode {
-        case 123: // Left
-            moveSelection(-1)
-            return true
-        case 124: // Right
-            moveSelection(1)
-            return true
-        default:
-            return false
+        case 123: moveSelection(.by(-1), extending: extends) // Left
+        case 124: moveSelection(.by(1), extending: extends) // Right
+        case 115: moveSelection(.first, extending: extends) // Home
+        case 119: moveSelection(.last, extending: extends) // End
+        default: return false
         }
+        return true
     }
 
-    private func moveSelection(_ step: Int) {
-        let paths = allIndexPaths
-        guard !paths.isEmpty else { return }
-        let current = collectionView.selectionIndexPaths.sorted()
-        let anchor = step > 0 ? current.last : current.first
-        let position = anchor.flatMap { paths.firstIndex(of: $0) }
-        let next = position.map { min(paths.count - 1, max(0, $0 + step)) } ?? (step > 0 ? 0 : paths.count - 1)
-        guard current != [paths[next]] else { return }
-        collectionView.selectionIndexPaths = [paths[next]]
+    /// The tile that ⇧ keeps while the selection grows and shrinks from it, and the one it reaches to.
+    private var reach: (from: IndexPath, to: IndexPath)?
+
+    private func moveSelection(_ move: AssetListing.Move, extending: Bool) {
+        let paths = allIndexPaths, current = collectionView.selectionIndexPaths.sorted()
+        // Whatever else was chosen since begins anew.
+        let known = reach.flatMap { one in
+            paths.firstIndex(of: one.from).flatMap { from in paths.firstIndex(of: one.to).map { (from: from, to: $0) } }
+        }.flatMap { one in Set(paths[min(one.from, one.to)...max(one.from, one.to)]) == collectionView.selectionIndexPaths ? one : nil }
+        guard let next = AssetListing.moved(move, extending: extending, in: paths.count, selected: current.compactMap { paths.firstIndex(of: $0) }, reach: known) else { return }
+        let wanted = Set(paths[min(next.from, next.to)...max(next.from, next.to)])
+        reach = (paths[next.from], paths[next.to])
+        guard wanted != collectionView.selectionIndexPaths else { return }
+        collectionView.selectionIndexPaths = wanted
         refreshSelectionVisuals()
-        collectionView.scrollToItems(at: [paths[next]], scrollPosition: [.centeredHorizontally])
-        reloadQuickLookIfOpen()
+        collectionView.scrollToItems(at: [paths[next.to]], scrollPosition: [.centeredHorizontally])
+        chose()
     }
 
     // MARK: - Drag source
@@ -1424,9 +1453,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         // A text's own way in: the pencil's action, the in-app editor where one exists, the default app
         // otherwise (C-7, C-13).
         if chosen.count == 1, case .text(let text) = first {
-            menu.addItem(AssetMenuItem("Edit Text", enabled: text.originalPath != nil) { [weak self] in
-                if let path = text.originalPath { self?.editText(path: path) }
-            })
+            menu.addItem(AssetMenuItem("Edit Text…", enabled: canEdit(text)) { [weak self] in self?.onEditText?(text) })
         }
         let previewable = chosen.contains { $0.path != nil }
         menu.addItem(AssetMenuItem(chosen.count > 1 ? "Quick Look \(chosen.count) Items" : "Quick Look “\(first.title)”",
@@ -1452,8 +1479,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                 menu.addItem(item)
             }
         }
-        // Rename…, where the book owns the file: a linked original keeps its name (the Electron menu's
-        // "Copy into Book First" rule, C-13).
+        // Rename…, where the book owns the file: a linked original keeps its name (C-13).
         if chosen.count == 1, first.kind != .photo, let onRename {
             let linked = first.provider == "linked"
             let fileName: String
@@ -1462,10 +1488,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             case .file(let file): fileName = file.fileName
             case .photo: fileName = ""
             }
-            menu.addItem(AssetMenuItem(linked ? "Rename… (Copy into Book First)" : "Rename…",
-                                       enabled: !linked && first.sourceState != "missing") {
+            menu.addItem(AssetMenuItem("Rename…",
+                                       enabled: !linked && first.sourceState != "missing" && !isReadOnly) {
                 onRename(first.kind, first.id, fileName)
             })
+        }
+        let outside = chosen.filter { ($0.provider ?? "package") != "package" }
+        if !outside.isEmpty, let onCopy {
+            menu.addItem(AssetMenuItem(outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…", enabled: !isReadOnly) { onCopy(outside.map { ($0.kind, $0.id) }) })
         }
         menu.addItem(.separator())
         let paths = chosen.compactMap(\.path)
@@ -1473,9 +1503,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
         })
         if chosen.count == 1, case .text(let text) = first {
-            menu.addItem(AssetMenuItem("Edit in Default App", enabled: text.originalPath != nil) {
-                if let path = text.originalPath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-            })
+            // A note in a vault opens there; any other text in the default app.
+            if let program = programOf?(text) { menu.addItem(AssetMenuItem("Open in " + program.name) { program.open() }) } else {
+                menu.addItem(AssetMenuItem("Open in Default App", enabled: text.originalPath != nil) {
+                    if let path = text.originalPath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                })
+            }
         }
         // The repair section as the Electron asset menu orders it, offered only for sources that are not
         // available and only where their provider says a repair exists (src/asset-menu.ts assetMenu).
@@ -1498,6 +1531,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if !reachable.isEmpty, let onRefresh {
             menu.addItem(AssetMenuItem("Refresh from Lightroom Classic") { onRefresh(reachable.map(\.id)) })
         }
+        let inPhotos = chosen.filter { $0.provider == "photos" }
+        if !inPhotos.isEmpty, let onShowInPhotos {
+            menu.addItem(AssetMenuItem("Show in Photos", enabled: inPhotos.contains { $0.sourceState != "missing" && $0.sourceState != "denied" }) { onShowInPhotos(inPhotos.map(\.id)) })
+        }
         if offers("launch"), let onLaunchLightroom {
             menu.addItem(AssetMenuItem("Open Lightroom Classic") { onLaunchLightroom() })
         }
@@ -1508,10 +1545,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             menu.addItem(AssetMenuItem("Retry") { onRetry() })
         }
         if chosen.count == 1, offers("locate"), let onLocate {
-            menu.addItem(AssetMenuItem("Locate…") { onLocate(first.kind, first.id) })
+            menu.addItem(AssetMenuItem("Locate…", enabled: !isReadOnly) { onLocate(first.kind, first.id) })
         }
         if offers("locate-folder"), let onLocateFolder {
-            menu.addItem(AssetMenuItem("Locate Folder…") { onLocateFolder() })
+            menu.addItem(AssetMenuItem("Locate Folder…", enabled: !isReadOnly) { onLocateFolder() })
         }
         // Remove from Book last, as the Electron asset menu ends with it: one undoable step that clears
         // the placements with it (C-12, C-13). The host asks again for what is placed.
@@ -1519,7 +1556,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             let ofKind = chosen.filter { $0.kind == first.kind }
             let title = ofKind.count > 1 ? "Remove \(ofKind.count) Assets from Book" : "Remove from Book"
             menu.addItem(.separator())
-            menu.addItem(AssetMenuItem(title) {
+            menu.addItem(AssetMenuItem(title, enabled: !isReadOnly) {
                 onRemove(first.kind, ofKind.map(\.id))
             })
         }
@@ -1532,7 +1569,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if !collectionView.selectionIndexPaths.contains(indexPath) {
             collectionView.selectionIndexPaths = [indexPath]
             refreshSelectionVisuals()
-            reloadQuickLookIfOpen()
+            chose()
         }
         return contextMenu()
     }
@@ -1550,6 +1587,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         } else {
             panel.makeKeyAndOrderFront(nil)
         }
+    }
+
+    /// A tile that is chosen was pressed, which the collection view tells of only when it was not chosen before.
+    fileprivate func pressed(twice: Bool) {
+        if twice { showQuickLook() } else { onChoose?() }
     }
 
     private func showQuickLook() {
@@ -1695,8 +1737,10 @@ private final class AssetCollectionView: NSCollectionView {
     override var acceptsFirstResponder: Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        press(indexPathForItem(at: convert(event.locationInWindow, from: nil)))
+        let tile = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        press(tile)
         super.mouseDown(with: event)
+        if let tile, selectionIndexPaths.contains(tile) { strip?.pressed(twice: event.clickCount == 2) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

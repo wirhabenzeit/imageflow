@@ -7,6 +7,8 @@ public struct BookSources: Equatable, Sendable {
         public let sheet: Int?
         /// "3", "4–5", "Cover" or "Book settings".
         let pages: String
+        /// What the template calls the layout there; nil where that is not known.
+        public let layout: String?
         /// "Page 3", "Pages 4–5"
         public var label: String { BookSources.isNumber(pages) ? (pages.contains("–") ? "Pages " : "Page ") + pages : pages }
         fileprivate var isCover: Bool { pages == "Cover" }
@@ -36,6 +38,8 @@ public struct BookSources: Equatable, Sendable {
         public let title: String?
         /// The name of its file, as far as that is known.
         public let fileName: String
+        /// What the book itself says of it, in place of its library: "title", "caption", "credit" and "altText", where it has them.
+        public let own: [String: String]
         public let use: Use
     }
     public struct Document: Equatable, Sendable {
@@ -50,6 +54,8 @@ public struct BookSources: Equatable, Sendable {
     /// The extensions that the template's parameters accept.
     public let fileTypes: [String]
     public let bookID: String, importMode: String
+    /// The pixels per inch at which the template would have photos printed.
+    public let resolution: Double?
 
     fileprivate static func isNumber(_ pages: String) -> Bool { pages.utf8.first.map { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) } ?? false }
 
@@ -100,9 +106,12 @@ extension LiveBook {
         }
 
         var stored: [(sheet: Sheet, place: BookSources.Place)] = spreads.enumerated().map { index, spread in
-            (spread, .init(sheet: index + first, pages: knowsLayouts ? numbers[index].map(String.init).joined(separator: "–") : "Spread \(index + 1)"))
+            (spread, .init(sheet: index + first, pages: knowsLayouts ? numbers[index].map(String.init).joined(separator: "–") : "Spread \(index + 1)", layout: knowsLayouts ? template.name(of: spread) : nil))
         }
-        if let cover { stored.append((cover, .init(sheet: hasCover ? 0 : nil, pages: "Cover"))) }
+        if let cover {
+            let layout = cover.record["definition"]?.text.flatMap { template.coverLayouts(fitting: template.formatID)[$0.text]?.label }
+            stored.append((cover, .init(sheet: hasCover ? 0 : nil, pages: "Cover", layout: layout)))
+        }
         // Those in a parameter come after those in a box, as in the Electron app.
         var parameters: [(JObject, BookSources.Place)] = []
         for (sheet, place) in stored {
@@ -116,7 +125,7 @@ extension LiveBook {
             }
             parameters += CommandRun.parameters(of: copy).map { ($0, place) }
         }
-        add(parameters: self.parameters, .init(sheet: nil, pages: "Book settings"))
+        add(parameters: self.parameters, .init(sheet: nil, pages: "Book settings", layout: nil))
         for (values, place) in parameters { add(parameters: Record(values), place) }
 
         func documents(_ section: Section, _ kind: BookSources.Kind) -> [BookSources.Document] {
@@ -130,10 +139,11 @@ extension LiveBook {
             photos: photos.record.entries.map { entry in
                 let own = entry.value.record?.object ?? JObject(), locator = SourceLocator(own)
                 return .init(id: entry.key.text, provider: locator?.provider, path: locator?.path, title: own.has("title") ? own.string("title") ?? "" : nil,
-                             fileName: locator?.name ?? entry.key.text, use: uses[.photo]?[entry.key] ?? .init())
+                             fileName: locator?.name ?? entry.key.text,
+                             own: Dictionary(uniqueKeysWithValues: ["title", "caption", "credit", "altText"].compactMap { key in own.string(key).map { (key, $0) } }), use: uses[.photo]?[entry.key] ?? .init())
             },
             texts: documents(texts, .text), files: documents(files, .file), fileTypes: template.fileTypes,
-            bookID: id?.text ?? title.text, importMode: chosenImportMode ?? "copy")
+            bookID: id?.text ?? title.text, importMode: chosenImportMode ?? "copy", resolution: template.format.output?.resolution?.target)
     }
 }
 

@@ -19,6 +19,8 @@ public struct BookStep: Sendable {
     /// The rules' own states on both sides of the step, for the snapshot that Undo or Redo returns to.
     var before: RulesState?
     var after: RulesState?
+    /// Edits with the same one that follow each other are one step (`EditTerms.run`).
+    var run: String?
 
     public init(label: String, undo: [String: FileEdit], redo: [String: FileEdit]) { (self.label, self.undo, self.redo) = (label, undo, redo) }
 
@@ -58,9 +60,28 @@ struct BookHistory: Sendable {
 
     var state: BookHistoryState { BookHistoryState(undo: past.last?.label, redo: future.last?.label, shortened: shortened) }
 
+    /// Of every state that Undo and Redo can bring back: the manifests, and the other files.
+    var reachable: (manifests: [Data], paths: Set<String>) {
+        var manifests: [Data] = [], paths: Set<String> = []
+        for step in past + future {
+            for (path, edit) in Array(step.undo) + Array(step.redo) {
+                if !BookPath.manifests.contains(path) { paths.insert(path) } else if case .write(let bytes) = edit { manifests.append(bytes) }
+            }
+        }
+        return (manifests, paths)
+    }
+
     func next(_ direction: BookStep.Direction) -> BookStep? { direction == .undo ? past.last : future.last }
 
     mutating func record(_ step: BookStep) {
+        // Typing goes on: the step before gets the new end.
+        if let run = step.run, let last = past.last, last.run == run, future.isEmpty, Set(last.undo.keys) == Set(step.undo.keys) {
+            var whole = BookStep(label: last.label, undo: last.undo, redo: step.redo)
+            (whole.before, whole.after, whole.run, whole.dropped) = (last.before, step.after, run, last.dropped)
+            past[past.count - 1] = whole
+            shortened = false
+            return
+        }
         past.append(step)
         if past.count > Self.maximumSteps { past.removeFirst() }
         future = []

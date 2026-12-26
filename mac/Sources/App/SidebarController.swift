@@ -231,6 +231,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func navigate(_ index: Int, animated: Bool = false) {
         guard !busy, book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
+        book.inspector?.asset.hide()
         book.select(index)
         book.canvas.focusSheetForEditing(index, animated: animated)
         list.focusList()

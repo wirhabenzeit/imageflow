@@ -31,6 +31,9 @@ final class SwiftPanels: BookPanels {
     /// A page that is not on show, or has no such layout, never says what is marked there.
     private static let patience = Duration.seconds(3)
 
+    /// The book is open for reading only.
+    var isReadOnly = false
+
     init(_ queue: EditQueue, _ pictures: DocumentPictures?, _ declarations: TemplatePages, _ sites: BookSites, _ drawings: LocalDrawings) {
         (self.queue, self.pictures, self.declarations, self.sites, self.drawings) = (queue, pictures, declarations, sites, drawings)
         drawings.onTiles = { [weak self] in self?.onNews?(.tiles) }
@@ -100,6 +103,7 @@ final class SwiftPanels: BookPanels {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:]
         guard var form = await Self.inspector(of: ExactString(sheet), page, photo, book, snapshot, details, marks, template) else { return nil }
+        if isReadOnly { form.readOnly = true }
         hold(&form)
         return PanelAnswer(state: form, revision: snapshot.revision)
     }

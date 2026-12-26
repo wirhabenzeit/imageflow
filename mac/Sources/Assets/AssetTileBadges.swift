@@ -456,6 +456,7 @@ struct AssetTileDetail: Equatable {
     var showState = false
     /// The tile is taller than its thumbnail is sharp at.
     var isLarge = false
+    var hiddenMarks: Set<AssetViewOptions.Mark> = []
 }
 
 /// The photo's own picture, filling its tile edge to edge with rounded corners (C-1): nothing but the
@@ -597,7 +598,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             ? (detail.timeOnly ? AssetListing.captureTimeOnly(photo.captured) : AssetListing.captureLabel(photo.captured))
             : nil
         timeChip.configure(text: capture.map { photo.capturedEstimated == true ? "~" + $0 : $0 }, maxWidth: 96)
-        configureMarks(for: photo)
+        configureMarks(for: photo, hidden: detail.hiddenMarks)
         let state = detail.showState ? assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true) : nil
         stateChip.configure(text: state, maxWidth: 96)
         stateBottom.constant = capture == nil ? -4 : -21
@@ -627,14 +628,17 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
 
     /// One mark in the bottom-right chip — flag first, then favourite, then stars — and the colour label
     /// beside it, as the marks a person curates by (Electron's `.source-marks-tile`).
-    private func configureMarks(for photo: PhotoAsset) {
+    private func configureMarks(for photo: PhotoAsset, hidden: Set<AssetViewOptions.Mark>) {
+        let flag = hidden.contains(.flag) ? nil : photo.flag
         var symbol: String?
-        if photo.flag == "pick" { symbol = "flag.fill" }
-        else if photo.flag == "reject" { symbol = "xmark.circle.fill" }
-        else if photo.favorite == true { symbol = "heart.fill" }
-        else if let rating = photo.rating, rating > 0 { symbol = rating >= 5 ? "star.fill" : "\(min(rating, 4)).circle.fill" }
-        let color = photo.color.flatMap(AssetColorLabel.init(rawValue:)).map(assetLabelColor)
+        if flag == "pick" { symbol = "flag.fill" }
+        else if flag == "reject" { symbol = "xmark.circle.fill" }
+        else if photo.favorite == true, !hidden.contains(.heart) { symbol = "heart.fill" }
+        else if let rating = photo.rating, rating > 0, !hidden.contains(.stars) { symbol = rating >= 5 ? "star.fill" : "\(min(rating, 4)).circle.fill" }
+        let color = hidden.contains(.color) ? nil : photo.color.flatMap(AssetColorLabel.init(rawValue:)).map(assetLabelColor)
         markChip.configure(symbol: symbol, color: color)
+        // As Lightroom Classic shows a rejected photo.
+        thumbnailView.alphaValue = flag == "reject" ? 0.45 : 1
     }
 
     /// Same asset, same file: keep the pixels. Same asset, new file (a refreshed preview): decode in the

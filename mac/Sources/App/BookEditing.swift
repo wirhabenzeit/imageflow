@@ -43,6 +43,9 @@ final class BookEditing: DocumentHistory {
     var onRefusal: ((String) -> Void)?
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
     var settlePage: (() async -> String?)?
+    /// Saves what is typed in the windows of these texts (nil: of all), and throws if one is not saved. `holds`: nothing more is typed in them until `releaseTexts`.
+    var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
+    var releaseTexts: (() -> Void)?
 
     /// The live page is told of this book: so is what else shows it.
     var onBook: ((AppBookChanged) -> Void)?
@@ -73,6 +76,7 @@ final class BookEditing: DocumentHistory {
         pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages)
         drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
         let panels = SwiftPanels(queue, pictures, declarations, sites, drawings)
+        panels.isReadOnly = session.isReadOnly
         self.panels = panels
         marked = { [weak panels] in panels?.take($0) }
         named = { [weak panels] in panels?.take($0) }
@@ -210,9 +214,12 @@ final class BookEditing: DocumentHistory {
     private(set) var refusals: (count: Int, words: String) = (0, "")
     /// What the last import or relinking came to, for the checks: the status line may say something else by then.
     var sourceWords = ""
-    /// Told how many of the files of an import are in the book so far, and nil at its end.
-    var onCopied: (((done: Int, total: Int)?) -> Void)?
+    enum CopyStage { case importing, preparing, copying }
+    /// Told how many of the files of an import, or of Copy into Book, are in the book so far, and nil at its end. `preparing`: of the originals that the libraries make first.
+    var onCopied: (((done: Int, total: Int, stage: CopyStage)?) -> Void)?
     var isCopying = false
+    /// The copying of originals into the book that is going on (`copyIntoBook`).
+    var copying: CopyTurn?
 
     /// The book with the last edit of the app's controls in it.
     private(set) var lastApplied: BookRevision?
