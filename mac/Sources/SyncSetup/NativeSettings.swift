@@ -2,21 +2,51 @@ import Foundation
 
 /// What the user has chosen in this app: `native-settings.json` in ImageFlow's folder. The Electron app has settings of its own beside it (`settings.json`), and both may be in use for now.
 ///
-/// Read anew each time and written whole, so what this version does not know of stays in it.
+/// Read anew each time and written whole, so what this version does not know of stays in it. A file that is no JSON object is put aside before another is written, and
+/// one that cannot be read is not written over.
 public struct NativeSettings: Sendable {
     public let file: URL
-    public init(userData: URL) { file = userData.appendingPathComponent("native-settings.json") }
+    private let onProblem: @Sendable (String) -> Void
+    /// `onProblem`: is told, for the log, when the file was put aside or not written.
+    public init(userData: URL, onProblem: @escaping @Sendable (String) -> Void = { fputs($0 + "\n", stderr) }) {
+        (file, self.onProblem) = (userData.appendingPathComponent("native-settings.json"), onProblem)
+    }
 
-    private func read() -> [String: Any] {
-        guard let data = try? Data(contentsOf: file) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    public struct Unreadable: LocalizedError { public let errorDescription: String? = "ImageFlow cannot read its settings, so it did not change them." }
+
+    private static func object(_ data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+    /// What the file says; nothing if it says nothing that can be read.
+    public func read() -> [String: Any] { (try? Data(contentsOf: file)).flatMap(Self.object) ?? [:] }
+    /// The only way in which the file is written.
+    public func update(_ change: (inout [String: Any]) -> Void) throws {
+        let files = FileManager.default
+        var values: [String: Any] = [:], aside: URL?
+        // Also a link that leads nowhere is a file that cannot be read.
+        if (try? files.attributesOfItem(atPath: file.path)) != nil {
+            guard let data = try? Data(contentsOf: file) else {
+                onProblem("native-settings.json cannot be read, and is not written over")
+                throw Unreadable()
+            }
+            if let object = Self.object(data) { values = object } else { aside = file.deletingLastPathComponent().appendingPathComponent(Self.asideName()) }
+        }
+        change(&values)
+        let data = try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys])
+        try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let aside {
+            try files.moveItem(at: file, to: aside)
+            onProblem("native-settings.json is damaged: it is kept as " + aside.lastPathComponent + ", and the settings start anew")
+        }
+        do { try data.write(to: file, options: .atomic) } catch {
+            // Otherwise the app would take this for its first start.
+            if let aside { try? files.moveItem(at: aside, to: file) }
+            throw error
+        }
     }
-    private func write(_ value: Any?, for key: String) throws {
-        var values = read()
-        values[key] = value
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
+    private static func asideName(at date: Date = Date()) -> String {
+        let time = date.formatted(.iso8601.year().month().day().dateSeparator(.dash).time(includingFractionalSeconds: true).timeSeparator(.omitted))
+        return "native-settings.damaged-" + time + ".json"
     }
+    private func write(_ value: Any?, for key: String) throws { try update { $0[key] = value } }
 
     public var agentAccess: Bool { read()["agentAccess"] as? Bool == true }
     public func set(agentAccess: Bool) throws { try write(agentAccess, for: "agentAccess") }

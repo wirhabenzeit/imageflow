@@ -18,7 +18,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
-    private(set) lazy var settings = SettingsWindow(agents, sync, userData: launch.userData, pictures: pictures)
+    private(set) lazy var settings = SettingsWindow(agents, sync, userData: launch.settings, pictures: pictures)
     private(set) lazy var syncedBooks = SyncedBooksWindow(SyncedBooks(sync, controller))
 
     init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
@@ -32,7 +32,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchClock.note("app")
         Logs.app("ImageFlow " + SettingsWindow.version + " starts, macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
-        let settings = NativeSettings(userData: launch.userData)
+        let settings = NativeSettings.ofApp(launch.settings)
         // Without them the app starts with its own.
         do {
             let taken = try settings.takeOverElectronSettings()
@@ -48,7 +48,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 do { try await pictures.start() } catch { Logs.failed("ImageFlow cannot listen for Lightroom Classic", error) }
             }
         }
-        sync = AppSync(launch.userData, engine: engine, locations: launch.locations, pictures: pictures)
+        sync = AppSync(launch.settings, engine: engine, locations: launch.locations, pictures: pictures)
         sync.start()
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync))
         for url in launch.books {
@@ -57,7 +57,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 controller!.presentError(error)
             }
         }
-        agents = AgentAccess(launch.userData, controller)
+        agents = AgentAccess(launch.settings, controller)
         agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
         agents.start()
         testControl = DocumentTestControl(controller)

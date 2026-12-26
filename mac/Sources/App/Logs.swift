@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowSyncSchedule
+import ImageFlowSyncSetup
 import ImageFlowUI
 
 /// `app.log`: how the app starts and quits, step by step, and what went wrong; `sync.log`: how each sync ended and how long it took. Both in ~/Library/Logs/ImageFlow, or in the home of a check.
@@ -87,5 +88,15 @@ final class SyncLogger {
     static func bookID(in folder: URL) -> String? {
         let project = (try? Data(contentsOf: folder.appendingPathComponent("project.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         return project?["bookId"] as? String
+    }
+}
+
+extension NativeSettings {
+    /// Those of this app: what is wrong with the file is in `app.log`.
+    static func ofApp(_ folder: URL) -> NativeSettings {
+        NativeSettings(userData: folder) { problem in
+            fputs(problem + "\n", stderr)
+            Task { @MainActor in Logs.app(problem) }
+        }
     }
 }

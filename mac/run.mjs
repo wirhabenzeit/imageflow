@@ -8,12 +8,14 @@
 // --edit PATH opens that book where it is: edits are saved into it, under the writer lock the desktop app takes.
 // --book and the starter are copied into the work folder here, with a state folder of their own that goes with them. A book opened with --edit, or by
 // File > Open, has its state in ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
+// The app's settings are the user's with --edit only. Otherwise they are in the work folder: what the app takes over from the Electron app's settings, it takes once.
 // --document-service runs the app as it was before it owned its books: one window, whose book mac/service has. --webkit always does.
 import { spawn, execFileSync } from 'node:child_process';
-import { constants, cpSync, createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appArguments as argumentsOfApp } from './run-arguments.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
@@ -47,16 +49,12 @@ if (bookPath) env.IMAGEFLOW_BOOK = bookPath;
 if (editPath) { delete env.IMAGEFLOW_BOOK; env.IMAGEFLOW_EDIT = editPath; env.IMAGEFLOW_EDIT_LAUNCH = '1'; }
 execFileSync('bash', ['mac/build.sh', ...(webkit ? ['--webkit'] : [])], { cwd: root, stdio: 'inherit' });
 const work = mkdtempSync(join(tmpdir(), 'imageflow-native-'));
-const appArguments = [
-  '--work', work, ...(swiftDocument ? [] : ['--document-service', '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs')]),
-  ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
-];
+const appArguments = argumentsOfApp({ work, root, webkit, swiftDocument, editPath, statePath });
 if (swiftDocument) {
   for (const name of ['IMAGEFLOW_BOOK', 'IMAGEFLOW_EDIT', 'IMAGEFLOW_EDIT_LAUNCH']) delete env[name];
-  if (statePath) appArguments.push('--state', statePath);
   let book = editPath;
   if (!book) {
-    appArguments.push('--copies', join(work, 'copies'));
+    mkdirSync(join(work, 'settings'));
     const source = bookPath ?? join(root, 'sample/starter');
     book = join(work, 'copies', basename(source).replace(/(\.imageflow)?$/, '.imageflow'));
     cpSync(source, book, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => basename(path) !== 'node_modules' });

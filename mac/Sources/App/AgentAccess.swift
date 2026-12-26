@@ -25,7 +25,7 @@ final class AgentAccess {
     private func changed() { for body in listeners { body() } }
 
     init(_ userData: URL, _ controller: BookDocumentController) {
-        settings = NativeSettings(userData: userData)
+        settings = NativeSettings.ofApp(userData)
         // Where agents that were connected to the Electron app look, too.
         connectionFile = userData.appendingPathComponent("mcp-connection.json").path
         self.controller = controller

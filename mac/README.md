@@ -2305,7 +2305,9 @@ placeholder; `checks/sidebar.mjs` counts placeholder draws to hold that.
 - **The menus** are `MainMenu.swift`, in AppKit. Those of Book act on the selected spread whatever has the keys; Delete acts on a thumbnail that has them. Pages on the web are opened with `Outside`, which only notes them in a check. A shortcut of the Electron app that
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
 - **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
-  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have.
+  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
+  A damaged `native-settings.json` is kept beside the new one as `native-settings.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
+  `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
 - **Assets → Copy Imported Files into Book** is the book's own setting (`set_import_mode`, a command without a TypeScript counterpart).
 - **The Dock** shows one share of all that is counted: originals prepared for an export, files being copied into a book, and downloads (`CombinedProgress`, drawn by `DockProgress`).

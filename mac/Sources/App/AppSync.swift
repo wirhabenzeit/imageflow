@@ -41,7 +41,7 @@ final class AppSync {
     }
 
     init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?) {
-        (settings, self.locations, signals) = (NativeSettings(userData: userData), locations, Signals())
+        (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
         var timing = SyncTiming()

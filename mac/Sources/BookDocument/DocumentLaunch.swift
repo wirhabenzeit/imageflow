@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBook
 
 /// How the app is launched:
-///   ImageFlow [--user-data DIR] [--state DIR] [--copies DIR] [--book PATH]…
+///   ImageFlow [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]…
 /// Each book is opened where it is; whoever wants a copy makes it first (mac/run.mjs).
 public struct DocumentLaunch: Equatable, Sendable {
     /// The app as it was before it owned its books: one window, whose book the document service has.
@@ -13,6 +13,9 @@ public struct DocumentLaunch: Equatable, Sendable {
     /// ImageFlow's folder in Application Support, for the books that are opened in place: their state, and what 1.0 keeps of them, by which a book that is open there
     /// is refused.
     public let userData: URL
+    /// The app's own settings, and what goes with them (the agents' connection, unfinished downloads). The same folder, unless a run is to leave the user's settings alone but
+    /// still see which books 1.0 has open (mac/run.mjs).
+    public let settings: URL
     /// Keeps the state of those books here instead, for checks.
     public let state: URL?
     /// The books in this folder are disposable copies. Their state is in it, too, and nothing of 1.0 is looked at.
@@ -34,7 +37,7 @@ public struct DocumentLaunch: Equatable, Sendable {
             }
         }
         let userData = try values("--user-data").last ?? support().appendingPathComponent("ImageFlow", isDirectory: true)
-        (self.userData, state, copies, books) = (userData, try values("--state").last, try values("--copies").last, try values("--book"))
+        (self.userData, settings, state, copies, books) = (userData, try values("--settings").last ?? userData, try values("--state").last, try values("--copies").last, try values("--book"))
     }
 
     public static func applicationSupport() throws -> URL {

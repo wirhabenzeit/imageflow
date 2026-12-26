@@ -29,6 +29,28 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.appearance, .system)
     }
 
+    /// The Electron app syncs no book until its question is answered. Those that have a record of syncing would start here.
+    func testSyncIsNotTakenOverWhereTheElectronAppHoldsItBackOrCannotReadIt() throws {
+        let settings = NativeSettings(userData: folder)
+        for text in [#""sync":{"kind":"icloud"},"syncBooksUnchosen":true"#, #""sync":{"kind":"icloud","zone":"b"}"#, #""sync":{"kind":"folder","path":"/a","zone":"b"}"#, #""sync":{"kind":"folder","path":"a"}"#] {
+            try electron(#"{"agentAccess":true,"# + text + "}")
+            XCTAssertEqual(try settings.takeOverElectronSettings(), ["agentAccess"], text)
+            XCTAssertNil(settings.sync, text)
+            try FileManager.default.removeItem(at: settings.file)
+        }
+        try electron(#"{"sync":{"kind":"icloud"},"syncSetup":"0b1c2d3e-0000-4000-8000-000000000000"}"#)
+        XCTAssertEqual(try settings.takeOverElectronSettings(), ["sync"])
+        XCTAssertEqual(settings.sync, .iCloud)
+    }
+
+    func testADamagedFileOutlivesTheChoiceOfAnAppearance() throws {
+        let settings = NativeSettings(userData: folder) { _ in }, damaged = Data(#"{"sync":{"kind":"icloud"},"#.utf8)
+        try damaged.write(to: settings.file)
+        try settings.set(appearance: .dark)
+        XCTAssertEqual(settings.appearance, .dark)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains { try Data(contentsOf: $0) == damaged })
+    }
+
     func testSettingsThatCannotBeReadKeepTheirDefaults() throws {
         try electron(#"{"appearance":"blue","agentAccess":"yes","sync":{"kind":"s3","bucket":"books"},"keepOriginals":0.5}"#)
         let settings = NativeSettings(userData: folder)

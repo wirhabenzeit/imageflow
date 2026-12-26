@@ -36,6 +36,29 @@ final class SyncSetupTests: XCTestCase {
         }
     }
 
+    /// A choice in Settings is written with all others: what cannot be read is not lost with it.
+    func testADamagedFileIsKeptAndOneThatCannotBeReadIsNotWrittenOver() throws {
+        final class Problems: @unchecked Sendable { var all: [String] = [] }
+        let folder = try scratch(), problems = Problems(), settings = NativeSettings(userData: folder) { problems.all.append($0) }
+        for (number, damaged) in [#"{"agentAccess":true,"sync":{"kind":"icl"#, "[1]", ""].enumerated() {
+            try Data(damaged.utf8).write(to: settings.file)
+            try settings.set(keepOriginals: false)
+            XCTAssertFalse(settings.keepOriginals)
+            let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("native-settings.damaged-") }
+            XCTAssertEqual(kept.count, number + 1)
+            XCTAssertTrue(try kept.contains { try Data(contentsOf: $0) == Data(damaged.utf8) }, damaged)
+            XCTAssertEqual(problems.all.count, number + 1)
+            XCTAssertTrue(kept.contains { problems.all[number].contains($0.lastPathComponent) })
+        }
+        try settings.set(sync: .iCloud)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: settings.file.path)
+        XCTAssertThrowsError(try settings.set(agentAccess: true))
+        XCTAssertEqual(problems.all.count, 4)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settings.file.path)
+        XCTAssertEqual(settings.sync, .iCloud)
+        XCTAssertFalse(settings.agentAccess)
+    }
+
     func testTheBooksThatSyncAreRemembered() throws {
         let settings = NativeSettings(userData: try scratch())
         func book(_ name: String) -> URL { URL(fileURLWithPath: "/books/\(name).imageflow", isDirectory: true) }
