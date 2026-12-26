@@ -65,7 +65,9 @@ jobs:
     # skipped. Runs when the package changed; the complete native checks stay in the nightly suite (desktop-full.yml).
     if: needs.changes.outputs.swift == 'true' && (github.event.repository.private == false || github.event_name == 'push')
     runs-on: macos-latest
-    timeout-minutes: 15
+    # About 12 minutes with a cached build. Without one the tests alone took over 12, and a run that is cancelled leaves
+    # no cache for the next, so the limit has room for a whole build.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -82,7 +84,10 @@ jobs:
             mac/.build
             mac/AgentHelper/.build
           key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+          # Also the build of another version of the packages: SwiftPM builds again what differs.
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved', 'mac/AgentHelper/Package.swift', 'mac/AgentHelper/Package.resolved') }}-
+            ${{ runner.os }}-${{ runner.arch }}-swift-
       # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
       - run: swift --version && xcrun --show-sdk-version
       - run: swift test --package-path mac
