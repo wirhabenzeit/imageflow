@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// What ImageFlow 1.0 (Electron) and the native app's document service keep of one book folder outside it. It is only
+/// What ImageFlow 1.0 (Electron), and the document service that early native builds ran, keep of one book folder outside it. It is only
 /// read, except that a save (`PendingSave.finishElectron`) and a pull (`ElectronPull`) they left unfinished are ended.
 struct ElectronState: Sendable {
     let key: String
@@ -60,7 +60,7 @@ struct ElectronState: Sendable {
 
     // MARK: - Who else has the book open
 
-    /// Whether 1.0 or the document service has the book open for editing now, by the test it uses itself (`ownerLive`,
+    /// Whether 1.0 has the book open for editing now, by the test it uses itself (`ownerLive`,
     /// desktop/persistence.ts): the owner of a lock listens on a socket and proves that it knows the lock's token. A lock
     /// whose owner is gone counts for nothing, and neither does a record that names no owner.
     func isOpen(_ folder: String) throws -> Bool {

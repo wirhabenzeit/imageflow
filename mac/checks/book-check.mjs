@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const measuring = process.argv.includes('--measure');
 const source = process.argv.includes('--book') ? resolve(process.argv[process.argv.indexOf('--book') + 1]) : resolve('sample/starter');
-/** A folder of the service's state that has the previews of the book's photos: used as a copy. */
+/** A folder of ImageFlow's state that has the previews of the book's photos: used as a copy. */
 const previews = process.argv.includes('--previews') ? resolve(process.argv[process.argv.indexOf('--previews') + 1]) : undefined;
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-book-check-')));
 
@@ -51,7 +51,7 @@ class App {
     // No access to Photos: the real library is never asked, nor the user for it.
     await writeFile(join(home, 'photos.json'), JSON.stringify({ status: 'denied', onRequest: 'denied', assets: [] }));
     const env = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_FAKE_PHOTOS: join(home, 'photos.json'), IMAGEFLOW_PREVIEW_CACHE: join(home, 'cache'),
-      IMAGEFLOW_SERVICE_USER_DATA: join(home, 'user') };
+      IMAGEFLOW_USER_DATA: join(home, 'user') };
     this.child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', home,
       '--use-mock-keychain', '--disable-background-networking', '--user-data', join(home, 'data'), '--copies', join(home, 'copies'), '--book', folder,
       '-ApplePersistenceIgnoreState', 'YES'], { env, stdio: ['pipe', 'ignore', 'pipe'] });

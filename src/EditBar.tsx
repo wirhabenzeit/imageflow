@@ -28,7 +28,7 @@ export function useBarRevision(bar: Bar): Bar {
   return { ...bar, revision: last.current.revision };
 }
 
-/** What the native Mac app installs to draw the bars itself (mac/service/live-editor.mjs). `run` does one of a bar's actions. */
+/** What the native Mac app installs to draw the bars itself (mac/page/live-editor.mjs). `run` does one of a bar's actions. */
 export type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
 export const editBarHost = () => (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
 

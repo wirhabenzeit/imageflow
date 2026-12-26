@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowUI
 
 // The assets themselves, and the snapshot of them the controller pushes through `apply`, are the protocol's
-// (Protocol/ServiceProtocol.generated.swift); these add what the strip asks of them.
+// (Protocol/BookStates.swift); these add what the strip asks of them.
 
 extension PhotoAsset: Identifiable {
     /// Whether the photo's provider declares this mark kind; an asset that names none declares every kind.
@@ -18,7 +18,7 @@ extension AssetState {
     /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
     var importPolicy: String { importMode == "link" ? "link" : "copy" }
 
-    /// The files the service reported, or none.
+    /// The files, or none.
     var fileList: [FileAsset] { files ?? [] }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the

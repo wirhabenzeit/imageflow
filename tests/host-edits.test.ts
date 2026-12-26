@@ -62,7 +62,7 @@ test('changes are taken in their order, and the frames draw them with the pictur
   assert.ok(host.edits.hasShown('render') && host.edits.hasShown('r2') && !host.edits.hasShown('r9'));
 });
 
-test('the document service brings only books newer than the page, or with another picture', () => {
+test('a whole book reaches the editor only when it is newer than the page, or with another picture', () => {
   const { host, change } = connected();
   host.edits.adopted(summary('r1', 1, project(spread('a'))));
   change('r1', 'r2', 2, 'Two');
@@ -94,7 +94,7 @@ test('a book read again that draws no sheet differently leaves the page as it is
   assert.equal(tell(book('again', 1, 'r1', 'available', { photoRevisions: { q: 'new' } }), []), 1);
   assert.equal(tell(book('later', 2, 'r2', 'available'), []), 1);
   assert.equal(tell(book('again', 1, 'r1', 'available'), []), 0);
-  // Nor does the edit after it, which the service follows with the sources as they are now.
+  // Nor does the edit after it, which is followed by a whole book with the sources as they are now.
   change('r1', 'r2', 2, 'Two');
   assert.equal(tell(book('r2', 2, 'r2', 'available')), 0);
   assert.equal((await host.renderData('r2') as any).media, 'kept');

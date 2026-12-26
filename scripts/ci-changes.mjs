@@ -20,7 +20,7 @@ const ignored = [
   // Other workflows and repository settings do not change the app. ci.yml defines this job, so it stays relevant.
   /^\.github\/(?!workflows\/ci\.yml$)/,
   // The native Mac app. The smoke scripts start the Electron app, and nothing in src/, desktop/ or scripts/ reads
-  // mac/. Its Swift package has the `swift` job below; its service is type checked by `npm run build` and tested by
+  // mac/. Its Swift package has the `swift` job below; its scripts are type checked by `npm run build` and tested by
   // the unit tests named here, both in the `check` job. So a change there waits for no second hosted Mac.
   /^mac\//, /^tests\/(?:mac|book-core)-[^/]+\.test\.ts$/,
 ];
@@ -48,7 +48,7 @@ export function onlyMacScriptsDiffer(before, after) {
 }
 
 // The native app's Swift package (`swift test --package-path mac`): its libraries hold a user's book, so every change
-// to them is tested before it merges. Outside `mac/` its tests read the document service's template bundling and the
+// to them is tested before it merges. Outside `mac/` its tests read the Electron app's template bundling and the
 // installed esbuild, which the Swift template compiler must match. The same job tests the helper that agents start
 // (`mac/AgentHelper`, a package of its own that builds on this one). ci.yml defines the job and this file decides it.
 const swiftFiles = [/^mac\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^mac\/AgentHelper\/(?:Package\.(?:swift|resolved)$|Sources\/|Tests\/)/, /^desktop\/(?:project|template-library)\.ts$/, /^package-lock\.json$/,

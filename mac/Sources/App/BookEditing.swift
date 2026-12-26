@@ -8,7 +8,7 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// The book of a window that the app edits itself: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
+/// The book of a window: every edit goes from here to the queue, and every change of the book, whoever made it, comes from here to
 /// the page and the window. What the panels show of it is `panels`' affair.
 @MainActor
 final class BookEditing: DocumentHistory {
@@ -329,7 +329,7 @@ struct BookParts {
     let pages: HiddenPageHost
 
     @MainActor
-    init(_ engine: HiddenPageProviding) {
+    init(_ engine: EditorEngine) {
         declarations = TemplatePages(engine.makeHiddenPages())
         rules = SwiftBookRules(template: declarations)
         pages = engine.makeHiddenPages()

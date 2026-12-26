@@ -229,7 +229,7 @@ test('a capture cancelled as it opens a file only rejects', async (t) => {
     process.removeAllListeners('uncaughtException');
     for (const other of others) process.on('uncaughtException', other);
   }
-  assert.deepEqual(unhandled, [], 'an error outside the capture ends the document service');
+  assert.deepEqual(unhandled, [], 'an error outside the capture ends the process');
 });
 
 test('an in-place photo edit with restored mtime uses a fresh thumbnail', async (t) => {

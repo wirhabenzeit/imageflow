@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageFlowPictures
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -135,7 +136,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
     }
 
     private func requireAccess() throws {
-        if status != "authorized" { throw ServiceFailure.photosNoAccess }
+        if status != "authorized" { throw PhotosSourceFailure.photosNoAccess }
     }
 
     func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
@@ -180,9 +181,9 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
             try Task.checkCancellation()
         } catch is CancellationError {
             locked { _cancelled += 1 }
-            throw ServiceFailure.photosCancelled
+            throw PhotosSourceFailure.photosCancelled
         }
-        guard let asset = asset(local) else { throw ServiceFailure.photosGone }
+        guard let asset = asset(local) else { throw PhotosSourceFailure.photosGone }
         let scale = full ? 1 : min(1, 1400 / Double(max(asset.width, asset.height)))
         let width = max(1, Int((Double(asset.width) * scale).rounded())), height = max(1, Int((Double(asset.height) * scale).rounded()))
         try Self.writeJPEG(width: width, height: height, color: Self.color(asset.color), to: file)
@@ -206,7 +207,7 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw ServiceFailure.photos("The fake picture could not be made.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("The fake picture could not be made.", domain: "ImageFlowPhotos", code: 2)
         }
         context.setFillColor(CGColor(srgbRed: color.0, green: color.1, blue: color.2, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -217,11 +218,11 @@ final class FakePhotosLibrary: PhotosLibraryPort, @unchecked Sendable {
         context.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 2))
         guard let image = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw ServiceFailure.photos("The fake picture could not be written.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("The fake picture could not be written.", domain: "ImageFlowPhotos", code: 2)
         }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
-            throw ServiceFailure.photos("The fake picture could not be written.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("The fake picture could not be written.", domain: "ImageFlowPhotos", code: 2)
         }
     }
 }

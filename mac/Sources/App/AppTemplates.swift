@@ -15,14 +15,14 @@ final class AppTemplates {
     /// nil until they have been read for the first time.
     private(set) var templates: [LibraryTemplate]?
     private var listeners: [() -> Void] = []
-    private let engine: any EditorEngine & HiddenPageProviding
+    private let engine: EditorEngine
     private var reading: Task<Void, Never>?, drawing: Task<Void, Never>?
     /// The templates, by their hashes and the sites they could reach, that a picture was tried of.
     private var tried: Set<[String]> = []
 
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
 
-    init(_ settings: URL, engine: any EditorEngine & HiddenPageProviding) {
+    init(_ settings: URL, engine: EditorEngine) {
         self.engine = engine
         trust = LibraryTrust(file: settings.appendingPathComponent("template-trust.json"))
         let host = engine.makeHiddenPages(), isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
@@ -139,18 +139,16 @@ final class AppTemplates {
 /// Answers the page that draws the picture of a template.
 @MainActor
 private final class TemplatePictures: PreviewSource {
-    let pages: HiddenPageHost?
-    private let book: PageBook, server = BookPageServer(app: SwiftPages.editor, files: nil, store: PageStore(limit: 64 << 20))
+    let pages: HiddenPageHost, answer: HiddenPageAnswer
+    private let book: PageBook
     init(_ pages: HiddenPageHost, _ book: PageBook) {
+        let server = BookPageServer(app: SwiftPages.editor, files: nil, store: PageStore(limit: 64 << 20))
         (self.pages, self.book) = (pages, book)
+        answer = { url, upload in
+            guard let response = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }) else { throw EditorError("The page has no such resource.") }
+            return HiddenPageResponse(response)
+        }
         server.add(book)
     }
-    var session: (base: URL, cookieName: String, secret: String)? { nil }
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) { (url, book.network) }
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse {
-        guard let response = await server.answer(url, upload: upload.map { .init(type: $0.type, body: $0.data) }) else { throw EditorError("The page has no such resource.") }
-        return HiddenPageResponse(response)
-    }
-    var answer: HiddenPageAnswer? { nil }
-    func release(_ page: String) {}
+    func network(of url: String) throws -> [String] { book.network }
 }

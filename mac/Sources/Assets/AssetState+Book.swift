@@ -14,8 +14,7 @@ struct AssetDocument: Equatable {
 }
 
 extension AssetState {
-    /// The strip of a book that the app edits itself: what the book says of its sources, how the pictures are, and what the texts hold (as `assetsState` of
-    /// mac/service/backend.ts puts it together). `documents` are by key, as `markdown:<id>`.
+    /// The strip of a book: what the book says of its sources, how the pictures are, and what the texts hold. `documents` are by key, as `markdown:<id>`.
     init(_ sources: BookSources, pictures: [String: PictureDetails], documents: [String: AssetDocument]) {
         let photos = sources.photos.enumerated().map { index, photo in
             let own = pictures[photo.id] ?? PictureDetails(.unreadable, problem: "ImageFlow does not know yet how this photo is.")

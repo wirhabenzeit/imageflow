@@ -2998,9 +2998,8 @@ export async function startRender(root: HTMLElement) {
     resolveTemplateReady?.(info);
     resolveTemplateReady = undefined;
     if (book.mode === 'edit' && query.get('view') === 'book' && window.parent !== window) post({ type: 'template', template: info });
-    // The native app's document service may not run template code itself (#538). It loads this view as a page of its
-    // own, takes the declarations above, and asks here for the sheet names of each revision of the book; nothing is
-    // drawn. The editor never opens it.
+    // The native app runs no template code itself (#538). It loads this view as a page of its own, takes the
+    // declarations above, and asks here for the sheet names of each revision of the book; nothing is drawn. The editor never opens it.
     if (book.mode === 'edit' && query.get('view') === 'declarations' && window.parent === window) {
       window.imageflowDefaultFormat = defaultFormatId(declaredData);
       let last: RenderProject | undefined;

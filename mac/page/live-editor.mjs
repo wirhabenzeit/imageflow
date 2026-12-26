@@ -10,10 +10,7 @@
 //   revision handoff has cleared the frame (`data-ready` absent);
 // - asks React's ResizeObserver to re-measure the stage after a sheet switch, without touching editor state or
 //   synthesizing any user interaction;
-// - clips the crop editor to its page half and keeps `.crop-ghost` outside the clipped half;
-// - exposes `window.__imageflowDrag` so the native asset strip can drive the editor's own drag-and-drop
-//   (see the drag bridge below): the host moves a native drag over the webview, the editor's real
-//   `dragover`/`drop` handlers answer, place the asset and draw their own drop-target highlight.
+// - clips the crop editor to its page half and keeps `.crop-ghost` outside the clipped half.
 //
 // The host may supply a preview image for the fallback under the live iframe:
 //
@@ -219,179 +216,6 @@ function afterTwoPaints(step) {
   requestAnimationFrame(() => requestAnimationFrame(run));
   setTimeout(run, 100);
 }
-
-// Native→React drag-and-drop (#534). The native asset strip owns the drag; the React editor owns the drop
-// targets. The host drives the drag through `window.__imageflowDrag` as the pointer moves over the webview:
-//
-//   move(kind, id, x, y)  → { hit, target? }  hit: the editor accepted a drop at (x, y) — its real dragover
-//                                  handler called preventDefault() exactly as for a platform drag.
-//   drop(kind, id, x, y)  → { dropped }       ends the drag with a real drop event; dropped: the editor
-//                                  took it (the drop was legal where dragover was accepted).
-//   cancel()              → { cancelled }      dragleave on the last target, drag state cleared.
-//
-// `kind` is 'photo' | 'text' and `id` the asset's ID in the book. (x, y) are CSS pixels relative to the
-// editor viewport, i.e. clientX/clientY. The events carry what the editor's handlers read for a platform
-// drag (src/source-items.ts): 'application/x-imageflow-photo' / 'application/x-imageflow-text', with the
-// ID as the data. The editor draws its own drop-target highlight (App.tsx renders .box-highlight from the
-// same dragover), so the host only needs `hit` to allow the drop and `target` to tell targets apart.
-const PHOTO_MIME = 'application/x-imageflow-photo';
-const TEXT_MIME = 'application/x-imageflow-text';
-// The drag the host is driving: the last element dragenter'd (for dragleave), and the last point.
-const dragState = { kind: 'photo', id: '', x: 0, y: 0, target: null };
-
-function dragMimeOf(kind) {
-  return kind === 'photo' ? PHOTO_MIME : kind === 'text' ? TEXT_MIME : '';
-}
-
-// A DataTransfer the editor's handlers read like a platform drag's: `types` gates the dragover (App.tsx),
-// getData feeds the drop. Where the engine has no DataTransfer constructor, or one that drops custom MIME
-// types, a plain object stands in: the editor only reads types/items/files/getData/setData and writes
-// dropEffect/effectAllowed.
-function makeDataTransfer(mime, id) {
-  try {
-    const transfer = new DataTransfer();
-    transfer.setData(mime, id);
-    const types = transfer.types;
-    const listed = Array.isArray(types) ? types.includes(mime)
-      : typeof types?.includes === 'function' ? types.includes(mime)
-      : [...(types ?? [])].includes(mime);
-    if (listed && transfer.getData(mime) === id) return transfer;
-  } catch { /* no usable DataTransfer constructor (older WebKit) */ }
-  const data = new Map([[mime, id]]);
-  return {
-    types: [mime],
-    items: [],
-    files: [],
-    effectAllowed: 'uninitialized',
-    dropEffect: 'none',
-    getData(type) { return data.get(type) ?? ''; },
-    setData(type, value) { data.set(type, value); },
-    clearData(type) { if (type === undefined) data.clear(); else data.delete(type); },
-  };
-}
-
-// A drag event with clientX/clientY and our dataTransfer. Chromium honours the DragEvent constructor's
-// dataTransfer member; WebKit may drop it and older engines lack the constructor, so a MouseEvent of the
-// same type serves (React reads only dataTransfer off it) with the dataTransfer installed on the instance.
-function makeDragEvent(type, x, y, transfer) {
-  const init = { bubbles: true, cancelable: true, clientX: x, clientY: y };
-  let event;
-  try {
-    event = new DragEvent(type, { ...init, dataTransfer: transfer });
-  } catch {
-    event = new MouseEvent(type, init);
-  }
-  if (!event || event.dataTransfer == null) {
-    try {
-      Object.defineProperty(event, 'dataTransfer', { value: transfer, configurable: true, writable: true });
-    } catch { /* the engine keeps its own value; the drag carries no data here */ }
-  }
-  return event;
-}
-
-// The deepest element at CSS-pixel (x, y) in the editor viewport, or null outside it.
-function elementAt(x, y) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  const element = document.elementFromPoint(x, y);
-  return element && element.nodeType === 1 ? element : null;
-}
-
-// A stable name for what the drag is over: the sheet it is on and the element beneath the pointer. The
-// editor's own highlight says which box; this tells the host when that changed.
-function targetLabel(element) {
-  if (!element) return undefined;
-  const sheet = element.closest?.('[data-canvas-spread]')?.getAttribute('data-canvas-spread') ?? '';
-  const tag = (element.tagName || '').toLowerCase();
-  const classes = typeof element.className === 'string' && element.className.trim()
-    ? '.' + element.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
-  const identity = element.id ? '#' + element.id : '';
-  return (sheet ? sheet + ':' : '') + tag + identity + classes;
-}
-
-// dragleave on the last target, as a platform drag sends when it moves on (App.tsx clears its highlight).
-function leaveTarget(transfer) {
-  const target = dragState.target;
-  dragState.target = null;
-  if (target?.isConnected) target.dispatchEvent(makeDragEvent('dragleave', dragState.x, dragState.y, transfer));
-}
-
-function dragMove(kind, id, x, y) {
-  const mime = dragMimeOf(kind);
-  if (!mime) return { hit: false };
-  const assetId = String(id ?? '');
-  const transfer = makeDataTransfer(mime, assetId);
-  dragState.kind = kind;
-  dragState.id = assetId;
-  dragState.x = x;
-  dragState.y = y;
-  const element = elementAt(x, y);
-  if (!element) {
-    leaveTarget(transfer);
-    return { hit: false };
-  }
-  if (dragState.target && dragState.target !== element) leaveTarget(transfer);
-  if (dragState.target !== element) {
-    dragState.target = element;
-    element.dispatchEvent(makeDragEvent('dragenter', x, y, transfer));
-  }
-  const over = makeDragEvent('dragover', x, y, transfer);
-  element.dispatchEvent(over);
-  return { hit: over.defaultPrevented, ...(element ? { target: targetLabel(element) } : {}) };
-}
-
-function dragDrop(kind, id, x, y) {
-  const mime = dragMimeOf(kind);
-  if (!mime) return { dropped: false };
-  const assetId = String(id ?? '');
-  const transfer = makeDataTransfer(mime, assetId);
-  dragState.kind = kind;
-  dragState.id = assetId;
-  dragState.x = x;
-  dragState.y = y;
-  const element = elementAt(x, y);
-  // A platform drag ends with dragover then drop where the pointer released; the drop is legal only where
-  // the dragover was accepted, which is exactly what the editor's own handlers check.
-  let hit = false;
-  if (element) {
-    if (dragState.target && dragState.target !== element) leaveTarget(transfer);
-    if (dragState.target !== element) {
-      dragState.target = element;
-      element.dispatchEvent(makeDragEvent('dragenter', x, y, transfer));
-    }
-    const over = makeDragEvent('dragover', x, y, transfer);
-    element.dispatchEvent(over);
-    hit = over.defaultPrevented;
-  } else {
-    leaveTarget(transfer);
-  }
-  let dropped = false;
-  if (hit) {
-    const event = makeDragEvent('drop', x, y, transfer);
-    element.dispatchEvent(event);
-    dropped = event.defaultPrevented;
-  }
-  dragState.target = null;
-  return { dropped };
-}
-
-function dragCancel() {
-  const had = !!dragState.target;
-  leaveTarget(makeDataTransfer(dragMimeOf(dragState.kind), dragState.id));
-  return { cancelled: had };
-}
-
-/** Exposes the drag bridge for the native shell. Idempotent. */
-function installDragBridge() {
-  if (window.__imageflowDrag) return;
-  window.__imageflowDrag = {
-    photoMime: PHOTO_MIME,
-    textMime: TEXT_MIME,
-    move: dragMove,
-    drop: dragDrop,
-    cancel: dragCancel,
-  };
-}
-
 
 // The app measures `.canvas-sheet-frame` rectangles with a ResizeObserver on the canvas and stage. Isolating the live
 // sheet changes which sheet is displayed without changing their size, so after a sheet switch we briefly resize the
@@ -672,7 +496,7 @@ function installEditBar() {
   };
 }
 
-/** Adds the embedded viewport styling, observers and the native drag bridge. Idempotent. */
+/** Adds the embedded viewport styling and observers. Idempotent. */
 export function activate() {
   let style = document.getElementById(STYLE_ID);
   if (!style) {
@@ -683,7 +507,6 @@ export function activate() {
   if (style.textContent !== ISOLATION_CSS) style.textContent = ISOLATION_CSS;
   document.documentElement.classList.add(HTML_CLASS);
   ensureGeometryRefresh();
-  installDragBridge();
   installEditBar();
 }
 
@@ -762,7 +585,7 @@ export async function afterOpen(spreadId) {
   return measureGeometry(spreadId);
 }
 
-/** Removes the embedded viewport styling, observers and the native drag bridge. */
+/** Removes the embedded viewport styling and observers. */
 export function dispose() {
   stageWaitObserver?.disconnect();
   stageWaitObserver = undefined;
@@ -770,9 +593,6 @@ export function dispose() {
   if (state?.dispose) state.dispose();
   else state?.observer?.disconnect();
   delete window.__imageflowNativeCanvasLive;
-  // End any drag the host left open and take the bridge with the styling.
-  dragCancel();
-  delete window.__imageflowDrag;
   delete window.__imageflowEditBar;
   document.documentElement.classList.remove(HTML_CLASS);
   document.getElementById(STYLE_ID)?.remove();

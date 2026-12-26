@@ -233,11 +233,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         center.addObserver(self, selector: #selector(windowDidResize(_:)),
                            name: NSWindow.didResizeNotification, object: window)
 
-        #if IMAGEFLOW_WEBKIT
-        // Keep WebKit's 0.01-alpha preview views from showing through dark window backgrounds.
-        hostingController.view.wantsLayer = true
-        hostingController.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        #endif
         window.toolbar?.displayMode = .iconOnly
         refreshState()
     }
@@ -355,7 +350,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     @objc func zoomActualSize() {
         if book.zoomsPresentation(.zoomFit) { return }
         book.canvas.zoomToActualSize()
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
@@ -379,16 +373,14 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         let clip = book.canvas.contentView
         let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
         book.canvas.magnify(by: factor - 1, atWindowPoint: centre)
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
 
     // MARK: - State
 
-    private var editInFlight: Bool { book.sidebar.busy || book.inspector.busy || !book.acceptsEdits }
-    private var canUndo: Bool { !editInFlight && (book.editing?.canUndo ?? book.sidebar.state?.canUndo ?? false) }
-    private var canRedo: Bool { !editInFlight && (book.editing?.canRedo ?? book.sidebar.state?.canRedo ?? false) }
+    private var canUndo: Bool { book.acceptsEdits && book.editing.canUndo }
+    private var canRedo: Bool { book.acceptsEdits && book.editing.canRedo }
 
     func refreshState() {
         let canvas = book.canvas

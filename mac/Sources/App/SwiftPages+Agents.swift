@@ -43,11 +43,8 @@ extension SwiftPages {
         // A plus sign in a query is a space for the page.
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         let address = page.request == nil ? url.string! : sentinel.address(url.string!, restoredOnly: false)
-        guard let view = host.openView(id, url: address, network: try await prepare(id, base).network, viewport: CGSize(width: Self.largestEdge, height: Self.largestEdge + PreviewSentinel.height * 2), scale: 1,
-                                       load: { [weak self] url, upload in
-            guard let self else { throw CancellationError() }
-            return try await self.answer(url, upload)
-        }, answer: answer) else { throw CheckDrawingFailure("ImageFlow is drawing too many pages at once. Try again.") }
+        guard let view = host.openView(id, url: address, network: try network(of: base), viewport: CGSize(width: Self.largestEdge, height: Self.largestEdge + PreviewSentinel.height * 2), scale: 1,
+                                       answer: answer) else { throw CheckDrawingFailure("ImageFlow is drawing too many pages at once. Try again.") }
         jobs.insert(id)
         defer {
             jobs.remove(id)

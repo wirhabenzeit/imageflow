@@ -1,9 +1,7 @@
 import Foundation
+import ImageFlowPictures
 
-// The app's end of the Apple Photos provider (ADR 0013). The document service is a plain Node process without an app
-// bundle, so PhotoKit cannot answer there (it reports `unsupported-build`): the app reads the library for it, over the
-// protocol (src/service-protocol.ts, `photos…` operations), and pictures travel as files on disk, never in messages.
-// `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
+// The app's end of the Apple Photos provider (ADR 0013). `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
 // desktop/native/photos.mm) and a fake for tests (FakePhotosLibrary.swift) are interchangeable.
 
 /// What happened in the library, as a subscriber hears it, on any thread.
@@ -57,9 +55,33 @@ final class PhotosSubscribers: @unchecked Sendable {
     }
 }
 
-/// The Photos library as the document service's provider needs it (the methods of `PhotosLibrary` in
-/// desktop/photos-library.ts that PhotoKit answers). Failures are `ServiceFailure`s whose `code` is `<domain>:<code>`
-/// of the NSError, as the service's `photosFailure` maps it: `PHPhotosErrorDomain:3169` for a network error,
+/// What the library knows of a photo, without its picture.
+struct PhotosFact: Equatable {
+    let width: Int
+    let height: Int
+    var created: Double? = nil
+    var latitude: Double? = nil
+    var longitude: Double? = nil
+    var offsetMinutes: Double? = nil
+    var offsetGuessed: Bool? = nil
+    var adjusted: Double? = nil
+    var base: String? = nil
+    var caption: String? = nil
+    var keywords: [String]? = nil
+    var filename: String? = nil
+    var type: String? = nil
+    var favorite: Bool? = nil
+}
+
+/// The size a picture was written at.
+struct PhotosImageResult: Equatable {
+    let width: Int
+    let height: Int
+}
+
+/// The Photos library as the app needs it (the methods of `PhotosLibrary` in
+/// desktop/photos-library.ts that PhotoKit answers). Failures are `PhotosSourceFailure`s whose `code` is `<domain>:<code>`
+/// of the NSError: `PHPhotosErrorDomain:3169` for a network error,
 /// `ImageFlowPhotos:3072` for a cancelled request, `ImageFlowPhotos:3311` without access; `underlying` is the network
 /// error an iCloud download failed with.
 protocol PhotosLibraryPort: AnyObject, Sendable {
@@ -80,19 +102,18 @@ protocol PhotosLibraryPort: AnyObject, Sendable {
     func subscribe(_ listener: @escaping @Sendable (PhotosEvent) -> Void) -> PhotosSubscription
 }
 
-extension ServiceFailure {
-    /// A failure of the Photos library with the code the service reads.
-    static func photos(_ message: String, domain: String, code: Int, underlying: String? = nil) -> ServiceFailure {
-        ServiceFailure(message: message, code: "\(domain):\(code)", underlying: underlying)
+extension PhotosSourceFailure {
+    /// A failure of the Photos library with the code that tells its reader what to do.
+    static func photos(_ message: String, domain: String, code: Int, underlying: String? = nil) -> PhotosSourceFailure {
+        PhotosSourceFailure(message: message, code: "\(domain):\(code)", underlying: underlying)
     }
 
-    static let photosCancelled = ServiceFailure.photos("Cancelled.", domain: "ImageFlowPhotos", code: 3072)
-    static let photosNoAccess = ServiceFailure.photos("ImageFlow may not read the Photos library.", domain: "ImageFlowPhotos", code: 3311)
-    static let photosGone = ServiceFailure.photos("The photo is no longer in the Photos library.", domain: "PHPhotosErrorDomain", code: 3201)
+    static let photosCancelled = PhotosSourceFailure.photos("Cancelled.", domain: "ImageFlowPhotos", code: 3072)
+    static let photosNoAccess = PhotosSourceFailure.photos("ImageFlow may not read the Photos library.", domain: "ImageFlowPhotos", code: 3311)
+    static let photosGone = PhotosSourceFailure.photos("The photo is no longer in the Photos library.", domain: "PHPhotosErrorDomain", code: 3201)
 }
 
-/// The library the app uses, one for the whole app: every window and every document service that replaces one reads
-/// the same. A test run (`IMAGEFLOW_TEST_CONTROL=1`) with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture gets the fake and
+/// The library the app uses, one for the whole app: every window reads the same. A test run (`IMAGEFLOW_TEST_CONTROL=1`) with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture gets the fake and
 /// never touches PhotoKit, not even for its status; nothing else can select it.
 enum PhotosLibraries {
     @MainActor static let shared: PhotosLibraryPort = make(ProcessInfo.processInfo.environment)

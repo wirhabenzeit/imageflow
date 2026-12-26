@@ -13,10 +13,10 @@ app_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 
 generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
-  if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
+  if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
-  # The document service's bundles, which it would otherwise make itself as the first window opens.
-  if [[ -d node_modules/esbuild ]]; then node mac/service/build.mjs; fi
+  # What the editor page and the app's JavaScriptCore run.
+  if [[ -d node_modules/esbuild ]]; then node mac/page/build.mjs; fi
 }
 # The program that compiles templates (mac/Sources/TemplateCompiler), as npm ci installed it: the binary the Electron app ships too.
 # The Swift side speaks the protocol of one version of it, so another one is not put into the app.
@@ -59,8 +59,8 @@ editor_app() {
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
   # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
-  cp mac/service/page-host.generated.js "$1/Resources/editor/page-host.js"
-  cp mac/service/editor-bridge.js mac/service/live-editor.mjs mac/service/presentation-bridge.js "$1/Resources/editor/"
+  cp mac/page/page-host.generated.js "$1/Resources/editor/page-host.js"
+  cp mac/page/editor-bridge.js mac/page/live-editor.mjs mac/page/presentation-bridge.js "$1/Resources/editor/"
 }
 # The hashes of the templates ImageFlow ships or has shipped: they may reach the sites they declare (mac/Sources/App/BookSites.swift).
 own_templates() {
@@ -104,8 +104,8 @@ agent_helper() {
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
   # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
   cp resources/extension-icon.png "$1/Resources/agents/"
-  # What check_book has of the Electron app (mac/service/agent-checks.ts).
-  cp mac/service/agent-checks.generated.js "$1/Resources/agents/agent-checks.js"
+  # What check_book has of the Electron app (mac/page/agent-checks.ts).
+  cp mac/page/agent-checks.generated.js "$1/Resources/agents/agent-checks.js"
   cp -R skills "$1/Resources/skills"
   # Of the packages the MCP target of the SDK names.
   for name in swift-sdk swift-log swift-crypto swift-system Yams; do

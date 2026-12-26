@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A bundle as one file, which is how the cache keeps it and how whoever runs the template takes it (`DeclarationsPage`, and `readTemplateBundle` in mac/service/follower.ts):
+/// A bundle as one file, which is how the cache keeps it and how whoever runs the template takes it (`DeclarationsPage`):
 /// a line with the SHA-256 of all that follows, a line of JSON that says what is in it, and the bytes of the files one after the other.
 extension TemplateBundle {
     private struct Contents: Codable {

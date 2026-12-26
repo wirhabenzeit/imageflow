@@ -53,8 +53,6 @@ final class SheetDocumentView: NSView {
     private let verticalPadding: CGFloat = 24
     private let sheetSpacing: CGFloat = 20
     private let selectionOutset: CGFloat = 4
-    /// Chromium lays out its viewport in whole CSS pixels; the editor view covering a sheet must match it.
-    var integralSheetFrames = false
 
     override var isFlipped: Bool { true }
 
@@ -305,8 +303,7 @@ final class SheetDocumentView: NSView {
         var frames: [CGRect] = []
         var y = verticalPadding
         for sheet in sheets {
-            let natural = available / sheet.aspectRatio
-            let height = integralSheetFrames ? natural.rounded() : natural
+            let height = available / sheet.aspectRatio
             frames.append(CGRect(x: horizontalPadding, y: y, width: available, height: height))
             y += height + sheetSpacing
         }

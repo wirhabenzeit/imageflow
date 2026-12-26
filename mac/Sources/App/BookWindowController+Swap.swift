@@ -62,9 +62,9 @@ extension BookWindowController {
         swappedLiveSheet = cover
     }
 
-    /// What the editor's view shows now; nil for WebKit, whose view draws in another process.
+    /// What the editor's view shows now.
     private static func picture(of browser: NSView) -> CGImage? {
-        guard EditorPresentation.isDrawnHere, let bitmap = browser.bitmapImageRepForCachingDisplay(in: browser.bounds) else { return nil }
+        guard let bitmap = browser.bitmapImageRepForCachingDisplay(in: browser.bounds) else { return nil }
         browser.cacheDisplay(in: browser.bounds, to: bitmap)
         return bitmap.cgImage
     }

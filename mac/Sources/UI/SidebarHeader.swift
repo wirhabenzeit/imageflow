@@ -29,7 +29,6 @@ public final class SidebarHeaderModel {
     /// What is being typed for the title; nil while nobody does.
     public var draft: String?
     public var counts = ""
-    public var isBusy = false
     /// The sidebar is a rail, of thumbnails alone.
     public var isCompact = false
     /// What the selected sheet allows.
@@ -99,7 +98,6 @@ public struct SidebarView<ListContent: View>: View {
                             PanelLabel(header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        if header.isBusy { ProgressView().controlSize(.small).accessibilityLabel("Updating sheets") }
                     }
                     .padding(.horizontal, PanelMetrics.inset)
                     .padding(.top, 2)

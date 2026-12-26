@@ -11,7 +11,7 @@ import ImageFlowUI
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
 struct DocumentSetup {
-    let engine: any EditorEngine & HiddenPageProviding
+    let engine: EditorEngine
     let options: LaunchOptions
     let locations: (URL) -> BookLocations
     /// The books are disposable copies.

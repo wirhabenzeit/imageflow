@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 
 /// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
-/// Each file is keyed by everything that can change its pixels: the book's content (from the document service's
+/// Each file is keyed by everything that can change its pixels: the book's content (its
 /// summary, without per-launch IDs, ports and history), the template hash, the engine, the build, the spread and
 /// its index. One that no longer fits is shown until the sheet is drawn again. `IMAGEFLOW_PREVIEW_CACHE` moves the cache, and that of the compiled templates into it (tests use a temporary folder).
 struct PreviewCache {
@@ -193,29 +193,5 @@ struct PreviewCache {
             stable["sources"] = normalized
         }
         return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
-    }
-
-    /// The book summary, from the document service.
-    static func summary(base: URL) async throws -> [String: Any] {
-        guard let secret = ServiceURL.secret(base),
-              let url = URL(string: base.absoluteString + "__imageflow/bridge/currentProject") else {
-            throw EditorError("The document service URL has no session.")
-        }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue(secret, forHTTPHeaderField: "x-imageflow-secret")
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = Data("{\"args\":[]}".utf8)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForResource = 15
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = (root["result"] as? [String: Any])?["value"] as? [String: Any] else {
-            throw EditorError("Could not read the book summary.")
-        }
-        return value
     }
 }

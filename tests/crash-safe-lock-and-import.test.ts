@@ -15,7 +15,7 @@ import { sourceBookKey } from '../desktop/source-identity';
 import { importIntoProject, loadProject } from '../desktop/project';
 import { persistenceRoot } from './persistence-root';
 
-// Two crashes of the document service (spikes/kill-service): a kill while the writer lock is being taken left its gate
+// Two crashes: a kill while the writer lock is being taken left its gate
 // behind for good, and a kill during an import left copies in photos/ that nothing refers to.
 const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 

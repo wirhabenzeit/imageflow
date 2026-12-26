@@ -220,7 +220,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private var modelActions: [SidebarSheetActions] = []
     private var modelLayouts: [SidebarSheetLayouts] = []
     private var modelBook: SidebarBookInfo?
-    private var isBusy = false
     private var canUndo = false
     private var canRedo = false
 
@@ -368,7 +367,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Public API
 
-    func update(items: [SheetItem], state: SidebarState, selection: Int, busy: Bool) {
+    func update(items: [SheetItem], state: SidebarState, selection: Int) {
         let ids = state.ids
         let movable = state.movable
         let swappable = state.swappable
@@ -385,10 +384,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             items.count != modelItemIDs.count || labels != modelLabels || actions != modelActions || book != modelBook ||
             layouts != modelLayouts
         let artworkChanged = !rowsChanged ? IndexSet(newItemIDs.indices.filter { newItemIDs[$0] != modelItemIDs[$0] }) : IndexSet()
-        let structuralChanged = rowsChanged || busy != isBusy
-        let busyChanged = busy != isBusy
 
-        if structuralChanged {
+        if rowsChanged {
             dragRevision &+= 1
             if activeDrag != nil {
                 invalidateDragFeedback(clearActive: true)
@@ -405,14 +402,10 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         self.modelActions = actions
         self.modelLayouts = layouts
         self.modelBook = book
-        self.isBusy = busy
         self.canUndo = state.canUndo
         self.canRedo = state.canRedo
 
         updateHeader()
-        if busyChanged {
-            refreshVisibleCells()
-        }
 
         let desiredSelection = items.indices.contains(selection) ? selection : -1
         // A pure move animation needs both orders to be permutations of each other: same length, same set and no
@@ -477,20 +470,19 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func updateHeader() {
         header.title = modelBook?.title ?? ""
         header.counts = modelBook.map { "\($0.pages) pages · \($0.spreads) spreads" } ?? (items.isEmpty ? "" : "\(items.count) sheets")
-        header.isBusy = isBusy
     }
 
     /// What can be done with the selected sheet, while the book takes edits.
     private func updateActions(selection: Int) {
-        var actions = !isBusy && modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
-        if !isBusy && canStartBook {
+        var actions = modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
+        if canStartBook {
             actions = SidebarSheetActions(add: true, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
         }
         header.actions = actions.availability
     }
 
     private func updateEmptyState() {
-        emptyLabel.stringValue = items.isEmpty ? (isBusy ? "Loading sheets…" : "No sheets") : ""
+        emptyLabel.stringValue = items.isEmpty ? "No sheets" : ""
         emptyLabel.isHidden = !items.isEmpty
     }
 
@@ -565,15 +557,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         isSyncingSelection = false
         if desiredSelection >= 0 {
             tableView.scrollRowToVisible(desiredSelection)
-        }
-    }
-
-    private func refreshVisibleCells() {
-        let rows = tableView.rows(in: tableView.visibleRect)
-        guard rows.length > 0 else { return }
-        for row in rows.location..<(rows.location + rows.length) {
-            guard items.indices.contains(row), let cell = cellForRow(row) else { continue }
-            configure(cell, at: row)
         }
     }
 
@@ -807,14 +790,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         let accessibilityLabel = subtitle.map { "\(title), \($0)" } ?? title
 
         var hints: [String] = []
-        if isSwappable(at: row) && !cover && !isBusy {
+        if isSwappable(at: row) && !cover {
             hints.append("Drag a page half onto the opposite half to swap pages.")
         }
-        if isMovable(at: row) && !cover && !isBusy {
+        if isMovable(at: row) && !cover {
             hints.append("Drag to reorder.")
-        }
-        if isBusy {
-            hints.append("Updating.")
         }
         let accessibilityHelp = hints.isEmpty ? "Sheet \(row + 1) of \(items.count)." : hints.joined(separator: " ")
 
@@ -868,7 +848,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         if modifiers == [.command] {
             if letter == "z" {
-                if !isBusy, canUndo {
+                if canUndo {
                     onHistory?("undo")
                 }
                 return true
@@ -878,7 +858,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         if modifiers == [.command, .shift] {
             if letter == "z" {
-                if !isBusy, canRedo {
+                if canRedo {
                     onHistory?("redo")
                 }
                 return true
@@ -933,15 +913,15 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func canSwap(at index: Int) -> Bool {
-        !isBusy && items.indices.contains(index) && isSwappable(at: index) && !isCover(at: index)
+        items.indices.contains(index) && isSwappable(at: index) && !isCover(at: index)
     }
 
     private func canDelete(at index: Int) -> Bool {
-        !isBusy && modelActions.indices.contains(index) && modelActions[index].delete && !isCover(at: index)
+        modelActions.indices.contains(index) && modelActions[index].delete && !isCover(at: index)
     }
 
     private func canMove(from source: Int, to destination: Int) -> Bool {
-        guard !isBusy, items.indices.contains(source), items.indices.contains(destination),
+        guard items.indices.contains(source), items.indices.contains(destination),
               source != destination, isMovable(at: source), !isCover(at: source) else {
             return false
         }
@@ -957,8 +937,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// The selected sheet's quick action (the "Spreads" row's buttons, the context menu, the Delete key).
     private func runAction(_ op: String) {
-        if op == "add", canStartBook, !isBusy { onAction?(op, 0); return }
-        guard !isBusy, let selected = validSelection() else { return }
+        if op == "add", canStartBook { onAction?(op, 0); return }
+        guard let selected = validSelection() else { return }
         let acts = modelActions.indices.contains(selected) ? modelActions[selected] : SidebarSheetActions.none
         let allowed: Bool
         switch op {
@@ -975,7 +955,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// Moves the selected sheet one row, the ⌥⌘↑/↓ path the Move Up and Move Down buttons share.
     func moveSelection(by direction: Int) {
-        guard !isBusy, let selected = validSelection() else { return }
+        guard let selected = validSelection() else { return }
         let destination = selected + direction
         guard items.indices.contains(destination) else { NSSound.beep(); return }
         if canMove(from: selected, to: destination) {
@@ -995,7 +975,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     @objc private func endMenuPressed() { runAction("end") }
 
     @objc private func changeLayoutChosen(_ sender: NSMenuItem) {
-        guard !isBusy, let choice = sender.representedObject as? [String: Any], let row = choice["row"] as? Int,
+        guard let choice = sender.representedObject as? [String: Any], let row = choice["row"] as? Int,
               let definition = choice["id"] as? String, items.indices.contains(row), !isCover(at: row) else { return }
         onChangeLayout?(row, definition)
     }
@@ -1021,13 +1001,13 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             entry.target = self
             entry.isEnabled = enabled
         }
-        item("New Spread", action: #selector(addButtonPressed), enabled: !isBusy && acts.add)
-        item("Duplicate Spread", action: #selector(duplicateButtonPressed), enabled: !isBusy && acts.duplicate)
+        item("New Spread", action: #selector(addButtonPressed), enabled: acts.add)
+        item("Duplicate Spread", action: #selector(duplicateButtonPressed), enabled: acts.duplicate)
         menu.addItem(.separator())
-        item("Move Up", action: #selector(upButtonPressed), enabled: !isBusy && acts.up)
-        item("Move Down", action: #selector(downButtonPressed), enabled: !isBusy && acts.down)
-        item("Move to Start", action: #selector(startMenuPressed), enabled: !isBusy && acts.start)
-        item("Move to End", action: #selector(endMenuPressed), enabled: !isBusy && acts.end)
+        item("Move Up", action: #selector(upButtonPressed), enabled: acts.up)
+        item("Move Down", action: #selector(downButtonPressed), enabled: acts.down)
+        item("Move to Start", action: #selector(startMenuPressed), enabled: acts.start)
+        item("Move to End", action: #selector(endMenuPressed), enabled: acts.end)
         if canSwap(at: row) {
             item("Swap Pages", action: #selector(swapPagesPressed), enabled: true)
         }
@@ -1040,14 +1020,13 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             for choice in layouts.choices {
                 let entry = submenu.addItem(withTitle: choice.label, action: #selector(changeLayoutChosen(_:)), keyEquivalent: "")
                 entry.target = self
-                entry.isEnabled = !isBusy
                 entry.state = choice.id == layouts.current ? .on : .off
                 entry.representedObject = ["row": row, "id": choice.id] as [String: Any]
             }
             parent.submenu = submenu
         }
         menu.addItem(.separator())
-        item("Delete Spread", action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
+        item("Delete Spread", action: #selector(deleteButtonPressed), enabled: acts.delete)
         return menu
     }
 
@@ -1059,7 +1038,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Drag source
 
     private func makeDragContext(forRow row: Int) -> DragContext? {
-        guard !isBusy, items.indices.contains(row) else { return nil }
+        guard items.indices.contains(row) else { return nil }
         let cover = isCover(at: row)
         let swappable = isSwappable(at: row) && !cover
         let movable = isMovable(at: row) && !cover
@@ -1092,7 +1071,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                    willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
-        guard let pending = pendingDrag, pending.revision == dragRevision, !isBusy,
+        guard let pending = pendingDrag, pending.revision == dragRevision,
               rowIndexes.contains(pending.source), items.indices.contains(pending.source),
               id(at: pending.source) == pending.id else {
             pendingDrag = nil
@@ -1136,7 +1115,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func isCurrentLocalDrag(_ info: NSDraggingInfo) -> Bool {
-        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
+        guard let drag = activeDrag, drag.revision == dragRevision,
               items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             return false
@@ -1152,7 +1131,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func dropTarget(forWindowPoint windowPoint: NSPoint) -> SidebarDropTarget? {
-        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
+        guard let drag = activeDrag, drag.revision == dragRevision,
               items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             return nil
@@ -1178,7 +1157,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func updateDragFeedback(forWindowPoint windowPoint: NSPoint) -> NSDragOperation {
-        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
+        guard let drag = activeDrag, drag.revision == dragRevision,
               items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             clearDropFeedback()
@@ -1347,7 +1326,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     @objc private func autoscrollTick() {
-        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy, let window = window else {
+        guard let drag = activeDrag, drag.revision == dragRevision, let window = window else {
             stopAutoscrollTimer()
             return
         }

@@ -13,7 +13,7 @@ import type { MergeConflict, MergeSide } from './sync-merge';
 import type { HostSurface } from './runtime-exports';
 
 export const desktopScheme = 'imageflow';
-// The native app answers its pages at addresses of their own (mac/README.md, "Pages without the document service"). Electron's processes read this file too, and have no location.
+// The native app answers its pages at addresses of their own (mac/README.md, "Pages and pictures"). Electron's processes read this file too, and have no location.
 const at = (globalThis as { location?: { protocol: string; hostname: string } }).location;
 const inApp = at?.protocol === 'https:' && ['editor', 'render'].includes(at.hostname);
 export const editorURL = inApp ? 'https://editor/' : desktopScheme + '://editor/';
@@ -253,7 +253,7 @@ export type McpCommandAgent = Extract<McpClientTarget, 'opencode' | 'pi' | 'anti
 export type TaskProgress = { text: string; done?: number; total?: number; cancel?: boolean };
 // `stage` says what a reload the app started is doing, such as rendering previews of imported photos, with its count.
 export type ProjectChange = Result<ProjectSummary> & {
-  /** The spreads that are drawn differently, where the native app's document service knows them; all without it. */
+  /** The spreads that are drawn differently, where the host knows them; all without it. */
   redraw?: string[] } | { building: true; stage?: string; done?: number; total?: number;
   /** Photos changed in their source or their previews came: no file of the book changed. */
   photos?: true;
@@ -374,7 +374,7 @@ export const thumbnailCaptureSize = { width: 520, height: 4000 };
 export const maxCanvasIds = 4;
 export const canvasCaptureSize = { width: 1200, height: 2800 };
 
-/** What the page of the native app leaves to its window (mac/service/page-menus.ts). */
+/** What the page of the native app leaves to its window (mac/page/page-menus.ts). */
 export type HostWindow = {
   arrowKey(key: 'up' | 'down' | 'left' | 'right'): void;
   /** The layouts of the selected sheet. */
@@ -738,11 +738,11 @@ export type HostEdits = {
   /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
   request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
   history(direction: 'undo' | 'redo'): Promise<void>;
-  /** The listener shows the book, or says that it cannot now: the whole book then comes from the document service. */
+  /** The listener shows the book, or says that it cannot now: the whole book is then read again. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;
   /** The editor shows this book from now on. */
   adopted(summary: ProjectSummary): void;
-  /** Whether the page shows this state of the document service, or a later one of the app. */
+  /** Whether the page shows this state of the book, or a later one. */
   isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
   hasShown(id: string): boolean;
   /** The user is dragging this photo or text out of its box, or not any more: the app takes the drag over where it leaves the page. */

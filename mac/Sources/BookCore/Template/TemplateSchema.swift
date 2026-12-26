@@ -1,6 +1,5 @@
-/// `infoSchema` (mac/service/template-reader.ts), which checks the declarations a page reports before anything reads them:
-/// code of the template's author can have written them. What is accepted here is accepted there (the `checks` of the template
-/// cases), and unknown keys pass where they pass there. The error names the same place (of controls, the control), not always in zod's words.
+/// Checks the declarations a page reports before anything reads them: code of the template's author can have written them.
+/// Unknown keys pass. The error names the place (of controls, the control).
 enum TemplateSchema {
     static func check(_ json: JSON) throws {
         try checkNames(json)

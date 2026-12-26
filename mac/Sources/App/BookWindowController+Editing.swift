@@ -5,19 +5,18 @@ import ImageFlowEditing
 import ImageFlowUI
 import UniformTypeIdentifiers
 
-/// A window whose book the app edits itself (`BookEditing`). An edit does not take the live sheet out of the editor, as one of the document service does:
+/// What the window does with the changes of its book (`BookEditing`). An edit does not take the live sheet out of the editor:
 /// the page shows what changed where it is, and the panels show it at once. Only the pictures of the sheets follow a moment later.
 extension BookWindowController {
     func connectEditing() {
-        guard let editing else { return }
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
         editing.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
         editing.releaseTexts = { [weak self] in self?.textEditors.release() }
         editing.onCopied = { [weak self] progress in
             self?.jobs.importing = progress.map {
-                ServiceProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
-                                cancel: $0.stage != .importing)
+                JobProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
+                            cancel: $0.stage != .importing)
             }
             self?.assetManager?.show(progress: self?.jobs.importing?.text)
         }
@@ -51,7 +50,6 @@ extension BookWindowController {
                 if case .changed = recovery { self.alertSheet("A text was not saved", detail: recovery.words) } else { self.report(recovery.words) }
             }
         }
-        assetStrip.showsStates = true
         editing.assets.onChange = { [weak self] in self?.refreshAssetsSoon() }
         editing.pictures?.onProgress = { [weak self] in self?.jobs.previewProgress(PreviewProgress(done: $0?.done, total: $0?.total)) }
         editing.drawings.onProblem = { [weak self] message in
@@ -67,25 +65,14 @@ extension BookWindowController {
 
     // MARK: The page
 
-    /// Before the book is saved, closed or read by the service: enters what is being typed, in the window's own fields and in the page, and waits until the
+    /// Before the book is saved, closed, printed or checked: enters what is being typed, in the window's own fields and in the page, and waits until the
     /// book has it. Otherwise says why not, which the user has been told.
     func settle() async -> String? {
-        guard let editing else { return nil }
         let refused = editing.refusals.count
-        // What was dropped on a sheet that is just becoming live.
-        for _ in 0..<250 where queuedDrop != nil { try? await Task.sleep(for: .milliseconds(20)) }
-        await dragBridge.whenDone()
-        // While the window has no service its fields take no edit: what is typed there stays, and its banner offers the text.
         if acceptsEdits {
             if let problem = await inspector.enterPending() { return problem }
             // Leaving a field of another panel enters it. The page's own view is no text of the window.
             if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
-        } else if let loss = inspector.uncommittedLoss, !lostRequests.contains(loss) {
-            // The user is told once. From then on the window keeps the value as it does one that the end of the service cut off.
-            lostRequests.append(loss)
-            report(loss.notice)
-            NSSound.beep()
-            return loss.notice
         }
         await editing.whenDone()
         guard editing.refusals.count == refused else { return editing.refusals.words }
@@ -151,15 +138,14 @@ extension BookWindowController {
 
     /// Shows the sheets of the book as it is now. Their pictures follow with a drawing.
     func refreshSheets() {
-        guard let panels = editing?.panels else { return }
-        Task { [weak self] in
+        Task { [weak self, panels = editing.panels] in
             guard let sheets = try? await panels.sheets() else { return }
             self?.show(sheets)
         }
     }
     private func show(_ sheets: ShownSheets) {
         // Before the window has the book, and after it had a later one.
-        guard !coordinator.isClosing, let editing, let before = sidebar.state, sheets.number >= shownSheets?.number ?? 0 else { return }
+        guard !coordinator.isClosing, let before = sidebar.state, sheets.number >= shownSheets?.number ?? 0 else { return }
         shownSheets = sheets
         jobs.note(revision: nil, info: sheets.info)
         showSheetWidth()
@@ -190,7 +176,7 @@ extension BookWindowController {
         return CGSize(width: Double(PreviewCache.width), height: Double(PreviewCache.width) * height / width)
     }
 
-    /// The document service has drawn the book, with everything up to the changes it knows of.
+    /// The book was drawn, with everything up to the changes that the drawing knows of.
     func show(_ drawing: ShownDrawing) {
         guard !coordinator.isClosing, let ids = sidebar.state?.ids else { return }
         if BookJobs.automated { changesHeard.append(drawing.redraw.map { $0.sorted() as Any } ?? "all") }
@@ -203,7 +189,6 @@ extension BookWindowController {
         currentRevision = drawing.id
         findPreviews()
         jobs.note(revision: drawing.id, info: nil, isEdit: drawing.followsEdit)
-        coordinator.bookLoading = false
         coordinator.bookLoaded()
         if canvas.document.sheets.isEmpty {
             // The pass that draws the first preview is not begun again: pictures that come a moment after the book opened leave it mostly as it was.
@@ -217,17 +202,17 @@ extension BookWindowController {
     }
     /// Which of the sheets on show the newest drawing has, and where. The others keep the preview or the placeholder they have.
     func findPreviews() {
-        let previews = editing?.panels.drawing?.previews ?? [:], ids = sidebar.state?.ids ?? []
+        let previews = editing.panels.drawing?.previews ?? [:], ids = sidebar.state?.ids ?? []
         previewURLs = ids.map { previews[$0] ?? "" }
         coordinator.undrawn = Set(ids.indices.filter { previewURLs[$0].isEmpty })
     }
 
-    /// The document service has the book open: the first one of this window. `sheets`: nil while nothing is known of what the template declares. Then the service's own list has to do.
-    func showFirst(_ sheets: ShownSheets?, _ book: OpenedBook) {
+    /// The book is open. `sheets`: nil while nothing is known of what the template declares.
+    func showFirst(_ sheets: ShownSheets?) {
         shownSheets = sheets
-        sidebar.accept(sheets?.state ?? book.sidebar)
+        sidebar.accept(sheets?.state ?? SidebarState(ids: [], movable: [], swappable: [], canUndo: false, canRedo: false))
         findPreviews()
-        currentRevision = editing?.panels.drawing?.id
+        currentRevision = editing.panels.drawing?.id
         // The book may have changed since these were asked for.
         refreshSheets()
     }
@@ -255,10 +240,10 @@ extension BookWindowController {
     }
     private func refreshAssetsSoon() {
         // One that waits already takes this in. Put off each time, it would never come while pictures arrive.
-        guard assetsDue == nil, let editing else { return }
+        guard assetsDue == nil else { return }
         let due = DispatchWorkItem { [weak self] in
             self?.assetsDue = nil
-            self?.refreshAssets()
+            self?.showAssets()
         }
         assetsDue = due
         DispatchQueue.main.asyncAfter(deadline: .now() + editing.assets.pause, execute: due)
@@ -267,8 +252,7 @@ extension BookWindowController {
     // MARK: The panels
 
     func showLayouts(of sheet: String) {
-        guard let panels = editing?.panels else { return }
-        let turn = inspector.layoutsTurn.ask(), page = selectedPage
+        let panels = editing.panels, turn = inspector.layoutsTurn.ask(), page = selectedPage
         Task { [weak self] in
             guard let answer = try? await panels.layouts(of: sheet, page: page), let self, let index = self.place(of: sheet), self.inspector.layoutsTurn.takes(turn) else { return }
             self.inspector.applyLayouts(answer.state, for: index, revision: answer.revision)
@@ -276,7 +260,7 @@ extension BookWindowController {
     }
     /// With the photo that is selected there, if there is one.
     func showInspector(of sheet: String) {
-        guard let panels = editing?.panels else { return }
+        let panels = editing.panels
         inspector.kept.show(sheet)
         let photo = inspector.selectedPlace(on: sheet)
         let turn = inspector.inspectorTurn.ask(), page = selectedPage
@@ -288,7 +272,7 @@ extension BookWindowController {
     }
     /// Has the user choose a file of one of these types for a setting, and puts it into the book. Its ID, or that of the same file if the book has it.
     func chooseFile(of types: [String]) async -> String? {
-        guard let editing, acceptsEdits else { return nil }
+        guard acceptsEdits else { return nil }
         let panel = NSOpenPanel()
         panel.title = "Choose File"
         panel.canChooseDirectories = false
@@ -301,11 +285,10 @@ extension BookWindowController {
         }
     }
     func showAssets() {
-        guard let source = editing?.assets else { return }
         // One at a time: the later one knows more.
         guard !isReadingAssets else { return assetsOutdated = true }
         (isReadingAssets, assetsOutdated) = (true, false)
-        Task { [weak self] in
+        Task { [weak self, source = editing.assets] in
             let state = await source.state()
             guard let self, !self.coordinator.isClosing else { return }
             self.isReadingAssets = false
@@ -327,31 +310,31 @@ extension BookWindowController {
     }
 
     /// What the sidebar and the toolbar ask for, by the names they have for it.
-    func edit(_ op: String, sheet: Int, target: Int, in editing: BookEditing) {
+    func edit(_ op: String, sheet: Int, target: Int) {
         guard let state = sidebar.state else { return }
         switch op {
         case "undo": return editing.undo()
         case "redo": return editing.redo()
         // As the Electron editor's New Spread does.
-        case "add" where state.isWithoutSpreads: return startBook(editing) { $0.layouts.first.map { ([$0.operation], "Added " + $0.label) } }
+        case "add" where state.isWithoutSpreads: return startBook { $0.layouts.first.map { ([$0.operation], "Added " + $0.label) } }
         default: break
         }
         // A book without sheets has nothing else to edit.
         guard state.ids.indices.contains(sheet), state.ids.indices.contains(target) else { return }
         switch op {
-        case "move": move(sheet, to: target, state, editing)
+        case "move": move(sheet, to: target, state)
         // The first and the last spread may have to stay where they are.
-        case "start": move(sheet, to: state.movable.firstIndex(of: true) ?? sheet, state, editing)
-        case "end": move(sheet, to: state.movable.lastIndex(of: true) ?? sheet, state, editing)
-        case "add", "duplicate", "delete", "swap": change(op, state.ids[sheet], editing)
+        case "start": move(sheet, to: state.movable.firstIndex(of: true) ?? sheet, state)
+        case "end": move(sheet, to: state.movable.lastIndex(of: true) ?? sheet, state)
+        case "add", "duplicate", "delete", "swap": change(op, state.ids[sheet])
         default: refuseUnsupported()
         }
     }
     /// Shows what an empty book can start with, in place of its sheets or below its cover, as long as it has no spreads.
     func showEmptyBook() {
-        guard let editing, sidebar.state?.isWithoutSpreads == true else { return emptyBook.show(nil) }
+        guard sidebar.state?.isWithoutSpreads == true else { return emptyBook.show(nil) }
         emptyBook.isEnabled = acceptsEdits
-        Task { [weak self] in
+        Task { [weak self, editing] in
             var problem: String?, choices: FirstSpreads?
             do { choices = try await editing.queue.firstSpreads() } catch { problem = error.localizedDescription }
             guard let self, self.sidebar.state?.isWithoutSpreads == true else { return }
@@ -360,17 +343,17 @@ extension BookWindowController {
     }
     func connectEmptyBook() {
         emptyBook.onOpening = { [weak self] in
-            guard let self, let editing = self.editing, self.acceptsEdits else { return }
-            self.startBook(editing) { ($0.opening, "Added the template's opening spreads") }
+            guard let self, self.acceptsEdits else { return }
+            self.startBook { ($0.opening, "Added the template's opening spreads") }
         }
         emptyBook.onLayout = { [weak self] index in
-            guard let self, let editing = self.editing, self.acceptsEdits else { return }
-            self.startBook(editing) { $0.layouts.indices.contains(index) ? ([$0.layouts[index].operation], "Added " + $0.layouts[index].label) : nil }
+            guard let self, self.acceptsEdits else { return }
+            self.startBook { $0.layouts.indices.contains(index) ? ([$0.layouts[index].operation], "Added " + $0.layouts[index].label) : nil }
         }
     }
-    private func startBook(_ editing: BookEditing, _ choose: @escaping (FirstSpreads) -> ([EditOperation], String)?) {
+    private func startBook(_ choose: @escaping (FirstSpreads) -> ([EditOperation], String)?) {
         let shown = shownSheets?.revision
-        editing.begin {
+        editing.begin { [editing] in
             guard let first = try? await editing.queue.firstSpreads(), let (operations, label) = choose(first), !operations.isEmpty else {
                 return editing.refuse("This template has no layout that can start a book.")
             }
@@ -379,7 +362,7 @@ extension BookWindowController {
     }
 
     /// Each names the spread by its id and means the same whatever else has changed: a spread that is gone by then is refused by the command.
-    private func change(_ op: String, _ id: String, _ editing: BookEditing) {
+    private func change(_ op: String, _ id: String) {
         guard id != coverID.text else { return NSSound.beep() }
         let spread = ExactString(id), shown = shownSheets?.revision
         // What is typed for the spread goes with its copy.
@@ -398,7 +381,7 @@ extension BookWindowController {
             }
         }
     }
-    private func move(_ sheet: Int, to target: Int, _ state: SidebarState, _ editing: BookEditing) {
+    private func move(_ sheet: Int, to target: Int, _ state: SidebarState) {
         guard sheet != target else { return sidebar.sync() }
         let id = state.ids[sheet]
         var others = state.ids
@@ -416,11 +399,11 @@ extension BookWindowController {
         }
     }
 
-    /// What the layout picker calls the blank page (`LayoutChoice.id` of src/service-protocol.ts).
+    /// What the layout picker calls the blank page (`LayoutChoice.id`).
     private static let blankPage = "__blank__"
     /// `shown`: the choices of the sheet, where they are on show. A page layout on a sheet of two pages is for one of them.
     /// `ifStale`: whether the choice means the same whatever the sheet has by then.
-    func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule, in editing: BookEditing) {
+    func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule) {
         editing.begin { [self] in
             var answer = shown
             if answer == nil { answer = try? await editing.panels.layouts(of: sheet, page: page.flatMap(PageSide.init)) }
@@ -439,7 +422,4 @@ extension BookWindowController {
             inspector.showBook()
         }
     }
-
-    /// Enters what is being typed, as an export and the Book check need. Otherwise says why not, which the user has been told.
-    func settleForJob() async -> String? { await settle() }
 }

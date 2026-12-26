@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandItems, createHostWindow, createPageMenus } from '../mac/service/page-menus';
+import { commandItems, createHostWindow, createPageMenus } from '../mac/page/page-menus';
 
 /** A channel whose app answers a menu with the entry of that label. */
 function app(choose?: string) {
@@ -21,11 +21,12 @@ test('a popup menu keeps its entries, and says which was chosen', async () => {
   assert.equal(await createPageMenus({ request: async () => { throw new Error('closed'); } } as any).popupMenu(items), null);
 });
 
-test('a context menu says what its commands do, and leaves out what the app cannot do for the page', async () => {
+test('a context menu says what its commands do', async () => {
   const { items, results } = commandItems(['box-replace-photo', { type: 'separator' }, { command: 'box-reset-crop', enabled: false }, 'box-rotate-left',
     { type: 'separator' }, 'asset-preview', 'box-show-assets', 'book-check', { type: 'separator' }, 'box-remove-photo']);
-  assert.deepEqual(items, [{ label: 'Reset Crop', enabled: false, id: '0' }, { label: 'Rotate Left', enabled: true, id: '1' }, {}, { label: 'Remove Photo', enabled: true, id: '2' }]);
-  assert.deepEqual(results.map(({ command }) => command), ['box-reset-crop', 'box-rotate-left', 'box-remove-photo']);
+  assert.deepEqual(items, [{ label: 'Choose Photo File…', enabled: true, id: '0' }, {}, { label: 'Reset Crop', enabled: false, id: '1' }, { label: 'Rotate Left', enabled: true, id: '2' }, {},
+    { label: 'Quick Look', enabled: true, id: '3' }, { label: 'Show in Assets', enabled: true, id: '4' }, {}, { label: 'Remove Photo', enabled: true, id: '5' }]);
+  assert.deepEqual(results.map(({ command }) => command), ['box-replace-photo', 'box-reset-crop', 'box-rotate-left', 'asset-preview', 'box-show-assets', 'box-remove-photo']);
   const layouts = { command: 'change-layout' as const, items: [{ command: 'change-layout' as const, value: 'one', label: 'One', checked: true }, { command: 'change-layout' as const, value: 'two', label: 'Two' }] };
   assert.deepEqual(await app('Two').menus.showContextMenu([layouts]), { command: 'change-layout', value: 'two' });
   assert.equal(await app().menus.showContextMenu([layouts]), null);
@@ -35,9 +36,7 @@ test('a context menu says what its commands do, and leaves out what the app cann
   assert.equal(asked.length, 0);
 });
 
-test('a window that edits the book itself also takes files for a box, and what is done with a text', async () => {
-  const labels = commandItems(['box-replace-photo', 'box-edit-text', 'box-replace-text', 'asset-preview', 'box-show-assets'], undefined, true).items.map(({ label }) => label);
-  assert.equal(labels.length, 5);
+test('the window takes files for a box, and what is done with a text', async () => {
   const asked: [string, any][] = [];
   const window = createHostWindow({ request: async (kind: string, params: any) => { asked.push([kind, params]); return params.id === 'gone' ? { error: 'No such text.' } : { ok: true }; } } as any);
   assert.deepEqual(await window.showMarkdown({ id: 't1' }), { value: undefined });

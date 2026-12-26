@@ -159,13 +159,20 @@ enum DocumentMenu {
     /// A menu bar with only Edit: `MainMenu` adds the app's menu, Window and Help.
     @MainActor
     static func editBar() -> NSMenu {
-        let menu = makeMainMenu()
-        menu.removeItem(at: 0)
-        guard let edit = menu.items.first?.submenu, let last = edit.items.firstIndex(where: { $0.action == #selector(NSText.selectAll(_:)) }) else { return menu }
+        let menu = NSMenu(), edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
         // The text's own, and the selected spread's while the list of spreads has the keys (`BookDocumentWindow`).
-        edit.insertItem(NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""), at: last)
+        edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         edit.addItem(MainMenu.item(find()))
+        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         return menu
     }
 

@@ -4,7 +4,7 @@ import { spreadCommandState, insertionAfter } from '../src/spread-commands';
 import { layoutFootprint } from '../src/layouts';
 import { mm, pageSequence, printFormat } from '../src/format';
 import type { FacingFormat } from '../src/format';
-import { spreadMoves, spreadOrder, spreadSelectionOrder } from '../src/spread-order';
+import { spreadOrder, spreadSelectionOrder } from '../src/spread-order';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
 import { projectSchema } from '../src/project';
 
@@ -121,26 +121,4 @@ test('an edge move cannot fall back to the opposite end when the selection inclu
     const short = direction === 'end' ? spreads.slice(0, 3) : spreads.slice(-3);
     assert.equal(spreadSelectionOrder(short, ids, direction, template), undefined);
   }
-});
-
-test('the moves of a whole book are the ones asking for each spread gives', () => {
-  // Every arrangement of up to five units, with ends in and out of place, under each kind of position rule.
-  const format = (more: object) => printFormat({ label: 'Test', trim: { width: mm(100), height: mm(100) }, bleed: mm(3), safe: mm(5),
-    pageCount: { min: 2, max: 100, step: 2 }, ...more });
-  const layouts = { opening: { span: 'page', sides: ['right'] }, body: { span: 'spread' }, closing: { span: 'page', sides: ['left'] }, page: { span: 'page' } };
-  const kinds = Object.keys(layouts);
-  let compared = 0;
-  for (const rule of [format({}), format({ ends: 'inside-covers' })]) {
-    const book = { spreads: layouts, format: rule } as unknown as typeof template;
-    for (let count = 0; count <= 5; count++) for (let code = 0; code < kinds.length ** count; code++) {
-      const list = Array.from({ length: count }, (_, index) => ({ id: 's' + index, definition: kinds[Math.floor(code / kinds.length ** index) % kinds.length] })) as typeof spreads;
-      const asked = list.map(({ id }) => ({
-        movable: list.some((_, target) => !!spreadOrder(list, id, target, book)),
-        ...Object.fromEntries((['up', 'down', 'start', 'end'] as const).map((direction) => [direction, !!spreadSelectionOrder(list, [id], direction, book)])),
-      }));
-      assert.deepEqual(spreadMoves(list, book), asked, list.map(({ definition }) => definition).join(' '));
-      compared += count;
-    }
-  }
-  assert.equal(compared, 2 * (4 + 2 * 16 + 3 * 64 + 4 * 256 + 5 * 1024));
 });

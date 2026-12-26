@@ -207,7 +207,7 @@ public final class EditQueue: @unchecked Sendable {
     /// All the follower has to be sent, in order: edits, Undo, what another program changed, a decided conflict. Answers to edits reach their callers in
     /// any order, so it is not fed from those.
     ///
-    /// Each call is a listener of its own; they come and go as the service does. It begins with the book as it is, with a reload. One that is behind gets the
+    /// Each call is a listener of its own; they come and go. It begins with the book as it is, with a reload. One that is behind gets the
     /// latest book only, which needs a reload if one it missed did.
     public func follow() -> FollowerBooks { FollowerBooks(session.updates, rules) }
 

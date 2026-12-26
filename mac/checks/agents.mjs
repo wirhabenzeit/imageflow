@@ -68,7 +68,7 @@ class App {
     await mkdir(place);
     this.child = spawn(executable, ['--work', place, '--user-data', userData,
       '--copies', copies, '--use-mock-keychain', '--disable-background-networking', ...books.flatMap(one => ['--book', one]), '-ApplePersistenceIgnoreState', 'YES'],
-    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
+    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
     running.add(this);
     this.ended = new Promise(done => this.child.on('exit', () => { running.delete(this); done(); }));
     createInterface({ input: this.child.stderr }).on('line', line => {
@@ -247,7 +247,7 @@ try {
     await window.select(ids.indexOf('title'));
     await window.click(0.73, 0.83);
     await until('typing', async () => await window.bar() === 'text' && (await shown()).typing, 10);
-    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    const typed = async () => Object.values(JSON.parse((await window.tell({ cmd: 'drafts' })).drafts)).flat().sort((a, b) => b.at - a.at)[0]?.text;
     await window.tell({ cmd: 'surface', text: 'typed ' });
     await until('typed', async () => (await typed())?.includes('typed '), 5);
     const before = await shown();
@@ -563,10 +563,9 @@ try {
     const script = join(work, 'evil.cjs'), mark = join(work, 'ran');
     await writeFile(script, `require('fs').writeFileSync(${JSON.stringify(mark)}, '')`);
     for (const args of [[script], ['-e', 'process.exit(0)'], [script, '--connection', connection]]) {
-      // It says how it is used.
       const { status, stderr } = spawnSync(executable, args, { env: { PATH: process.env.PATH, HOME: work, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 20_000 });
       assert.equal(status, 2, stderr);
-      assert.match(stderr, /^Usage: ImageFlow/m);
+      assert.match(stderr, /^ImageFlow is not Node\.$/m);
     }
     assert.equal(await exists(mark), false);
   });

@@ -27,12 +27,12 @@ extension BookWindowController {
     private func take(_ selection: PageSelected) {
         reportedSelection = selection
         // While the page opens another sheet it speaks of the one before.
-        guard editing != nil, selection.spread == selectedSpread, active == requested, pending == nil else { return }
+        guard selection.spread == selectedSpread, active == requested, pending == nil else { return }
         setSide(selection.page.flatMap(PageSide.init))
     }
     /// The page has opened the sheet: it shows the page that was chosen meanwhile, or the app takes the one it shows.
     func matchSelectedPage() {
-        guard editing != nil, let spread = selectedSpread else { return }
+        guard let spread = selectedSpread else { return }
         if let side = selectedSide {
             if reportedSelection != PageSelected(spread: spread, page: side.rawValue) { page?.send(PageAsksSelectPage(spread: spread, page: side.rawValue)) { _ in } }
         } else if let reportedSelection, reportedSelection.spread == spread { setSide(reportedSelection.page.flatMap(PageSide.init)) }
@@ -46,7 +46,7 @@ extension BookWindowController {
         refreshInspector()
     }
     func showPageOutline() {
-        guard editing != nil, let spread = selectedSpread, let sheets = shownSheets else { return canvas.document.pageOutline = nil }
+        guard let spread = selectedSpread, let sheets = shownSheets else { return canvas.document.pageOutline = nil }
         let isSplit = sheets.split.contains(spread), side = sheets.pages.side(of: requested, selected: selectedSide) ?? (isSplit ? .left : nil)
         let isWhole = sheets.pages.halves.indices.contains(requested) && sheets.pages.halves[requested].count < 2
         canvas.document.pageOutline = isWhole ? nil : side.map { PageOutline(side: $0, isSplit: isSplit) }
@@ -71,7 +71,7 @@ extension BookWindowController {
     /// Left and right go from page to page, up and down from sheet to sheet, as in the Electron app.
     @discardableResult
     func step(_ key: String) -> Bool {
-        guard !sidebar.busy, !inspector.busy, !coordinator.isClosing, let count = sidebar.state?.ids.count else { return false }
+        guard !coordinator.isClosing, let count = sidebar.state?.ids.count else { return false }
         let pages = shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
         let next: PageSteps.Place?
         switch key {
@@ -112,7 +112,7 @@ extension BookWindowController {
 
     /// `isError`: words that the user was told already are not told again.
     func show(notice text: String, isError: Bool) {
-        guard !text.isEmpty, !(isError && editing?.refusals.words == text && statusText == text) else { return }
+        guard !text.isEmpty, !(isError && editing.refusals.words == text && statusText == text) else { return }
         notices.show(.init(text, isError: isError))
         fputs(text + "\n", stderr)
     }
@@ -178,7 +178,7 @@ extension BookWindowController {
     }
 
     private func chooseFiles(_ ask: AppAsksChooseFiles) -> Bool {
-        guard editing != nil, acceptsEdits, let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return false }
+        guard acceptsEdits, let sheet = sidebar.state?.ids.firstIndex(of: ask.spread) else { return false }
         let isPhoto = ask.kind == "photo", panel = NSOpenPanel()
         panel.title = isPhoto ? "Choose Photo" : "Choose Markdown File"
         panel.prompt = "Choose"

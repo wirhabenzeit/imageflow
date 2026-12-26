@@ -2,7 +2,7 @@ import AppKit
 import ImageFlowEditing
 import ImageFlowUI
 
-/// The Inspector's section for the one asset that is selected in the strip, in a window whose book the app edits itself.
+/// The Inspector's section for the one asset that is selected in the strip.
 @MainActor
 final class InspectorAsset {
     private unowned let book: BookWindowController
@@ -25,7 +25,7 @@ final class InspectorAsset {
 
     /// The user selected something in the strip. What is more than one asset has no settings.
     func strip(selected ids: [String], _ kind: AssetKind) {
-        guard book.editing != nil, ids.count == 1 else { return hide() }
+        guard ids.count == 1 else { return hide() }
         shown = (kind, ids[0])
         sections.isAssetSelected = true
         book.inspector.pane.scroll(to: 0)
@@ -41,7 +41,8 @@ final class InspectorAsset {
     }
     /// The assets are others, or the book can or cannot be edited now.
     func refresh() {
-        guard let shown, let assets = book.editing?.assets else { return }
+        guard let shown else { return }
+        let assets = book.editing.assets
         asked += 1
         let turn = asked
         Task { [weak self] in
@@ -53,9 +54,10 @@ final class InspectorAsset {
     }
 
     private func change(_ label: String, _ operations: [EditOperation], ifRefused: @escaping () -> Void = {}) {
-        guard let editing = book.editing, book.acceptsEdits else {
+        let editing = book.editing
+        guard book.acceptsEdits else {
             ifRefused()
-            book.editing?.refuse(InspectorController.notTaken)
+            editing.refuse(InspectorController.notTaken)
             return
         }
         editing.begin { [weak self] in

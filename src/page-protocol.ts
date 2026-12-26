@@ -20,7 +20,7 @@ const number = z.number();
 const int = z.int();
 const page = z.enum(['left', 'right']);
 
-/** One JSON scalar, written by hand in Swift (InspectorModels.swift), as in src/service-protocol.ts. */
+/** One JSON scalar, written by hand in Swift (InspectorModels.swift). */
 const parameterValue = named('ParameterValue', z.union([boolean, number, string, z.null()]));
 
 // ── The edit bar ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -35,9 +35,6 @@ const editBarButton = named('EditBarButton', z.object({
 }));
 /** A rectangle in the page's CSS pixels. */
 const editBarRect = named('EditBarRect', z.object({ x: number, y: number, width: number, height: number }));
-/** The text typed into an open inline editor, as the page backs it up (src/inline-draft.ts): the field it belongs to (the
- * page's backup key), the editor session that typed it, the text and the text the field had when it opened. */
-const editBarDraft = named('EditBarDraft', z.object({ field: string, session: string, text: string, before: string }));
 /** Which editor is open on the page and what the native edit bar shows for it. Only `kind` and `version` are always
  * there; the crop editor and the text editor each send the fields they have. `version` grows with every change. */
 const editBarReport = named('EditBarReport', z.object({
@@ -56,15 +53,12 @@ const editBarReport = named('EditBarReport', z.object({
   /** The box: its spread, its page on a split sheet, its key, and the marked edit paths attached to its node. */
   spread: string.optional(), page: string.optional(), box: string.optional(), attached: z.array(string).optional(),
   // The text editor.
-  buttons: z.array(editBarButton).optional(), draft: editBarDraft.optional(),
+  buttons: z.array(editBarButton).optional(),
   /** The bar of an element or a popover, as JSON: an `EditBar` of src/edit-bar.ts. */
   bar: string.optional(),
 }));
 
 const done = named('PageActionResult', z.object({ ok: boolean }));
-const drag = { kind: z.enum(['photo', 'text']), id: string,
-  /** Where the pointer is, in the page's CSS pixels. */
-  x: number, y: number };
 const ping = () => z.object({
   text: string,
   /** The answer waits this long. */
@@ -74,7 +68,7 @@ const ping = () => z.object({
 });
 const pong = named('PagePong', z.object({ text: string }));
 
-/** An entry of a menu the app shows for the page (mac/service/page-menus.ts). One without `id` and `submenu` is a separator. */
+/** An entry of a menu the app shows for the page (mac/page/page-menus.ts). One without `id` and `submenu` is a separator. */
 const pageMenuItem = named('PageMenuItem', z.object({
   id: string.optional(), label: string.optional(), enabled: boolean.optional(),
   /** Shows the menu's checkmark. */
@@ -145,7 +139,7 @@ export const pageAsks = {
   /** For tests and measurements: nothing in the product sends it. */
   ping: { params: ping(), result: pong },
   /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
-   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/service/live-editor.mjs). */
+   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/page/live-editor.mjs). */
   editBarAction: asks({ name: string, payload: z.record(string, parameterValue).optional() }, done),
   /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
   selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },
@@ -154,10 +148,6 @@ export const pageAsks = {
   openEditor: asks({ editor: string }, named('PageOpenedEditor', z.object({ opened: boolean }))),
   /** Places assets of the book (`photo:…`, `markdown:…`) into the open sheet's empty boxes. */
   placeSources: asks({ keys: z.array(string) }, done),
-  // A drag that began in the native asset strip. `hit`: a drop here would be taken.
-  dragMove: asks(drag, named('PageDragTarget', z.object({ hit: boolean, target: string.optional() }))),
-  dragDrop: asks(drag, named('PageDropResult', z.object({ dropped: boolean }))),
-  dragCancel: asks({}, named('PageDragCancelled', z.object({ cancelled: boolean }))),
   /** The page's backups of typed text, as the JSON it keeps (src/inline-draft.ts); null when it has none. */
   readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
   /** Adds the app's own backups to the page's. */
@@ -171,8 +161,7 @@ export const pageAsks = {
   /** Closes the open editor and saves what is in it. The answer comes when every edit of the page has been answered; it
    * fails if one was refused meanwhile, and the editor is then still open. */
   finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
-  /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. Only of a page that the app itself
-   * serves: the document service opens the sheets of its own. */
+  /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. */
   openSheet: asks({ spread: string, /** The page of it to select. */ page: page.optional() }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
   /** Selects a page of the sheet that is open. */
   selectPage: asks({ spread: string, page }, done),
@@ -192,6 +181,8 @@ export const pageEvents = {
   typing: named('PageTyping', z.object({ active: boolean })),
   /** The page of the open sheet that is selected, on a sheet of two pages: the panels are about that one. */
   selection: named('PageSelected', z.object({ spread: string, page: page.optional() })),
+  /** The page wrote its backups of typed text (src/inline-draft.ts), for the `changes`th time: the app then copies them (`readDrafts`). */
+  drafts: named('PageDraftsWritten', z.object({ changes: int })),
   marks: pageMarks,
   /** Those of the sheet the page shows, or is about to. */
   places: sheetPlaces,
@@ -200,8 +191,6 @@ export const pageEvents = {
   /** What the sheets of a book that the app edits itself are called, by spread: the name its layout gives each, or the layout's label. All sheets of the
    * revision, but for those that the template failed to name. The app keeps for these what it had. */
   names: named('PageNames', z.object({ revision: string, names: z.record(string, string) })),
-  /** The last save of the page's own that the document service took. */
-  saved: named('PageSaved', z.object({ revision: string })),
   /** Of the page of a presentation: the spread it shows, and whether the user has ended it there. */
   presentation: named('PagePresentation', z.object({ spread: string.optional(), ended: boolean })),
   /** For tests: nothing in the product sends it. */
@@ -259,7 +248,7 @@ export type PageEvents = EventTypes<typeof pageEvents>;
 export type AppEvents = EventTypes<typeof appEvents>;
 export type EditBarReport = z.infer<typeof editBarReport>;
 
-/** What the Swift types are written from (scripts/service-protocol-swift.mjs). */
+/** What the Swift types are written from (scripts/page-protocol-swift.mjs). */
 export function pageProtocolDocument() {
   const requests = (side: 'App' | 'Page', table: Asks) => Object.entries(table).map(([kind, { params, result }]) => {
     const name = side + 'Asks' + kind[0].toUpperCase() + kind.slice(1);

@@ -139,8 +139,8 @@ extension BookWindowController {
 
     /// Whether the book takes this command for the selected spread now.
     func canRun(_ op: String) -> Bool {
-        guard acceptsEdits, !sidebar.busy, let state = sidebar.state else { return false }
-        if op == "add", state.isWithoutSpreads { return editing != nil }
+        guard acceptsEdits, let state = sidebar.state else { return false }
+        if op == "add", state.isWithoutSpreads { return true }
         guard let all = state.actions, all.indices.contains(requested) else { return false }
         let actions = all[requested]
         return switch op {

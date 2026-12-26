@@ -7,11 +7,5 @@ out/
 .imageflow-sdk/
 site/.vitepress/dist/
 site/.vitepress/cache/
-mac/service/backend.generated.mjs
-mac/service/backend.generated.*.mjs
-mac/service/page-host.generated.js
-mac/service/page-host.generated.*.js
-mac/service/agent-checks.generated.js
-mac/service/agent-checks.generated.*.js
-mac/service/build.generated.json*
+mac/page/*.generated.js*
 xcuserdata/

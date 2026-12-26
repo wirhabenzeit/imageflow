@@ -7,7 +7,7 @@ import ImageFlowTemplateCompiler
 import XCTest
 
 /// `check_book` and what the other tools say of the drawn book, with pages that a test answers for. What the script plans and words is the Electron app's own code, made
-/// from mac/service/agent-checks.ts here, since CI's tests have no built app.
+/// from mac/page/agent-checks.ts here, since CI's tests have no built app.
 final class CheckBookTests: AgentToolsTestCase {
     private static let script = Result { () throws -> URL in
         let places = ["/opt/homebrew/bin", "/usr/local/bin"] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -16,7 +16,7 @@ final class CheckBookTests: AgentToolsTestCase {
         try FileManager.default.copyItem(at: sources.appendingPathComponent("mac/Sources/Agents/Resources"), to: folder)
         let process = Process(), file = folder.appendingPathComponent("agent-checks.js")
         process.executableURL = URL(fileURLWithPath: node)
-        process.arguments = [sources.appendingPathComponent("mac/service/build.mjs").path, "agent-checks", file.path]
+        process.arguments = [sources.appendingPathComponent("mac/page/build.mjs").path, "agent-checks", file.path]
         try process.run()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)

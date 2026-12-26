@@ -17,13 +17,13 @@ final class BookPresentation: NSObject, NSWindowDelegate {
     /// The sheet on show, as the page last said.
     private(set) var sheet: String
 
-    private let engine: any EditorEngine & PresentationProviding
+    private let engine: EditorEngine
     private let editing: BookEditing
     /// `sheet`: the last on show. `problem`: why it ended without the user, in words for them.
     private var onEnd: ((_ sheet: String, _ problem: String?) -> Void)?
     private var hidesMenuBar = false
 
-    init?(_ editing: BookEditing, engine: any EditorEngine & PresentationProviding, from sheet: String, title: String, on screen: NSScreen,
+    init?(_ editing: BookEditing, engine: EditorEngine, from sheet: String, title: String, on screen: NSScreen,
           onEnd: @escaping (_ sheet: String, _ problem: String?) -> Void) {
         let channel = PageChannel(), frame = NSRect(origin: .zero, size: screen.frame.size)
         guard let view = engine.makePresentationView(frame: frame, url: EditorPage.presentation(from: sheet), renderURL: BookPageServer.origin + "/",
@@ -126,7 +126,6 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     /// At the end of the View menu, as in the Electron app.
     func installPresentation(menu: NSMenu) {
-        guard engine is PresentationProviding, editing != nil else { return }
         menu.addItem(.separator())
         for (title, action, keys) in [("Presentation", #selector(togglePresentation), NSEvent.ModifierFlags.shift),
                                       ("Present from Beginning", #selector(presentFromBeginning), [.option, .shift])] {
@@ -146,13 +145,12 @@ extension BookWindowController {
         present(from: first)
     }
 
-    /// Whether the toolbar's button does something now; nil: this window has none.
-    var offersPresentation: Bool? { engine is PresentationProviding && editing != nil ? bookPresentation != nil || canPresent : nil }
+    /// Whether the toolbar's button does something now.
+    var offersPresentation: Bool { bookPresentation != nil || canPresent }
 
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
-        engine is PresentationProviding && editing != nil && sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isFailed && !coordinator.isClosing
-            && !pageHasEditor && window.attachedSheet == nil
+        sidebar.state?.ids.isEmpty == false && coordinator.isOpen && !pageHasEditor && window.attachedSheet == nil
     }
 
     /// Shows the book from this sheet on. False if it cannot now.
@@ -162,8 +160,7 @@ extension BookWindowController {
             bookPresentation.window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard canPresent, sidebar.state?.ids.contains(sheet) == true, let editing, let engine = engine as? any EditorEngine & PresentationProviding,
-              let screen = window.screen ?? NSScreen.main else { return false }
+        guard canPresent, sidebar.state?.ids.contains(sheet) == true, let screen = window.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
         window.makeFirstResponder(nil)
         bookPresentation = BookPresentation(editing, engine: engine, from: sheet, title: "Presentation — " + window.title, on: screen) { [weak self] in self?.presentationEnded($0, $1) }

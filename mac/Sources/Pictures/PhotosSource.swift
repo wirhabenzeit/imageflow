@@ -1,7 +1,7 @@
 import Foundation
 
-// What `PhotosProvider` needs of a Photos library, in types of its own: nothing here knows PhotoKit, AppKit or the document
-// service, so the module also builds for iOS. Whoever has a library hands it over as a `PhotosSource`; in the tests that is
+// What `PhotosProvider` needs of a Photos library, in types of its own: nothing here knows PhotoKit or AppKit,
+// so the module also builds for iOS. Whoever has a library hands it over as a `PhotosSource`; in the tests that is
 // the app’s adapter (Sources/Photos/PhotosLibrarySource.swift) over its fake library.
 
 /// A Photos library. Failures are `PhotosSourceFailure`s.

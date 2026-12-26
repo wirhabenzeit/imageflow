@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The layout picker against the answers of the document service, asked for every sheet of the books in the repository and
+/// The layout picker against recorded answers, asked for every sheet of the books in the repository and
 /// of made-up ones, as they are and after edits (Generator/layout-picker.ts).
 final class LayoutPickerCaseTests: XCTestCase {
     private static let names = ["starter", "released-starter", "calendar", "released-calendar", "typography", "released-typography", "field-notes", "spread-starter",

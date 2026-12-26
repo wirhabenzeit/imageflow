@@ -1,6 +1,6 @@
 // swift-tools-version: 5.9
 // The canvas and sidebar build as a library here so they can be unit tested with `swift test`.
-// The app itself is built by build.sh (with its CEF or WebKit editor) and by ImageFlow.xcodeproj (with CEF).
+// The app itself is built by build.sh and by ImageFlow.xcodeproj.
 import PackageDescription
 
 let package = Package(
@@ -18,7 +18,7 @@ let package = Package(
     targets: [
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
-        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "ServiceRestart.swift", "SheetNames.swift"]),
+        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "InlineDrafts.swift", "SheetNames.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .target(name: "ImageFlowPictures", path: "Sources/Pictures"),
         .target(name: "ImageFlowBook", path: "Sources/Book"),

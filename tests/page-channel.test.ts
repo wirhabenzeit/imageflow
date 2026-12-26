@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { pageSwiftFor, pageSwiftPath } from '../scripts/service-protocol-swift.mjs';
+import { pageSwiftFor, pageSwiftPath } from '../scripts/page-protocol-swift.mjs';
 import { createPageChannel, encodePageMessage, maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs, splitPageMessage,
   type PageChannel, type PageMessageHeader } from '../src/page-channel';
 import { appAsks, pageAsks, pageProtocolDocument, reservedKinds } from '../src/page-protocol';

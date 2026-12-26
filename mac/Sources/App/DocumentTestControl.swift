@@ -8,7 +8,7 @@ import ImageFlowLibrary
 import ImageFlowSyncSetup
 import ImageFlowUI
 
-/// Checks drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does with `--document-service`: JSON lines on stdin, each
+/// Checks drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`: JSON lines on stdin, each
 /// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
 ///
 ///   {"cmd":"state"}                              every document, and what AppKit was refused
@@ -119,7 +119,7 @@ final class DocumentTestControl {
                 var reply: [String: Any]
                 do { reply = try await self.run(command) } catch { reply = ["error": error.localizedDescription] }
                 reply["id"] = command["id"]
-                TestControl.emit(try! JSONSerialization.data(withJSONObject: reply))
+                fputs("TEST " + String(decoding: try! JSONSerialization.data(withJSONObject: reply), as: UTF8.self) + "\n", stderr)
             }
         }
     }
@@ -371,7 +371,8 @@ final class DocumentTestControl {
             guard let book = try document(command).book, let inner = command["command"] as? [String: Any] else { throw EditorError("No window") }
             return await TestControl().answer(inner, book)
         case "editing":
-            guard let book = try document(command).book, let editing = book.editing else { throw EditorError("No window") }
+            guard let book = try document(command).book else { throw EditorError("No window") }
+            let editing = book.editing
             let current = await editing.session.current
             return ["compiled": await editing.template.compiled, "reused": await editing.template.reused, "types": [await editing.template.typesChecked, await editing.template.typesReused], "declared": editing.declarations.opened, "loads": editing.drawings.loads, "number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
                     "now": ProcessInfo.processInfo.systemUptime, "status": book.statusText, "isCurrent": book.changesToShow.isEmpty,

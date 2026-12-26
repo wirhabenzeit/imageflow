@@ -5,8 +5,8 @@ import Foundation
 ///
 /// Zooming is the only action that comes faster than a slow page takes it (every step of a pinch or a drag of the slider
 /// is one). So one zoom is on its way at a time, and those behind it are drawn together into what they come to. Any other
-/// request sends them first, so nothing overtakes them (`PageChannel.beforeRequest`), and a command that finishes the
-/// editor through the document service waits until they are done (`PageChannel.afterActions`).
+/// request sends them first, so nothing overtakes them (`PageChannel.beforeRequest`), and whatever finishes the
+/// editor another way waits until they are done (`PageChannel.afterActions`).
 @MainActor
 final class EditBarActions {
     enum Zoom: Equatable {

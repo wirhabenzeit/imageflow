@@ -277,7 +277,7 @@ final class PageChannel {
     }
 
     /// Runs `then` once every `mustGo` request has been answered or has failed, those held back by `beforeRequest`
-    /// included; at once when there is none. For what reaches the page another way (the document service's commands), which
+    /// included; at once when there is none. For what reaches the page another way (a script, or leaving the sheet), which
     /// has no order with this channel. A page that hangs holds it up for as long as a request may take, no longer.
     func afterActions(_ then: @escaping @MainActor () -> Void) {
         beforeRequest?()

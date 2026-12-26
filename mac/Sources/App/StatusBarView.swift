@@ -52,7 +52,7 @@ final class StatusBarView: NSView {
         chrome.onCancelTask = { [weak book] in
             guard let book else { return }
             // The one that is on show.
-            if book.jobs.progress != nil { book.jobs.cancelExport() } else { book.editing?.copying?.cancel() }
+            if book.jobs.progress != nil { book.jobs.cancelExport() } else { book.editing.copying?.cancel() }
         }
         chrome.onShowFindings = { [weak self] in self?.showFindings() }
         chrome.onClickSync = { [weak book] in book?.sync?.click() }
@@ -102,11 +102,10 @@ final class StatusBarView: NSView {
     var syncTitle: String { chrome.syncWords?.label ?? "" }
     @objc func clickSync() { chrome.onClickSync() }
 
-    /// The work the spinner stands for: a command at the document service (a handoff or a capture), a
-    /// preview pass or a layout batch in flight, or a queued sidebar or inspector edit.
+    /// The work the spinner stands for: a command to the page (a handoff) or a capture, a
+    /// preview pass or a layout batch in flight.
     static func workInProgress(_ book: BookWindowController) -> Bool {
         book.pending != nil || book.previewTask != nil || book.renderingLayoutKey != nil
-            || book.sidebar.busy || book.inspector.busy
     }
 
     /// Reads the book into `BookChromeState`: the spinner while work runs, the export's task, the check badge,
@@ -124,8 +123,7 @@ final class StatusBarView: NSView {
         chrome.activeTask = task.map {
             BookChromeState.TaskProgress(text: $0.text, done: $0.done, total: $0.total, canCancel: $0.cancel == true)
         }
-        chrome.editNotice = book.editing?.isCopy == true ? "Temporary copy of the book" : book.editing != nil ? "Editing the book in place"
-            : jobs.info?.editsInPlace == true ? "Editing the book in place" : "Temporary copy of the starter book"
+        chrome.editNotice = book.editing.isCopy ? "Temporary copy of the book" : "Editing the book in place"
 
         if jobs.report != nil || jobs.checking {
             chrome.checkBadge = BookChromeState.CheckBadge(

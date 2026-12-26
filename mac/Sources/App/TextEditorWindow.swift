@@ -18,7 +18,8 @@ final class TextEditors {
     /// Edit Text…: brings the window of the text to the front, or opens one. `isAllowed`: the user has just made or chosen the text.
     func edit(_ id: String) {
         if let window = windows[id] { return window.showWindow(nil) }
-        guard let book, let editing = book.editing, opening.insert(id).inserted else { return }
+        guard let book, opening.insert(id).inserted else { return }
+        let editing = book.editing
         Task { [weak self] in
             do {
                 // What is being typed for it on the page is to be in the text.
