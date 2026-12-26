@@ -281,12 +281,12 @@ final class SidebarResizeTests: XCTestCase {
                                  swappable: Array(repeating: false, count: rows), canUndo: true, canRedo: false)
         list.update(items: items, state: state, selection: 0, busy: false)
         window.contentView?.layoutSubtreeIfNeeded()
-        let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
-        let tableView = try XCTUnwrap(scrollView.documentView as? NSTableView)
-        return (window, list, scrollView, tableView)
+        func table(in view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap { table(in: $0) }.first }
+        let tableView = try XCTUnwrap(table(in: list))
+        return (window, list, try XCTUnwrap(tableView.enclosingScrollView), tableView)
     }
 
-    /// The cell's only plain subview is the thumbnail card; the other one is the label stack.
+    /// The cell's only plain subview is the picture; the other one is the label stack.
     private func artworkHeight(of cell: NSView) -> CGFloat {
         cell.subviews.first { !($0 is NSStackView) }?.frame.height ?? -1
     }
@@ -295,18 +295,18 @@ final class SidebarResizeTests: XCTestCase {
     /// divider drag: each event paints the new width with the old heights first and corrects it after.
     func testResizeUpdatesHeightsInTheSameLayoutPass() throws {
         let (window, _, _, tableView) = try makeSidebar(width: 210, rows: 6)
-        // Artwork 121pt — (210 - 28) / 1.5 rounded — plus 35pt of labels, with 2pt gaps between rows.
-        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 158, accuracy: 0.6)
+        // The picture is 119 points tall, (210 - 32) / 1.5 rounded, with 34 points for the words and what is around them.
+        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 153, accuracy: 0.6)
         let cell = try XCTUnwrap(tableView.view(atColumn: 0, row: 0, makeIfNecessary: true))
         tableView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(artworkHeight(of: cell), 121, accuracy: 0.6)
+        XCTAssertEqual(artworkHeight(of: cell), 119, accuracy: 0.6)
 
         window.setContentSize(NSSize(width: 310, height: 400))
         window.contentView?.layoutSubtreeIfNeeded()
 
-        // (310 - 28) / 1.5 = 188pt of artwork: the rows and the existing cell have already caught up.
-        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 225, accuracy: 0.6)
-        XCTAssertEqual(artworkHeight(of: cell), 188, accuracy: 0.6)
+        // (310 - 32) / 1.5 = 185pt of picture: the rows and the existing cell have already caught up.
+        XCTAssertEqual(tableView.rect(ofRow: 1).minY - tableView.rect(ofRow: 0).minY, 219, accuracy: 0.6)
+        XCTAssertEqual(artworkHeight(of: cell), 185, accuracy: 0.6)
     }
 
     /// Row heights above the fold grow and shrink with the width, so restoring the raw scroll origin
@@ -924,16 +924,6 @@ final class ParameterInspectorTests: XCTestCase {
         InspectorForm(state(spread: spread, families: families, sections: sections, values: values, documentValues: documentValues))
     }
 
-    private func makeInspector(width: CGFloat = 260) -> (NSWindow, ParameterInspectorView) {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 500),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        let view = ParameterInspectorView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
-        window.contentView = view
-        window.contentView?.layoutSubtreeIfNeeded()
-        return (window, view)
-    }
-
     // MARK: Values
 
     func testParameterValueDecodesEachJSONKind() throws {
@@ -1041,11 +1031,11 @@ final class ParameterInspectorTests: XCTestCase {
         XCTAssertEqual(reply.result?.inspector.documentValues, [:])
     }
 
-    // MARK: View
+    // MARK: Model
 
     func testApplyShowsFamilyAxesAndVisibleFieldsInOrder() {
-        let (_, view) = makeInspector()
-        XCTAssertEqual(view.familyChoiceCount, 0)
+        let view = ParameterInspector()
+        XCTAssertEqual(view.state.axes.count, 0)
         XCTAssertEqual(view.visibleFieldKeys, [])
         let sections = [
             ParameterSection(title: nil, description: nil, when: nil, fields: [
@@ -1057,13 +1047,13 @@ final class ParameterInspectorTests: XCTestCase {
             ]),
         ]
         view.apply(form(families: [family()], sections: sections, values: ["heading": .string("Hello")]))
-        XCTAssertEqual(view.familyChoiceCount, 1)
+        XCTAssertEqual(view.state.axes.count, 1)
         XCTAssertEqual(view.visibleFieldKeys, ["heading", "gap"], "only this spread's settings show; the document field stays in the sidebar")
         XCTAssertEqual(view.state.spreadId, "coast")
     }
 
     func testWhenTogglesFieldsInPlaceWithoutRebuildingTheControls() {
-        let (_, view) = makeInspector()
+        let view = ParameterInspector()
         let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [
             field("mode", kind: "enum", value: .string("plain"),
                   options: [ParameterOption(value: "plain", label: "Plain"), ParameterOption(value: "grid", label: "Grid")]),
@@ -1071,19 +1061,19 @@ final class ParameterInspectorTests: XCTestCase {
         ])]
         view.apply(form(sections: sections, values: ["mode": .string("plain")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode"])
-        let stack = controlStackIdentity(of: view)
+        let controls = view.settings
 
         // Same schema, new value: the field appears, and the very same controls are still on screen.
         view.apply(form(sections: sections, values: ["mode": .string("grid")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode", "columns"])
-        XCTAssertEqual(controlStackIdentity(of: view), stack, "a value refresh keeps the controls")
+        XCTAssertTrue(view.settings === controls, "a value refresh keeps the controls")
 
         view.apply(form(sections: sections, values: ["mode": .string("plain")]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode"])
     }
 
     func testDocumentConditionsReadDocumentValuesAndSpreadOnesReadSpreadValues() {
-        let (_, view) = makeInspector()
+        let view = ParameterInspector()
         // The same key `bleed` is false for the spread and true for the book: each scope sees its own.
         let sections = [
             ParameterSection(title: nil, description: nil, when: nil, fields: [
@@ -1109,23 +1099,23 @@ final class ParameterInspectorTests: XCTestCase {
     }
 
     func testASchemaChangeRebuildsAndAnotherSpreadStartsAtTheTop() {
-        let (_, view) = makeInspector()
+        let view = ParameterInspector()
         let first = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("a", value: .string("1"))])]
         let second = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("b", value: .string("2")), field("c")])]
         view.apply(form(spread: "coast", sections: first, values: [:]))
         XCTAssertEqual(view.visibleFieldKeys, ["a"])
-        let stack = controlStackIdentity(of: view)
+        let controls = view.settings
         view.apply(form(spread: "dunes", families: [family()], sections: second, values: [:]))
         XCTAssertEqual(view.visibleFieldKeys, ["b", "c"])
-        XCTAssertEqual(view.familyChoiceCount, 1)
-        XCTAssertNotEqual(controlStackIdentity(of: view), stack, "another schema builds new controls")
+        XCTAssertEqual(view.state.axes.count, 1)
+        XCTAssertFalse(view.settings === controls, "another schema builds new controls")
         view.apply(.empty)
         XCTAssertEqual(view.visibleFieldKeys, [])
-        XCTAssertEqual(view.familyChoiceCount, 0)
+        XCTAssertEqual(view.state.axes.count, 0)
     }
 
     func testCommittingAControlReportsKeyValueAndScope() throws {
-        let (_, view) = makeInspector()
+        let view = ParameterInspector()
         var reported: [(String, Value, String)] = []
         view.onChangeParameter = { target, value, _ in reported.append((target.key.text, value, target.scope)) }
         var chosen: [String] = []
@@ -1136,65 +1126,37 @@ final class ParameterInspectorTests: XCTestCase {
         ])]
         view.apply(form(families: [family(current: "2")], sections: sections, values: [:]))
 
-        let text = try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSTextField }.first { $0.isEditable })
-        XCTAssertEqual(text.stringValue, "Hello")
-        text.stringValue = "Native"
-        _ = text.target?.perform(text.action, with: text)
+        let heading = try XCTUnwrap(view.settings.state(forKey: "heading"))
+        XCTAssertEqual(heading.text, "Hello")
+        heading.text = "Native"
+        XCTAssertEqual(reported.count, 0)
+        heading.submit()
         XCTAssertEqual(reported.count, 1)
         XCTAssertEqual(reported.first?.0, "heading")
         XCTAssertEqual(reported.first?.1, .text("Native"))
         XCTAssertEqual(reported.first?.2, "spread")
 
-        // Document fields are not in the inspector's form; their controls still commit with scope "document" when
-        // the sidebar's Book settings builds them through the shared SettingsBox.
-        XCTAssertNil(allSubviews(of: view).compactMap { $0 as? NSSwitch }.first)
-        let bookField = field("loud", kind: "boolean", scope: "document", value: .bool(false))
-        let settings = form(sections: [ParameterSection(title: "Book", description: nil, when: nil, fields: [bookField])], values: [:]).book
-        let bookBox = SettingsBox(settings.items)
-        var bookReported: [(Value, String)] = []
-        bookBox.onCommit = { control, value in bookReported.append((value, control.field.target.scope)) }
-        bookBox.show(settings, files: nil, enabled: true, basis: nil)
-        let toggle = try XCTUnwrap(allSubviews(of: bookBox.stack).compactMap { $0 as? NSSwitch }.first)
-        toggle.state = .on
-        _ = toggle.target?.perform(toggle.action, with: toggle)
-        XCTAssertEqual(bookReported.count, 1)
-        XCTAssertEqual(bookReported.first?.0, .bool(true))
-        XCTAssertEqual(bookReported.first?.1, "document")
+        XCTAssertNil(view.settings.state(forKey: "loud"), "a setting of the book is in the sidebar")
 
-        // A family axis names the layout definition of the option picked, and ignores the current one.
-        let axis = try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSSegmentedControl }.first)
-        axis.selectedSegment = 0
-        _ = axis.target?.perform(axis.action, with: axis)
-        XCTAssertEqual(chosen, ["columns-1"])
-        axis.selectedSegment = 1
-        _ = axis.target?.perform(axis.action, with: axis)
+        // A family axis names the layout of the option picked, and ignores the current one.
+        let axis = try XCTUnwrap(view.state.axes.first)
+        view.choose("1", on: axis)
+        view.choose("2", on: axis)
         XCTAssertEqual(chosen, ["columns-1"], "choosing the current option switches nothing")
     }
 
     func testReadOnlyStateDisablesTheControls() throws {
-        let (_, view) = makeInspector()
+        let view = ParameterInspector()
         let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [field("heading", value: .string("Hi"))])]
         var next = state(families: [family()], sections: sections, values: [:])
         view.apply(InspectorForm(next))
-        let text = try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSTextField }.first { $0.isEditable })
-        XCTAssertTrue(text.isEnabled)
+        XCTAssertTrue(view.isEnabled)
+        XCTAssertTrue(view.settings.states[0].isEnabled)
         next = InspectorState(spreadId: next.spreadId, page: nil, title: next.title, readOnly: true,
                               familyChoices: next.familyChoices, sections: next.sections, values: next.values)
         view.apply(InspectorForm(next))
-        XCTAssertFalse(text.isEnabled)
-        XCTAssertFalse(try XCTUnwrap(allSubviews(of: view).compactMap { $0 as? NSSegmentedControl }.first).isEnabled)
-    }
-
-    // MARK: Helpers
-
-    /// The identity of the first input control the form built (a field, a segmented control, a switch), to
-    /// tell a rebuild from an in-place refresh.
-    private func controlStackIdentity(of view: NSView) -> ObjectIdentifier? {
-        allSubviews(of: view).first { ($0 as? NSTextField)?.isEditable ?? ($0 is NSControl) }.map(ObjectIdentifier.init)
-    }
-
-    private func allSubviews(of view: NSView) -> [NSView] {
-        view.subviews.flatMap { [$0] + allSubviews(of: $0) }
+        XCTAssertFalse(view.isEnabled)
+        XCTAssertFalse(view.settings.states[0].isEnabled)
     }
 }
 

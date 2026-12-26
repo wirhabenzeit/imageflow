@@ -236,10 +236,28 @@ try {
     await action('select', { sheet: sheet + 1 });
     await settled();
   }
+  // From the narrowest to the widest and back: the Book settings stay open, and no name in the sidebar is broken into lines.
+  assert.equal((await action('settings', { collapsed: false })).settingsOpen, true);
+  for (const width of [180, 200, 240, 290, 340, 260, 180]) {
+    await action('divider', { width });
+    await sleep(100);
+    const state = await action('state');
+    assert.ok(Math.abs(state.width - width) < 2, 'the sidebar takes ' + width + ': ' + state.width);
+    assert.equal(state.settingsOpen, true, 'the Book settings stay open at ' + width);
+    const labels = Object.entries(state.panelLabels);
+    assert.ok(labels.some(([name]) => name === 'Book settings') && labels.some(([name]) => name === 'Spreads') && labels.length >= 8, JSON.stringify(labels));
+    for (const [name, height] of labels) assert.ok(height > 5 && height <= 20, `"${name}" is ${height} points tall at ${width}`);
+  }
+  await action('settings', { collapsed: true });
   const resized = await action('divider', { width: 290 });
   assert.ok(Math.abs(resized.width - 290) < 2 && resized.canvasWidth < initial.canvasWidth);
   assert.ok((await action('toggle')).canvasWidth > resized.canvasWidth);
   assert.ok(Math.abs((await action('toggle')).width - resized.width) < 2);
+  // The Inspector too comes back as wide as it was.
+  const inspector = async mode => (await request({ cmd: 'panels', op: 'mode', panel: 'inspector', mode })).inspector;
+  const shown = await inspector('expanded');
+  assert.equal((await inspector('hidden')).width, 0);
+  assert.ok(Math.abs((await inspector('expanded')).width - shown.width) < 2 && shown.width >= 240, 'the Inspector comes back as wide: ' + shown.width);
   await settled();
 
   // From here on every preview replacement must be decoded before it is shown:

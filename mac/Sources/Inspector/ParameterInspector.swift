@@ -1,0 +1,93 @@
+import ImageFlowBookCore
+import Observation
+import SwiftUI
+
+/// The settings of the selected sheet in the Inspector: a choice for each axis of its layout's family, then the parameters of the layout.
+/// `apply(_:)` changes values and visibility in place, so text being typed stays; the controls are made anew when others are to show.
+@MainActor @Observable
+final class ParameterInspector {
+    /// Called with the layout that the chosen option of a family axis leads to.
+    @ObservationIgnored var onChooseLayout: ((String) -> Void)?
+    /// Called with (parameter, value, what the control showed) when the user commits a change.
+    @ObservationIgnored var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
+    /// Asks the user for a file of one of these types and puts it into the book; gives its ID.
+    @ObservationIgnored var onChooseFile: SettingsModel.FileChooser?
+    let fold = PanelFold("inspector.parametersCollapsed")
+
+    private(set) var state = InspectorForm.empty
+    /// What the form shows now. A control the user is changing keeps the one it had (`SettingState.basis`).
+    @ObservationIgnored private(set) var basis: ControlBasis?
+    private(set) var settings = SettingsModel([])
+    @ObservationIgnored private var schema: Schema?
+
+    /// Everything about a form that decides which controls there are.
+    private struct Schema: Equatable {
+        let place: [String?], axes: [[String]], settings: [SettingsModel.Plan]
+        init(_ form: InspectorForm) {
+            place = [form.spreadId, form.page]
+            axes = form.axes.map { [$0.tag, $0.label] + $0.options.flatMap { [$0.value, $0.label, $0.layout] } }
+            settings = form.sheet.items.map(SettingsModel.Plan.init)
+        }
+    }
+
+    /// Whether the controls stay when this state is shown, and what is being entered in them.
+    func keepsControls(for next: InspectorForm) -> Bool { Schema(next) == schema }
+
+    /// `revision`: the book `next` is of, where the app edits it.
+    func apply(_ next: InspectorForm, revision: String? = nil) {
+        let nextSchema = Schema(next)
+        if state != next { state = next }
+        basis = next.basis(revision)
+        if nextSchema != schema {
+            schema = nextSchema
+            settings = SettingsModel(next.sheet.items, showsFilesOnly: next.files == nil)
+            settings.onCommit = { [weak self] state, value in self?.onChangeParameter?(state.field.target, value, state.basis) }
+            settings.onChooseFile = { [weak self] types in await self?.onChooseFile?(types) }
+        }
+        settings.show(next.sheet, files: next.files, enabled: isEnabled, basis: basis)
+    }
+
+    var isEnabled: Bool { !state.readOnly && !state.isHeld }
+    /// The settings that show now, in order: only the sheet's, as those of the book are in the sidebar.
+    var visibleFields: [InspectorModel.Field] { settings.visibleFields }
+    var visibleFieldKeys: [String] { visibleFields.map(\.target.key.text) }
+    /// Whether there is nothing to set: where the book itself says so, the section is then left out, as the Electron app does.
+    var isEmpty: Bool { state.listsTexts && state.axes.isEmpty && visibleFields.isEmpty && state.notice == nil }
+
+    /// The option of a family axis with this value is chosen.
+    func choose(_ value: String, on axis: InspectorModel.Family.Axis) {
+        if value != axis.current, let option = axis.options.first(where: { $0.value == value }) { onChooseLayout?(option.layout) }
+    }
+
+    /// What was entered and is not committed yet, with its field.
+    var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings.uncommitted }
+    /// Types `text` into the field of that key without committing it; false when the form has no such field.
+    func beginTyping(key: String, text: String) -> Bool { settings.state(forKey: key)?.beginTyping(text) ?? false }
+    func commitPending() { settings.commitPending() }
+    /// Shows what the book has in the field with this path, whatever was entered there.
+    func revert(_ path: String) {
+        settings.discard(path)
+        settings.show(state.sheet, files: state.files, enabled: isEnabled, basis: basis)
+    }
+}
+
+struct ParameterSectionView: View {
+    let model: ParameterInspector
+
+    var body: some View {
+        @Bindable var fold = model.fold
+        let state = model.state
+        PanelSection(title: state.title.isEmpty ? "Parameters" : state.title, isOpen: $fold.isOpen) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let notice = state.notice { SettingCaption(notice) }
+                ForEach(state.axes, id: \.tag) { axis in
+                    ChoiceControl(label: axis.label, options: axis.options.map { ($0.value, $0.label) }, current: axis.current) { model.choose($0, on: axis) }
+                }
+                .disabled(!model.isEnabled)
+                if !model.visibleFields.isEmpty { SettingsView(settings: model.settings).id(ObjectIdentifier(model.settings)) }
+                else if state.axes.isEmpty, state.notice == nil { Text("No adjustable parameters").foregroundStyle(.secondary) }
+            }
+            .panelControls()
+        }
+    }
+}

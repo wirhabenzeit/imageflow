@@ -3,143 +3,19 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 
-/// A section of the inspector pane that sizes itself at the pane's width. Every section is laid out at its
-/// natural height inside the pane's one scrolling document, so the whole inspector scrolls like Electron's.
-@MainActor
-protocol InspectorSectionSizing: AnyObject {
-    func inspectorHeight(width: CGFloat) -> CGFloat
-}
-
-extension LayoutPickerView: InspectorSectionSizing {
-    /// The whole grid, never capped to a share of the pane: the inspector itself scrolls.
-    func inspectorHeight(width: CGFloat) -> CGFloat { contentHeight(width: width) }
-}
-
-extension SpreadContentsView: InspectorSectionSizing {
-    func inspectorHeight(width: CGFloat) -> CGFloat { contentHeight(width: width) }
-}
-
-extension KeptContentView: InspectorSectionSizing {
-    func inspectorHeight(width: CGFloat) -> CGFloat { contentHeight(width: width) }
-}
-
-extension ParameterInspectorView: InspectorSectionSizing {
-    func inspectorHeight(width: CGFloat) -> CGFloat { naturalHeight(width: width) }
-}
-
-extension SelectedPhotoView: InspectorSectionSizing {
-    func inspectorHeight(width: CGFloat) -> CGFloat { naturalHeight(width: width) }
-}
-
-/// The inspector's right-hand pane: one scrolling document whose sections stack from the top, edge to edge at the
-/// pane's width, each at the height its content needs. Unlike the round-2 pane, the layout grid is never capped to
-/// a share of the window: the whole inspector scrolls like Electron's, and folding a section simply shortens the
-/// document.
-@MainActor
-final class InspectorPane: NSView {
-    private let scrollView = NSScrollView(frame: .zero)
-    private let documentView = InspectorDocumentView(frame: .zero)
-    /// The height the visible sections need together, before the document is padded to the viewport height.
-    private(set) var contentHeight: CGFloat = 0
-
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
-        scrollView.drawsBackground = false
-        scrollView.contentView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.verticalScrollElasticity = .allowed
-        scrollView.horizontalScrollElasticity = .none
-        scrollView.documentView = documentView
-        addSubview(scrollView)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    /// Adds a section to the bottom of the stack; the pane frames its sections itself.
-    func addSection(_ section: NSView) {
-        documentView.addSubview(section)
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        let width = max(0, bounds.width)
-        scrollView.frame = bounds
-        var y: CGFloat = 0
-        let contentWidth = max(width, scrollView.contentSize.width)
-        for section in documentView.subviews where !section.isHidden {
-            let height = max(0, ((section as? InspectorSectionSizing)?.inspectorHeight(width: contentWidth) ?? section.frame.height).rounded(.up))
-            let frame = NSRect(x: 0, y: y, width: contentWidth, height: height)
-            if section.frame != frame { section.frame = frame }
-            y += height
-        }
-        contentHeight = y
-        let documentHeight = max(y, scrollView.contentSize.height)
-        if abs(documentView.frame.width - contentWidth) > 0.5 || abs(documentView.frame.height - documentHeight) > 0.5 {
-            documentView.setFrameSize(NSSize(width: contentWidth, height: documentHeight))
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
-    }
-
-    /// The document's total height and the visible viewport's, for tests and checks.
-    var documentHeight: CGFloat { documentView.frame.height }
-    var viewportHeight: CGFloat { scrollView.contentSize.height }
-    var scrollOffset: CGFloat { scrollView.contentView.bounds.origin.y }
-    func scroll(to y: CGFloat) {
-        let maxY = max(0, documentView.frame.height - scrollView.contentSize.height)
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), maxY)))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-}
-
-/// The inspector's scrolling document: flipped, so sections stack downwards from the top.
-@MainActor
-private final class InspectorDocumentView: NSView {
-    override var isFlipped: Bool { true }
-}
-
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter
 /// changes. One edit runs at a time: like a sidebar edit it waits for the live editor to finish, then goes to
 /// the document service, and while it runs further choices are ignored.
 @MainActor
 final class InspectorController: NSObject, NSMenuItemValidation {
-    static let minimumWidth: CGFloat = 210
-    static let maximumWidth: CGFloat = 360
-    /// The width a fresh window opens the pane at.
-    static let defaultWidth: CGFloat = 260
-
     private unowned let book: BookWindowController
-    /// The pane the split view holds; the layout picker is its first section, the spread's contents below it
-    /// and the parameter inspector last.
-    let pane = InspectorPane()
+    let sections = InspectorSections()
     let layoutPicker = LayoutPickerView(frame: .zero)
-    let contentsView = SpreadContentsView(frame: .zero)
-    let parameterInspector = ParameterInspectorView(frame: .zero)
-    let selectedPhotoView = SelectedPhotoView(frame: .zero)
+    /// What the split view holds.
+    let pane: InspectorPane
     let kept: InspectorKept
-    /// The expanded width, kept while the pane is compact or hidden and restored when it expands again.
-    private(set) var savedWidth: CGFloat = InspectorController.defaultWidth
-    /// How the pane shows: expanded (picker, contents and parameters), the compact rail (the picker's previews
-    /// in one column with the contents' icons below) or hidden.
-    private(set) var mode: PanelMode = .expanded { didSet { book.chromeChanged() } }
-    /// The mode the toolbar toggle and ⌃⌘I bring a hidden pane back to.
-    private var lastVisibleMode: PanelMode = .expanded
-    private static let templateCollapsedKey = "inspector.pageTemplateCollapsed"
-    private static let contentsCollapsedKey = "inspector.spreadContentsCollapsed"
-    private static let parametersCollapsedKey = "inspector.parametersCollapsed"
+    /// Its place in the window.
+    private var side: SidePane!
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
     private(set) var stateSheet: Int?
     /// The files of the book, for a setting that names one.
@@ -186,57 +62,36 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
-        kept = InspectorKept(book)
+        kept = InspectorKept(book, sections)
+        pane = InspectorPane(sections, picker: layoutPicker)
         super.init()
-        pane.addSection(layoutPicker)
-        pane.addSection(contentsView)
-        pane.addSection(kept.aside)
-        pane.addSection(kept.replaced)
-        pane.addSection(parameterInspector)
-        pane.addSection(selectedPhotoView)
-        selectedPhotoView.isHidden = true
-        if let width = PanelPreferences.size("inspector") {
-            savedWidth = min(max(width, Self.minimumWidth), Self.maximumWidth)
-        }
-        // Every section folds alike, and each fold is remembered across launches.
-        layoutPicker.collapsed = PanelPreferences.flag(Self.templateCollapsedKey)
-        layoutPicker.onCollapsedChange = { [weak self] in
-            PanelPreferences.setFlag(Self.templateCollapsedKey, $0)
-            self?.tilesMayBeDue()
-        }
-        contentsView.collapsed = PanelPreferences.flag(Self.contentsCollapsedKey)
-        contentsView.onCollapsedChange = { [weak self] in
-            PanelPreferences.setFlag(Self.contentsCollapsedKey, $0)
-            self?.tilesMayBeDue()
-        }
-        parameterInspector.collapsed = PanelPreferences.flag(Self.parametersCollapsedKey)
-        parameterInspector.onCollapsedChange = { PanelPreferences.setFlag(Self.parametersCollapsedKey, $0) }
+        for fold in [sections.layouts, sections.contents.fold] { fold.onChange = { [weak self] in self?.tilesMayBeDue() } }
         layoutPicker.onChooseLayout = { [weak self] definition in self?.perform(definition) }
         // A content row selects its element on the canvas: the live editor opens the editor a click on the
         // box itself would (editor-bridge.js replays a click at a point the frame picks inside it).
-        contentsView.onSelect = { [weak self] item in self?.selectContent(item) }
-        contentsView.thumbnailPath = { [weak book] photo in
+        sections.contents.onSelect = { [weak self] item in self?.selectContent(item) }
+        sections.contents.thumbnailPath = { [weak book] photo in
             book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
         }
         // A family axis switches the layout through the very path a picker tile does.
-        parameterInspector.onChooseLayout = { [weak self] definition in self?.performFamilyChoice(definition) }
-        parameterInspector.onChangeParameter = { [weak self] target, value, basis in self?.perform(target, value: value, basis: basis) }
-        parameterInspector.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
-        selectedPhotoView.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
+        sections.parameters.onChooseLayout = { [weak self] definition in self?.performFamilyChoice(definition) }
+        sections.parameters.onChangeParameter = { [weak self] target, value, basis in self?.perform(target, value: value, basis: basis) }
+        sections.parameters.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
+        sections.photo.onChooseFile = { [weak book] types in await book?.chooseFile(of: types) }
         // The selected-photo section: its photo picker sees the strip's photos; Replace, caption and field commits
         // run through the same edit paths as the rest of the inspector.
-        selectedPhotoView.photoChoices = { [weak book] in
+        sections.photo.photoChoices = { [weak book] in
             guard let book, let photos = book.assets?.photos else { return [] }
             return photos.map { photo in
                 (id: photo.id, title: photo.title, enabled: (photo.sourceState ?? "available") == "available")
             }
         }
-        selectedPhotoView.thumbnailPath = { [weak book] photo in
+        sections.photo.thumbnailPath = { [weak book] photo in
             book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
         }
-        selectedPhotoView.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
-        selectedPhotoView.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
-        selectedPhotoView.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
+        sections.photo.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
+        sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
+        sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
     /// The View menu items the caller hands over: the ⌃⌘I toggle and the Inspector submenu of modes. The
@@ -251,14 +106,18 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     // MARK: - Modes
 
-    /// Hidden goes back to the last visible mode; any visible mode hides.
-    @objc func toggle() {
-        setMode(mode == .hidden ? lastVisibleMode : .hidden)
-    }
+    var mode: PanelMode { side.mode }
+    var savedWidth: CGFloat { side.savedWidth }
+    var isShown: Bool { side.isShown }
+    /// The width the pane takes of the window: none while hidden.
+    var occupiedWidth: CGFloat { side.occupiedWidth }
+    func setMode(_ next: PanelMode) { side.set(next) }
+    func restoreMode() { side.restore() }
+    @objc func toggle() { side.toggle() }
 
     @objc func chooseMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
-        setMode(mode)
+        side.set(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -268,56 +127,21 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         return true
     }
 
-    /// The mode saved by an earlier launch, once the window has its size.
-    func restoreMode() {
-        if let saved = PanelPreferences.mode("inspector"), saved != mode { setMode(saved) }
-    }
-
-    /// Shows the pane in `mode`: the compact rail is `PanelMode.compactExtent` wide; expanding restores the
-    /// remembered width, clamped to the pane's own range and to what the sidebar and the canvas leave.
-    func setMode(_ next: PanelMode) {
-        let split = book.sidebar.split
-        if mode == .expanded, !pane.isHidden, pane.frame.width >= Self.minimumWidth { savedWidth = pane.frame.width }
-        if next == .hidden, hasFocus { book.window.makeFirstResponder(book.canvas) }
-        apply(next)
-        if next != .hidden {
-            pane.isHidden = false
-            let available = split.bounds.width - book.sidebar.occupiedWidth
-                - split.dividerThickness * 2 - SidebarController.minimumCanvasWidth
-            let width = next == .compact ? PanelMode.compactExtent
-                : min(min(max(savedWidth, Self.minimumWidth), Self.maximumWidth), max(Self.minimumWidth, available))
-            split.setPosition(split.bounds.width - split.dividerThickness - width, ofDividerAt: 1)
-        } else {
-            pane.isHidden = true
+    func join(_ side: SidePane) {
+        self.side = side
+        side.willChange = { [weak self] next in
+            guard let self, next == .hidden, self.hasFocus else { return }
+            self.book.window.makeFirstResponder(self.book.canvas)
         }
-        split.adjustSubviews()
-        book.panelsResized()
+        side.onMode = { [weak self] next in
+            guard let self else { return }
+            self.layoutPicker.compact = next == .compact
+            self.sections.isCompact = next == .compact
+            self.book.refreshChrome()
+            self.tilesMayBeDue()
+        }
+        side.onSettled = { [weak self] in self?.book.panelsResized() }
     }
-
-    /// Takes on `next` without moving the divider: the sections' presentation, the remembered modes and the
-    /// preferences. A divider drag that snapped into a mode lands here too (`SidebarController`), so the
-    /// chrome follows: the toolbar's tooltip names the mode it is in now.
-    func apply(_ next: PanelMode) {
-        if next != .hidden { lastVisibleMode = next }
-        mode = next
-        layoutPicker.compact = next == .compact
-        contentsView.compact = next == .compact
-        updateSectionVisibility()
-        pane.needsLayout = true
-        PanelPreferences.save("inspector", mode: next, size: savedWidth)
-        book.refreshChrome()
-        tilesMayBeDue()
-    }
-
-    /// A divider drag resized the expanded pane: remember the width it ended at.
-    func noteExpandedWidth(_ width: CGFloat) {
-        guard mode == .expanded, width >= Self.minimumWidth - 0.5 else { return }
-        savedWidth = width
-        PanelPreferences.save("inspector", mode: mode, size: width)
-    }
-
-    /// The width the pane takes in the split: none while hidden.
-    var occupiedWidth: CGFloat { mode == .hidden || pane.isHidden ? 0 : pane.frame.width }
 
     var hasFocus: Bool {
         (book.window.firstResponder as? NSView)?.isDescendant(of: pane) == true
@@ -342,7 +166,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// Whether anything in view comes from the batch: the tiles, or the texts it finds for On this spread. Drawing it takes some tenths of a
     /// second of work, after every edit.
-    private var needsTiles: Bool { mode == .compact || mode == .expanded && !(layoutPicker.collapsed && contentsView.collapsed) }
+    private var needsTiles: Bool { mode == .compact || mode == .expanded && (sections.layouts.isOpen || sections.contents.fold.isOpen) }
     /// The sheet's tiles were not drawn because nobody would have seen them.
     private var tilesAreDue = false
     private func tilesMayBeDue() {
@@ -367,18 +191,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     func applyInspector(_ state: InspectorForm, for sheet: Int, revision: String? = nil) {
         files = state.files ?? files
         // Controls that go enter what they hold back first, as a change of what they showed.
-        if book.editing != nil, !parameterInspector.keepsControls(for: state) { parameterInspector.commitPending() }
+        if book.editing != nil, !sections.parameters.keepsControls(for: state) { sections.parameters.commitPending() }
         inspectorSheet = sheet
         inspectorState = state
-        parameterInspector.apply(state, revision: revision)
+        sections.parameters.apply(state, revision: revision)
         refreshContents()
         if let selected = state.selectedPhoto, let selection = photoSelection,
            state.spreadId == selection.spread, selected.box == selection.box, state.page == selection.page {
-            if book.editing != nil, !selectedPhotoView.keepsControls(for: state) { selectedPhotoView.commitPending() }
+            if book.editing != nil, !sections.photo.keepsControls(for: state) { sections.photo.commitPending() }
             selectedPhotoState = state
-            selectedPhotoView.apply(state, revision: revision)
+            sections.photo.apply(state, revision: revision)
         }
-        updateSectionVisibility()
     }
 
     /// Tracks the crop editor's published state: an open crop editor names its box (and attached edit paths), which
@@ -393,11 +216,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             next = nil
         }
         guard next != photoSelection else { return }
-        if book.editing != nil { selectedPhotoView.commitPending() }
+        if book.editing != nil { sections.photo.commitPending() }
         photoSelection = next
+        sections.isPhotoSelected = next != nil
         selectedPhotoState = nil
-        selectedPhotoView.apply(nil)
-        updateSectionVisibility()
+        sections.photo.apply(nil)
         guard let next else { return }
         pane.scroll(to: 0)
         book.refreshSelectedPhoto(spread: next.spread, page: next.page, box: next.box, attached: next.attached)
@@ -412,38 +235,27 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     func showNoSheet() {
         (stateSheet, inspectorSheet, inspectorState, layoutsRevision) = (nil, nil, nil, nil)
         photoSelection = nil
+        sections.isPhotoSelected = false
         selectedPhotoState = nil
         layoutPicker.apply(.empty, images: nil)
-        parameterInspector.apply(.empty)
-        contentsView.apply(.empty, inlineTexts: [])
-        selectedPhotoView.apply(nil)
+        sections.parameters.apply(.empty)
+        sections.contents.apply(.empty, inlineTexts: [])
+        sections.photo.apply(nil)
         kept.clear()
-        updateSectionVisibility()
     }
 
     /// Shows what the book has, after a choice that it did not take.
     func showBook() {
-        parameterInspector.apply(parameterInspector.state, revision: parameterInspector.basis?.revision)
+        sections.parameters.apply(sections.parameters.state, revision: sections.parameters.basis?.revision)
         book.refreshLayouts()
         book.refreshInspector()
     }
 
     /// Rebuilds the photo picker when the asset strip's photos change.
     func refreshPhotoChoices() {
-        selectedPhotoView.reloadPhotoChoices()
+        sections.photo.reloadPhotoChoices()
+        sections.contents.reloadPhotos()
         kept.refresh()
-    }
-
-    /// Shows the selected-photo section in place of the layout, contents and spread settings while the crop editor
-    /// is open in the expanded inspector; all other modes keep their usual sections.
-    private func updateSectionVisibility() {
-        let showing = mode == .expanded && photoSelection != nil
-        layoutPicker.isHidden = showing
-        contentsView.suppressed = showing
-        kept.suppressed = mode == .compact || showing
-        parameterInspector.isHidden = mode == .compact || showing || parameterInspector.isEmpty
-        selectedPhotoView.isHidden = !showing
-        pane.needsLayout = true
     }
 
     private func touchLayoutTargets(_ previewKey: String) {
@@ -458,7 +270,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// boxes and elements the document service lists.
     private func refreshContents() {
         guard let state = inspectorState else { return }
-        contentsView.apply(state, inlineTexts: state.listsTexts ? [] : inlineTextItems(for: state))
+        sections.contents.apply(state, inlineTexts: state.listsTexts ? [] : inlineTextItems(for: state))
     }
 
     /// The layout's standalone marked texts, like Electron's `marked` targets: deduplicated by their edit paths,
@@ -543,14 +355,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A family axis changed in the parameter inspector: the same layout switch, named by the inspector's own
     /// state, so it works before the picker's state has arrived.
     private func performFamilyChoice(_ definition: String) {
-        let state = parameterInspector.state
-        queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: parameterInspector.basis)
+        let state = sections.parameters.state
+        queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: sections.parameters.basis)
     }
 
     /// A parameter committed in the parameter inspector: one setting of the sheet or of the book changes as one
     /// undoable step, queued like any other edit.
     func perform(_ target: ParameterAddress, value: Value, basis: ControlBasis?) {
-        let state = parameterInspector.state
+        let state = sections.parameters.state
         queue(.parameter(target, value: value), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: basis)
     }
 
@@ -565,7 +377,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private func replacePhoto(_ photo: String) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
         queue(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
-              spread: selection.spread, page: selection.page, basis: selectedPhotoView.basis)
+              spread: selection.spread, page: selection.page, basis: sections.photo.basis)
     }
 
     /// Why a value is not in the book when the window takes none.
@@ -578,8 +390,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard book.acceptsEdits, !busy, let sheet, !spread.isEmpty else {
             // A control that committed while another edit ran must not keep showing a value nothing took.
             switch change {
-            case .parameter: parameterInspector.apply(parameterInspector.state)
-            case .selectedParameter, .replacePhoto: selectedPhotoView.apply(selectedPhotoState)
+            case .parameter: sections.parameters.apply(sections.parameters.state)
+            case .selectedParameter, .replacePhoto: sections.photo.apply(selectedPhotoState)
             default: break
             }
             if let editing = book.editing { editing.refuse(Self.notTaken) } else if !book.acceptsEdits { NSSound.beep() }
@@ -601,17 +413,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
                               ifStale: basis.map { Self.rule(for: $0) } ?? .apply, in: editing)
         case .parameter(let target, let value):
             // The control was of that sheet: the form may show another one by now.
-            let label = (parameterInspector.state.field(target.editPath)?.label ?? target.key.text) + " updated"
+            let label = (sections.parameters.state.field(target.editPath)?.label ?? target.key.text) + " updated"
             editing.begin { [self] in
                 if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: basis, scope: target.scope)) { return }
-                if target.sheet == nil { book.sidebar.list.bookSettings.revert(target.editPath) } else { parameterInspector.revert(target.editPath) }
+                if target.sheet == nil { book.sidebar.list.bookSettings.revert(target.editPath) } else { sections.parameters.revert(target.editPath) }
                 book.refreshInspector()
             }
         case .selectedParameter(let target, let value, _):
             let label = (selectedPhotoState?.field(target.editPath)?.label ?? target.key.text) + " updated"
             editing.begin { [self] in
                 if await editing.edit([.setParameter(target, to: value)], label: label, basedOn: basis?.book, ifStale: Self.rule(for: target, in: basis)) { return }
-                selectedPhotoView.revert(target.editPath)
+                sections.photo.revert(target.editPath)
                 book.refreshInspector()
             }
         case .replacePhoto(let photo, let selection):
@@ -651,9 +463,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard let editing = book.editing else { return nil }
         let refused = editing.refusals.count
         // Again if the user went on meanwhile.
-        while uncommittedLoss(in: book.window.firstResponder) != nil {
+        while uncommittedLoss != nil {
             commitPending()
-            if uncommittedLoss(in: book.window.firstResponder) != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
+            if uncommittedLoss != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()
             guard editing.refusals.count == refused else { return editing.refusals.words }
         }
@@ -662,9 +474,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// Without waiting for the book.
     func commitPending() {
-        parameterInspector.commitPending()
+        sections.parameters.commitPending()
         book.sidebar.list.bookSettings.commitPending()
-        selectedPhotoView.commitPending()
+        sections.photo.commitPending()
     }
 
     /// The value the Inspector shows for the parameter, as the book last had it.
@@ -680,7 +492,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard let edit, DocumentCoordinator.Operation.heldBack(by: [.inspector, .layouts], whileSending: operation) else { return nil }
         switch edit.change {
         case .parameter(let target, let value):
-            let label = parameterInspector.state.field(target.editPath)?.label ?? target.key.text
+            let label = sections.parameters.state.field(target.editPath)?.label ?? target.key.text
             return Self.loss(of: value, for: target, label: label, old: currentValue(target), spread: edit.spread, page: edit.page)
         case .layout: return .notSent("The layout change was not applied")
         case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector was not applied")
@@ -690,15 +502,15 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// What was entered into a field of the Inspector, the sidebar's book settings or the selected photo's section and
     /// not committed yet (a text still being typed, a number, a colour waiting for its pause), as a change the window
     /// tells of or applies after the reopen. Looked at before focus moves, which would commit it.
-    func uncommittedLoss(in responder: NSResponder?) -> LostRequest<ParameterValue>? {
-        let state = parameterInspector.state
+    var uncommittedLoss: LostRequest<ParameterValue>? {
+        let state = sections.parameters.state
         if !state.spreadId.isEmpty {
-            if let typed = parameterInspector.uncommittedEdit(in: responder) ?? book.sidebar.list.bookSettings.uncommittedEdit(in: responder) {
+            if let typed = sections.parameters.uncommittedEdit ?? book.sidebar.list.bookSettings.uncommittedEdit {
                 return Self.loss(of: typed.value, for: typed.field.target, label: typed.field.label, old: typed.field.value, spread: state.spreadId, page: state.page)
             }
         }
         // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
-        if let typed = selectedPhotoView.uncommittedEdit(in: responder) { return Self.notSent(typed.value, label: typed.field.label) }
+        if let typed = sections.photo.uncommittedEdit { return Self.notSent(typed.value, label: typed.field.label) }
         return nil
     }
     private static func loss(of value: Value, for target: ParameterAddress, label: String, old: Value?, spread: String, page: String?) -> LostRequest<ParameterValue> {
@@ -737,14 +549,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         edit = nil
         book.report(message)
         NSSound.beep()
-        selectedPhotoView.apply(selectedPhotoState)
+        sections.photo.apply(selectedPhotoState)
     }
 
     /// The coordinator already reported the failure; drop the pending switch and alert, without reporting twice.
     func abandon(_ message: String) {
         edit = nil
         NSSound.beep()
-        selectedPhotoView.apply(selectedPhotoState)
+        sections.photo.apply(selectedPhotoState)
     }
 
     /// The service committed the edit: the book moved to a new revision, the switched spread's sheet preview

@@ -228,8 +228,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// `documentWindow`: the class of the window when a document owns it.
     init(engine: EditorEngine, options: LaunchOptions, documentWindow: NSWindow.Type? = nil, editing: BookEditing? = nil) {
         self.editing = editing
-        window = (documentWindow ?? NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 840),
-                                                        styleMask: [.titled, .closable, .resizable, .miniaturizable],
+        window = (documentWindow ?? NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 892),
+                                                        styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                                                         backing: .buffered, defer: false)
         isDocumentWindow = documentWindow != nil
         self.engine = engine
@@ -295,10 +295,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             assetStripEdge.centerYAnchor.constraint(equalTo: assetStrip.topAnchor),
             assetStripEdge.heightAnchor.constraint(equalToConstant: 8),
 
+            // Its width follows the canvas (`availableWidth`), and must not hold the canvas open.
             editBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             editBar.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
-            editBar.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 12),
-            editBar.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -12),
         ])
     }
 
@@ -1160,10 +1159,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func show(menu: NSMenu) {
         window.isReleasedWhenClosed = false
         window.title = "ImageFlow"
-        // All three panes stay usable at the minimum: the sidebar, the canvas and the inspector's own range.
-        window.minSize = NSSize(width: SidebarController.minimumWidth + SidebarController.minimumCanvasWidth
-                                    + InspectorController.minimumWidth + 4,
-                                height: 440)
+        let split = sidebar.split
+        window.minSize = NSSize(width: split.minimumWidth, height: 440)
         window.delegate = self
         let content = window.contentView!
         // The Assets menu lands between Edit and View, where the Electron app's does. The panels build the
@@ -1171,24 +1168,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         installAssetControls(menu: menu)
         installFileMenu(menu: menu)
         sidebar.installControls(menu: menu)
-        // The WebKit build's preview views sit below `sidebar.split` at 0.01 alpha so WebKit keeps painting them;
-        // an opaque backing on the split view stops that 1% ghost from bleeding through dark backgrounds.
-        sidebar.split.wantsLayer = true
-        sidebar.split.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        sidebar.split.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(sidebar.split)
-        // The status bar closes the window at the bottom; the split view ends above it.
-        statusBar.pin(to: content, of: self)
-        NSLayoutConstraint.activate([
-            sidebar.split.topAnchor.constraint(equalTo: content.topAnchor),
-            sidebar.split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            sidebar.split.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-        ])
-        // The bottom bar reads as window chrome, not content: the window knows to draw its own
-        // background behind it and to keep the content area above it.
-        window.setContentBorderThickness(StatusBarView.barHeight, for: .minY)
-        // The panels open in the modes of the last launch, sized against the window's real width.
+        #if IMAGEFLOW_WEBKIT
+        // The preview views sit below the panes at 0.01 alpha so WebKit keeps painting them; an opaque backing stops that 1% ghost
+        // from showing through dark backgrounds.
+        split.view.wantsLayer = true
+        split.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        #endif
+        split.view.frame = content.bounds
+        split.view.autoresizingMask = [.width, .height]
+        content.addSubview(split.view)
+        statusBar.begin(of: self)
+        // The panels open as those of the last window did, sized against the window's real width.
         content.layoutSubtreeIfNeeded()
         sidebar.restoreModes()
         // The toolbar goes on once the split view is laid out: its tracking separators latch the dividers'
@@ -1701,6 +1691,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     let sheets = try? await editing.panels.sheets(), snapshot = await editing.session.current.snapshot
                     guard let self, !Task.isCancelled, !self.coordinator.isClosing, let drawing = editing.panels.drawing else { return }
                     self.startFailure = nil
+                    self.sidebar.list.bookSettings.book = snapshot.bookID ?? snapshot.folder.path
                     var info = sheets?.info ?? BookInfo(title: snapshot.folder.deletingPathExtension().lastPathComponent, hasCover: false)
                     info.draftKey = PageBook.viewKey(snapshot)
                     self.apply(BookNews(revision: drawing.id, info: info))

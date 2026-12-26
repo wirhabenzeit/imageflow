@@ -69,7 +69,11 @@ async function aligned(step) {
   let state;
   do {
     state = await panels('state');
-    if (state.aligned) return state;
+    if (state.aligned) {
+      const missing = (await request({ cmd: 'chrome' })).items.filter(item => !item.visible).map(item => item.id);
+      assert.deepEqual(missing, [], step + ': every button has its place in the toolbar');
+      return state;
+    }
     await sleep(50);
   } while (Date.now() < deadline);
   throw new Error(step + ': the editor is not aligned ' + JSON.stringify(state));
@@ -86,7 +90,7 @@ try {
   assert.equal(initial.assets.mode, 'expanded');
   assert.equal(initial.inspector.columns, 4, 'the default inspector shows the layouts four across (a spread takes two)');
   assert.equal(initial.inspector.pickerLabels, true);
-  assert.ok(initial.inspector.parametersHeight > 100, 'the parameters show their natural height: ' + initial.inspector.parametersHeight);
+  assert.ok(initial.inspector.parametersHeight > 70, 'the parameters show their natural height: ' + initial.inspector.parametersHeight);
   assert.ok(Math.abs(initial.inspector.pickerHeight - initial.inspector.pickerContentHeight) < 1.5,
     'the layout grid is not capped to a share of the pane: ' + JSON.stringify([initial.inspector.pickerHeight, initial.inspector.pickerContentHeight]));
   assert.ok(initial.inspector.scrollHeight >= initial.inspector.pickerHeight + initial.inspector.parametersHeight - 2,
@@ -106,7 +110,7 @@ try {
     const before = await panels('state');
     const compact = await panels('mode', { panel, mode: 'compact' });
     assert.equal(compact[panel].mode, 'compact');
-    near(compact[panel].width, 72, panel + ' rail width');
+    near(compact[panel].width, 88, panel + ' rail width');
     assert.ok(compact.canvasWidth > before.canvasWidth, panel + ' rail gives the canvas room');
     if (panel === 'sidebar') assert.equal(compact.sidebar.compact, true, 'the sidebar shows thumbnails only');
     else {
@@ -142,33 +146,31 @@ try {
   assert.equal((await panels('state')).assets.mode, 'compact', 'the strip toggles back to compact');
   near((await panels('mode', { panel: 'assets', mode: 'expanded' })).canvasHeight, assets.before.canvasHeight, 'strip restores');
 
-  // Divider drags snap through the modes like Electron's: below the expanded minimum the pane holds it, then
-  // snaps to the rail, then past half the rail hides; dragging out again expands.
-  for (const [panel, minimum] of [['sidebar', 150], ['inspector', 210]]) {
-    const before = await panels('state');
-    let state = await panels('drag', { panel, extent: minimum - 20 });
-    assert.equal(state[panel].mode, 'expanded', panel + ' holds its minimum');
-    near(state[panel].width, minimum, panel + ' minimum');
-    state = await panels('drag', { panel, extent: 80 });
-    assert.equal(state[panel].mode, 'compact', panel + ' snaps to the rail');
-    near(state[panel].width, 72, panel + ' dragged rail width');
-    await aligned(panel + ' dragged compact');
-    state = await panels('drag', { panel, extent: 20 });
-    assert.equal(state[panel].mode, 'hidden', panel + ' drags to hidden');
-    assert.equal(state[panel].hidden, true, panel + ' is hidden for real after the drag');
-    await aligned(panel + ' dragged hidden');
-    // A hidden pane is a collapsed split view subview: its toggle brings back the rail it was dragged from,
-    // and the rail drags out to an expanded width.
-    await request(panel === 'sidebar' ? { cmd: 'sidebar', op: 'toggle' } : { cmd: 'layouts', op: 'toggle' });
-    assert.equal((await panels('state'))[panel].mode, 'compact', panel + ' toggles back to the rail');
-    state = await panels('drag', { panel, extent: 250 });
-    assert.equal(state[panel].mode, 'expanded', panel + ' drags back out: ' + JSON.stringify(state[panel]));
-    near(state[panel].width, 250, panel + ' dragged width');
+  // A drag of a divider stays within the pane's widths, and hides the pane when it goes on to the edge of the window. The toggle brings it
+  // back as wide as it was before that drag.
+  for (const [panel, minimum, maximum] of [['sidebar', 180, 340], ['inspector', 240, 360]]) {
+    const toggle = () => request(panel === 'sidebar' ? { cmd: 'sidebar', op: 'toggle' } : { cmd: 'layouts', op: 'toggle' });
+    const shows = async (mode, width, what) => {
+      let state;
+      for (const end = Date.now() + 5000; ; await sleep(50)) {
+        state = (await panels('state'))[panel];
+        if (state.mode === mode && Math.abs(state.width - width) < 2) return;
+        assert.ok(Date.now() < end, `${panel} ${what}: ${JSON.stringify(state)} is not ${mode} and ${width} wide`);
+      }
+    };
+    for (const [extent, width] of [[minimum - 20, minimum], [maximum - 30, maximum - 30], [250, 250]]) {
+      await panels('drag', { panel, extent });
+      await shows('expanded', width, 'dragged to ' + extent);
+      await aligned(panel + ' dragged');
+    }
+    await panels('drag', { panel, extent: 10 });
+    await shows('hidden', 0, 'dragged to the edge');
+    await aligned(panel + ' dragged away');
+    await toggle();
+    await shows('expanded', 250, 'back after the drag');
+    await panels('mode', { panel, mode: 'compact' });
     await panels('mode', { panel, mode: 'expanded' });
-    state = await panels('mode', { panel, mode: 'compact' });
-    state = await panels('mode', { panel, mode: 'expanded' });
-    near(state[panel].width, 250, panel + ' remembers the dragged width');
-    assert.ok(before);
+    await shows('expanded', 250, 'after the rail');
   }
   let strip = await panels('drag', { panel: 'assets', extent: 80 });
   assert.equal(strip.assets.mode, 'compact', 'the strip edge snaps to compact');
@@ -187,7 +189,7 @@ try {
   assert.equal((await settled()).selection, 1);
   await request({ cmd: 'sidebar', op: 'key', code: 125 });
   assert.equal((await settled()).selection, 2, 'keyboard navigation works in the rail');
-  console.log('Panels passed: expanded, compact and hidden through the menu path, the toggles and divider drags.');
+  console.log('Panels passed: expanded, compact and hidden through the menu path and the toggles, and divider drags.');
 } finally {
   try { process.kill(-child.pid, 'SIGTERM'); } catch {}
   await Promise.race([exited, sleep(5000, undefined, { ref: false })]);
