@@ -61,21 +61,30 @@ extension BookDocument {
     func askForVersion() {
         guard versionQuestion == nil, let window else { return }
         versionQuestion = Task {
-            defer { versionQuestion = nil }
-            guard let change = await session.current.outsideChange, !Task.isCancelled else { return }
-            let answer = SyncQuestion.VersionAnswer(await SyncQuestion.versions(shownTitle, change).ask(on: window), of: change)
-            guard answer != .later, book != nil else { return }
-            do { _ = try await session.resolve(change.id, keeping: answer == .mine ? .mine : .outside) } catch BookError.staleRevision {
-                // It has been changed once more, which has a question of its own.
-            } catch { present(error) }
-            book?.report(answer == .mine ? "Kept your version." : "Loaded the version on the disk.")
+            defer { (versionQuestion, versionAlert) = (nil, nil) }
+            do {
+                let kept = try await session.settleOutsideChange { @MainActor [self] change in
+                    guard book != nil, !Task.isCancelled else { return nil }
+                    askedAbout = change.id
+                    let question = SyncQuestion.versions(shownTitle, change), alert = question.alert
+                    versionAlert = alert
+                    switch SyncQuestion.VersionAnswer(await question.ask(on: window, with: alert), of: change) {
+                    case .mine: return .mine
+                    case .outside: return .outside
+                    case .later: return nil
+                    }
+                }
+                if let kept { book?.report(kept == .mine ? "Kept your version." : "Loaded the version on the disk.") }
+            } catch { if book != nil { present(error) } }
         }
     }
     /// A file that cannot be read may only be half written: nobody is asked about one that can be read a moment later.
     func conflictBegan(_ change: OutsideChange) {
         attempt { [self] in
             if change.problem != nil { try await Task.sleep(for: .seconds(3)) }
-            if await session.current.outsideChange?.id == change.id, closing == nil { askForVersion() }
+            // What is asked now is about the version before, unless it was asked again.
+            await versionQuestion?.value
+            if askedAbout != change.id, await session.current.outsideChange?.id == change.id, closing == nil { askForVersion() }
         }
     }
 
@@ -86,10 +95,10 @@ extension BookDocument {
             guard TemplateTrust(await session.approvals).isTrusted else { _ = await SyncQuestion.notTrusted.ask(on: window); return }
             let syncs = sync?.syncs == true
             guard await SyncQuestion.stopTrusting(syncs: syncs).ask(on: window) == 0 else { return }
-            // First, as an untrusted book never syncs (docs/decisions/0012).
-            if syncs { try await sync?.turnOff() }
-            await editing.sites.stopTrusting()
-            try await session.stopTrustingTemplate()
+            try await editing.sites.stopTrusting()
+            book?.jobs.sitesWithdrawn()
+            // An untrusted book never syncs (docs/decisions/0012). Whatever becomes of that, the trust is gone.
+            try await sync?.endHere()
             book?.report("This book’s template is not trusted any more.")
         }
     }

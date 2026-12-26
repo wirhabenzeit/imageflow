@@ -174,7 +174,8 @@ Trust belongs to the book, as in Electron: a trusted one is never asked about ag
   content security policy does not. What the filter is not asked about [goes by the same list](#template-code). The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
 - The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing. Other sites are a reason to draw every sheet again, though the book is the same.
 - **Trust given ahead.** A book that is made from a template whose sites the user has allowed in [the library](#the-template-library), or from one of ImageFlow's own, is trusted from the start: `NewBook` writes the record into the book's state.
-- **Book → Template → Stop Trusting This Book’s Template…** takes the record back (`BookSession.stopTrustingTemplate`). A book that syncs stops syncing first, as an untrusted one never syncs. The question comes again when the book is opened again, or when its template or its sites change.
+- **Book → Template → Stop Trusting This Book’s Template…** takes the record back first (`BookSession.stopTrustingTemplate`). Then an export or a Book check that runs is ended, as its hidden page
+  was made with the sites; a check that the user had asked for is made again. An untrusted book never syncs, so its sync ends on this Mac (`SyncScheduler.endHere`), also without a storage or with one that is out of reach. The question comes again when the book is opened again, or when its template or its sites change.
 - Not done: a declined question is not asked again when an element editor opens.
 
 `checks/swift-trust.mjs`, the second half of `checks/template-trust.mjs` (`--only swift`), runs it in the app with a server on this Mac as the sites, a service that sends no content security policy, and that service stopped while the
@@ -998,10 +999,12 @@ AppKit never opens, saves, copies or reverts a book, and does not decide about q
 a `library.json` for each template, and `template-trust.json` for the sites that are allowed. Either app reads what the other has written, and an `.imageflow-template` file is the same.
 
 - **Importing** takes a folder or an `.imageflow-template` file, from the panel, dropped on the window or opened in the Finder. The files are copied first and judged there, and the template is loaded once in a hidden page without network, to hear what it declares. The
-  question names its packages and sites. One with the same ID is moved aside before the new one takes its place, and then goes to the Trash; if the app ends in between, it is back or gone once the library is looked at again.
+  question names its packages and sites. One with the same ID is moved aside before the new one takes its place, and then goes to the Trash; if the app ends in between, it is back or gone once the library is looked at again, and if it cannot be moved to the Trash,
+  it is kept and nothing is imported. `travel` replaces `Travel` where the volume takes both for one name, and the user is asked then, too; the Electron app compares the IDs alone.
 - `TemplateArchive` reads and writes the file without any other program. It refuses paths that leave the folder, links, and archives that are too large, as `desktop/template-archive.ts` does.
 - **Removing** moves the folder to the Trash; in a check, to `Trash` beside its settings. A built-in template that an imported one had replaced is there again.
-- **Pictures.** A template without a `preview` of its own is drawn: its first opening spread, in a hidden page. One whose sites the user has not allowed is not drawn, and has no picture.
+- **Pictures.** A template without a `preview` of its own is drawn: its first opening spread, in a hidden page. One whose sites the user has not allowed is not drawn, and has no picture. Which sites it may reach is of its hash,
+  so it is drawn from the very files with that hash, or not at all if the library has others by then.
 - **Not here:** sync of the library, and pickers that a template brings of itself.
 
 ### Duplicate, Revert and the title
@@ -1011,7 +1014,8 @@ These are commands of the app (`BookDocument+Commands.swift`), not AppKit's, whi
 - **Duplicate…** (⇧⌘S) copies the book as it is shown, with what is not saved yet, and opens the copy. “Include all files” is there if the book links files or has photos from Photos or Lightroom. `OpenBookPictures.collect` then gets every original, all or none, and
   `DuplicatedBook` writes into the copy's manifests where they are; the user's permission for the files elsewhere does not go along. The copy is written whole or not at all.
 - **Revert To → Last Opened** asks, and can be undone. **Version on Disk** is there while something is not saved, and lets go of it, which Undo brings back, too.
-- **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
+- **Another program's change beside unsaved edits** asks which version to keep; Decide Later leaves both, and nothing is saved until then. Version on Disk asks again. If it is changed once more before the user has answered,
+  they are asked about that version, too (`BookSession.settleOutsideChange`). If what is on the disk cannot be read, it is asked about after 3 s, as another program may still be writing.
 - **The title** is the book's own (`set_title`), and what its window is called; a book without one goes by its file's name, which the title does not change. It is changed in the sidebar, where the file's name is offered, too.
 - **A book that cannot be written** opens for reading only. It says so under its title, its spreads are shown as their previews and take no edits, and it can be exported and duplicated.
 - **Quitting and closing** ask first if a book is being exported, and quitting also while originals are still being uploaded or a book is downloading.

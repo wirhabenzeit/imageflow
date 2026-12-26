@@ -86,6 +86,46 @@ final class SyncOptionsTests: ScheduleTestCase {
         }
     }
 
+    // MARK: A book that is not trusted any more
+
+    /// Signed out, or with the connection still being made: its sync ends all the same, and does not begin again once there is a storage.
+    func testASyncEndsHereWithoutAStorage() async throws {
+        let (one, _) = try await pair(), app = try await running(one), count = try await commits().count
+        await app.scheduler.use(.none(reason: "Nobody is signed in."))
+        await eventually("no storage") { if case .unavailable = await app.state { return true }; return false }
+        try await app.scheduler.endHere(app.id)
+        let record = try await one.session.syncRecord()
+        XCTAssertEqual(record.isEnabled, false)
+        XCTAssertNotNil(record.lastSynced, "what it was stays known")
+        await app.scheduler.use(.ready(SyncRemote(one.store), account: "one"))
+        await eventually("off") { if case .off(.stopped) = await app.state { return true }; return false }
+        try await app.title("Not sent")
+        app.signals.send(.woke)
+        await pass(600, app)
+        let now = try await commits().count
+        XCTAssertEqual(now, count)
+    }
+    func testASyncThatRunsEndsHere() async throws {
+        let (one, _) = try await pair(), app = try await running(one), gate = hold(one, "get remote")
+        app.signals.send(.woke)
+        await eventually("a sync is under way") { gate.count == 1 }
+        try await app.scheduler.endHere(app.id)
+        guard case .off(.stopped) = await app.state else { return XCTFail("it syncs still") }
+        one.store.step = { _, _ in }
+        _ = one.store.requests()
+        await pass(600, app)
+        XCTAssertEqual(one.store.requests(), [])
+        try await inSync(app.scheduler.turnOn(app.id, on: app.scheduler.asked))
+    }
+    func testABookThatNeverSyncedStaysOne() async throws {
+        let one = try await first(), app = app(one)
+        try await app.open()
+        try await app.scheduler.endHere(app.id)
+        guard case .off(.neverStarted) = await app.state else { return XCTFail("another state") }
+        let record = try await one.session.syncRecord()
+        XCTAssertNil(record.isEnabled)
+    }
+
     // MARK: Books without a window
 
     func testAClosedBookIsStoppedAndDeleted() async throws {

@@ -32,6 +32,13 @@ struct CheckOrder<State: Hashable, Report> {
         changes += 1
         if running?.byHand == false { running = nil }
     }
+    /// What the pages of a check may load is less now, so the one that runs is of no use, whoever asked for it. True if the user did: they are given another.
+    mutating func withdrawn() -> Bool {
+        let byHand = running?.byHand == true
+        changes += 1
+        running = nil
+        return byHand
+    }
     /// The book is another one, and wants a check once nothing has happened for `quiet` seconds.
     mutating func changed(at now: Double, quiet: Double) {
         outdated()

@@ -57,9 +57,11 @@ final class BookSites {
     }
 
     /// The user trusts the book no longer. It reaches nothing from here on, and they are asked again when it is opened the next time, or its template is another one.
-    func stopTrusting() async {
-        answered = nil
+    func stopTrusting() async throws {
+        // Before the record is another one, which is looked at.
         if let template = await template() { gate.decline(template) }
+        answered = nil
+        try await session.stopTrustingTemplate()
         allowed = []
         reachable.set([])
         onChange?()

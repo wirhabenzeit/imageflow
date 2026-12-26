@@ -244,10 +244,10 @@ final class DocumentSync {
             try await app.scheduler.turnOff(id, on: storage)
         }
     }
-    /// Without a question: the user has answered another one.
-    func turnOff() async throws {
-        guard app.place != nil else { return }
-        try await app.scheduler.turnOff(id, on: app.asked().storage)
+    /// The user trusts the template no longer, and was told of this. It needs no storage: there may be none now, and one later.
+    func endHere() async throws {
+        try await app.scheduler.endHere(id)
+        if syncs { await note(false) }
     }
     func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
     private func fetchOriginals(from other: SyncRemote? = nil) async throws {

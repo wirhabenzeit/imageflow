@@ -40,7 +40,12 @@ final class LocalDrawings {
 
     init(session: BookSession, queue: EditQueue, declarations: TemplatePages, sites: BookSites, template: BookTemplate, pictures: DocumentPictures?, pages: SwiftPages) {
         (self.session, self.queue, self.declarations, self.sites, self.template, self.pictures, self.pages) = (session, queue, declarations, sites, template, pictures, pages)
-        sites.onChange = { [weak self] in self?.look() }
+        sites.onChange = { [weak self] in
+            guard let self else { return }
+            // What it may reach no longer holds for the next page already, before the book is drawn again.
+            self.pages.network.removeAll { !self.sites.allowed.contains($0) }
+            look()
+        }
         pictures?.onChange = { [weak self] in self?.picturesChanged($0) }
         pictures?.onLinkedChange = { [weak self] keys in
             let ids = Set(keys.map { String($0.split(separator: ":", maxSplits: 1).last ?? "") })

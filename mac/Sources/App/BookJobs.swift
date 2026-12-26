@@ -158,6 +158,18 @@ final class BookJobs {
         book.refreshChrome()
     }
 
+    /// The template may not reach its sites any more. The pages of an export or a check that runs could go on doing so: both end (docs/decisions/0006).
+    func sitesWithdrawn() {
+        if phase == .rendering {
+            isWithdrawn = true
+            cancelExport()
+        }
+        let again = checks.withdrawn()
+        stopUselessCheck()
+        if again { runCheck() }
+    }
+    private var isWithdrawn = false
+
     /// The export's reply: a staged PDF and its findings, or why it failed or stopped.
     private func exportEnded(_ result: Result<ExportResult, ServiceFailure>) {
         exportRequest = nil
@@ -314,6 +326,8 @@ final class BookJobs {
     private func finish(_ notice: String, alert message: String? = nil) {
         if let message { lastOutcome = "failed:" + message }
         else if notice.hasPrefix("Export cancelled") { lastOutcome = "cancelled" }
+        let notice = isWithdrawn && lastOutcome == "cancelled" ? "Export cancelled: this book’s template is not trusted any more. No PDF was saved." : notice
+        isWithdrawn = false
         phase = .idle
         progress = nil
         destination = nil

@@ -45,6 +45,21 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertTrue(try check("a", says: "A"), "the stopped check says nothing of its book")
     }
 
+    /// The template may not reach its sites any more: also a check that the user asked for ends, and they get another.
+    func testWithdrawnSitesEndEveryCheck() throws {
+        XCTAssertFalse(order.withdrawn())
+        order.changed(at: 0, quiet: 4)
+        let own = try XCTUnwrap(order.beginDue(at: 4))
+        XCTAssertFalse(order.withdrawn())
+        XCTAssertFalse(order.isRunning(own))
+        let asked = try XCTUnwrap(order.beginByHand())
+        XCTAssertFalse(order.isKnown(asked, "a"))
+        XCTAssertTrue(order.withdrawn())
+        order.finished(asked, "with its sites", isLasting: true)
+        XCTAssertNil(order.report)
+        XCTAssertNotNil(order.beginByHand())
+    }
+
     func testAChangeWhileACheckIsPreparedEndsItToo() throws {
         order.changed(at: 0, quiet: 4)
         let run = try XCTUnwrap(order.beginDue(at: 4))
