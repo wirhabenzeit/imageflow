@@ -76,6 +76,8 @@ contents="$out/ImageFlow.app/Contents"
 frameworks="$contents/Frameworks"
 mkdir -p "$contents/MacOS"
 bundle "$contents" "$out"
+# Xcode writes it by itself, so it is not in `bundle`. Without it the app has no document type, and File › Open… is off.
+app_plist "$contents"
 clang++ "${flags[@]}" -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
 swiftc -O -D IMAGEFLOW_CEF -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
   "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \

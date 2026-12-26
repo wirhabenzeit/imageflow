@@ -17,6 +17,10 @@ public struct SheetList: Equatable, Sendable {
         public let id: ExactString
         /// Its page numbers, "3–4" or "3", or "Cover".
         public let pages: String
+        /// The halves of the sheet that are pages of a book with facing pages; none for the cover and a single page.
+        public let halves: [PageSide]
+        /// Whether each of its pages has a layout of its own.
+        public let isSplit: Bool
         /// The label of its layout, or those of both pages; the caller replaces it where the template gives the sheet a name.
         public var name: String
         /// Whether some other place in the book can take it.
@@ -49,7 +53,7 @@ extension LiveBook {
         var rows: [SheetList.Row] = []
         rows.reserveCapacity(spreads.count + 1)
         if listsCover(interiorPages: sequence.count) {
-            rows.append(.init(id: coverID, pages: "Cover", name: coverLabel ?? "", isMovable: false, canSwapPages: false, actions: .init(), layout: nil, layoutChoices: []))
+            rows.append(.init(id: coverID, pages: "Cover", halves: [], isSplit: false, name: coverLabel ?? "", isMovable: false, canSwapPages: false, actions: .init(), layout: nil, layoutChoices: []))
         }
         for (at, sheet) in spreads.enumerated() {
             let entry = sequence.entries[at], move = moves[at]
@@ -59,7 +63,7 @@ extension LiveBook {
             let actions = SheetList.Actions(add: menu.layouts.contains { Self.fits($0.layout, place) }, duplicate: !isFixed, delete: true,
                                             up: move.up, down: move.down, start: move.start, end: move.end)
             let layout = sheet.state(sheet.isSplit ? .left : nil)?["definition"]?.text?.text
-            rows.append(.init(id: sheet.id, pages: entry.label, name: template.name(of: sheet) ?? "Spread \(at + 1)", isMovable: move.isMovable,
+            rows.append(.init(id: sheet.id, pages: entry.label, halves: entry.shown == .spread ? [.left, .right] : entry.shown.side.map { [$0] } ?? [], isSplit: sheet.isSplit, name: template.name(of: sheet) ?? "Spread \(at + 1)", isMovable: move.isMovable,
                               canSwapPages: entry.shown == .spread && template.canSwapPages(of: sheet), actions: actions,
                               layout: layout, layoutChoices: menu.choices(at: format.position(at, of: spreads.count), current: layout)))
         }

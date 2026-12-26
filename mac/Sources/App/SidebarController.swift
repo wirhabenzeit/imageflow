@@ -116,20 +116,20 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.bookSettings.apply(state, revision: revision)
     }
 
-    /// Builds the View menu: each panel's ⌃⌘ toggle and a submenu of its three modes, Compact on ⌃⌥⌘ and
+    /// Builds the View menu: each panel's Show/Hide item and a submenu of its three modes, Compact on ⌃⌥⌘ and
     /// the same letter, the focus item and the zoom steps. The side panes' own toggles live in the window's
     /// toolbar (`WindowToolbar`) and the assets' in the status bar; they call the same actions.
     func installControls(menu: NSMenu) {
         let view = NSMenu(title: "View")
-        let toggleItem = view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggle), keyEquivalent: "s")
+        let toggleItem = view.addItem(withTitle: "Hide Sidebar", action: #selector(toggle), keyEquivalent: "s")
         toggleItem.keyEquivalentModifierMask = [.control, .command]
         toggleItem.target = self
         view.addItem(withTitle: "Sidebar", action: nil, keyEquivalent: "").submenu =
             PanelPreferences.modeMenu("Sidebar", target: self, action: #selector(chooseMode(_:)), compactKey: "s")
         book.inspector.installControls(menu: view)
-        let assetsItem = view.addItem(withTitle: "Toggle Assets", action: #selector(BookWindowController.toggleAssetStrip),
-                                      keyEquivalent: "a")
-        assetsItem.keyEquivalentModifierMask = [.control, .command]
+        let assetsItem = view.addItem(withTitle: "Hide Assets", action: #selector(BookWindowController.toggleAssetStrip),
+                                      keyEquivalent: "3")
+        assetsItem.keyEquivalentModifierMask = [.option, .command]
         assetsItem.target = book
         view.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu =
             PanelPreferences.modeMenu("Assets", target: book, action: #selector(BookWindowController.chooseAssetsMode(_:)),
@@ -143,9 +143,16 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         zoomOutItem.keyEquivalentModifierMask = [.command]
         zoomOutItem.target = book.windowToolbar
         let zoomInItem = view.addItem(withTitle: "Zoom In", action: #selector(WorkspaceShell.zoomIn),
-                                      keyEquivalent: "=")
+                                      keyEquivalent: "+")
         zoomInItem.keyEquivalentModifierMask = [.command]
         zoomInItem.target = book.windowToolbar
+        // The same key without Shift, where + needs it.
+        let zoomInKey = view.addItem(withTitle: "Zoom In", action: #selector(WorkspaceShell.zoomIn), keyEquivalent: "=")
+        zoomInKey.keyEquivalentModifierMask = [.command]
+        zoomInKey.target = book.windowToolbar
+        // The characters themselves: AppKit would move them to other keys of keyboards where they need Shift (⌘! on a Swiss one).
+        for item in [zoomInItem, zoomInKey] { item.allowsAutomaticKeyEquivalentLocalization = false }
+        (zoomInKey.isHidden, zoomInKey.allowsKeyEquivalentWhenHidden) = (true, true)
         // 100% is the book's printed size on this display (⌘0); Zoom to Fit is ⌘9, as in the Electron app.
         let actualItem = view.addItem(withTitle: "Actual Size", action: #selector(WorkspaceShell.zoomActualSize),
                                       keyEquivalent: "0")
@@ -161,7 +168,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         focusModeItem.keyEquivalentModifierMask = [.option, .command]
         focusModeItem.target = book
         book.installPresentation(menu: view)
-        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = view
+        if book.editing != nil { DocumentMenu.addFullScreen(to: view) }
+        menu.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = view
     }
 
     // MARK: - Modes
@@ -183,6 +191,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         if menuItem.action == #selector(chooseMode(_:)) {
             menuItem.state = menuItem.representedObject as? String == mode.rawValue ? .on : .off
         }
+        if menuItem.action == #selector(toggle) { menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar" }
         return true
     }
 

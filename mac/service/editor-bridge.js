@@ -239,6 +239,8 @@
     restartUpdate: asyncNoop,
     dismissUpdate: asyncNoop,
     setAssetsTextEditing: asyncNoop,
+    // Of a page of the app: what its window does (mac/service/page-menus.ts).
+    ...(config.app ? window.__imageflowWindow() : {}),
   };
   // Keep only the real implementation for editorNetwork (the placeholder key above makes it
   // clear this shim lists its surface explicitly).
@@ -436,11 +438,11 @@
   }
 
   // The app says which sheet to open. The change that brings a new one may still be on its way.
-  async function openSheet(spread) {
+  async function openSheet(spread, page) {
     const editor = await waitForEmbeddedEditor();
     for (const end = Date.now() + 15000; ;) {
       try {
-        const opened = await editor.openSpread(spread);
+        const opened = await editor.openSpread(spread, page ? { page } : undefined);
         await afterOpen(opened.spreadId ?? spread);
         return { spread: opened.spreadId ?? spread, ...(opened.revision ? { revision: opened.revision } : {}) };
       } catch (error) {
@@ -449,7 +451,7 @@
       }
     }
   }
-  if (config.app) window.__imageflowOpenSheet = (spread) => new Promise((resolve, reject) => enqueueEvent(() => openSheet(spread).then(resolve, reject), 'open'));
+  if (config.app) window.__imageflowOpenSheet = (spread, page) => new Promise((resolve, reject) => enqueueEvent(() => openSheet(spread, page).then(resolve, reject), 'open'));
 
   async function boot() {
     if (config.app) {

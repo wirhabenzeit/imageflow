@@ -669,9 +669,9 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const start = await project(), was = JSON.stringify(sheetOf(start, id));
     const from = title => () => window.chooses(() => window.rightClick(x, y), title);
     const { menu: titles } = await from(null)();
-    for (const title of ['Adjust Crop', 'Reset Crop', 'Rotate Left', 'Rotate Right', 'Flip Horizontally', 'Flip Vertically', 'Remove Photo']) assert.ok(titles.some(one => one.includes(title)), title + ' in ' + titles);
-    // The page could do nothing with these here.
-    for (const title of ['Choose Photo File…', 'Quick Look', 'Show in Assets']) assert.ok(!titles.some(one => one.includes(title)), title);
+    for (const title of ['Adjust Crop', 'Reset Crop', 'Rotate Left', 'Rotate Right', 'Flip Horizontally', 'Flip Vertically', 'Choose Photo File…', 'Quick Look', 'Remove Photo']) assert.ok(titles.some(one => one.includes(title)), title + ' in ' + titles);
+    // The page could do nothing with this here.
+    assert.ok(!titles.some(one => one.includes('Show in Assets')));
     assert.deepEqual(await project(), start, 'closed without a choice');
     const photosOf = book => boxesOf(sheetOf(book, id)), changed = after => Object.keys(photosOf(start)).filter(key => JSON.stringify(photosOf(after)[key]) !== JSON.stringify(photosOf(start)[key]));
     const turned = await edit('turned by the menu', from('Rotate Right'));

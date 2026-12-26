@@ -78,6 +78,8 @@ public final class BookChromeState {
     public var checkBadge: CheckBadge?
     /// Sync status wording and optional transfer progress; nil when the book does not sync.
     public var syncWords: SyncWords?
+    /// While agents may use the open books: the names of those that are connected. nil: they may not.
+    public var agents: [String]?
 
     // MARK: - Workspace & toolbar chrome state
 
@@ -104,6 +106,8 @@ public final class BookChromeState {
     public var isExporting = false
     public var canExportContent = false
     public var canExportCover = false
+    /// The app can present this book at all; nil: it has no button for it.
+    public var canPresent: Bool?
 
     // MARK: - Measured layout (for Mac test hooks & popover anchoring)
 
@@ -125,9 +129,11 @@ public final class BookChromeState {
     @ObservationIgnored public var onExportClick: () -> Void = {}
     @ObservationIgnored public var onExportContent: () -> Void = {}
     @ObservationIgnored public var onExportCover: () -> Void = {}
+    @ObservationIgnored public var onPresent: () -> Void = {}
     @ObservationIgnored public var onToggleFocusMode: () -> Void = {}
     @ObservationIgnored public var onCancelTask: () -> Void = {}
     @ObservationIgnored public var onShowFindings: () -> Void = {}
+    @ObservationIgnored public var onShowAgents: () -> Void = {}
     @ObservationIgnored public var onClickSync: () -> Void = {}
     @ObservationIgnored public var onCancelTransfer: () -> Void = {}
     @ObservationIgnored public var onManageSyncedBooks: () -> Void = {}
@@ -139,16 +145,18 @@ public final class BookChromeState {
     // MARK: - Derived strings & availability
 
     public var assetsVisible: Bool { assetsMode != .hidden }
-    public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌃⌘A)" }
+    public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌥⌘3)" }
+    public var agentsTooltip: String { agents.map { $0.isEmpty ? "No agent connected" : "Connected: " + $0.joined(separator: ", ") } ?? "" }
     public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus }
     public var showsSpinner: Bool { isBusy && activeTask == nil }
 
     public var canExport: Bool { isExporting || canExportContent }
     public var sidebarTooltip: String { "Sidebar: \(sidebarMode.title) (⌃⌘S)" }
-    public var inspectorTooltip: String { "Inspector: \(inspectorMode.title) (⌃⌘I)" }
+    public var inspectorTooltip: String { "Inspector: \(inspectorMode.title) (⌥⌘I)" }
     public var undoTooltip: String { canUndo ? "Undo (⌘Z)" : "Nothing to Undo" }
     public var redoTooltip: String { canRedo ? "Redo (⇧⌘Z)" : "Nothing to Redo" }
     public var exportTooltip: String { isExporting ? "Export: cancel" : "Export PDF (⌘E)" }
+    public var presentationTooltip: String { "Presentation (⇧W)" }
     public var focusTooltip: String { isFocusMode ? "Leave Focus Mode (⌥⌘0)" : "Focus Mode (⌥⌘0)" }
 
     public func report(_ message: String) {

@@ -20,6 +20,7 @@ import { move_list_item } from './move_list_item';
 import { remove_list_item } from './remove_list_item';
 import { reset_parameter } from './reset_parameter';
 import { select_format } from './select_format';
+import { set_import_mode } from './set_import_mode';
 import { set_parameter } from './set_parameter';
 import { set_title } from './set_title';
 import { update_list_item } from './update_list_item';
@@ -59,6 +60,7 @@ export const editFiles: Record<string, MakeCases> = {
   remove_list_item,
   reset_parameter,
   select_format,
+  set_import_mode,
   set_parameter,
   set_title,
   update_list_item,

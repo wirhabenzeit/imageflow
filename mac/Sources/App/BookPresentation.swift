@@ -145,6 +145,9 @@ extension BookWindowController {
         present(from: first)
     }
 
+    /// Whether the toolbar's button does something now; nil: this window has none.
+    var offersPresentation: Bool? { engine is PresentationProviding && editing != nil ? bookPresentation != nil || canPresent : nil }
+
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
         engine is PresentationProviding && editing != nil && sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isFailed && !coordinator.isClosing

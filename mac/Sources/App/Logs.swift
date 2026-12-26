@@ -1,0 +1,102 @@
+import AppKit
+import ImageFlowSyncSchedule
+import ImageFlowSyncSetup
+import ImageFlowUI
+
+/// `app.log`: how the app starts and quits, step by step, and what went wrong; `sync.log`: how each sync ended and how long it took. Both in ~/Library/Logs/ImageFlow, or in the home of a check.
+@MainActor
+enum Logs {
+    static let folder = OtherApps.home.appendingPathComponent("Library/Logs/ImageFlow", isDirectory: true)
+    private static let app = LogFile(folder: folder, name: "app", maximumBytes: 500_000)
+    private static let sync = LogFile(folder: folder, name: "sync", maximumBytes: 2_000_000)
+    /// A check without a home of its own leaves none behind.
+    private static let isOn = !BookJobs.automated || ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_HOME"]?.isEmpty == false
+
+    static func app(_ text: String) { if isOn { app.note(text) } }
+    /// `book`: the start of its ID.
+    static func sync(_ kind: String, _ detail: String, book: String? = nil) { if isOn { sync.note(kind + " " + (book.map { String($0.prefix(8)) } ?? "-") + " " + detail) } }
+    static func failed(_ what: String, _ error: any Error) {
+        app(what + ": " + LogFile.words(of: error))
+        fputs(what + ": " + error.localizedDescription + "\n", stderr)
+    }
+    static func finish() { for log in [app, sync] { log.finish() } }
+
+    /// A step that never ends is the last line of the log.
+    static func step<Value>(_ name: String, _ run: () async -> Value) async -> Value {
+        let start = ContinuousClock.now
+        app(name + " …")
+        let value = await run()
+        app(name + " done in " + seconds(since: start))
+        return value
+    }
+    static func seconds(since start: ContinuousClock.Instant) -> String { (Double((ContinuousClock.now - start) / .milliseconds(1)) / 1000).formatted(.number.precision(.fractionLength(2)).locale(Locale(identifier: "en_US_POSIX"))) + "s" }
+
+    static func showSync() {
+        sync.finish()
+        if FileManager.default.fileExists(atPath: sync.file.path) { return Outside.show(sync.file) }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        Outside.open(folder)
+    }
+}
+
+/// Tells the sync log how the syncs of all books end.
+@MainActor
+final class SyncLogger {
+    private struct Seen { var syncs = 0, began: ContinuousClock.Instant?, state = "" }
+    private var seen: [AnyHashable: Seen] = [:]
+    /// The IDs of the open books.
+    var names: [OpenBookID: String] = [:]
+
+    func note(_ overview: SyncOverview) {
+        for (id, status) in overview.open { note(id, status) { self.names[id] } }
+        for (folder, status) in overview.closed { note(folder, status) { Self.bookID(in: folder) } }
+        for id in seen.keys where !(id.base is OpenBookID) && !(id.base is URL) || (id.base as? OpenBookID).map({ overview.open[$0] == nil }) ?? false || (id.base as? URL).map({ overview.closed[$0] == nil }) ?? false { seen[id] = nil }
+    }
+    private func note(_ id: AnyHashable, _ status: BookSyncStatus, _ name: () -> String?) {
+        var now = seen[id] ?? Seen()
+        defer { seen[id] = now }
+        if status.isSyncing, now.began == nil { now.began = .now }
+        let state = Self.words(of: status)
+        guard status.syncs != now.syncs || !status.isSyncing && now.began == nil && state != now.state && status.syncs > 0 else { return }
+        let took = now.began.map { " in " + Logs.seconds(since: $0) } ?? ""
+        (now.syncs, now.state, now.began) = (status.syncs, state, status.isSyncing ? .now : nil)
+        Logs.sync("sync", state + took, book: name())
+    }
+
+    private static func words(of status: BookSyncStatus) -> String {
+        let left = (status.originalsLeft > 0 ? ", \(status.originalsLeft) originals to send" : "") + (status.previewsLeft > 0 ? ", \(status.previewsLeft) previews missing" : "")
+        switch status.state {
+        case .unavailable(let reason): return "unavailable (\(reason))"
+        case .off(let why): return "off (\(why))"
+        case .notYetKnown: return "not known yet"
+        case .inSync: return "in sync" + left
+        case .waitingForNetwork: return "offline"
+        case .signInNeeded: return "sign-in needed"
+        case .storageFull: return "storage full"
+        case .needsUpdate: return "needs a newer ImageFlow"
+        case .question: return "asks which book this is"
+        case .diverged: return "changed on two Macs"
+        case .deleted: return "deleted from sync"
+        case .waitingForUser: return "waits for an open edit"
+        case .remoteBehind: return "the storage is behind"
+        case .stuck: return "partly in place"
+        case .templateMissing: return "template missing"
+        // What the storage said, which names no book.
+        case .failed(let why): return "failed (\(LogFile.oneLine(why).prefix(160)))"
+        }
+    }
+    static func bookID(in folder: URL) -> String? {
+        let project = (try? Data(contentsOf: folder.appendingPathComponent("project.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return project?["bookId"] as? String
+    }
+}
+
+extension NativeSettings {
+    /// Those of this app: what is wrong with the file is in `app.log`.
+    static func ofApp(_ folder: URL) -> NativeSettings {
+        NativeSettings(userData: folder) { problem in
+            fputs(problem + "\n", stderr)
+            Task { @MainActor in Logs.app(problem) }
+        }
+    }
+}

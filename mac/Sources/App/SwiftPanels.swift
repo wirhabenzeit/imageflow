@@ -50,16 +50,17 @@ final class SwiftPanels: BookPanels {
     func sheets() async throws -> ShownSheets {
         let (list, facts, number, revision) = try await queue.sheets()
         let rows = list.rows.map { SheetNames.Row(id: $0.id.text, layout: $0.layout, label: $0.name) }
-        return ShownSheets(number: number, revision: revision, state: SidebarState(list, names: names.names(of: rows, revision: revision.id)), info: BookInfo(facts))
+        return ShownSheets(number: number, revision: revision, state: SidebarState(list, names: names.names(of: rows, revision: revision.id)), info: BookInfo(facts),
+                           pages: PageSteps(halves: list.rows.map(\.halves)), split: Set(list.rows.filter(\.isSplit).map(\.id.text)))
     }
 
     // MARK: The layout picker
 
-    func layouts(of sheet: String) async throws -> PanelAnswer<LayoutsState>? {
+    func layouts(of sheet: String, page: PageSide?) async throws -> PanelAnswer<LayoutsState>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:], linked = await pictures?.linked() ?? [:], template = template
         // What the sites give is loaded again with every loading of the book.
-        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), book, snapshot, details, linked, template, network: sites.isAllowed ? sites.allowed + ["\(id) \(drawings.loads)"] : []) else { return nil }
+        guard let (picker, key) = await Self.layouts(of: ExactString(sheet), page, book, snapshot, details, linked, template, network: sites.isAllowed ? sites.allowed + ["\(id) \(drawings.loads)"] : []) else { return nil }
         let page = picker.page?.rawValue
         return PanelAnswer(state: LayoutsState(spreadId: sheet, page: page, current: picker.current, previewKey: key + (page.map { ":" + $0 } ?? ""),
                                                batchRenderURL: drawings.tiles(of: sheet, page: page, in: snapshot.revision) ?? "", choices: picker.choices.map { choice in
@@ -67,9 +68,9 @@ final class SwiftPanels: BookPanels {
         }), revision: snapshot.revision)
     }
     /// Off the main thread: the key is made of the whole index of the book.
-    nonisolated private static func layouts(of sheet: ExactString, _ book: LiveBook, _ snapshot: BookSnapshot, _ details: [String: PictureDetails], _ linked: [String: LinkedDocument],
+    nonisolated private static func layouts(of sheet: ExactString, _ page: PageSide?, _ book: LiveBook, _ snapshot: BookSnapshot, _ details: [String: PictureDetails], _ linked: [String: LinkedDocument],
                                             _ template: String, network: [String]) async -> (LayoutPicker, key: String)? {
-        guard let picker = book.layoutPicker(for: sheet) else { return nil }
+        guard let picker = book.layoutPicker(for: sheet, page: book.sheet(sheet)?.isSplit == true ? page : nil) else { return nil }
         let sources = book.sources()
         var known = LayoutTileSources(folder: snapshot.folder.lastPathComponent, drawing: snapshot.revision.id, templateHash: template.isEmpty ? nil : template, network: network)
         for (id, picture) in details {
@@ -95,10 +96,10 @@ final class SwiftPanels: BookPanels {
 
     // MARK: The Inspector
 
-    func inspector(of sheet: String, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>? {
+    func inspector(of sheet: String, page: PageSide?, photo: PhotoPlace?) async throws -> PanelAnswer<InspectorForm>? {
         let (book, snapshot) = try await queue.book()
         let details = await pictures?.details() ?? [:]
-        guard var form = await Self.inspector(of: ExactString(sheet), photo, book, snapshot, details, marks, template) else { return nil }
+        guard var form = await Self.inspector(of: ExactString(sheet), page, photo, book, snapshot, details, marks, template) else { return nil }
         hold(&form)
         return PanelAnswer(state: form, revision: snapshot.revision)
     }
@@ -123,11 +124,11 @@ final class SwiftPanels: BookPanels {
         held = nil
         last = (place, form.layout, form.sheet)
     }
-    nonisolated private static func inspector(of sheet: ExactString, _ photo: PhotoPlace?, _ book: LiveBook, _ snapshot: BookSnapshot, _ details: [String: PictureDetails],
+    nonisolated private static func inspector(of sheet: ExactString, _ selected: PageSide?, _ photo: PhotoPlace?, _ book: LiveBook, _ snapshot: BookSnapshot, _ details: [String: PictureDetails],
                                               _ marks: PageMarkMemory, _ template: String) async -> InspectorForm? {
         guard let state = book.sheet(sheet) else { return nil }
-        // A sheet shown as pages has settings for each; without a photo that says which, those of the left one, as in the layout picker.
-        let page = state.isSplit && sheet != coverID ? photo?.page.flatMap(PageSide.init) ?? .left : nil
+        // A sheet shown as pages has settings for each; those of the photo, else of the page that is selected, as in the layout picker.
+        let page = state.isSplit && sheet != coverID ? photo?.page.flatMap(PageSide.init) ?? selected ?? .left : nil
         let facts = { (id: ExactString) in details[id.text].map { InspectorModel.PhotoFacts(title: $0.title, caption: $0.caption, isPending: $0.state == .pending) } }
         let layout = book.layout(of: sheet, page: page), known = layout.flatMap { marks.marks(of: $0.id, template: template) }
         let onPage = known.flatMap { layout?.layout.settings(markedBy: $0) } ?? []

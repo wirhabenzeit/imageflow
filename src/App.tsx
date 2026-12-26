@@ -367,7 +367,8 @@ export function App() {
   const [focusBox, setFocusBox] = useState<{ box: string; at: number }>();
   // The box of the Book check finding being looked at.
   const [found, setFound] = useState<{ spread: string; box: string; page?: PageSide }>();
-  const [quick, setQuick] = useState<SourceRef>();
+  const [quick, setShownQuick] = useState<SourceRef>();
+  const setQuick = (source: SourceRef | undefined) => { if (source && api?.hostWindow) api.hostWindow.quickLook(source); else setShownQuick(source); };
   const [busy, setBusy] = useState('');
   // The count and Cancel of the task `busy` names, when it reports them (`TaskProgress`).
   const [busyTask, setBusyTask] = useState<TaskProgress>();
@@ -912,6 +913,7 @@ export function App() {
   function importFiles(request: ImportRequest, canvasId?: string) {
     // Without a kind, photos and Markdown are recognised by type; the template's file parameters add the types they accept.
     if (!request.kind && !request.accept) request = { ...request, accept: fileExtensions(template) };
+    if (api?.hostWindow && request.target?.box && !request.paths) { api.hostWindow.chooseFiles(request.kind === 'photo' ? 'photo' : 'text', { ...request.target, box: request.target.box }); return; }
     const generation = inputGeneration.current;
     enqueue(async () => {
       await agentSettled();
@@ -2478,6 +2480,12 @@ export function App() {
     if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || !spreadSelected || !spread) return;
     if ((event.target as HTMLElement).closest('input, textarea, select, button, [contenteditable], dialog')) return;
     if (editing || cropping || elementEditor || quick) return;
+    // The native app decides which sheet is open.
+    if (api?.hostWindow) {
+      const key = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[event.key];
+      if (key) { event.preventDefault(); api.hostWindow.arrowKey(key); }
+      return;
+    }
     // The cover is the sheet before the first spread: the arrows step onto it and off it.
     if (coverActive) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); select(spreads[0].id); }
@@ -2730,6 +2738,12 @@ export function App() {
       return layout ? [{ ...(side ? { page: side } : {}), layout, targets: inspectorTargets(geometry.targets, activeSheet.id, side)
         .map(({ edits, occurrence, order, owner }) => ({ edits, occurrence, order, ...(owner ? { owner: { type: owner.type, id: owner.id } } : {}) })) }] : [];
     }) } satisfies PageEvents['marks']) : undefined;
+  const shownSide = coverActive ? undefined : selectionSide;
+  useEffect(() => {
+    if (embeddedMode && selectedSheetId) window.__imageflowChannel?.event('selection', { spread: activeSheet?.id ?? selectedSheetId, ...(shownSide ? { page: shownSide } : {}) });
+  }, [activeSheet?.id, selectedSheetId, shownSide]);
+  useEffect(() => { if (error) api?.hostWindow?.notice(error, true); }, [error]);
+  useEffect(() => { if (notice) api?.hostWindow?.notice(notice, false); }, [notice]);
   useEffect(() => { if (marksKey) window.__imageflowChannel?.event('marks', JSON.parse(marksKey)); }, [marksKey]);
   // It lists the sheets itself too, but only the template knows their names. They are of the app's own revision of the book. The frame runs the template's code.
   const tellNames = (names: Record<string, string>, id: string) => {
@@ -2985,7 +2999,7 @@ export function App() {
     if (spreadId === COVER_SPREAD_ID && !coverGeometryRef.current) {
       await waitForEmbedded(() => coverGeometryRef.current, 30000, 'the cover to be ready');
     }
-    selectRef.current(spreadId, false);
+    selectRef.current(spreadId, false, options?.page);
     await waitForEmbedded(() => {
       const now = current.current;
       if (!now) return false;
@@ -3090,6 +3104,11 @@ export function App() {
     finishEditing: finishEmbeddedEditingForHost,
     reload: reloadEmbeddedSpread,
     openEditor: openEmbeddedEditor,
+    selectPage: (spread, page) => {
+      if (embeddedSelectedSpread() !== spread) return false;
+      select(spread, false, page);
+      return true;
+    },
     dispose: disposeEmbeddedEditor,
   };
   useEffect(() => { notifyEmbeddedWaiters(); });
@@ -3106,6 +3125,7 @@ export function App() {
       finishEditing: () => embeddedActionsRef.current!.finishEditing(),
       reload: (revision) => embeddedActionsRef.current!.reload(revision),
       openEditor: (request) => embeddedActionsRef.current!.openEditor(request),
+      selectPage: (spread, page) => embeddedActionsRef.current!.selectPage(spread, page),
       dispose: () => embeddedActionsRef.current!.dispose(),
     };
     embeddedGlobalRef.current = editor;
@@ -3407,7 +3427,7 @@ export function App() {
                       onClick={(event) => {
                         event.stopPropagation();
                         select(coverInstance, false);
-                        showPanel('right');
+                        if (api?.hostWindow) api.hostWindow.showLayouts(); else showPanel('right');
                       }}>Choose a cover layout</button>}
                     {showGuides && (isCover
                       ? coverGeometry && coverDefinition && <CoverGuides geometry={coverGeometry.geometry} />

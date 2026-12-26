@@ -88,6 +88,8 @@ agent_helper() {
   strip -x -o "$1/Helpers/imageflow-mcp" "$built/release/imageflow-mcp"
   codesign -fs - "$1/Helpers/imageflow-mcp"
   cp -R mac/Sources/Agents/Resources "$1/Resources/agents"
+  # Of the extension for Claude Desktop (mac/Sources/AgentTools/AgentApps.swift).
+  cp resources/extension-icon.png "$1/Resources/agents/"
   cp -R skills "$1/Resources/skills"
   # Of the packages the MCP target of the SDK names.
   for name in swift-sdk swift-log swift-crypto swift-system Yams; do
@@ -176,6 +178,12 @@ cef_sdk() {
     touch "$sdk/.verified-$version"
   fi
 }
+# What Help › Acknowledgements shows. After agent_helper, whose licences it reads.
+acknowledgements() {
+  # $1 Contents folder
+  if [[ ! -d node_modules/esbuild ]]; then echo "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)" >&2; return; fi
+  node mac/acknowledgements.mjs "$1" "$sdk"
+}
 bundle() {
   # $1 Contents folder, $2 scratch folder
   mkdir -p "$1/Resources" "$2"
@@ -186,6 +194,7 @@ bundle() {
   editor_app "$1"
   own_templates "$1"
   agent_helper "$1"
+  acknowledgements "$1"
   helpers "$1" "$2"
 }
 

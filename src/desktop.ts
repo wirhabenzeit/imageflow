@@ -374,6 +374,17 @@ export const thumbnailCaptureSize = { width: 520, height: 4000 };
 export const maxCanvasIds = 4;
 export const canvasCaptureSize = { width: 1200, height: 2800 };
 
+/** What the page of the native app leaves to its window (mac/service/page-menus.ts). */
+export type HostWindow = {
+  arrowKey(key: 'up' | 'down' | 'left' | 'right'): void;
+  /** The layouts of the selected sheet. */
+  showLayouts(): void;
+  notice(text: string, isError: boolean): void;
+  quickLook(source: { kind: 'photo' | 'text'; id: string }): void;
+  /** Files from the disk for a box. */
+  chooseFiles(kind: 'photo' | 'text', target: { spread: string; box: string; page?: 'left' | 'right' }): void;
+};
+
 export type DesktopApi = {
   /** The surfaces this host lacks (`hostSurfaces`): none, but with the test switch `IMAGEFLOW_NO_TEMPLATE_FRAMES=1` the template frames of the panel (ADR 0016). */
   hostWithout(): readonly HostSurface[];
@@ -388,6 +399,8 @@ export type DesktopApi = {
   hostEdits?: HostEdits;
   /** Only in the native app, whose window adds, moves and deletes spreads itself: a command chosen on the page goes to it. */
   spreadCommand?(command: SpreadCommand, spread: string): Promise<void>;
+  /** Only in the native app, which shows what the page has no place for. */
+  hostWindow?: HostWindow;
   onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;

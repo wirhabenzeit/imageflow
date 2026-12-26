@@ -186,6 +186,8 @@ final class DocumentPictures {
     }
     /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
+    /// Has their libraries hand these photos over anew.
+    func refresh(_ ids: Set<String>) { Task { [own] in await own.refresh(ids) } }
     private(set) var isEditing = false
     /// While the user edits in the page, no change is told.
     func setEditing(_ editing: Bool) {

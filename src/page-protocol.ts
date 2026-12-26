@@ -124,6 +124,17 @@ export const appAsks = {
   spreadCommand: asks({ command: string, spread: string }, done),
   /** Shows the book in its presentation, from this spread (or `.cover`) on: ⇧W while the page has the keys. `ok`: it is shown. */
   startPresentation: asks({ spread: string }, done),
+  /** An arrow key on the canvas while no editor is open: the app, which decides what sheet is shown, steps to the next page or sheet. */
+  arrowKey: asks({ key: z.enum(['up', 'down', 'left', 'right']) }, done),
+  /** Shows the layouts of the selected sheet, for a cover that has none yet. */
+  showLayouts: asks({}, done),
+  /** What the page has to tell the user: in the Electron app its status bar says it. `isError`: something did not work. A request, since each one counts. */
+  showNotice: asks({ text: string, isError: boolean }, done),
+  /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from. */
+  sourceAction: asks({ action: z.enum(['edit', 'open', 'open-app', 'reveal', 'quick-look']), kind: z.enum(['photo', 'text']), id: string },
+    named('PageSourceAnswer', z.object({ error: string.optional() }))),
+  /** Has the user choose files from the disk for this box; they go into the book and the box with one step. `ok`: the panel was shown. */
+  chooseFiles: asks({ kind: z.enum(['photo', 'text']), spread: string, box: string, page: page.optional() }, done),
 } satisfies Asks;
 
 /** What the app asks of the page. */
@@ -159,7 +170,9 @@ export const pageAsks = {
   finishEditing: asks({}, named('PageFinished', z.object({ revision: string.optional(), spread: string.optional() }))),
   /** Shows a sheet, by its spread, once the page has the book with it, and answers when the sheet can be edited. Only of a page that the app itself
    * serves: the document service opens the sheets of its own. */
-  openSheet: asks({ spread: string }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
+  openSheet: asks({ spread: string, /** The page of it to select. */ page: page.optional() }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
+  /** Selects a page of the sheet that is open. */
+  selectPage: asks({ spread: string, page }, done),
   /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;
@@ -174,6 +187,8 @@ export const pageEvents = {
   pending: named('PagePending', z.object({ active: boolean })),
   /** Whether keys go into a text of the page: Undo is then the text's. */
   typing: named('PageTyping', z.object({ active: boolean })),
+  /** The page of the open sheet that is selected, on a sheet of two pages: the panels are about that one. */
+  selection: named('PageSelected', z.object({ spread: string, page: page.optional() })),
   marks: pageMarks,
   /** Those of the sheet the page shows, or is about to. */
   places: sheetPlaces,

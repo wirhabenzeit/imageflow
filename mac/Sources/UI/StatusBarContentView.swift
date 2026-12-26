@@ -156,6 +156,20 @@ public struct StatusBarContentView: View {
                     .truncationMode(.tail)
             }
 
+            if let agents = chrome.agents {
+                Button { chrome.onShowAgents() } label: {
+                    Image(systemName: "sparkles")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .overlay(alignment: .topTrailing) {
+                            if !agents.isEmpty { Circle().fill(.green).frame(width: 6, height: 6).offset(x: 3, y: -2) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(chrome.agentsTooltip)
+                .accessibilityLabel(chrome.agentsTooltip)
+            }
+
             if let sync = chrome.syncWords {
                 HStack(spacing: 6) {
                     if let transfer = sync.transfer {

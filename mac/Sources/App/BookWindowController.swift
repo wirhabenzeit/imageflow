@@ -1,4 +1,5 @@
 import AppKit
+import enum ImageFlowBookCore.PageSide
 import ImageFlowBookPages
 import ImageFlowPictures
 import ImageFlowUI
@@ -86,7 +87,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
     private(set) var assetsMode: PanelMode = .expanded
-    /// The mode the status bar's toggle and ⌃⌘A bring a hidden strip back to.
+    /// The mode the status bar's toggle and ⌥⌘3 bring a hidden strip back to.
     private var assetsLastVisibleMode: PanelMode = .expanded
     var assetsVisible: Bool { assetsMode != .hidden }
     /// The latest asset state, as the strip shows it.
@@ -101,6 +102,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// What the user is dragging out of a box of the live page, until the drag leaves the sheet.
     var carried: DraggedContent?
     var carryMonitor: Any?
+    /// The page of the selected sheet that the user chose, or that the editor page says is selected.
+    var selectedSide: PageSide?
+    /// What the editor page last said of it.
+    var reportedSelection: PageSelected?
+    /// What the editor page told the user.
+    let notices = PageNoticeState()
+    /// For the checks: what would have been opened.
+    var filesOpened: [String] = []
     /// Observable workspace chrome state shared between the status bar and toolbar.
     let chrome = BookChromeState()
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
@@ -276,6 +285,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         banner.translatesAutoresizingMaskIntoConstraints = false
         canvasColumn.addSubview(banner, positioned: .above, relativeTo: nil)
+        placeNotices()
         assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted.priority = NSLayoutConstraint.Priority(480)
@@ -342,6 +352,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
         editing?.connect(next)
+        connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
             guard let self, let browser = self.browser else { return PageMenuChoice() }
             return PageMenuChoice(id: await self.pageMenu.show(ask, in: browser))
@@ -518,6 +529,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.onLocate = { [weak self] kind, id in self?.locateAsset(kind: kind, id: id) }
         assetStrip.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
         assetStrip.onRetry = { [weak self] in self?.retrySources() }
+        if editing != nil { assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) } }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
         assetStrip.onAllowPhotos = { [weak self] in self?.allowPhotosAccess() }
@@ -1125,6 +1137,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         photosItem.target = self
         let lightroomItem = assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(importSelectedFromLightroom), keyEquivalent: "")
         lightroomItem.target = self
+        if isDocumentWindow { MainMenu.add("Copy Imported Files into Book", #selector(toggleCopiesImports), to: assets).target = self }
         assets.addItem(.separator())
         let retryItem = assets.addItem(withTitle: "Retry", action: #selector(retrySources), keyEquivalent: "")
         retryItem.target = self
@@ -1132,7 +1145,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         locateItem.target = self
         let folderItem = assets.addItem(withTitle: "Locate Folder…", action: #selector(locateMissingAssets), keyEquivalent: "")
         folderItem.target = self
-        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = assets
+        menu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu = assets
     }
 
     /// The menu's Locate…, for the strip's selection: one asset, or none to disable the item.
@@ -1186,9 +1199,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
         canvas.document.integralSheetFrames = !presentation.usesDocumentSurface
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
-        canvas.document.onSelect = { [weak self] index in
-            self?.select(index)
+        canvas.document.onSelect = { [weak self] index, point in
+            self?.select(index, at: point)
         }
+        canvas.document.onArrowKey = { [weak self] in self?.step($0) }
         if engine.forwardsClicks {
             // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
             canvas.document.onSelectedClick = { [weak self] index, point in
@@ -1346,12 +1360,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             forgetQueued()
             abandonLayoutPreviewBatch()
             tileClock = TileClock(sheet: index)
+            selectedSide = nil
         }
         let previous = coordinator.requested
         let effects = coordinator.select(index, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
         if coordinator.requested == index {
             if canvas.document.selection != index { canvas.document.selection = index }
             sidebar.sync()
+            showPageOutline()
         }
         perform(effects)
         // The inspector follows the selection: its state queries are reads, so they never block the handoff.
@@ -1481,6 +1497,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
             if effects.isEmpty, live() {
                 self.placeBrowser()
+                self.matchSelectedPage()
+                self.showPageOutline()
                 // A new editor page holds the app's backups before it is shown, or a click replayed into it opens a
                 // field that does not offer them.
                 self.whenDraftsSeeded { [weak self] in
@@ -1509,7 +1527,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         started = ProcessInfo.processInfo.systemUptime
         page.afterActions { [weak self] in
             guard self?.pending == command.id else { return }
-            page.send(PageAsksOpenSheet(spread: ids[index]), timeout: .seconds(60), mustGo: true) { [weak self] result in
+            page.send(PageAsksOpenSheet(spread: ids[index], page: self?.selectedSide?.rawValue), timeout: .seconds(60), mustGo: true) { [weak self] result in
                 guard let self, let command = self.coordinator.acknowledgeReply(command.id) else { return }
                 if case .failure = result, self.sidebar.state?.ids.contains(ids[index]) != true {
                     return self.perform(self.coordinator.openOvertaken(command, sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy))
@@ -1939,11 +1957,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // While the service starts over, or once the window has given up on it, nothing that changes the book runs.
         if !acceptsEdits, let action = menuItem.action, [
             #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
-            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset),
+            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset), #selector(toggleCopiesImports),
         ].contains(action) { return false }
         if let offered = offersPresentation(menuItem) { return offered }
+        if menuItem.action == #selector(toggleCopiesImports) {
+            menuItem.state = assets?.importPolicy == "link" ? .off : .on
+            return editing != nil && assets != nil
+        }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
+        if menuItem.action == #selector(runSpreadCommand(_:)) { return canRun(menuItem.representedObject as? String ?? "") }
+        if menuItem.action == #selector(checkBook) { return coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
+        if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsVisible ? "Hide Assets" : "Show Assets" }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }
         if menuItem.action == #selector(chooseAssetsMode(_:)) {
             menuItem.state = menuItem.representedObject as? String == assetsMode.rawValue ? .on : .off
@@ -2372,6 +2397,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func close() {
+        statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
         restartTask?.cancel()

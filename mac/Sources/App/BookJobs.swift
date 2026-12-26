@@ -50,6 +50,8 @@ final class BookJobs {
     /// The previews of photos without a file (Apple Photos, Lightroom) the service is fetching, as it reports them
     /// (`previewProgress`); nil once none are. The status bar shows it while no export or check shows its own.
     private(set) var previewsLoading: ServiceProgress? { didSet { book.chromeChanged() } }
+    /// The files that are being copied into the book.
+    var importing: ServiceProgress? { didSet { book.chromeChanged() } }
     private var destination: URL?
     private var cancelRequested = false
     /// The export request in flight, which cancelling names.
@@ -310,7 +312,22 @@ final class BookJobs {
         Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
+    /// Check Book: the findings show when it is done.
+    func checkByHand() {
+        showsFindings = true
+        runCheck()
+    }
+    private var showsFindings = false
+
     private func check(_ run: CheckRun) async {
+        await look(run)
+        guard showsFindings, !checking, report != nil, !book.coordinator.isClosing else { return }
+        showsFindings = false
+        book.refreshChrome()
+        book.statusBar.presentFindings()
+    }
+
+    private func look(_ run: CheckRun) async {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let editing = book.editing {

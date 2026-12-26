@@ -52,7 +52,7 @@ func makeMainMenu() -> NSMenu {
     edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
                  keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
     edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+    menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
     return menu
 }
 
@@ -115,7 +115,7 @@ do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
 // Whoever takes this for the Node that the Electron app can be is told that it is not.
 guard ProcessInfo.processInfo.environment["ELECTRON_RUN_AS_NODE"] == nil,
       let options = LaunchOptions(CommandLine.arguments.filter { !DocumentLaunch.flags.contains($0) }, needsService: documentLaunch == nil) else {
-    fputs("Usage: ImageFlow [--work DIR] [--user-data DIR] [--state DIR] [--copies DIR] [--book PATH]… or ImageFlow --document-service --work DIR --node PATH --service PATH (see mac/run.mjs)\n", stderr)
+    fputs("Usage: ImageFlow [--work DIR] [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]… or ImageFlow --document-service --work DIR --node PATH --service PATH (see mac/run.mjs)\n", stderr)
     exit(2)
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }

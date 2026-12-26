@@ -1,0 +1,162 @@
+import Foundation
+import ImageFlowSyncSetup
+import Observation
+
+/// The panes of Settings, as tabs of its window.
+public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
+    case general, sources, sync, agents
+    public var id: String { rawValue }
+    public var title: String { rawValue.capitalized }
+    public var symbol: String {
+        switch self { case .general: "gearshape"; case .sources: "photo.on.rectangle"; case .sync: "arrow.triangle.2.circlepath"; case .agents: "sparkles" }
+    }
+}
+
+/// What the panes of Settings show and ask for (`SettingsPaneView`).
+@MainActor @Observable
+public final class AppSettingsState {
+    public enum SyncChoice: String, CaseIterable, Sendable {
+        case off, iCloud, folder
+        public var title: String {
+            switch self { case .off: "Off"; case .iCloud: "iCloud"; case .folder: "Folder" }
+        }
+        public init(_ setting: SyncSetting?) {
+            switch setting { case nil: self = .off; case .iCloud: self = .iCloud; case .folder: self = .folder }
+        }
+    }
+
+    // MARK: General
+    public var appearance: AppAppearance = .system
+    public var version = ""
+
+    // MARK: Sources (macOS)
+    /// nil: not looked at yet.
+    public var lightroom: LightroomFacts?
+    public var lightroomIcon: URL?
+    public var lightroomError: String?
+    public var lightroomNotice: String?
+    public var isLightroomBusy = false
+    /// The access to the Photos library, as desktop/photos-library.ts names it.
+    public var photosAccess: String?
+    public var photosIcon: URL?
+
+    // MARK: Agent access (macOS)
+    public var agentsEnabled = false
+    public var agentsStatus = "Off"
+    public var agentsHasProblem = false
+    public var agentApps: [AgentAppRow] = []
+    /// The app ImageFlow is being added to.
+    public var addingTo: String?
+    public var agentNotice: String?
+    public var agentError: String?
+    public var hasCopiedConfiguration = false
+
+    // MARK: Sync
+    public var syncChoice: SyncChoice = .off
+    public var canChooseICloud = false
+    public var folderName = ""
+    public var folderPath = ""
+    public var syncStatus = "Off"
+    public var syncHasProblem = false
+    /// Whose iCloud, in words; nil when books do not sync through iCloud.
+    public var syncAccount: String?
+    public var syncWayOut: SyncWayOut?
+    public var syncAutomatically = true
+    public var keepOriginals = true
+    public var syncIsConfigured = false
+
+    // MARK: Actions
+    @ObservationIgnored public var onSetAppearance: ((AppAppearance) -> Void)?
+    @ObservationIgnored public var onSource: ((SourceStatus.Action) -> Void)?
+    @ObservationIgnored public var onAddAgent: ((String) -> Void)?
+    @ObservationIgnored public var onCopyConfiguration: (() -> Void)?
+    @ObservationIgnored public var onSyncWayOut: ((SyncWayOut) -> Void)?
+    @ObservationIgnored public var onSetAgents: ((Bool) -> Void)?
+    @ObservationIgnored public var onChooseSync: ((SyncChoice) -> Void)?
+    @ObservationIgnored public var onChangeFolder: (() -> Void)?
+    @ObservationIgnored public var onSetAutomatically: ((Bool) -> Void)?
+    @ObservationIgnored public var onSetKeepOriginals: ((Bool) -> Void)?
+    @ObservationIgnored public var onManageSyncedBooks: (() -> Void)?
+
+    public init() {}
+
+    // MARK: - Test hooks (preserving DocumentTestControl JSON contract)
+
+    /// What the pane says.
+    public func texts(of pane: SettingsPane) -> [String] {
+        let list: [String?]
+        switch pane {
+        case .general: list = ["Appearance", appearance.title, "Version", version]
+        case .sources:
+            let photos = photosAccess.map(SourceStatus.init(photos:))
+            list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
+        case .sync:
+            list = ["Sync", "Keeps books the same on your Macs. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount]
+        case .agents:
+            list = ["Agent access", "Lets agents such as Claude Code and Codex on this Mac use the books that are open.", agentsStatus] + agentApps.flatMap { [$0.name, $0.stateText] } + [agentNotice, agentError]
+        }
+        return list.compactMap { $0 }.filter { !$0.isEmpty }
+    }
+    public var texts: [String] { SettingsPane.allCases.flatMap(texts(of:)) }
+
+    /// The buttons that go somewhere else or change another app.
+    public func buttonTitles(of pane: SettingsPane) -> [String] {
+        switch pane {
+        case .general: []
+        case .sources: [lightroom?.status.action?.title, lightroom?.canReinstall == true ? "Reinstall" : nil, photosAccess.map(SourceStatus.init(photos:))?.action?.title].compactMap { $0 }
+        case .sync: [syncWayOut?.title].compactMap { $0 } + enabledButtonTitles
+        case .agents: agentApps.compactMap { app in app.buttonTitle.map { $0 + ": " + app.name } } + [hasCopiedConfiguration ? "Copied" : "Copy MCP Configuration"]
+        }
+    }
+    /// Presses one of `buttonTitles(of:)`, or chooses an appearance.
+    @discardableResult
+    public func press(_ title: String, in pane: SettingsPane) -> Bool {
+        if pane == .general, let next = AppAppearance.allCases.first(where: { $0.title == title }) { onSetAppearance?(next); return true }
+        guard buttonTitles(of: pane).contains(title) else { return false }
+        switch pane {
+        case .general: return false
+        case .sources:
+            let action = title == "Reinstall" ? .installPlugin : [lightroom?.status.action, photosAccess.map(SourceStatus.init(photos:))?.action].compactMap { $0 }.first { $0.title == title }
+            guard let action else { return false }
+            onSource?(action)
+        case .sync:
+            guard let way = syncWayOut, way.title == title else { return choose(buttonTitle: title) }
+            onSyncWayOut?(way)
+        case .agents:
+            if let app = agentApps.first(where: { title == ($0.buttonTitle ?? "") + ": " + $0.name }) { onAddAgent?(app.id) } else { onCopyConfiguration?() }
+        }
+        return true
+    }
+
+    public var chosenButtonTitles: [String] {
+        var titles: [String] = [syncChoice.title]
+        if syncAutomatically { titles.append("Sync automatically") }
+        if keepOriginals { titles.append("Keep originals on this Mac") }
+        return titles
+    }
+
+    public var enabledButtonTitles: [String] {
+        var titles: [String] = ["Off"]
+        if canChooseICloud || syncChoice == .iCloud { titles.append("iCloud") }
+        titles.append("Folder")
+        if syncChoice == .folder { titles.append("Change…") }
+        if syncIsConfigured {
+            titles += ["Sync automatically", "Keep originals on this Mac", "Manage Synced Books…"]
+        }
+        return titles
+    }
+
+    @discardableResult
+    public func choose(buttonTitle title: String) -> Bool {
+        switch title {
+        case "Off": onChooseSync?(.off); return true
+        case "iCloud" where canChooseICloud || syncChoice == .iCloud: onChooseSync?(.iCloud); return true
+        case "Folder": onChooseSync?(.folder); return true
+        case "Change…" where syncChoice == .folder: onChangeFolder?(); return true
+        case "Sync automatically" where syncIsConfigured: onSetAutomatically?(!syncAutomatically); return true
+        case "Keep originals on this Mac" where syncIsConfigured: onSetKeepOriginals?(!keepOriginals); return true
+        case "Manage Synced Books…" where syncIsConfigured: onManageSyncedBooks?(); return true
+        default: return false
+        }
+    }
+}

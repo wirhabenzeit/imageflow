@@ -139,6 +139,10 @@ struct PageMenuChoice: Codable, Equatable {
     var id: String? = nil
 }
 
+struct PageSourceAnswer: Codable, Equatable {
+    var error: String? = nil
+}
+
 struct PageSelection: Codable, Equatable {
     let opened: Bool
     var reason: String? = nil
@@ -195,6 +199,11 @@ struct PagePending: Codable, Equatable {
 
 struct PageTyping: Codable, Equatable {
     let active: Bool
+}
+
+struct PageSelected: Codable, Equatable {
+    let spread: String
+    var page: String? = nil
 }
 
 struct PageCarrying: Codable, Equatable {
@@ -266,6 +275,41 @@ struct AppAsksStartPresentation: AppAsk {
     typealias Reply = PageActionResult
     static let operation = "startPresentation"
     let spread: String
+}
+
+struct AppAsksArrowKey: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "arrowKey"
+    let key: String
+}
+
+struct AppAsksShowLayouts: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "showLayouts"
+}
+
+struct AppAsksShowNotice: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "showNotice"
+    let text: String
+    let isError: Bool
+}
+
+struct AppAsksSourceAction: AppAsk {
+    typealias Reply = PageSourceAnswer
+    static let operation = "sourceAction"
+    let action: String
+    let kind: String
+    let id: String
+}
+
+struct AppAsksChooseFiles: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "chooseFiles"
+    let kind: String
+    let spread: String
+    let box: String
+    var page: String? = nil
 }
 
 struct PageAsksPing: PageAsk {
@@ -359,6 +403,14 @@ struct PageAsksOpenSheet: PageAsk {
     typealias Reply = PageOpenedSheet
     static let operation = "openSheet"
     let spread: String
+    var page: String? = nil
+}
+
+struct PageAsksSelectPage: PageAsk {
+    typealias Reply = PageActionResult
+    static let operation = "selectPage"
+    let spread: String
+    let page: String
 }
 
 struct PageAsksPresentationZoom: PageAsk {
@@ -385,6 +437,11 @@ enum PageEventPending: PageEvent {
 enum PageEventTyping: PageEvent {
     typealias State = PageTyping
     static let operation = "typing"
+}
+
+enum PageEventSelection: PageEvent {
+    typealias State = PageSelected
+    static let operation = "selection"
 }
 
 enum PageEventMarks: PageEvent {

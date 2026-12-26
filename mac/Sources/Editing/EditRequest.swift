@@ -138,6 +138,8 @@ public struct EditOperation: Equatable, Sendable {
             return .record(entry)
         }))])
     }
+    /// Whether files that are imported from now on stay where they are ("link") or are copied into the book ("copy").
+    public static func importMode(_ mode: String) -> EditOperation { EditOperation("set_import_mode", [("mode", .text(ExactString(mode)))]) }
     /// Exchanges the two pages of a spread.
     public static func swapPages(_ spread: ExactString) -> EditOperation { EditOperation("swap_pages", [("spread", .text(spread))]) }
     /// Leaves one page of a spread blank. What it held stays in the spread.

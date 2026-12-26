@@ -5,6 +5,10 @@ import Foundation
 /// desktop/lightroom/launch.ts and plugin-install.ts do.
 public struct LightroomApp: Sendable {
     static let name = "Adobe Lightroom Classic"
+    /// Where its installer puts it, in a folder of applications.
+    public static func application(in applications: [URL]) -> URL? {
+        applications.map { $0.appendingPathComponent("\(name)/\(name).app", isDirectory: true) }.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
     static let pluginFolder = "ImageFlow.lrplugin"
 
     /// The plugin this app brings, and Lightroom's folder of plugins, which it loads without asking.
@@ -17,6 +21,10 @@ public struct LightroomApp: Sendable {
         self.init(bundled: resources.appendingPathComponent(Self.pluginFolder, isDirectory: true),
                   modules: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Adobe/Lightroom/Modules", isDirectory: true), run: Self.execute)
     }
+    /// For checks: another home, and `run` in place of real programs.
+    public init(resources: URL, home: URL, run: @escaping @Sendable (_ program: String, _ arguments: [String]) async -> Bool) {
+        self.init(bundled: resources.appendingPathComponent(Self.pluginFolder, isDirectory: true), modules: home.appendingPathComponent("Library/Application Support/Adobe/Lightroom/Modules", isDirectory: true), run: run)
+    }
     init(bundled: URL, modules: URL, run: @escaping @Sendable (String, [String]) async -> Bool) { (self.bundled, self.modules, self.run) = (bundled, modules, run) }
 
     public struct Failure: LocalizedError, Equatable { public let errorDescription: String?; init(_ text: String) { errorDescription = text } }
@@ -27,7 +35,7 @@ public struct LightroomApp: Sendable {
             throw Failure("Lightroom Classic was not found on this Mac. Open it yourself, with the ImageFlow plugin installed.")
         }
     }
-    func isRunning() async -> Bool { await run("/usr/bin/pgrep", ["-x", Self.name]) }
+    public func isRunning() async -> Bool { await run("/usr/bin/pgrep", ["-x", Self.name]) }
 
     private static func execute(_ program: String, _ arguments: [String]) async -> Bool {
         await withCheckedContinuation { continuation in

@@ -209,6 +209,9 @@ final class BookEditing: DocumentHistory {
     private(set) var refusals: (count: Int, words: String) = (0, "")
     /// What the last import or relinking came to, for the checks: the status line may say something else by then.
     var sourceWords = ""
+    /// Told how many of the files of an import are in the book so far, and nil at its end.
+    var onCopied: (((done: Int, total: Int)?) -> Void)?
+    var isCopying = false
 
     /// The book with the last edit of the app's controls in it.
     private(set) var lastApplied: BookRevision?

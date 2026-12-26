@@ -24,7 +24,7 @@ struct BookImport: Sendable {
     }
 
     /// Makes the copies. Throws after having taken away what it made.
-    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder) throws -> BookImport {
+    static func staged(_ files: [FileToCopy], in folder: String, _ state: StateFolder, copied: (Int) -> Void = { _ in }) throws -> BookImport {
         guard files.allSatisfy({ id($0.path) != nil }) else { throw BookError.invalidChange("These files cannot be copied into the book.") }
         let name = BookFiles.newName(), own = BookImport(staging: BookPath.stagingPrefix + stagingName + name + ".tmp", paths: files.map(\.path), record: state.path + "/" + stagingName + name + ".json")
         do {
@@ -32,7 +32,7 @@ struct BookImport: Sendable {
             try BookFiles.replace(own.record, with: text)
             try BookFiles.syncDirectory(state.path)
             try BookFiles.makeNewFolder(folder + "/" + own.staging, mode: 0o755)
-            for file in files {
+            for (count, file) in files.enumerated() {
                 let copy = folder + "/" + own.place(of: file.path)
                 // Only what is in it: neither a lock nor the permissions of the original.
                 guard copyfile(file.original, copy, nil, copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL)) == 0 else { throw BookFiles.failure("Copying", file.original) }
@@ -41,6 +41,7 @@ struct BookImport: Sendable {
                 var info = stat()
                 if stat(file.original, &info) == 0 { _ = utimensat(AT_FDCWD, copy, [info.st_atimespec, info.st_mtimespec], 0) }
                 try BookFiles.syncFile(copy)
+                copied(count + 1)
             }
         } catch {
             own.takeBack(in: folder)

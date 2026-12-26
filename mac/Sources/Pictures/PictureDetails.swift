@@ -6,6 +6,8 @@ public struct PictureDetails: Equatable, Sendable {
     public var problem: String?
     /// There is a preview to draw it from, whatever its state.
     public var isDrawn = false
+    /// Its library has a newer version, which did not come yet.
+    public var isOutOfDate = false
     /// A small picture on this Mac; nil until it is made, or where there is no preview.
     public var thumbnail: URL?
     /// The file, or the preview that stands in for it.
@@ -23,6 +25,7 @@ public struct PictureDetails: Equatable, Sendable {
 
     init(_ report: PictureReport, _ fact: PictureFact?) {
         self.init(report.state, problem: report.state == .available ? nil : report.problem)
+        isOutOfDate = report.isOutOfDate
         guard let fact else {
             estimate(report.modified)
             return

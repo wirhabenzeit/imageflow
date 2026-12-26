@@ -13,7 +13,7 @@ public struct TemplateError: Error, Equatable, LocalizedError {
 public enum Span: String, Sendable { case spread, page }
 public enum PageSide: String, CaseIterable, Sendable {
     case left, right
-    var opposite: PageSide { self == .left ? .right : .left }
+    public var opposite: PageSide { self == .left ? .right : .left }
 }
 
 /// One parameter a template declares, with what limits its value and what its control needs.

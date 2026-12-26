@@ -34,6 +34,7 @@ final class EmptyBookView: NSView {
         super.init(frame: .zero)
         isHidden = true
         setAccessibilityIdentifier("empty-book")
+        host.sizingOptions = [.intrinsicContentSize]
         host.translatesAutoresizingMaskIntoConstraints = false
         addSubview(host)
         NSLayoutConstraint.activate([

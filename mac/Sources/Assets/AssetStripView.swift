@@ -134,6 +134,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onLocateFolder: (() -> Void)?
     /// Retry, the repair menu item while no provider offers anything better.
     var onRetry: (() -> Void)?
+    /// The photos' library is to hand them over anew.
+    var onRefresh: (([String]) -> Void)?
     /// Show in Lightroom Classic, for chosen photos of a reachable catalog.
     var onShowInLightroom: ((AssetKind, [String]) -> Void)?
     /// Open Lightroom Classic, the repair menu item while its photos are offline.
@@ -381,6 +383,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.onClearEmptyState = { [weak self] in self?.clearEmptyState() }
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
 
+        // Its place is the bar's: with sizes of its own SwiftUI and Auto Layout change each other without end.
+        barHost.sizingOptions = []
         barHost.translatesAutoresizingMaskIntoConstraints = false
         barView.addSubview(barHost)
 
@@ -388,6 +392,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
 
+        emptyHost.sizingOptions = [.intrinsicContentSize]
         emptyHost.translatesAutoresizingMaskIntoConstraints = false
         emptyHost.isHidden = true
         addSubview(emptyHost)
@@ -1488,6 +1493,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
                 onShowInLightroom(.photo, lightroom.map(\.id))
             })
         }
+        let reachable = lightroom.filter { $0.sourceState == nil || $0.sourceState == "available" }
+        if !reachable.isEmpty, let onRefresh {
+            menu.addItem(AssetMenuItem("Refresh from Lightroom Classic") { onRefresh(reachable.map(\.id)) })
+        }
         if offers("launch"), let onLaunchLightroom {
             menu.addItem(AssetMenuItem("Open Lightroom Classic") { onLaunchLightroom() })
         }
@@ -1547,6 +1556,17 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         panel.makeKeyAndOrderFront(nil)
         panel.reloadData()
     }
+
+    /// Quick Look of an asset of the tab on show, which it selects; false if there is no file to show.
+    func quickLook(id: String) -> Bool {
+        select(ids: [id])
+        guard previewAssets.contains(where: { $0.id == id }) else { return false }
+        window?.makeFirstResponder(collectionView)
+        showQuickLook()
+        return true
+    }
+
+    var isQuickLookOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
     private func reloadQuickLookIfOpen() {
         guard let panel = previewPanel, panel.isVisible else { return }

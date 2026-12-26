@@ -285,6 +285,8 @@ final class PhotosBridgeTests: XCTestCase {
         XCTAssertEqual(fake.status, "denied")
         XCTAssertFalse(PhotosLibraries.make(["IMAGEFLOW_FAKE_PHOTOS": fixture.path]) is FakePhotosLibrary)
         XCTAssertFalse(PhotosLibraries.make(["IMAGEFLOW_TEST_CONTROL": "1"]) is FakePhotosLibrary)
+        // A fixture that cannot be read never means the user's library.
+        XCTAssertEqual((PhotosLibraries.make(["IMAGEFLOW_TEST_CONTROL": "1", "IMAGEFLOW_FAKE_PHOTOS": fixture.path + ".gone"]) as? FakePhotosLibrary)?.status, "unsupported-build")
     }
 
     func testExifOffsetsAreReadAsPhotoKitsAddonReadsThem() {

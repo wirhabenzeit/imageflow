@@ -48,6 +48,22 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(view.magnification, 1)
     }
 
+    /// The canvas reaches under the toolbar: a sheet of which no more than a strip can be seen comes into view.
+    func testASheetUnderTheToolbarScrollsClearOfIt() {
+        let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 700, height: 900), sheets: 6)
+        view.additionalSafeAreaInsets.top = 60
+        view.contentView.contentInsets.top = 60
+        let frame = view.document.sheetFrames[2]
+        let mostlyShown = CGPoint(x: 0, y: frame.minY - 60 + frame.height / 3)
+        view.contentView.scroll(to: mostlyShown)
+        view.focusSheetForEditing(2)
+        XCTAssertEqual(view.contentView.bounds.origin.y, mostlyShown.y, accuracy: 0.5, "a sheet mostly in view stays put")
+        view.contentView.scroll(to: CGPoint(x: 0, y: frame.maxY - 70))
+        view.focusSheetForEditing(2)
+        XCTAssertEqual(view.uncoveredRect.minY, frame.minY, accuracy: 0.5)
+        XCTAssertEqual(view.magnification, 1)
+    }
+
     func testEditingASheetTallerThanTheViewportZoomsToFit() {
         let (_, view) = makeCanvas(NSRect(x: 100, y: 200, width: 800, height: 350), sheets: 6)
         view.focusSheetForEditing(2)

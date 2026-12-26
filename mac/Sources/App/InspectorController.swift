@@ -95,11 +95,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
-    /// The View menu items the caller hands over: the ⌃⌘I toggle and the Inspector submenu of modes. The
+    /// The View menu items the caller hands over: the ⌥⌘I item and the Inspector submenu of modes. The
     /// pane's own toggle lives in the window's toolbar (`WindowToolbar`), which calls the same actions.
     func installControls(menu viewMenu: NSMenu) {
-        let item = viewMenu.addItem(withTitle: "Toggle Inspector", action: #selector(toggle), keyEquivalent: "i")
-        item.keyEquivalentModifierMask = [.control, .command]
+        let item = viewMenu.addItem(withTitle: "Hide Inspector", action: #selector(toggle), keyEquivalent: "i")
+        item.keyEquivalentModifierMask = [.option, .command]
         item.target = self
         viewMenu.addItem(withTitle: "Inspector", action: nil, keyEquivalent: "").submenu =
             PanelPreferences.modeMenu("Inspector", target: self, action: #selector(chooseMode(_:)), compactKey: "i")
@@ -125,6 +125,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         if menuItem.action == #selector(chooseMode(_:)) {
             menuItem.state = menuItem.representedObject as? String == mode.rawValue ? .on : .off
         }
+        if menuItem.action == #selector(toggle) { menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector" }
         return true
     }
 

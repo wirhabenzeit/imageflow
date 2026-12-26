@@ -15,7 +15,7 @@ final class BookDocumentWindow: NSWindow {
 
     override func becomeMain() {
         super.becomeMain()
-        if let menuBar { NSApp.mainMenu = menuBar }
+        if let menuBar { MainMenu.show(menuBar) }
     }
 
     /// A field is being typed in from here on, or not any more.
@@ -63,12 +63,18 @@ final class BookDocumentWindow: NSWindow {
         if let manager = typing.undoManager, manager.canRedo { manager.redo() } else { NSSound.beep() }
     }
 
+    /// Edit › Delete without a text: the spread that is selected in the list. A text, and the page, take the command before the window.
+    @objc func delete(_ sender: Any?) { document?.book?.deleteSelectedSpread() }
+    private func offersDelete() -> Bool { document?.book.map { $0.sidebar.hasFocus && $0.canRun("delete") } ?? false }
+
     private func isHistory(_ action: Selector?) -> Bool { action == #selector(undoBook(_:)) || action == #selector(redoBook(_:)) }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        isHistory(item.action) ? offersHistory(item) : super.validateMenuItem(item)
+        if item.action == #selector(delete(_:)) { return offersDelete() }
+        return isHistory(item.action) ? offersHistory(item) : super.validateMenuItem(item)
     }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
+        if item.action == #selector(delete(_:)) { return offersDelete() }
+        return isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
     }
     private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if NSApp.keyWindow.map({ $0 !== self }) ?? false || typingInPage {
@@ -96,18 +102,9 @@ enum DocumentMenu {
     }
     private static let open = ("Open…", #selector(NSDocumentController.openDocument(_:)), "o")
 
-    /// In the app menu, before Quit.
-    @MainActor
-    private static func addSettings(to menu: NSMenu) {
-        guard let app = menu.items.first?.submenu else { return }
-        app.insertItem(NSMenuItem(title: "Settings…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: ","), at: 0)
-        app.insertItem(.separator(), at: 1)
-    }
-
     /// The document's commands, before the window's own in File.
     @MainActor
-    static func addCommands(to menu: NSMenu) {
-        addSettings(to: menu)
+    static func addCommands(to menu: NSMenu, of book: BookWindowController) {
         for item in menu.items.compactMap(\.submenu).flatMap(\.items) {
             if item.action == Selector(("undo:")) { item.action = #selector(BookDocumentWindow.undoBook(_:)) }
             if item.action == Selector(("redo:")) { item.action = #selector(BookDocumentWindow.redoBook(_:)) }
@@ -119,11 +116,11 @@ enum DocumentMenu {
         file.addItem(.separator())
         file.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = sync()
         // After Edit, as in the Electron app; the messages about packages name this path.
-        let book = NSMenu(title: "Book"), template = NSMenu(title: "Template"), item = NSMenuItem(title: "Book", action: nil, keyEquivalent: "")
+        let bookMenu = NSMenu(title: "Book"), template = NSMenu(title: "Template"), bookItem = MainMenu.item(bookMenu)
         template.addItem(withTitle: "Rebuild Template Dependencies", action: #selector(BookDocument.rebuildTemplateDependencies(_:)), keyEquivalent: "")
-        book.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
-        item.submenu = book
-        menu.insertItem(item, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
+        bookMenu.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
+        book.installBookCommands(menu: bookMenu)
+        menu.insertItem(bookItem, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
     }
 
     /// As the Electron app's.
@@ -137,21 +134,41 @@ enum DocumentMenu {
         menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Set Up Sync…", action: #selector(DocumentAppDelegate.showSettings(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Set Up Sync…", action: #selector(DocumentAppDelegate.showSyncSettings(_:)), keyEquivalent: "")
         return menu
+    }
+
+    /// A menu bar with only Edit: `MainMenu` adds the app's menu, Window and Help.
+    @MainActor
+    static func editBar() -> NSMenu {
+        let menu = makeMainMenu()
+        menu.removeItem(at: 0)
+        guard let edit = menu.items.first?.submenu, let last = edit.items.firstIndex(where: { $0.action == #selector(NSText.selectAll(_:)) }) else { return menu }
+        // The text's own, and the selected spread's while the list of spreads has the keys (`BookDocumentWindow`).
+        edit.insertItem(NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""), at: last)
+        return menu
+    }
+
+    /// Set here, or AppKit adds one of its own to every menu bar.
+    @MainActor
+    static func addFullScreen(to view: NSMenu) {
+        if !view.items.isEmpty { view.addItem(.separator()) }
+        MainMenu.add("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command], to: view)
     }
 
     /// The menu bar while no book is open.
     @MainActor
     static func withoutBook() -> NSMenu {
-        let menu = makeMainMenu(), file = NSMenu(title: "File"), item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
-        addSettings(to: menu)
-        fill(file, [open])
+        let menu = editBar(), file = NSMenu(title: "File")
+        fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w")])
         file.addItem(.separator())
         // A book that is only in the storage is found without another one open.
         file.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
-        item.submenu = file
-        menu.insertItem(item, at: 1)
+        menu.insertItem(MainMenu.item(file), at: 0)
+        // Of the window in front, as Settings.
+        let view = NSMenu(title: "View")
+        addFullScreen(to: view)
+        menu.addItem(MainMenu.item(view))
         return menu
     }
 }

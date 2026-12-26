@@ -5,6 +5,7 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowEditing
 import ImageFlowSyncSetup
+import ImageFlowUI
 
 /// Checks drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`, as `TestControl` does with `--document-service`: JSON lines on stdin, each
 /// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
@@ -28,6 +29,8 @@ import ImageFlowSyncSetup
 ///   {"cmd":"picture","book":…,"path":…}          saves a picture of the window
 ///   {"cmd":"type","book":…,"text":…}             types into a text field; "typed" returns its text, "endTyping" leaves it
 ///   {"cmd":"agents","on":true}                   the switch for agents in Settings, if "on" is there; answers what the window says, and saves a picture of it to "path"
+///   {"cmd":"agentStatus","book":…,"click":true}  the agents in the status bar of the book, null while they are off; a click opens their settings
+///   {"cmd":"settings","pane":"sources","press":"Install Plugin"}  a pane of Settings, and one of its buttons; answers what the pane says, and saves a picture of the window to "path"; "close" closes it
 ///   {"cmd":"syncSettings","choose":"Folder","folder":…}  a choice of Settings → Sync, if there is one; answers what the window says, and saves a picture of it to "path"
 ///   {"cmd":"sync","book":…,"click":true}         what the window shows of the book's sync, and whether a synced version would wait for the user; clicks on it first, and saves a picture of the status bar to "path"
 ///   {"cmd":"print","path":…}                     the Finder's Print
@@ -162,14 +165,23 @@ final class DocumentTestControl {
             field?.removeFromSuperview()
         case "agents":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
-            app.showSettings(nil)
+            app.connectAgent(nil)
             guard let content = app.settings.window?.contentView else { throw EditorError("No settings") }
             if let on = command["on"] as? Bool, on != app.settings.state.agentsEnabled { app.settings.setAgents(on) }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
             return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": app.settings.state.agentsEnabled, "texts": app.settings.state.texts, "clients": app.agents.clients.map(\.name)]
+        case "settings":
+            guard let app = NSApp.delegate as? DocumentAppDelegate, let window = app.settings.window else { throw EditorError("No app") }
+            if let pane = SettingsPane(rawValue: text("pane")) { app.settings.select(pane) }
+            if command["close"] as? Bool == true { window.performClose(nil) }
+            let pane = app.settings.pane, state = app.settings.state
+            if let title = command["press"] as? String, !state.press(title, in: pane) { throw EditorError("No button " + title) }
+            if !text("path").isEmpty, let frame = window.contentView?.superview { try Self.draw(frame, to: text("path")) }
+            return ["pane": pane.rawValue, "title": window.title, "isVisible": window.isVisible, "isKey": window.isKeyWindow, "size": [window.frame.width, window.frame.height], "texts": state.texts(of: pane),
+                    "buttons": state.buttonTitles(of: pane), "tabs": window.toolbar?.items.map(\.label) ?? [], "isDark": NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, "outside": Outside.opened]
         case "syncSettings":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
-            app.showSettings(nil)
+            app.showSyncSettings(nil)
             guard let content = app.settings.window?.contentView else { throw EditorError("No settings") }
             if let title = command["choose"] as? String {
                 SettingsWindow.folder = (command["folder"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -242,6 +254,20 @@ final class DocumentTestControl {
             guard let image = WindowPicture.of(window, .boundsIgnoreFraming),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }
             try png.write(to: URL(fileURLWithPath: text("path")))
+        case "menus": return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }, "outside": Outside.opened, "dock": DockProgress.shown]
+        case "agentStatus":
+            guard let bar = try document(command).book?.statusBar else { throw EditorError("No window") }
+            if command["click"] as? Bool == true { bar.chrome.onShowAgents() }
+            return ["shown": bar.chrome.agents ?? NSNull(), "tooltip": bar.chrome.agentsTooltip]
+        case "menu":
+            // As a click does: `path` is the titles from the menu bar down.
+            var items = Self.updated(NSApp.mainMenu), chosen: NSMenuItem?
+            for title in command["path"] as? [String] ?? [] {
+                guard let next = items.first(where: { $0.title == title && !$0.isSeparatorItem }) else { throw EditorError("No menu item " + title) }
+                (chosen, items) = (next, Self.updated(next.submenu))
+            }
+            guard let item = chosen, let action = item.action, let target = menuTarget(item), isOffered(item) else { return ["enabled": false] }
+            return ["enabled": true, "done": NSApp.sendAction(action, to: target, from: item)]
         case "quit": DocumentAppDelegate.requestQuit()
         default: throw EditorError("Unknown command")
         }
@@ -255,6 +281,44 @@ final class DocumentTestControl {
         while let one = next, !one.responds(to: item.action!) { next = one.nextResponder }
         let target: AnyObject? = next ?? window.windowController?.document as AnyObject?
         return target?.responds(to: item.action!) == true ? target : nil
+    }
+    private static func updated(_ menu: NSMenu?) -> [NSMenuItem] {
+        menu?.update()
+        return menu?.items ?? []
+    }
+    /// The window whose menu bar is shown, or the one that is in front of all.
+    private var menuWindow: NSWindow? {
+        NSApp.keyWindow ?? controller.books.lazy.compactMap { $0.book?.window as? BookDocumentWindow }.first { $0.menuBar === NSApp.mainMenu } ?? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain }
+    }
+    private func menuTarget(_ item: NSMenuItem) -> AnyObject? {
+        if let target = item.target { return target }
+        guard let action = item.action else { return nil }
+        let candidates: [AnyObject?] = [menuWindow.flatMap { target(item, $0) }, controller, NSApp, NSApp.delegate]
+        return candidates.compactMap(\.self).first { $0.responds(to: action) }
+    }
+    private func isOffered(_ item: NSMenuItem) -> Bool {
+        guard item.submenu == nil else { return true }
+        guard let target = menuTarget(item) else { return false }
+        // AppKit has asked them itself, whatever window has the keys.
+        if item.target == nil, target === controller || target === NSApp { return item.isEnabled }
+        if let target = target as? NSMenuItemValidation { return target.validateMenuItem(item) }
+        return (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
+    }
+    private func describe(_ item: NSMenuItem) -> [String: Any] {
+        if item.isSeparatorItem { return ["title": "-"] }
+        let keys: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let names = ["\u{F700}": "↑", "\u{F701}": "↓"]
+        // The validation sets the title.
+        let isEnabled = isOffered(item)
+        var words: [String: Any] = ["title": item.title, "enabled": isEnabled]
+        if !item.keyEquivalent.isEmpty {
+            let isShifted = item.keyEquivalent != item.keyEquivalent.lowercased()
+            words["key"] = keys.filter { item.keyEquivalentModifierMask.contains($0.0) || $0.0 == .shift && isShifted }.map(\.1).joined() + (names[item.keyEquivalent] ?? item.keyEquivalent.uppercased())
+        }
+        if item.state == .on { words["on"] = true }
+        if item.isHidden { words["hidden"] = true }
+        if item.submenu != nil { words["items"] = Self.updated(item.submenu).map { describe($0) } }
+        return words
     }
     /// As a menu asks.
     private func offer(_ item: NSMenuItem, _ window: NSWindow) -> Bool {

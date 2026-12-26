@@ -16,9 +16,9 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 460), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         super.init(window: window)
         window.title = "Synced Books"
-        (window.isReleasedWhenClosed, window.isRestorable, window.minSize) = (false, false, NSSize(width: 620, height: 280))
+        (window.isReleasedWhenClosed, window.isRestorable, window.isExcludedFromWindowsMenu, window.minSize) = (false, false, true, NSSize(width: 620, height: 280))
         window.delegate = self
-        state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSettings(_:)), to: nil, from: nil) }
+        state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         state.onCleanUp = { [weak self] in self?.clean() }
         state.onPerform = { [weak self] action, id in _ = self?.perform(action, id) }
         let host = NSHostingView(rootView: SyncedBooksContentView(state: state))

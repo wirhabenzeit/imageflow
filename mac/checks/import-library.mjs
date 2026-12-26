@@ -162,6 +162,15 @@ try {
   assert.equal((await tell({ cmd: 'photos' })).imageRequests.length, 2, 'each picture is asked for once');
   assert.equal((await editing()).refused.count, 0);
   console.log('ok   Undo and Redo take the photos off the list and bring them back; every picture fetched once, by the app');
+
+  await lightroom.send([uuid(3), uuid(0)]);
+  const [sent] = (await until('the photo that was sent from Lightroom', async () => { const now = await added(); return now.length === 6 && now; })).at(-1);
+  assert.equal((await isThere(6)).length, 6);
+  await tell({ cmd: 'assets', op: 'select', ids: [sent] });
+  await tell({ cmd: 'assets', op: 'menu', choose: 'Refresh from Lightroom Classic' });
+  const asks = () => lightroom.jobs.filter(({ type }) => type === 'thumbnails' || type === 'render').flatMap(job => job.photos ?? job.uuids).length;
+  await until('its picture once more', async () => asks() === 5);
+  console.log('ok   Lightroom: Send to ImageFlow adds the photo that is new, and Refresh fetches its picture again');
   await request({ cmd: 'quit' });
   await ended;
   await lightroom.quit(true);

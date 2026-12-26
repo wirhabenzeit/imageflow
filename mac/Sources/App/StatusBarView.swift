@@ -53,8 +53,9 @@ final class StatusBarView: NSView {
         chrome.onShowFindings = { [weak self] in self?.showFindings() }
         chrome.onClickSync = { [weak book] in book?.sync?.click() }
         chrome.onCancelTransfer = { [weak book] in book?.sync?.cancelOriginals() }
+        chrome.onShowAgents = { NSApp.sendAction(#selector(DocumentAppDelegate.connectAgent(_:)), to: nil, from: nil) }
         chrome.onManageSyncedBooks = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncedBooks(_:)), to: nil, from: nil) }
-        chrome.onShowSyncSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSettings(_:)), to: nil, from: nil) }
+        chrome.onShowSyncSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         chrome.onStopSyncing = { NSApp.sendAction(#selector(BookDocument.stopSyncing(_:)), to: nil, from: nil) }
         book.chromeChanged()
     }
@@ -108,7 +109,7 @@ final class StatusBarView: NSView {
     /// the selected spread's position, and sync wording.
     func refreshState(from book: BookWindowController) {
         let jobs = book.jobs
-        let task = jobs.progress ?? jobs.previewsLoading
+        let task = jobs.progress ?? jobs.importing ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
 
         chrome.assetsMode = book.assetsMode
@@ -135,9 +136,21 @@ final class StatusBarView: NSView {
             chrome.checkBadge = nil
         }
 
+        let agents = AgentsAtWork.shown
+        if chrome.agents != agents { chrome.agents = agents }
+        let dock = "\(ObjectIdentifier(book))", moving = book.sync?.status?.fetching
+        DockProgress.show(dock + " export", jobs.progress.map { ($0.done, $0.total) })
+        DockProgress.show(dock + " import", jobs.importing.map { ($0.done, $0.total) })
+        DockProgress.show(dock + " originals", moving.map { ($0.done, $0.total) })
         if chrome.syncWords != book.sync?.words { chrome.syncWords = book.sync?.words }
         let sheets = book.canvas.document.sheets.count
         chrome.spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+    }
+
+    /// The findings of the check that the user asked for, also when they were on show already: they may be others.
+    func presentFindings() {
+        closeFindings()
+        showFindings()
     }
 
     /// Opens (or closes) the findings popover above the badge.
@@ -155,6 +168,11 @@ final class StatusBarView: NSView {
         let target = anchor.width > 0 ? anchor : NSRect(x: max(0, bounds.width - 120), y: 0, width: 80, height: bounds.height)
         next.show(relativeTo: target, of: self, preferredEdge: .maxY)
         popover = next
+    }
+
+    /// The window is gone, whatever was under way in it.
+    func end(of book: BookWindowController) {
+        for task in ["export", "import", "originals"] { DockProgress.show("\(ObjectIdentifier(book)) " + task, nil) }
     }
 
     func closeFindings() {

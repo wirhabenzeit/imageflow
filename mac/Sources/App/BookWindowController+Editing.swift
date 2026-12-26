@@ -12,6 +12,7 @@ extension BookWindowController {
         guard let editing else { return }
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
+        editing.onCopied = { [weak self] progress in self?.jobs.importing = progress.map { ServiceProgress(text: "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total) } }
         editing.onRefusal = { [weak self] message in
             self?.report(message)
             NSSound.beep()
@@ -149,6 +150,7 @@ extension BookWindowController {
             if isOther, canvas.document.sheets.isEmpty || ids.isEmpty { previewTask?.cancel() }
             arrange(sheets.state, dirty: [], placeholder: isOther ? placeholderSize : nil, animated: true)
         }
+        showPageOutline()
         findPreviews()
         if let drawing = editing.panels.drawing, drawing.number >= sheets.number, !canvas.document.sheets.isEmpty { refreshPreviewsSoon() }
         if isOther {
@@ -246,9 +248,9 @@ extension BookWindowController {
 
     func showLayouts(of sheet: String) {
         guard let panels = editing?.panels else { return }
-        let turn = inspector.layoutsTurn.ask()
+        let turn = inspector.layoutsTurn.ask(), page = selectedPage
         Task { [weak self] in
-            guard let answer = try? await panels.layouts(of: sheet), let self, let index = self.place(of: sheet), self.inspector.layoutsTurn.takes(turn) else { return }
+            guard let answer = try? await panels.layouts(of: sheet, page: page), let self, let index = self.place(of: sheet), self.inspector.layoutsTurn.takes(turn) else { return }
             self.inspector.applyLayouts(answer.state, for: index, revision: answer.revision)
         }
     }
@@ -257,9 +259,9 @@ extension BookWindowController {
         guard let panels = editing?.panels else { return }
         inspector.kept.show(sheet)
         let photo = inspector.selectedPlace(on: sheet)
-        let turn = inspector.inspectorTurn.ask()
+        let turn = inspector.inspectorTurn.ask(), page = selectedPage
         Task { [weak self] in
-            guard let answer = try? await panels.inspector(of: sheet, photo: photo), let self, let index = self.place(of: sheet), self.inspector.inspectorTurn.takes(turn) else { return }
+            guard let answer = try? await panels.inspector(of: sheet, page: page, photo: photo), let self, let index = self.place(of: sheet), self.inspector.inspectorTurn.takes(turn) else { return }
             self.inspector.applyInspector(answer.state, for: index, revision: answer.revision.id)
             self.sidebar.applyBookSettings(answer.state, revision: answer.revision.id)
         }
@@ -401,7 +403,7 @@ extension BookWindowController {
     func switchLayout(of sheet: String, page: String?, to definition: String, shown: PanelAnswer<LayoutsState>?, ifStale: EditRequest.StaleRule, in editing: BookEditing) {
         editing.begin { [self] in
             var answer = shown
-            if answer == nil { answer = try? await editing.panels.layouts(of: sheet) }
+            if answer == nil { answer = try? await editing.panels.layouts(of: sheet, page: page.flatMap(PageSide.init)) }
             guard let answer, case let state = answer.state else { return refuseUnsupported() }
             var choice = state.choices.first { $0.id == definition }.map { (label: $0.label, span: $0.span) }
             // Another variant of the family that has a tile.
