@@ -12,20 +12,21 @@ public struct AssetHeaderContentView: View {
     }
 
     public var body: some View {
-        HStack(spacing: state.controlSpacing) {
+        let fit = state.barFit
+        return HStack(spacing: 0) {
             leadingControls
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    state.refineFitIfOverflowing(leadingWidth: width, trailingWidth: state.geometry.trailingWidth)
+                    state.refineFitIfOverflowing(leadingWidth: width, trailingWidth: state.geometry.trailingWidth, at: fit)
                 }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: state.controlSpacing)
 
             trailingControls
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    state.refineFitIfOverflowing(leadingWidth: state.geometry.leadingWidth, trailingWidth: width)
+                    state.refineFitIfOverflowing(leadingWidth: state.geometry.leadingWidth, trailingWidth: width, at: fit)
                 }
         }
-        .padding(.horizontal, AssetHeaderState.barInset)
+        .padding(.horizontal, AssetHeaderState.inset(at: fit))
         .frame(height: AssetHeaderState.barHeight)
         .coordinateSpace(name: spaceName)
         .onChange(of: state.focusSearchTick) { _, _ in
@@ -166,6 +167,7 @@ public struct AssetHeaderContentView: View {
                     }
                 }
                 .menuStyle(.button)
+                .menuIndicator(state.isPast(.tight) ? .hidden : .automatic)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize()

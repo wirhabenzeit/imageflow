@@ -160,6 +160,7 @@ public final class AssetHeaderState {
 
     public static let barHeight: CGFloat = 36
     public static let barInset: CGFloat = 12
+    public static func inset(at fit: BarFit) -> CGFloat { fit == .tight ? 8 : barInset }
     public static let fullSearchWidth: CGFloat = 140
     public static let smallSearchWidth: CGFloat = 80
     public static let tightSearchWidth: CGFloat = 34
@@ -191,6 +192,10 @@ public final class AssetHeaderState {
     @ObservationIgnored public var geometry = AssetHeaderGeometry()
     /// True once SwiftUI has reported at least one real layout measurement for this bar.
     @ObservationIgnored private var hasLiveMeasurements = false
+    /// The step on show when the widths in `geometry` were measured.
+    @ObservationIgnored private var measuredFit = BarFit.full
+    /// What was in the bar then.
+    @ObservationIgnored private var measuredContent: [String] = []
 
     @ObservationIgnored public var onSelectTab: ((AssetKind) -> Void)?
     @ObservationIgnored public var onSearchChanged: ((String) -> Void)?
@@ -342,7 +347,10 @@ public final class AssetHeaderState {
         if hasLiveMeasurements {
             // In a live window, start from `.full` so real measured SwiftUI widths (via `refineFitIfOverflowing`)
             // decide whether any step-down is actually needed rather than relying on character-count guesses.
-            if barFit != .full { barFit = .full }
+            // SwiftUI measures anew only if a control gets another width. A narrower bar alone changes none, so what was measured of the same content decides at once: what
+            // does not fit at one step fits at none before it.
+            let next = content == measuredContent && overflows ? step(after: measuredFit) : .full
+            if barFit != next { barFit = next }
             return
         }
         let next = Self.bestFit(
@@ -360,15 +368,30 @@ public final class AssetHeaderState {
     }
 
     /// Steps `barFit` down whenever SwiftUI's real measured leading + trailing widths exceed `barWidth`.
-    public func refineFitIfOverflowing(leadingWidth: CGFloat, trailingWidth: CGFloat) {
+    /// `fit`: the step they were measured at.
+    public func refineFitIfOverflowing(leadingWidth: CGFloat, trailingWidth: CGFloat, at fit: BarFit) {
         hasLiveMeasurements = true
+        (measuredFit, measuredContent) = (fit, content)
         geometry.leadingWidth = leadingWidth
         geometry.trailingWidth = trailingWidth
-        guard !compact, barWidth > 0, leadingWidth > 0, trailingWidth > 0 else { return }
-        let needed = 2 * Self.barInset + leadingWidth + controlSpacing + trailingWidth
-        if needed > barWidth + 0.5, let next = BarFit(rawValue: barFit.rawValue + 1) {
-            barFit = next
-        }
+        guard !compact, overflows else { return }
+        let next = step(after: fit)
+        if next.rawValue > barFit.rawValue { barFit = next }
+    }
+    /// What the widths depend on, besides the step.
+    private var content: [String] {
+        [activeTab.rawValue, tabLabel("", kind: .photo, counts: photoCounts, includeCounts: true), tabLabel("", kind: .text, counts: textCounts, includeCounts: true),
+         offersFiles ? tabLabel("", kind: .file, counts: fileCounts, includeCounts: true) : "-"] + chipTitles
+    }
+    private var overflows: Bool {
+        guard barWidth > 0, geometry.leadingWidth > 0, geometry.trailingWidth > 0 else { return false }
+        let spacing: CGFloat = measuredFit.rawValue >= BarFit.withoutCounts.rawValue ? 4 : 8
+        return 2 * Self.inset(at: measuredFit) + geometry.leadingWidth + spacing + geometry.trailingWidth > barWidth + 0.5
+    }
+    /// The next step that gives a control another width: one that changes nothing is not measured, and the stepping would end there.
+    private func step(after fit: BarFit) -> BarFit {
+        let next = BarFit(rawValue: fit.rawValue + 1) ?? .tight
+        return next == .withoutChips && chips.isEmpty ? .withoutCounts : next
     }
 
     public static func bestFit(barWidth: CGFloat, offersFiles: Bool, activeTab: AssetKind,
@@ -408,7 +431,7 @@ public final class AssetHeaderState {
         trailingParts.append(titles ? 68 : 30) // Import…
         let trailing = trailingParts.reduce(0, +) + CGFloat(trailingParts.count - 1) * spacing
 
-        return 2 * barInset + leading + spacing + trailing
+        return 2 * inset(at: fit) + leading + spacing + trailing
     }
 
     /// Control descriptors in bar coordinates (top-left origin), reporting honest `isCut` from real measured

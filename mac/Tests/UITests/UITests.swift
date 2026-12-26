@@ -285,6 +285,29 @@ final class UITests: XCTestCase {
         ])
     }
 
+    /// SwiftUI measures anew only what gets another width, and a narrower bar alone changes none.
+    func testTheAssetHeaderStepsDownWithoutAnotherMeasurement() {
+        let state = AssetHeaderState()
+        state.barWidth = 1000
+        state.refineFitIfOverflowing(leadingWidth: 400, trailingWidth: 200, at: .full)
+        XCTAssertEqual(state.barFit, .full)
+        state.barWidth = 600
+        XCTAssertEqual(state.barFit, .smallSearch)
+        // As the strip does for each change of the book, before anything is drawn.
+        state.recomputeFit()
+        XCTAssertEqual(state.barFit, .smallSearch)
+        state.refineFitIfOverflowing(leadingWidth: 340, trailingWidth: 200, at: .smallSearch)
+        XCTAssertEqual(state.barFit, .smallSearch, "it fits")
+        // Narrower again, twice before anything is drawn: past the step on show, not back to it.
+        state.barWidth = 560
+        state.barWidth = 550
+        XCTAssertEqual(state.barFit, .symbols)
+        state.refineFitIfOverflowing(leadingWidth: 340, trailingWidth: 190, at: .symbols)
+        XCTAssertEqual(state.barFit, .withoutCounts, "without chips that step would change nothing")
+        state.barWidth = 1000
+        XCTAssertEqual(state.barFit, .full)
+    }
+
     func testAssetHeaderStateResponsiveFitTabsAndChips() {
         let state = AssetHeaderState()
         state.offersFiles = true
