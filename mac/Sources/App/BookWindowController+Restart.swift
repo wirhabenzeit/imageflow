@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 
 /// When the document service ends by itself, the window starts another, opens the same book in it and carries on in the
 /// same window, losing as little as possible and saying what it did lose (README: "When the document service stops").
@@ -527,7 +528,7 @@ extension BookWindowController {
             guard let ids = sidebar.state?.ids, ids.indices.contains(sheet),
                   await editing.edit([.setParameter(InspectorController.address(scope: scope, key: key, spread: ids[sheet], page: page), to: value.value)],
                                      basedOn: basis?.book, ifStale: InspectorController.rule(for: basis, scope: scope))
-            else { throw ServiceFailure(message: status.stringValue) }
+            else { throw ServiceFailure(message: statusText) }
             return
         }
         let reply = try await request(SetParameterRequest(sheet: sheet, page: page, revision: revision, key: key,

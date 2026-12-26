@@ -3,6 +3,7 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowPictures
+import ImageFlowUI
 
 /// The panels of a book that the app edits itself, from the book and the declarations of its template: they show an edit as soon as the book has it. What a
 /// template calls its sheets comes from the page a moment later. The pictures of the sheets and of the layout picker's tiles are drawn by hidden
@@ -134,10 +135,10 @@ final class SwiftPanels: BookPanels {
         let model = book.inspector(of: InspectorSelection(sheet: sheet, page: page, owner: owner, edits: .all(and: photo?.attached ?? [])), onPage: onPage, photos: facts)
 
         let marked = layout.map { marks.texts(on: .init(sheet: sheet.text, page: page?.rawValue), layout: $0.id) } ?? []
-        var texts: [SpreadContentItem] = []
+        var texts: [InspectorContentItem] = []
         if !marked.isEmpty {
             let fields = book.inspector(of: InspectorSelection(sheet: sheet, page: page, edits: .only(marked.flatMap(\.edits)))).sections.filter { [.marked, .box, .element].contains($0.kind) }.flatMap(\.items.fields)
-            texts = marked.compactMap { SpreadContentItem($0, fields: fields, page: page?.rawValue) }
+            texts = marked.compactMap { InspectorContentItem($0, fields: fields, page: page?.rawValue) }
         }
         // Only a setting that names a file asks for them.
         let files = model.sections.contains { $0.items.fields.contains(where: \.parameter.namesFile) } ? book.sources().files.map { InspectorForm.File(id: $0.id, name: $0.fileName, path: $0.path) } : []

@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 import UniformTypeIdentifiers
 
 // The tile chrome the strip's three tile kinds share (C-1): no card, a rounded shape, the selection ring,

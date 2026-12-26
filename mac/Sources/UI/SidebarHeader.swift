@@ -1,28 +1,46 @@
 import Observation
 import SwiftUI
 
+/// Which quick actions may run on the currently selected spread.
+public struct SidebarActionAvailability: Equatable, Sendable {
+    public var add: Bool
+    public var duplicate: Bool
+    public var delete: Bool
+    public var up: Bool
+    public var down: Bool
+    public var start: Bool
+    public var end: Bool
+
+    public static let none = SidebarActionAvailability(add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false)
+
+    public init(add: Bool, duplicate: Bool, delete: Bool, up: Bool, down: Bool, start: Bool, end: Bool) {
+        (self.add, self.duplicate, self.delete, self.up, self.down, self.start, self.end) = (add, duplicate, delete, up, down, start, end)
+    }
+}
 
 /// What stands above the sheets in the sidebar.
 @MainActor @Observable
-final class SidebarHeaderModel {
-    var title = ""
-    var counts = ""
-    var isBusy = false
+public final class SidebarHeaderModel {
+    public var title = ""
+    public var counts = ""
+    public var isBusy = false
     /// The sidebar is a rail, of thumbnails alone.
-    var isCompact = false
+    public var isCompact = false
     /// What the selected sheet allows.
-    var actions = SidebarSheetActions.none
-    @ObservationIgnored var perform: (Action) -> Void = { _ in }
+    public var actions = SidebarActionAvailability.none
+    @ObservationIgnored public var perform: (Action) -> Void = { _ in }
 
-    enum Action: CaseIterable {
+    public init() {}
+
+    public enum Action: CaseIterable, Sendable {
         case add, duplicate, up, down, delete
-        var label: String {
+        public var label: String {
             switch self { case .add: "New Spread"; case .duplicate: "Duplicate Spread"; case .up: "Move Spread Up"; case .down: "Move Spread Down"; case .delete: "Delete Spread" }
         }
-        var symbol: String {
+        public var symbol: String {
             switch self { case .add: "plus"; case .duplicate: "plus.square.on.square"; case .up: "chevron.up"; case .down: "chevron.down"; case .delete: "trash" }
         }
-        var help: String {
+        public var help: String {
             switch self {
             case .add: "Add a spread after the selected one (⇧⌘N)"
             case .duplicate: "Duplicate the selected spread (⌘D)"
@@ -32,18 +50,24 @@ final class SidebarHeaderModel {
             }
         }
     }
-    func allows(_ action: Action) -> Bool {
+    public func allows(_ action: Action) -> Bool {
         switch action { case .add: actions.add; case .duplicate: actions.duplicate; case .up: actions.up; case .down: actions.down; case .delete: actions.delete }
     }
 }
 
-/// The sidebar: the book, its settings, and the list of its sheets.
-struct SidebarView: View {
-    let header: SidebarHeaderModel
-    let settings: BookSettings
-    let list: NSView
+/// The sidebar: the book, its settings, and a platform-provided list of sheets (`NSTableView` on macOS, SwiftUI/UIKit on iPadOS).
+public struct SidebarView<ListContent: View>: View {
+    public let header: SidebarHeaderModel
+    public let settings: BookSettings
+    @ViewBuilder public let list: () -> ListContent
 
-    var body: some View {
+    public init(header: SidebarHeaderModel, settings: BookSettings, @ViewBuilder list: @escaping () -> ListContent) {
+        self.header = header
+        self.settings = settings
+        self.list = list
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             if !header.isCompact {
                 VStack(alignment: .leading, spacing: 0) {
@@ -63,7 +87,7 @@ struct SidebarView: View {
                 }
                 Divider()
             }
-            SheetList(view: list)
+            list()
         }
         // Plain colours, as those of the labels in the list.
         .environment(\.backgroundMaterial, nil)
@@ -71,10 +95,11 @@ struct SidebarView: View {
 }
 
 /// The heading of the sheets, and what can be done with the selected one: all of it where there is room, and otherwise the most common with the others in a menu.
-private struct SpreadsHeader: View {
-    let model: SidebarHeaderModel
+public struct SpreadsHeader: View {
+    public let model: SidebarHeaderModel
+    public init(model: SidebarHeaderModel) { self.model = model }
 
-    var body: some View {
+    public var body: some View {
         ViewThatFits(in: .horizontal) {
             row { ForEach(SidebarHeaderModel.Action.allCases, id: \.self) { button($0) } }
             row {
@@ -103,10 +128,4 @@ private struct SpreadsHeader: View {
             .disabled(!model.allows(action)).help(action.help).accessibilityLabel(action.label)
     }
     private func icon(_ symbol: String) -> some View { Image(systemName: symbol).frame(width: 24, height: 22).contentShape(.rect) }
-}
-
-private struct SheetList: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
 }

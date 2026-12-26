@@ -51,9 +51,11 @@ module ImageFlowSyncSchedule mac/Sources/SyncSchedule ImageFlowSync ImageFlowBoo
 wait $cloud; wait $schedule
 module ImageFlowSyncSetup mac/Sources/SyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowPictures & setup=$!
 wait $setup
-module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowTemplateCompiler
+module ImageFlowUI mac/Sources/UI ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup & ui=$!
+module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowTemplateCompiler & tools=$!
+wait $ui; wait $tools
 imports=()
-for name in ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 if [[ "${1:-}" == "--webkit" ]]; then
   contents=.build/mac-webkit/ImageFlow.app/Contents

@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import ImageFlowBookCore
 import Observation
 import SwiftUI
@@ -6,28 +6,30 @@ import SwiftUI
 /// The photo whose crop editor is open on the canvas, in place of the sections of its sheet: the photo and its replacement, its caption, which the page's own
 /// editor edits, the settings of its box, and those that the template marked there.
 @MainActor @Observable
-final class SelectedPhoto {
+public final class SelectedPhoto {
     /// Called with (parameter, value, what the control showed) when a box or attached field commits.
-    @ObservationIgnored var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
-    @ObservationIgnored var onChooseFile: SettingsModel.FileChooser?
-    @ObservationIgnored var onReplacePhoto: ((String) -> Void)?
-    @ObservationIgnored var onOpenCaption: (() -> Void)?
+    @ObservationIgnored public var onChangeParameter: ((ParameterAddress, Value, ControlBasis?) -> Void)?
+    @ObservationIgnored public var onChooseFile: SettingsModel.FileChooser?
+    @ObservationIgnored public var onReplacePhoto: ((String) -> Void)?
+    @ObservationIgnored public var onOpenCaption: (() -> Void)?
     /// The photos of the book, in the order of the asset panel.
-    @ObservationIgnored var photoChoices: (() -> [(id: String, title: String, enabled: Bool)])?
-    @ObservationIgnored var thumbnailPath: ((String) -> String?)?
+    @ObservationIgnored public var photoChoices: (() -> [(id: String, title: String, enabled: Bool)])?
+    @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
 
     /// Nil while nothing is known of the box yet.
-    private(set) var state: InspectorForm?
-    @ObservationIgnored private(set) var basis: ControlBasis?
-    private(set) var thumbnail: NSImage?
-    private(set) var canReplace = false
+    public private(set) var state: InspectorForm?
+    @ObservationIgnored public private(set) var basis: ControlBasis?
+    public private(set) var thumbnail: CGImage?
+    public private(set) var canReplace = false
     /// Counts the changes of the book's photos, for a menu that is on show.
-    private(set) var photosTurn = 0
+    public private(set) var photosTurn = 0
     /// The settings of the box, then those of what is marked on it besides.
-    private(set) var settings: [SettingsModel] = []
+    public private(set) var settings: [SettingsModel] = []
     @ObservationIgnored private var plan: Plan?
     /// How tall the section is, for the checks.
-    @ObservationIgnored var height: CGFloat = 0
+    @ObservationIgnored public var height: CGFloat = 0
+
+    public init() {}
 
     private struct Plan: Equatable {
         let place: [String?], settings: [[SettingsModel.Plan]]
@@ -39,7 +41,7 @@ final class SelectedPhoto {
 
     /// The controls are made anew when others are to show; what the user is entering then goes with them, so whoever
     /// wants it calls `commitPending` before (`keepsControls`).
-    func apply(_ next: InspectorForm?, revision: String? = nil) {
+    public func apply(_ next: InspectorForm?, revision: String? = nil) {
         let next = next?.selectedPhoto == nil ? nil : next
         if next?.selectedPhoto?.photo?.id != state?.selectedPhoto?.photo?.id { thumbnail = nil }
         if state != next { state = next }
@@ -59,41 +61,42 @@ final class SelectedPhoto {
         } else { (settings, plan) = ([], nil) }
         reloadPhotoChoices()
     }
-    var isEnabled: Bool { state.map { !$0.readOnly && !$0.isHeld } ?? false }
+    public var isEnabled: Bool { state.map { !$0.readOnly && !$0.isHeld } ?? false }
 
     /// The photos it can be replaced by.
-    var choices: [(id: String, title: String, enabled: Bool)] {
+    public var choices: [(id: String, title: String, enabled: Bool)] {
         let current = state?.selectedPhoto?.photo?.id
         return (photoChoices?() ?? []).filter { $0.id != current }
     }
     /// The book's photos changed, or the selected one did.
-    func reloadPhotoChoices() {
+    public func reloadPhotoChoices() {
         photosTurn += 1
-        if thumbnail == nil, let id = state?.selectedPhoto?.photo?.id { thumbnail = thumbnailPath?(id).flatMap(NSImage.init(contentsOfFile:)) }
+        if thumbnail == nil, let id = state?.selectedPhoto?.photo?.id { thumbnail = thumbnailPath?(id).flatMap(ThumbnailLoader.load(contentsOfFile:)) }
         let can = state != nil && choices.contains(where: \.enabled)
         if canReplace != can { canReplace = can }
     }
 
-    var replaceTitle: String { state?.selectedPhoto?.photo == nil ? "Choose Photo…" : "Replace Photo…" }
-    var captionTitle: String? { (state?.selectedPhoto?.caption).map { $0.text.isEmpty ? "Add caption…" : $0.text } }
+    public var replaceTitle: String { state?.selectedPhoto?.photo == nil ? "Choose Photo…" : "Replace Photo…" }
+    public var captionTitle: String? { (state?.selectedPhoto?.caption).map { $0.text.isEmpty ? "Add caption…" : $0.text } }
 
     /// The fields that show, in order.
-    var visibleFields: [InspectorModel.Field] { settings.flatMap(\.visibleFields) }
+    public var visibleFields: [InspectorModel.Field] { settings.flatMap(\.visibleFields) }
     /// What was entered and is not committed yet, with its field.
-    var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings.lazy.compactMap(\.uncommitted).first }
-    func commitPending() { for model in settings { model.commitPending() } }
+    public var uncommittedEdit: (field: InspectorModel.Field, value: Value)? { settings.lazy.compactMap(\.uncommitted).first }
+    public func commitPending() { for model in settings { model.commitPending() } }
     /// Shows what the book has in the field with this edit path, whatever was entered there.
-    func revert(_ path: String) {
+    public func revert(_ path: String) {
         for model in settings { model.discard(path) }
         apply(state, revision: basis?.revision)
     }
-    func keepsControls(for next: InspectorForm) -> Bool { next.selectedPhoto.map { Plan(next, $0) } == plan }
+    public func keepsControls(for next: InspectorForm) -> Bool { next.selectedPhoto.map { Plan(next, $0) } == plan }
 }
 
-struct SelectedPhotoView: View {
-    let model: SelectedPhoto
+public struct SelectedPhotoView: View {
+    public let model: SelectedPhoto
+    public init(model: SelectedPhoto) { self.model = model }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 PanelHeading("Selected photo").layoutPriority(1)

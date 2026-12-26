@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 import ImageFlowBookCore
+import ImageFlowUI
 @testable import ImageFlowCanvas
 
 /// The same tests with scrollbars that are always shown, as on a Mac with a mouse and on the hosted Macs that run

@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 @testable import ImageFlowCanvas
+import ImageFlowUI
 import SwiftUI
 import XCTest
 
@@ -258,11 +259,11 @@ final class SettingControlsTests: XCTestCase {
     func testAMarkedTextIsNamedByTheSettingsItEdits() {
         let word = Parameter(.string(maxLength: nil, isMarkdown: false), label: "Title")
         let field = InspectorModel.Field(target: ParameterAddress(sheet: "coast", key: "title"), parameter: word, label: "Title", value: .text(""))
-        let row = SpreadContentItem(PageMark(edits: ["title", "gone"], occurrence: 2, order: 0), fields: [field], page: "left")
-        XCTAssertEqual(row, SpreadContentItem(id: "field:title gone@left", kind: "text", label: "Title", value: "Empty", page: "left", edits: ["title", "gone"], occurrence: 2))
+        let row = InspectorContentItem(PageMark(edits: ["title", "gone"], occurrence: 2, order: 0), fields: [field], page: "left")
+        XCTAssertEqual(row, InspectorContentItem(id: "field:title gone@left", kind: "text", label: "Title", value: "Empty", page: "left", edits: ["title", "gone"], occurrence: 2))
         let formatted = Parameter(.string(maxLength: nil, isMarkdown: true), label: "Title")
         let quiet = InspectorModel.Field(target: ParameterAddress(sheet: "coast", key: "title"), parameter: formatted, label: "Title", value: .text("Quiet **light**\nover water"))
-        XCTAssertEqual(SpreadContentItem(PageMark(edits: ["title"], occurrence: 0, order: 0), fields: [quiet], page: nil)?.value, "Quiet light over water")
-        XCTAssertNil(SpreadContentItem(PageMark(edits: ["gone"], occurrence: 0, order: 0), fields: [field], page: nil))
+        XCTAssertEqual(InspectorContentItem(PageMark(edits: ["title"], occurrence: 0, order: 0), fields: [quiet], page: nil)?.value, "Quiet light over water")
+        XCTAssertNil(InspectorContentItem(PageMark(edits: ["gone"], occurrence: 0, order: 0), fields: [field], page: nil))
     }
 }

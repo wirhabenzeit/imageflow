@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowUI
 
 // The sidebar's view of the book is the protocol's (Protocol/ServiceProtocol.generated.swift): spread IDs in order
 // (the cover is ".cover"), what each may do, its labels, its quick actions, the book facts the header shows, and
@@ -7,6 +8,9 @@ import Foundation
 extension SidebarSheetActions {
     static let none = SidebarSheetActions(add: false, duplicate: false, delete: false, up: false, down: false,
                                           start: false, end: false)
+    var availability: SidebarActionAvailability {
+        SidebarActionAvailability(add: add, duplicate: duplicate, delete: delete, up: up, down: down, start: start, end: end)
+    }
 }
 
 extension SidebarSheetLayouts {

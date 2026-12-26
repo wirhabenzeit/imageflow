@@ -1,6 +1,6 @@
-import AppKit
+import CoreGraphics
+import ImageFlowUI
 import XCTest
-@testable import ImageFlowCanvas
 
 final class PanelModeTests: XCTestCase {
     /// A divider drag passes through the modes like Electron's `draggedMode`.

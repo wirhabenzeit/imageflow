@@ -1,14 +1,15 @@
-import AppKit
+import CoreGraphics
+import Foundation
 
 /// How a panel around the canvas shows — the thumbnail sidebar, the inspector and the asset strip — as in the
 /// Electron app (src/panels.tsx): at its full, resizable size, as a narrow rail of thumbnails only, or not at all.
-enum PanelMode: String, CaseIterable {
+public enum PanelMode: String, CaseIterable, Sendable {
     case expanded, compact, hidden
 
     /// The width of a side pane as a rail.
-    static let compactExtent: CGFloat = 88
+    public static let compactExtent: CGFloat = 88
 
-    var title: String {
+    public var title: String {
         switch self {
         case .expanded: "Expanded"
         case .compact: "Compact"
@@ -20,7 +21,7 @@ enum PanelMode: String, CaseIterable {
     /// panel follows the pointer; below it the panel holds its minimum until the drag is nearer the compact
     /// rail, then the rail, and past half the rail it hides. Each mode holds while the drag is nearer to it
     /// than to the next, so the divider snaps instead of passing through sizes no mode has.
-    static func dragged(extent: CGFloat, minimum: CGFloat, compact: CGFloat) -> (mode: PanelMode, extent: CGFloat) {
+    public static func dragged(extent: CGFloat, minimum: CGFloat, compact: CGFloat) -> (mode: PanelMode, extent: CGFloat) {
         if extent >= minimum { return (.expanded, extent) }
         if extent >= (compact + minimum) / 2 { return (.expanded, minimum) }
         return extent >= compact / 2 ? (.compact, compact) : (.hidden, 0)

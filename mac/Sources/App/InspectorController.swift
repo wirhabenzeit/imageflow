@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
+import ImageFlowUI
 
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter
 /// changes. One edit runs at a time: like a sidebar edit it waits for the live editor to finish, then goes to
@@ -275,7 +276,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// The layout's standalone marked texts, like Electron's `marked` targets: deduplicated by their edit paths,
     /// in reading order, labelled by the parameters they edit, with the first parameter's value or "Empty".
-    private func inlineTextItems(for state: InspectorForm) -> [SpreadContentItem] {
+    private func inlineTextItems(for state: InspectorForm) -> [InspectorContentItem] {
         let layout = layoutPicker.state
         guard layout.spreadId == state.spreadId, layout.page == state.page,
               let current = layout.current, let targets = layoutTargets[layout.previewKey] else { return [] }
@@ -290,12 +291,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             return lhs.offset < rhs.offset
         }
         var seen = Set<String>()
-        var items: [SpreadContentItem] = []
+        var items: [InspectorContentItem] = []
         for (_, target) in candidates {
             let key = target.edits.joined(separator: " ")
             guard seen.insert(key).inserted else { continue }
             let page = state.page ?? target.page
-            if let item = SpreadContentItem(PageMark(edits: target.edits, occurrence: target.occurrence, order: 0), fields: fields, page: page) { items.append(item) }
+            if let item = InspectorContentItem(PageMark(edits: target.edits, occurrence: target.occurrence, order: 0), fields: fields, page: page) { items.append(item) }
         }
         return items
     }
@@ -306,7 +307,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// click on the box itself would. The page (editor-bridge.js `__imageflowSelect`) asks the live frame
     /// where the element is drawn, replays a real click at a point nothing above it covers, and the React
     /// editor's own stage handling opens the crop, text or element editor for it.
-    func selectContent(_ item: SpreadContentItem) {
+    func selectContent(_ item: InspectorContentItem) {
         guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil else { return }
         let text = item.isText ? item.edits : nil
@@ -320,7 +321,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
-    func openDocumentEditor(_ editor: DocumentEditorEntry) {
+    func openDocumentEditor(_ editor: DocumentEditorChoice) {
         guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil else {
             NSSound.beep()

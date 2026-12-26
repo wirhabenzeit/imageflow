@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookPages
 import ImageFlowPictures
+import ImageFlowUI
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
@@ -100,11 +101,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// What the user is dragging out of a box of the live page, until the drag leaves the sheet.
     var carried: DraggedContent?
     var carryMonitor: Any?
+    /// Observable workspace chrome state shared between the status bar and toolbar.
+    let chrome = BookChromeState()
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
-    let statusBar = StatusBarView()
-    /// The status text the window reports; the status bar's own field, which the test control reads back.
-    var status: NSTextField { statusBar.statusField }
+    lazy var statusBar = StatusBarView(chrome: chrome)
+    /// The status text the window currently displays.
+    var statusText: String { chrome.displayedStatus }
     /// The window's real toolbar: the side panes' toggles, the book's history and its zoom, in the title bar beside the sidebar.
     lazy var windowToolbar = WindowToolbar(book: self)
     /// The print export and the book check, which the document service runs beside the editor.

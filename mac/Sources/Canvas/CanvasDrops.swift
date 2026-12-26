@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 extension AssetKind {
     /// What a tile of the strip has on the pasteboard while it is dragged: its kind and its ID. A type of its own, so that no text field takes it.

@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 
 /// The book window's toolbar, across everything beside the sidebar, whose toggle is above it: the book's name at its leading end, and at its
 /// trailing end the book's history, the zoom, Export PDF, and what is about the window's layout, Focus Mode and the Inspector's toggle. The
@@ -299,13 +300,26 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation,
         let zoom = canvas.magnification
         let fitted = canvas.isFitted
         let label = fitted ? "Fit" : "\(Int((canvas.printZoom * 100).rounded()))%"
+        let canOut = zoom > canvas.minMagnification + 0.001
+        let canIn = zoom < canvas.maxMagnification - 0.001
         if label != zoomText || fitted != zoomFitted {
             zoomText = label
             zoomFitted = fitted
             zoomControl.setImage(Self.zoomLabel(label, accent: !fitted), forSegment: 1)
         }
-        zoomControl.setEnabled(zoom > canvas.minMagnification + 0.001, forSegment: 0)
-        zoomControl.setEnabled(zoom < canvas.maxMagnification - 0.001, forSegment: 2)
+        zoomControl.setEnabled(canOut, forSegment: 0)
+        zoomControl.setEnabled(canIn, forSegment: 2)
+        // Mirror toolbar state onto the shared observable chrome model.
+        let chrome = book.chrome
+        chrome.canUndo = canUndo
+        chrome.canRedo = canRedo
+        chrome.zoomLabel = label
+        chrome.isZoomFitted = fitted
+        chrome.canZoomOut = canOut
+        chrome.canZoomIn = canIn
+        chrome.isExporting = book.jobs.exporting
+        chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
+        chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
         // The fit label stays enabled even while fitted: a disabled segment greys it out like a disabled control,
         // and the middle label is plain state text that returns to fit whenever it is clicked.
         zoomControl.setEnabled(true, forSegment: 1)

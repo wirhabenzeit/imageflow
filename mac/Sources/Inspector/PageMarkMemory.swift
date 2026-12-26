@@ -1,5 +1,6 @@
 import Foundation
 import ImageFlowBookCore
+import ImageFlowUI
 
 /// What the live page has marked, as it last said: which settings of a layout are edited on the page itself, so that the Inspector leaves them out, and the texts there
 /// are on the sheet it shows. The page says it once a sheet is drawn with the layout it has. Until then a layout has what it had the last time (`editedOnPage` of src/App.tsx).
@@ -43,7 +44,7 @@ struct PageMarkMemory: Sendable {
     }
 }
 
-extension SpreadContentItem {
+extension InspectorContentItem {
     /// The row of a marked text: named by the settings it edits, with what the first of them holds.
     init?(_ text: PageMark, fields: [InspectorModel.Field], page: String?) {
         let own = text.edits.compactMap { path in fields.first { $0.target.editPath == path } }

@@ -1,11 +1,5 @@
 import Foundation
-
-/// What the asset strip shows: the project's photos, its text clips, or the files of file parameters.
-enum AssetKind: String, Codable, Equatable {
-    case photo
-    case text
-    case file
-}
+import ImageFlowUI
 
 // The assets themselves, and the snapshot of them the controller pushes through `apply`, are the protocol's
 // (Protocol/ServiceProtocol.generated.swift); these add what the strip asks of them.
@@ -32,39 +26,9 @@ extension AssetState {
     var offersFiles: Bool { !(fileTypes ?? []).isEmpty || !fileList.isEmpty }
 }
 
-// MARK: - Filter
+// MARK: - Filter matching against protocol asset records
 
-/// The Lightroom colour labels, in the order the Electron filter lists them.
-enum AssetColorLabel: String, CaseIterable, Codable {
-    case red, yellow, green, blue, purple
-
-    var title: String { rawValue.capitalized }
-}
-
-/// The strip's filter, the native counterpart of src/photo-filter.ts's `PhotoFilter`: placement and source
-/// for photos and texts alike, curation marks for photos. A mark filter asks only photos whose provider
-/// declares that mark, as `photoFilterPredicate` does; texts never carry marks.
-struct AssetFilter: Equatable, Codable {
-    enum Placement: String, Codable { case all, unused, placed }
-    enum Flag: String, Codable { case any, picked, notRejected, rejected }
-
-    var placement = Placement.all
-    /// Minimum star rating; 0 for none.
-    var minRating = 0
-    var flag = Flag.any
-    /// Any of these colour labels; empty for none.
-    var colors: Set<AssetColorLabel> = []
-    var favoritesOnly = false
-    /// Providers whose assets show; empty shows all.
-    var sources: Set<String> = []
-
-    static let all = AssetFilter()
-    static let unused = AssetFilter(placement: .unused)
-    static let placed = AssetFilter(placement: .placed)
-
-    /// What highlights the Filter button and enables Clear Filters.
-    var isActive: Bool { self != .all }
-
+extension AssetFilter {
     func matches(_ photo: PhotoAsset) -> Bool {
         guard matchesPlacement(unused: photo.unused), matchesSource(photo.provider) else { return false }
         if minRating > 0, photo.declares("stars"), (photo.rating ?? 0) < minRating { return false }
@@ -88,136 +52,6 @@ struct AssetFilter: Equatable, Codable {
 
     func matches(_ file: FileAsset) -> Bool {
         matchesPlacement(unused: file.unused) && matchesSource(file.provider)
-    }
-
-    private func matchesPlacement(unused: Bool) -> Bool {
-        switch placement {
-        case .all: true
-        case .unused: unused
-        case .placed: !unused
-        }
-    }
-
-    private func matchesSource(_ provider: String?) -> Bool {
-        sources.isEmpty || sources.contains(provider ?? "")
-    }
-
-    /// The source names the Electron filter's pills use.
-    static func sourceTitle(_ source: String) -> String {
-        switch source {
-        case "package": "In Book"
-        case "linked": "Linked"
-        case "lightroom": "Lightroom Classic"
-        case "photos": "Apple Photos"
-        default: "Other"
-        }
-    }
-
-    /// The distinct sources among `providers`, in the Electron pills' order (photo-filter.ts `orderedSources`).
-    static func orderedSources(_ providers: [String?]) -> [String] {
-        let order = ["package", "linked", "lightroom", "photos"]
-        let rank = { (source: String) in order.firstIndex(of: source) ?? order.count }
-        return Set(providers.compactMap { $0 }).sorted { (rank($0), $0) < (rank($1), $1) }
-    }
-
-    /// A short description of what is in effect, for the Filter button's tooltip and accessibility value.
-    func summary(for kind: AssetKind) -> String {
-        var parts: [String] = []
-        switch placement {
-        case .all: break
-        case .unused: parts.append("Unused")
-        case .placed: parts.append("Used")
-        }
-        if !sources.isEmpty { parts.append(Self.orderedSources(Array(sources)).map(Self.sourceTitle).joined(separator: ", ")) }
-        if kind == .photo {
-            if minRating > 0 { parts.append(String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : "")) }
-            switch flag {
-            case .any: break
-            case .picked: parts.append("Picked")
-            case .rejected: parts.append("Rejected")
-            case .notRejected: parts.append("Not Rejected")
-            }
-            if !colors.isEmpty {
-                parts.append(AssetColorLabel.allCases.filter(colors.contains).map(\.title).joined(separator: ", "))
-            }
-            if favoritesOnly { parts.append("Favorites") }
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// One removable chip of the bar, the native counterpart of a photo-filter.ts `FilterChip`: what it
-    /// reads, what its tooltip says, the origins it starts with, and the filter without it.
-    struct Chip: Equatable {
-        let key: String
-        let label: String
-        let title: String
-        /// The sources the chip's mark belongs to, for the leading badges; nil for the chip itself.
-        let origins: [String]?
-        let remove: AssetFilter
-    }
-
-    /// The chips of this filter, in the popover's order (photo-filter.ts `filterChips`): placement, the
-    /// sources, then each mark. A mark chip carries its provider's origin.
-    func chips(for kind: AssetKind) -> [Chip] {
-        var chips: [Chip] = []
-        switch placement {
-        case .all: break
-        case .unused:
-            chips.append(Chip(key: "placement", label: "Unused", title: "Only \(kind.nounPlural) not placed in the book",
-                              origins: nil, remove: AssetFilter(placement: .all, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
-        case .placed:
-            chips.append(Chip(key: "placement", label: "Used", title: "Only \(kind.nounPlural) placed in the book",
-                              origins: nil, remove: AssetFilter(placement: .all, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
-        }
-        if !sources.isEmpty {
-            let ordered = Self.orderedSources(Array(sources))
-            chips.append(Chip(key: "sources", label: ordered.map(Self.sourceTitle).joined(separator: ", "),
-                              title: "Only \(kind.nounPlural) from " + ordered.map(Self.sourceTitle).joined(separator: ", "),
-                              origins: ordered,
-                              remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: [])))
-        }
-        if kind == .photo {
-            if minRating > 0 {
-                chips.append(Chip(key: "rating", label: String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : ""),
-                                  title: "Photos with \(minRating) star\(minRating == 1 ? "" : "s")\(minRating < 5 ? " or more" : "")",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: 0, flag: flag,
-                                    colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
-            }
-            if flag != .any {
-                let label = flag == .picked ? "Picked" : flag == .rejected ? "Rejected" : "Not Rejected"
-                chips.append(Chip(key: "flag", label: label,
-                                  title: "Only \(flag == .picked ? "picked" : flag == .rejected ? "rejected" : "not rejected") photos",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: .any,
-                                    colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
-            }
-            if !colors.isEmpty {
-                let names = AssetColorLabel.allCases.filter(colors.contains)
-                chips.append(Chip(key: "colors", label: names.map(\.title).joined(separator: ", "),
-                                  title: "Photos with a \(names.map(\.title).joined(separator: " or ").lowercased()) label",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                    colors: [], favoritesOnly: favoritesOnly, sources: sources)))
-            }
-            if favoritesOnly {
-                chips.append(Chip(key: "favorites", label: "Favorites", title: "Favorite photos only",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                    colors: colors, favoritesOnly: false, sources: sources)))
-            }
-        }
-        return chips
-    }
-}
-
-extension AssetKind {
-    /// The noun the strip's empty state and chips name the tab's assets by.
-    var nounPlural: String {
-        switch self {
-        case .photo: "photos"
-        case .text: "texts"
-        case .file: "files"
-        }
     }
 }
 

@@ -106,12 +106,20 @@ final class DocumentTestControl {
             let sheets = NSApp.windows.flatMap(\.sheets)
             // An alert that belongs to no window stands before all of them.
             let alerts = NSApp.modalWindow.map { [$0] } ?? sheets
-            guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == text("title") }) else { throw EditorError("No button " + text("title")) }
-            button.performClick(nil)
+            let wanted = text("title")
+            if let sheet = alerts.compactMap(ConflictSheet.of).first(where: { $0.state.press(title: wanted) }) {
+                _ = sheet
+            } else {
+                guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
+                button.performClick(nil)
+            }
         case "sheet":
             // The one on the book's window, drawn.
-            guard let content = try document(command).book?.window.attachedSheet?.contentView else { throw EditorError("No sheet") }
+            guard let attached = try document(command).book?.window.attachedSheet, let content = attached.contentView else { throw EditorError("No sheet") }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
+            if let conflict = ConflictSheet.of(attached) {
+                return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles, "chosen": conflict.state.chosenTitles]
+            }
             return ["texts": Self.texts(content), "buttons": Self.buttons(content).map(\.title), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title)]
         case "syncedBooks":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
@@ -150,22 +158,21 @@ final class DocumentTestControl {
         case "agents":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
             app.showSettings(nil)
-            guard let content = app.settings.window?.contentView, let toggle = Self.all(NSSwitch.self, in: content).first else { throw EditorError("No switch") }
-            if let on = command["on"] as? Bool, on != (toggle.state == .on) { toggle.performClick(nil) }
+            guard let content = app.settings.window?.contentView else { throw EditorError("No settings") }
+            if let on = command["on"] as? Bool, on != app.settings.state.agentsEnabled { app.settings.setAgents(on) }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
-            return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": toggle.state == .on, "texts": Self.texts(content), "clients": app.agents.clients.map(\.name)]
+            return ["on": app.agents.isOn, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }, "switch": app.settings.state.agentsEnabled, "texts": app.settings.state.texts, "clients": app.agents.clients.map(\.name)]
         case "syncSettings":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
             app.showSettings(nil)
             guard let content = app.settings.window?.contentView else { throw EditorError("No settings") }
             if let title = command["choose"] as? String {
                 SettingsWindow.folder = (command["folder"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
-                guard let button = Self.buttons(content).first(where: { $0.title == title }) else { throw EditorError("No choice " + title) }
-                button.performClick(nil)
+                guard app.settings.state.choose(buttonTitle: title) else { throw EditorError("No choice " + title) }
             }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
-            return ["texts": Self.texts(content), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title), "place": app.sync.place ?? NSNull(), "keepsAwake": app.sync.keepsAwake,
-                    "enabled": Self.buttons(content).filter(\.isEnabled).map(\.title), "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }]
+            return ["texts": app.settings.state.texts, "chosen": app.settings.state.chosenButtonTitles, "place": app.sync.place ?? NSNull(), "keepsAwake": app.sync.keepsAwake,
+                    "enabled": app.settings.state.enabledButtonTitles, "sheets": (app.settings.window?.sheets ?? []).map { Self.texts($0.contentView) }]
         case "sync":
             guard let book = try document(command).book, let sync = book.sync else { throw EditorError("No window") }
             if command["click"] as? Bool == true { book.statusBar.clickSync() }
@@ -222,7 +229,7 @@ final class DocumentTestControl {
             guard let book = try document(command).book, let editing = book.editing else { throw EditorError("No window") }
             let current = await editing.session.current
             return ["compiled": await editing.template.compiled, "reused": await editing.template.reused, "types": [await editing.template.typesChecked, await editing.template.typesReused], "declared": editing.declarations.opened, "loads": editing.drawings.loads, "number": current.number, "revision": current.snapshot.revision.id, "pageTook": editing.pageTook.map { [$0.number, $0.at] } ?? NSNull(),
-                    "now": ProcessInfo.processInfo.systemUptime, "status": book.status.stringValue, "isCurrent": book.changesToShow.isEmpty,
+                    "now": ProcessInfo.processInfo.systemUptime, "status": book.statusText, "isCurrent": book.changesToShow.isEmpty,
                     "dirty": book.sidebar.dirtyIDs.sorted(), "ids": book.sidebar.state?.ids ?? [], "requested": book.requested, "typing": book.pageTyping,
                     "refused": ["count": editing.refusals.count, "words": editing.refusals.words], "sites": editing.sites.allowed, "undo": editing.undoLabel ?? NSNull(), "redo": editing.redoLabel ?? NSNull(), "copy": editing.isCopy, "changes": book.changesHeard]
         case "picture":

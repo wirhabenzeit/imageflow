@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowUI
 import ObjectiveC
 import QuickLookUI
 

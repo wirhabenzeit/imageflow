@@ -1,0 +1,287 @@
+import ImageFlowBookCore
+import ImageFlowSync
+import ImageFlowSyncSetup
+import Observation
+import SwiftUI
+
+/// Observable state for resolving sync conflicts, shared between macOS and iPadOS.
+@MainActor @Observable
+public final class ConflictSheetState {
+    public var choices: ConflictChoices
+    public var isNew: Bool
+    public var selectedVersionID: String?
+
+    @ObservationIgnored public var onFinish: ((ConflictAnswer?) -> Void)?
+
+    public init(_ choices: ConflictChoices, isNew: Bool) {
+        self.choices = choices
+        self.isNew = isNew
+        selectedVersionID = ConflictWords(choices.divergence, isNew: isNew).versions.first?.id
+    }
+
+    public var words: ConflictWords { ConflictWords(choices.divergence, isNew: isNew) }
+
+    public func show(_ divergence: SyncDivergence) {
+        guard divergence.id != choices.divergence.id else { return }
+        isNew = isNew || !choices.decides(divergence)
+        choices = choices.carried(to: divergence)
+        let versions = words.versions
+        if selectedVersionID == nil || !versions.contains(where: { $0.id == selectedVersionID }) {
+            selectedVersionID = versions.first?.id
+        }
+    }
+
+    public func choose(_ side: MergeSide, for conflictID: String) {
+        choices.choose(side, for: conflictID)
+    }
+
+    public func chooseEverywhere(_ side: MergeSide) {
+        choices.choose(side)
+    }
+
+    public func merge() { onFinish?(.merge(choices)) }
+    public func keepBoth() { onFinish?(.keepBoth(goingOnWith: selectedVersionID)) }
+    public func cancel() { onFinish?(nil) }
+
+    // MARK: - Test hooks
+
+    public var texts: [String] {
+        var result = [words.title, words.origin, words.explanation]
+        if words.canMerge {
+            for conflict in choices.divergence.conflicts {
+                result.append(conflict.location)
+                if let badge = conflict.badge { result.append(badge) }
+            }
+        }
+        if !words.versions.isEmpty { result.append("Keep Both goes on with:") }
+        return result.filter { !$0.isEmpty }
+    }
+
+    public var buttonTitles: [String] {
+        var titles: [String] = []
+        if words.canMerge {
+            titles += ["Keep This Mac Everywhere", "Use Other Mac Everywhere"]
+            for conflict in choices.divergence.conflicts {
+                titles.append("This Mac: " + conflict.localSummary)
+                titles.append("Other Mac: " + conflict.remoteSummary)
+            }
+            titles.append("Also save a backup copy of this Mac’s version")
+            titles += ["Keep Both", "Cancel", "Merge & Sync"]
+        } else {
+            titles += ["Cancel", "Keep Both"]
+        }
+        return titles
+    }
+
+    public var chosenTitles: [String] {
+        var titles: [String] = []
+        if words.canMerge {
+            if choices.everywhere == .local { titles.append("Keep This Mac Everywhere") }
+            if choices.everywhere == .remote { titles.append("Use Other Mac Everywhere") }
+            for conflict in choices.divergence.conflicts {
+                if choices.sides[conflict.id] == .local { titles.append("This Mac: " + conflict.localSummary) }
+                if choices.sides[conflict.id] == .remote { titles.append("Other Mac: " + conflict.remoteSummary) }
+            }
+            if choices.keepsCopy { titles.append("Also save a backup copy of this Mac’s version") }
+        }
+        return titles
+    }
+
+    @discardableResult
+    public func press(title: String) -> Bool {
+        switch title {
+        case "Keep This Mac Everywhere": chooseEverywhere(.local); return true
+        case "Use Other Mac Everywhere": chooseEverywhere(.remote); return true
+        case "Also save a backup copy of this Mac’s version": choices.keepsCopy.toggle(); return true
+        case "Merge & Sync" where words.canMerge: merge(); return true
+        case "Keep Both": keepBoth(); return true
+        case "Cancel": cancel(); return true
+        default:
+            for conflict in choices.divergence.conflicts {
+                if title == "This Mac: " + conflict.localSummary { choose(.local, for: conflict.id); return true }
+                if title == "Other Mac: " + conflict.remoteSummary { choose(.remote, for: conflict.id); return true }
+            }
+            return false
+        }
+    }
+}
+
+/// Cross-platform SwiftUI sheet for resolving sync conflicts.
+public struct ConflictSheetContentView: View {
+    @Bindable public var state: ConflictSheetState
+    public init(state: ConflictSheetState) { self.state = state }
+
+    public var body: some View {
+        let words = state.words
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(words.title)
+                    .font(.headline)
+                Spacer(minLength: 8)
+                Text(words.origin)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(words.explanation)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if words.canMerge {
+                HStack(spacing: 6) {
+                    bulkButton("Keep This Mac Everywhere", isSelected: state.choices.everywhere == .local) {
+                        state.chooseEverywhere(.local)
+                    }
+                    bulkButton("Use Other Mac Everywhere", isSelected: state.choices.everywhere == .remote) {
+                        state.chooseEverywhere(.remote)
+                    }
+                }
+
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(state.choices.divergence.conflicts, id: \.id) { conflict in
+                            conflictRow(conflict)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 330)
+            }
+
+            if !words.versions.isEmpty {
+                HStack(spacing: 8) {
+                    Text("Keep Both goes on with:")
+                    Picker("Keep Both goes on with:", selection: Binding { state.selectedVersionID ?? words.versions.first?.id ?? "" } set: { state.selectedVersionID = $0 }) {
+                        ForEach(words.versions, id: \.id) { version in
+                            Text(version.text).tag(version.id)
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+
+            Divider()
+
+            if words.canMerge {
+                Toggle("Also save a backup copy of this Mac’s version", isOn: $state.choices.keepsCopy)
+            }
+
+            HStack(spacing: 8) {
+                if words.canMerge {
+                    Button("Keep Both") { state.keepBoth() }
+                        .help("Saves this Mac’s version as a book of its own beside this one, and goes on with the other Mac’s version here.")
+                    Spacer(minLength: 0)
+                    Button("Cancel", role: .cancel) { state.cancel() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Merge & Sync") { state.merge() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Spacer(minLength: 0)
+                    Button("Cancel", role: .cancel) { state.cancel() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Keep Both") { state.keepBoth() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .help("Saves this Mac’s version as a book of its own beside this one, and goes on with the other Mac’s version here.")
+                }
+            }
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 16)
+        .padding(.horizontal, 20)
+        .frame(width: 540, alignment: .leading)
+    }
+
+    private func bulkButton(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(isSelected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.1), in: .rect(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func conflictRow(_ conflict: MergeConflict) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(conflict.location)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(conflict.location)
+                Spacer(minLength: 0)
+                if let badge = conflict.badge {
+                    Text(badge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(.quaternary, in: .rect(cornerRadius: 4))
+                }
+            }
+            HStack(spacing: 6) {
+                sideCard(whose: "This Mac", value: conflict.localSummary, isSelected: state.choices.sides[conflict.id] == .local) {
+                    state.choose(.local, for: conflict.id)
+                }
+                sideCard(whose: "Other Mac", value: conflict.remoteSummary, isSelected: state.choices.sides[conflict.id] == .remote) {
+                    state.choose(.remote, for: conflict.id)
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(rowBackground, in: .rect(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator, lineWidth: 1) }
+    }
+
+    private func sideCard(whose: String, value: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        let oneLine = value.replacingOccurrences(of: "\n", with: " ")
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(whose.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                Text(oneLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(height: 44)
+            .background(isSelected ? Color.accentColor.opacity(0.14) : cardBackground, in: .rect(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: isSelected ? 2 : 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(value)
+        .accessibilityLabel(whose + ": " + value)
+    }
+
+    private var rowBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .controlBackgroundColor).opacity(0.5)
+        #else
+        Color(uiColor: .secondarySystemBackground)
+        #endif
+    }
+
+    private var cardBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .textBackgroundColor)
+        #else
+        Color(uiColor: .systemBackground)
+        #endif
+    }
+}
