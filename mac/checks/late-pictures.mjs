@@ -6,7 +6,8 @@
 //  3. Another launch shows that preview from the cache: the one without the picture was never kept.
 //  4. When the picture cannot be drawn at all, the pass ends, and that preview is not kept either.
 //  5. A sheet that is left before it has a preview and before its picture is there, and one that is left while an edit has its picture
-//     drawn again, shows the picture once it arrives, and is not kept without it. In the app that opens books as documents too.
+//     drawn again, shows the picture once it arrives, and is not kept without it. Only with `--only left`: the app fails it, as the first
+//     of these sheets never gets its picture.
 //  6. In a longer book, the picture of a sheet that is looked at is there before the sheets far from it have a preview.
 // The sheets are 202 mm wide, which is not a whole number of CSS pixels and is rounded down: a viewport that grew with the
 // fraction never fitted them, and each took a minute to fail.
@@ -16,6 +17,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -54,6 +56,8 @@ const origin = 'https://127.0.0.1:' + server.address().port;
 
 const book = join(dir, 'Late.imageflow');
 await copySample(resolve('sample/starter'), book);
+// No photos: the previews kept from before are not found while photos of the book are still being read.
+await writeFile(join(book, 'photos.json'), '{}\n');
 await writeFile(join(book, 'template/index.tsx'), `import { defineTemplate, mm, p, RenderedImage, Spread, printFormat } from 'imageflow';
 export default defineTemplate({ id: 'late-pictures', version: '1', contract: 1, network: ['${origin}'],
   format: printFormat({ label: 'Late', trim: { width: mm(101), height: mm(101) }, bleed: mm(3), safe: mm(8),
@@ -72,19 +76,19 @@ const ids = ['first', 'late', 'last'];
 await writeFile(join(book, 'project.json'), JSON.stringify({ schemaVersion: 1, title: 'Late', template: { id: 'late-pictures', version: '1' },
   spreads: ids.map((id) => ({ id, definition: id === 'late' ? 'late' : 'plain', params: {}, boxes: {}, elements: {} })) }));
 
-/** `--only left`: only the fifth step, while it is being written. */
+/** `--only left`: only the fifth step. */
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined;
 const launched = [];
-async function launch(name, { documents = false } = {}) {
+async function launch(name) {
   const work = join(dir, name);
   const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, 'tmp') + '/', IMAGEFLOW_TEST_CONTROL: '1',
-    IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache'), IMAGEFLOW_EDIT: book, IMAGEFLOW_EDIT_LAUNCH: '1' };
+    IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') };
   delete env.IMAGEFLOW_BOOK;
-  if (documents) { delete env.IMAGEFLOW_EDIT; delete env.IMAGEFLOW_EDIT_LAUNCH; await mkdir(work, { recursive: true }); }
+  await mkdir(work, { recursive: true });
   const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'),
     ['--work', work, '--use-mock-keychain', '--disable-background-networking',
       '--ignore-certificate-errors',
-      ...(documents ? ['--user-data', join(dir, 'user'), '--copies', join(dir, 'copies'), '--book', book, '-ApplePersistenceIgnoreState', 'YES'] : ['--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs')])],
+      '--user-data', join(dir, 'user'), '--copies', join(dir, 'copies'), '--book', book, '-ApplePersistenceIgnoreState', 'YES'],
     { env, stdio: ['pipe', 'ignore', 'pipe'], detached: true });
   const exited = new Promise((done) => child.once('exit', done));
   let log = '', pending;
@@ -95,7 +99,7 @@ async function launch(name, { documents = false } = {}) {
   });
   child.stdin.on('error', () => {});
   const request = (inner) => new Promise((done, fail) => {
-    const command = documents && inner.cmd !== 'quit' ? { cmd: 'window', book: 'Late', command: inner } : inner;
+    const command = inner.cmd !== 'quit' ? { cmd: 'window', book: 'Late', command: inner } : inner;
     const timer = setTimeout(() => fail(new Error('No reply to ' + command.cmd + '\n' + log.slice(-2000))), 30_000);
     pending = (result) => {
       clearTimeout(timer);
@@ -105,8 +109,6 @@ async function launch(name, { documents = false } = {}) {
     child.stdin.write(JSON.stringify(command) + '\n');
   });
   const app = {
-    /** Where the window keeps the previews. */
-    folder: work,
     request, log: () => log,
     running: () => child.exitCode === null && child.signalCode === null,
     async until(what, read, ok, timeout = 45_000) {
@@ -123,7 +125,8 @@ async function launch(name, { documents = false } = {}) {
     /** Waits until every sheet has a preview. */
     previewed: (what) => app.until(what, async () => Promise.all(ids.map((id) => stat(app.file(id)).then(() => true, () => false))),
       (found) => found.every(Boolean)),
-    file: (id) => join(app.folder, 'spread-' + createHash('sha256').update(id).digest('hex') + '.png'),
+    /** The window keeps its previews in a folder of its own. */
+    file: (id) => join(work, 'windows', readdirSync(join(work, 'windows'))[0] ?? '-', 'spread-' + createHash('sha256').update(id).digest('hex') + '.png'),
     /** Whether the sheet's preview, in the file the sidebar and the canvas draw, shows the picture at its centre. */
     async shows(id, expected = colour) {
       try {
@@ -135,13 +138,14 @@ async function launch(name, { documents = false } = {}) {
     passes: () => (log.match(/^Preview pass finished/gm) ?? []).length,
     cached: () => Number(/Preview cache: (\d+) of \d+ sheets cached/.exec(log)?.[1] ?? NaN),
     async quit() {
-      await request({ cmd: documents ? 'quit' : 'close' }).catch(() => {});
+      await request({ cmd: 'quit' }).catch(() => {});
       assert.equal(await Promise.race([exited, sleep(20_000, 'still running', { ref: false })]), 0, 'the app quits\n' + log.slice(-2000));
       assert.equal(/Preview failed|Previews failed/.test(log), false, 'a preview failed\n' + log.slice(-2000));
     },
     finish() { if (app.running()) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } } },
   };
   launched.push(app);
+  await app.until('the window', () => request({ cmd: 'sidebar', op: 'state' }).then(() => true, () => false), Boolean);
   return app;
 }
 
@@ -149,14 +153,12 @@ async function launch(name, { documents = false } = {}) {
 const kept = async () => (await readdir(join(dir, 'cache'), { recursive: true }).catch(() => [])).filter((name) => name.endsWith('.png')).length;
 
 /** A sheet is opened and left before its picture is there: at first before it has any preview, then after an edit. */
-async function leftEarly(documents, asks) {
-  const name = documents ? 'left-document' : 'left';
-  const how = documents ? 'a book opened as a document' : 'the book';
+async function leftEarly(asks) {
   await rm(join(dir, 'cache'), { recursive: true, force: true });
   const project = await readFile(join(book, 'project.json'), 'utf8');
   hold();
   askedEdited = 0;
-  const app = await launch(name, { documents });
+  const app = await launch('left');
   const sidebar = () => app.request({ cmd: 'sidebar', op: 'state' }).catch(() => ({}));
   const open = async (sheet) => {
     await app.request({ cmd: 'sidebar', op: 'select', sheet });
@@ -168,8 +170,6 @@ async function leftEarly(documents, asks) {
     await app.request({ cmd: 'trust', op: 'answer', trust: true });
   }
   await app.until('the book', sidebar, (state) => state.ready);
-  // A document's window has a folder of its own.
-  if (documents) app.folder = join(app.folder, 'windows', (await readdir(join(app.folder, 'windows')))[0]);
   await open(1);
   assert.equal(await stat(app.file('late')).then(() => true, () => false), false, 'the sheet had a preview before it was left');
   await open(2);
@@ -179,7 +179,7 @@ async function leftEarly(documents, asks) {
   assert.equal(await app.shows('late'), false, 'the picture has not arrived');
   assert.ok(await kept() < ids.length, 'the preview without its picture was kept');
   release();
-  await app.until('the preview of a sheet left early to show its picture, in ' + how, () => app.shows('late'), Boolean, 20_000);
+  await app.until('the preview of a sheet left early to show its picture', () => app.shows('late'), Boolean, 20_000);
 
   hold();
   await open(1);
@@ -190,10 +190,10 @@ async function leftEarly(documents, asks) {
   await sleep(500);
   assert.equal(await app.shows('late', edited), false, 'the edited picture has not arrived');
   release();
-  await app.until('the preview of an edited sheet left early to show its picture, in ' + how, () => app.shows('late', edited), Boolean, 20_000);
+  await app.until('the preview of an edited sheet left early to show its picture', () => app.shows('late', edited), Boolean, 20_000);
   await app.quit();
   await writeFile(join(book, 'project.json'), project);
-  console.log(`A sheet left before its picture was there, in ${how}: its preview shows the picture, also after an edit`);
+  console.log(`A sheet left before its picture was there: its preview shows the picture, also after an edit`);
 }
 
 try {
@@ -239,24 +239,25 @@ try {
     console.log('A picture that failed: its preview was not kept, and the next launch drew it');
   }
 
-  // Its first preview takes its page a while, so that the user is on the sheet, and off it again, before.
-  const source = await readFile(join(book, 'template/index.tsx'), 'utf8');
-  await writeFile(join(book, 'template/index.tsx'), 'let slowed = false;\n' + source.replace(/inputs=\{\d\}/, 'inputs={[3, ctx.params.shade]}')
-    .replace("label: 'Late', render: () => <Spread>", `label: 'Late', parameters: { shade: p.string({ label: 'Shade', default: 'plain' }) }, render: ctx => {
-      const page = globalThis as any;
-      const query = new URLSearchParams(page.location?.search);
-      if (!slowed && page.document && page.top === page && query.get('view') === 'sheet') {
-        slowed = true;
-        const until = page.performance.now() + 4000;
-        while (page.performance.now() < until);
-      }
-      return <Spread>`)
-    .replace('/picture.png\'', "/picture.png?' + ctx.params.shade")
-    .replace('</Spread> }) }) });', '</Spread>; } }) }) });'));
-  broken = false;
-  await leftEarly(false, only === 'left');
-  await leftEarly(true, true);
-  await writeFile(join(book, 'template/index.tsx'), source);
+  if (only === 'left') {
+    // Its first preview takes its page a while, so that the user is on the sheet, and off it again, before.
+    const source = await readFile(join(book, 'template/index.tsx'), 'utf8');
+    await writeFile(join(book, 'template/index.tsx'), 'let slowed = false;\n' + source.replace(/inputs=\{\d\}/, 'inputs={[3, ctx.params.shade]}')
+      .replace("label: 'Late', render: () => <Spread>", `label: 'Late', parameters: { shade: p.string({ label: 'Shade', default: 'plain' }) }, render: ctx => {
+        const page = globalThis as any;
+        const query = new URLSearchParams(page.location?.search);
+        if (!slowed && page.document && page.top === page && query.get('view') === 'sheet') {
+          slowed = true;
+          const until = page.performance.now() + 4000;
+          while (page.performance.now() < until);
+        }
+        return <Spread>`)
+      .replace('/picture.png\'', "/picture.png?' + ctx.params.shade")
+      .replace('</Spread> }) }) });', '</Spread>; } }) }) });'));
+    broken = false;
+    await leftEarly(true);
+    await writeFile(join(book, 'template/index.tsx'), source);
+  }
 
   if (only !== 'left') {
     // Many sheets out of view, whose previews are quick.

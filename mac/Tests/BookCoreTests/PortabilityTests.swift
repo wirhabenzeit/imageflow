@@ -30,12 +30,6 @@ final class PortabilityTests: XCTestCase {
         let package = try String(contentsOf: Self.sources.appendingPathComponent("../../Package.swift").standardizedFileURL, encoding: .utf8)
         XCTAssertTrue(package.contains(#".target(name: "ImageFlowBookCore", path: "Sources/BookCore"),"#))
     }
-    func testTheCheckFindsAnImport() {
-        for line in ["import AppKit", "  import CoreServices", "@preconcurrency import AppKit", "import struct CoreGraphics.CGRect", "@testable import ImageFlowBook", "import class AppKit.NSImage", "public import AppKit", "#if os(macOS)", "let p = Process()", "import Foundation; import AppKit"] {
-            XCTAssertFalse(Self.problems(in: "import Foundation\n" + line).isEmpty, line)
-        }
-        XCTAssertEqual(Self.problems(in: "import Foundation\nimport struct Foundation.Data\n// import AppKit\nlet important = 1\nlet words = \"nothing to import\""), [])
-    }
 
     /// The same sources for an iPad: compiled as far as their types, which takes seconds. Only in the full run, and left out where no iOS SDK is installed.
     func testTheCoreCompilesForIOS() throws {

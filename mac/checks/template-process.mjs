@@ -1,17 +1,15 @@
 // Template code that computes for seconds must not hold up the editor page (README, "Template code"). A copy of the
 // starter book gets a layout that burns 4 s in the live sheet's frame; while it does, the page's own timer and
 // round trips from the app to the page say how long the page was stuck.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/template-process.mjs [--webkit] [--measure]
-// (opens a window; the Mac must be unlocked). --measure prints the numbers, with the memory of the app's processes, and
-// holds nothing; WebKit keeps all frames of a page in one process, so there it only measures.
+// Usage: npm run build && bash mac/build.sh && node mac/checks/template-process.mjs [--measure]
+// --measure prints the numbers, with the memory of the app's processes, and holds nothing.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withApp } from './app-window.mjs';
+import { withApp } from './document-app.mjs';
 
-const webkit = process.argv.includes('--webkit');
-const measure = webkit || process.argv.includes('--measure');
+const measure = process.argv.includes('--measure');
 const burnMs = 4000;
 // What the page may be stuck for: its own work of opening a sheet, on a busy machine.
 const limitMs = 1000;
@@ -45,7 +43,7 @@ function memory(app) {
   });
 }
 
-await withApp({ webkit, prepare: slowLayout }, async (app) => {
+await withApp({ prepare: slowLayout }, async (app) => {
   const { ids } = await app.settled();
   await app.evaluate(`(() => {
     const watch = window.__stuck = { longest: 0, last: performance.now(), done: false };

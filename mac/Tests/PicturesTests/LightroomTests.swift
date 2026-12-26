@@ -292,17 +292,6 @@ final class LightroomProviderTests: LightroomTestCase {
         watch.cancel()
     }
 
-    /// The rows of the protocol become the facts the Electron app records.
-    func testFactsAreElectrons() async throws {
-        try await listen()
-        let provider = LightroomProvider(listener: listener), plugin = RowsPlugin(file: file)
-        for item in try XCTUnwrap(golden()["lightroom"]?.array) {
-            try await plugin.start(row: XCTUnwrap(item["row"]))
-            let observed = try await provider.observe([reference(1)])[0].get()
-            try PictureModelTests().assertFacts(observed.facts, item["facts"])
-        }
-    }
-
     func testAnUnreadableRowFailsTheJob() async throws {
         try await listen()
         let provider = LightroomProvider(listener: listener), plugin = RowsPlugin(file: file)

@@ -214,6 +214,13 @@ public struct FolderStore: SyncStore {
         }
     }
 
+    /// Only in the unit tests, as `DiskFlush` in the book's module, which a store does not know.
+    #if DEBUG
+    private static let leavesOutFlushes = NSClassFromString("XCTestCase") != nil && ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] != "1"
+    #else
+    private static let leavesOutFlushes = false
+    #endif
+
     private static func create(_ path: String, _ bytes: Data) throws {
         let file = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         if file < 0 { throw failure(path) }
@@ -227,7 +234,7 @@ public struct FolderStore: SyncStore {
             }
         }
         // To the disk itself, where the volume can.
-        if fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw failure(path) }
+        if !Self.leavesOutFlushes, fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw failure(path) }
     }
     /// A clone keeps the times of its source; the time of an object is when it was stored.
     private static func clone(_ source: String, to path: String) throws {

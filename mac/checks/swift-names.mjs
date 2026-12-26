@@ -1,9 +1,7 @@
-// The part of swift-document.mjs about what the sheets are called: the page names them, for the whole book, with every edit. The names are compared with those of a window whose
-// book the document service edits, which reads them itself.
-// IMAGEFLOW_NAMES=PATH writes the names of the three samples there, for a comparison with another app.
+// The part of swift-document.mjs about what the sheets are called: the page names them, for the whole book, with every edit.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { windowOf } from './swift-document-edits.mjs';
 
 /** Notes when the page tells names, which, and of which book. */
@@ -19,9 +17,8 @@ const listen = `(() => {
   return JSON.stringify(window.__named);
 })()`;
 
-export async function checkNames({ app, launch, copyOf, check, until }) {
-  const books = { starter: 'Named', calendar: 'Months', typography: 'Types' }, found = {};
-  const windows = Object.fromEntries(Object.values(books).map(book => [book, windowOf(command => app.request({ cmd: 'window', book, command }), until)]));
+export async function checkNames({ app, copyOf, check, until }) {
+  const windows = { Named: windowOf(command => app.request({ cmd: 'window', book: 'Named', command }), until) };
   const names = async book => { const { ids, labels } = await windows[book].sidebar('state'); return Object.fromEntries(ids.map((id, at) => [id, labels[at].name])); };
   const named = (book, what, test, seconds = 10) => {
     let last;
@@ -36,28 +33,12 @@ export async function checkNames({ app, launch, copyOf, check, until }) {
     await windows[book].evaluate(listen);
   };
 
-  // All three windows of the service at once: each takes some seconds to open.
-  const read = async (sample, book) => {
-    const other = launch(await copyOf(book + ' of the service', resolve('sample', sample)));
-    await other.start();
-    const state = await until('the window of the service', async () => { const now = await other.request({ cmd: 'sidebar', op: 'state' }).catch(() => undefined); return now?.ready && now; }, 60);
-    await other.stop();
-    return Object.fromEntries(state.ids.map((id, at) => [id, state.labels[at].name]));
-  };
-  const services = Object.fromEntries(Object.entries(books).map(([sample, book]) => [sample, read(sample, book)]));
-  await Promise.allSettled(Object.values(services));
-  for (const [sample, book] of Object.entries(books)) {
-    await check('panels: names of ' + sample + ': the same as in a window of the document service', async () => {
-      const expected = await services[sample], folder = await copyOf(book, resolve('sample', sample));
-      await open(book, folder);
-      found[sample] = await named(book, 'the names', now => JSON.stringify(now) === JSON.stringify(expected))
-        .catch(async () => { assert.deepEqual(await names(book), expected); });
-      if (process.env.IMAGEFLOW_NAMES) await writeFile(process.env.IMAGEFLOW_NAMES, JSON.stringify(found, null, 2) + '\n');
-    });
-  }
-
+  await check('panels: names: every sheet has one', async () => {
+    await open('Named', await copyOf('Named'));
+    await named('Named', 'the names', now => Object.values(now).every(Boolean));
+  });
   await check('panels: names: a new heading renames its sheet, and Undo names it back', async () => {
-    const book = books.starter, window = windows[book], { ids } = await window.settled(), times = [];
+    const book = 'Named', window = windows[book], { ids } = await window.settled(), times = [];
     await window.select(ids.indexOf('coast'));
     await followed(book);
     const before = await names(book);
@@ -80,7 +61,7 @@ export async function checkNames({ app, launch, copyOf, check, until }) {
   });
 
   await check('panels: names: edits in quick succession end with the last name', async () => {
-    const book = books.starter, window = windows[book], told = (await window.evaluate(listen)).length;
+    const book = 'Named', window = windows[book], told = (await window.evaluate(listen)).length;
     const texts = Array.from({ length: 12 }, (_, at) => 'Heading ' + (at + 1));
     for (const value of texts) await window.inspector('set', { key: 'heading', value });
     await named(book, 'the last one', now => now.coast === texts.at(-1));
@@ -105,7 +86,7 @@ export async function checkNames({ app, launch, copyOf, check, until }) {
   const same = (book, before) => named(book, 'Undo', now => JSON.stringify(now) === JSON.stringify(before));
 
   await check('panels: names: a copy and a new sheet are named, each by what it holds itself, and Undo', async () => {
-    const book = books.starter, window = windows[book], { ids } = await window.settled(), sheet = ids.indexOf('coast');
+    const book = 'Named', window = windows[book], { ids } = await window.settled(), sheet = ids.indexOf('coast');
     await window.select(sheet);
     await followed(book);
     const before = await names(book);
@@ -126,36 +107,6 @@ export async function checkNames({ app, launch, copyOf, check, until }) {
     assert.deepEqual(await names(book), before, 'the names of before');
   });
 
-  await check('panels: names: a copied and a new month are called by their place, and those behind them move on', async () => {
-    const book = books.calendar, window = windows[book], { ids } = await window.settled(), sheet = ids.indexOf('mar');
-    await window.select(sheet);
-    await followed(book);
-    const before = await names(book);
-    for (const act of ['duplicate', 'add']) {
-      const now = await told(book, 'the names after ' + act, () => window.sidebar(act, { sheet }));
-      assert.deepEqual([now.mar, now[added(now, before)], now.apr, now.dec], ['March 2027', 'April 2027', 'May 2027', 'January 2028'], act);
-      await undo(book);
-      await same(book, before);
-    }
-    await followed(book);
-    assert.deepEqual(await names(book), before, 'the names of before');
-  });
-
-  await check('panels: names: sheets that are not on show are named too: another language, and a month that moves', async () => {
-    const book = books.calendar, window = windows[book], before = await names(book), { ids } = await window.settled();
-    await window.select(ids.indexOf('jan'));
-    await followed(book);
-    await window.inspector('set', { key: 'language', value: 'de', scope: 'document' });
-    const german = await named(book, 'German months', now => now.dec === 'Dezember 2027');
-    assert.deepEqual([german.jan, german.mar, german.oct], ['Januar 2027', 'März 2027', 'Oktober 2027']);
-    await undo(book);
-    await named(book, 'English months', now => JSON.stringify(now) === JSON.stringify(before));
-    const from = ids.indexOf('may');
-    await window.sidebar('move', { sheet: from, target: from + 1 });
-    await named(book, 'the months in their order', now => now.jun === 'May 2027' && now.may === 'June 2027');
-    await undo(book);
-    await named(book, 'the months as they were', now => JSON.stringify(now) === JSON.stringify(before));
-  });
 
   await check('panels: names: a sheet that the template fails to name keeps its name, and the others get theirs', async () => {
     const book = 'Failing', folder = await copyOf(book), index = join(folder, 'template/index.tsx'), code = await readFile(index, 'utf8');

@@ -64,13 +64,6 @@ final class AgentSyncTests: ScheduleTestCase {
     private func field(_ name: String, of value: AgentValue?) -> Value? { value?.value.record?[ExactString(name)] }
     private func state() async -> String? { field("state", of: await told(agent))?.text?.text }
 
-    // MARK: Against the Electron app
-
-    /// Fixtures/sync.json of the agent tools: what the Electron app's own code answers over a sync folder.
-    private static func cases() throws -> [NSDictionary] {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../AgentToolsTests/Fixtures/sync.json").standardizedFileURL
-        return try XCTUnwrap(object(Data(contentsOf: file))["cases"] as? [NSDictionary])
-    }
     private func plain(_ value: AgentValue) throws -> NSDictionary {
         let fields = NSMutableDictionary(dictionary: try object(Data(JSONText.compact(value.value))))
         if let copy = fields["conflictCopy"] as? String, let notice = fields["notice"] as? String { (fields["notice"], fields["conflictCopy"]) = (notice.replacingOccurrences(of: copy, with: "COPY"), true) }
@@ -90,41 +83,6 @@ final class AgentSyncTests: ScheduleTestCase {
             let result = try await tool.resolve(asked, by: agent)
             return try plain(AgentValue(encoding: result))
         } catch let failure as AgentFailure { return ["error": try object(Data(JSONText.compact(failure.error)))] }
-    }
-    func testAnswersAreThoseOfElectron() async throws {
-        for one in try Self.cases() {
-            let name = one["name"] as! String
-            try await begin()
-            let write = { (files: Any?) in { (mac: Mac) in
-                guard let files = files as? [String: String], !files.isEmpty else { return }
-                try await mac.edit(String(decoding: JSONSerialization.data(withJSONObject: ["texts": files]), as: UTF8.self))
-                try await mac.session.save()
-            } }
-            try await start()
-            try await write(one["theirs"])(other)
-            try await inSync(other.engine.sync())
-            clock.wait(1)
-            try await write(one["mine"])(app.mac)
-            let before = try (app.mac.json("project.json"), app.mac.json("photos.json"), app.mac.text("texts/arrival.md"))
-            for step in one["answers"] as! [NSDictionary] {
-                let expected = NSMutableDictionary(dictionary: step["answer"] as! NSDictionary), found = NSMutableDictionary(dictionary: try await answer(step["args"] as! NSDictionary))
-                // The words for versions that cannot be merged are the app's own.
-                if name.contains("cannot be merged"), expected["action"] as? String == "preview" { for answer in [expected, found] { answer["notice"] = nil } }
-                // Electron says so of every merge. Here it is about the book on this Mac, which may already be what was decided.
-                if found["action"] as? String == "merged", found["changed"] as? Bool == false {
-                    let now = try (app.mac.json("project.json"), app.mac.json("photos.json"), app.mac.text("texts/arrival.md"))
-                    XCTAssertTrue(now == before, name)
-                    XCTAssertEqual(expected["changed"] as? Bool, true, name)
-                    expected["changed"] = false
-                }
-                XCTAssertEqual(found, expected, "\(name): \(step["args"]!)")
-                clock.wait(1)
-            }
-            let after = one["after"] as! NSDictionary
-            XCTAssertEqual(try app.mac.json("project.json"), after["project"] as? NSDictionary, name)
-            XCTAssertEqual(try app.mac.json("photos.json"), after["photos"] as? NSDictionary, name)
-            XCTAssertEqual(try app.mac.text("texts/arrival.md"), after["arrival"] as? String, name)
-        }
     }
 
     // MARK: What a decision is about

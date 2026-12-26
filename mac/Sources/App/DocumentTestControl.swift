@@ -262,6 +262,7 @@ final class DocumentTestControl {
         case "print":
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.isForPrinting = true
+            configuration.activates = !QuietChecks.isOn
             _ = try? await NSWorkspace.shared.open([URL(fileURLWithPath: text("path"))], withApplicationAt: Bundle.main.bundleURL, configuration: configuration)
         case "validate":
             let window = try document(command).book!.window

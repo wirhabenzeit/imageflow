@@ -49,6 +49,8 @@ final class SyncSetupTests: XCTestCase {
             XCTAssertTrue(try kept.contains { try Data(contentsOf: $0) == Data(damaged.utf8) }, damaged)
             XCTAssertEqual(problems.all.count, number + 1)
             XCTAssertTrue(kept.contains { problems.all[number].contains($0.lastPathComponent) })
+            // Its name has the time, in milliseconds.
+            usleep(2000)
         }
         try settings.set(sync: .iCloud)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: settings.file.path)

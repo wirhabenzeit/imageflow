@@ -11,32 +11,6 @@ final class PictureFactsTests: BookTestCase {
         try XCTUnwrap(try JSONSerialization.jsonObject(with: try Data(contentsOf: folder.appendingPathComponent("assets-meta.json"))) as? NSDictionary)
     }
 
-    /// As `canonicalJsonIndented` of src/canonical-json.ts writes it.
-    func testTheBytesAreElectrons() throws {
-        let written = PictureFactsFile.merging(data(["b\"/": "{\"a\" : [ ], \"n\":1.50,\"o\":{ },\"s\":\"x\\\"{,\"}", "B": "{\"list\":[1,\"é\"]}"]), into: nil)
-        XCTAssertEqual(String(decoding: try XCTUnwrap(written), as: UTF8.self), """
-            {
-              "assets": {
-                "B": {
-                  "list": [
-                    1,
-                    "é"
-                  ]
-                },
-                "b\\"/": {
-                  "a": [],
-                  "n": 1.50,
-                  "o": {},
-                  "s": "x\\"{,"
-                }
-              },
-              "version": 1
-            }
-
-            """)
-        XCTAssertEqual(PictureFactsFile.merging([:], into: written), written)
-    }
-
     func testFactsAreKeptBesideTheBookAndAreNoEdit() async throws {
         let folder = try makeBook()
         try write("{\"zebra\": {\"kept\": 1.0}, \"version\": 1, \"assets\": {\"one\": \(fact("a", "\"later\":[1],")), \"two\": \(fact("b"))}}", folder, "assets-meta.json")

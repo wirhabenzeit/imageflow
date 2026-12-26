@@ -184,19 +184,6 @@ final class BookDownloadTests: EngineTestCase {
         guard case .deleted? = states.first else { return XCTFail("\(states)") }
     }
 
-    func testABookOfElectrons() async throws {
-        let shared = work.appendingPathComponent("Shared", isDirectory: true)
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/electron-book/remote")
-        try FileManager.default.copyItem(at: fixture, to: shared)
-        try FileManager.default.createDirectory(at: work.appendingPathComponent("Third"), withIntermediateDirectories: true)
-        store = FolderStore(root: shared)
-        let listing = try await XCTUnwrapped(SyncRemote(store).library().first)
-        try await BookDownload(from: SyncRemote(store), locations: locations, staging: staging).download(listing.book.bookID, to: place)
-        let third = try await mac("Third", place), quiet = try await inSync(third.engine.sync())
-        XCTAssertEqual(quiet.pulled + quiet.pushed, [])
-        XCTAssertEqual(try third.title(), "From Electron, later")
-    }
-
     func testNames() {
         for (title, name) in [("Coast", "Coast"), ("a/b:c\\d\n", "a-b-c-d-"), (" ..-Hidden", "Hidden"), ("", "Untitled"), ("///", "Untitled"), ("Senja 🌊", "Senja 🌊")] {
             XCTAssertEqual(BookDownload.name(for: title), name + ".imageflow")

@@ -111,23 +111,6 @@ final class PictureModelTests: PicturesTestCase {
         XCTAssertNotNil(PictureFact.now().range(of: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$"#, options: .regularExpression))
     }
 
-    /// A revision that came out differently from Electron's would fetch every preview of every book again.
-    func testPhotosRevisionsAndFactsAreElectrons() throws {
-        for item in try XCTUnwrap(golden()["photos"]?.array) {
-            let row = try JSONDecoder().decode(PhotosRow.self, from: XCTUnwrap(item["row"]).data())
-            let revisions = PhotosProvider.revisions(row)
-            XCTAssertEqual(revisions.revision, item["revisions"]?["revision"]?.string)
-            XCTAssertEqual(revisions.contentRevision, item["revisions"]?["contentRevision"]?.string)
-            try assertFacts(PhotosProvider.facts(row), item["facts"])
-        }
-        for item in try XCTUnwrap(golden()["failures"]?.array) {
-            let parts = try XCTUnwrap(item["code"]?.string).split(separator: ":")
-            let problem = PhotosProvider.problem(PhotosSourceFailure(message: "Message", code: String(parts[0]) + ":" + String(Int(parts[1])!)))
-            XCTAssertEqual(problem.state.rawValue, item["state"]?.string)
-            XCTAssertEqual(problem.text, item["problem"]?.string)
-        }
-    }
-
     func assertFacts(_ facts: PictureFacts, _ expected: PictureJSON?, file: StaticString = #filePath, line: UInt = #line) throws {
         var json = try XCTUnwrap(PictureFact(digest: "", facts: facts, revisions: nil, verified: "").json.object)
         json["digest"] = nil; json["verified"] = nil
@@ -136,49 +119,6 @@ final class PictureModelTests: PicturesTestCase {
 }
 
 final class PicturePreviewStoreTests: PicturesTestCase {
-    func testReadsAStoreElectronWrote() throws {
-        let copy = folder.appendingPathComponent("proxies")
-        try FileManager.default.copyItem(at: Self.fixtures.appendingPathComponent("store"), to: copy)
-        let store = try PicturePreviewStore(folder: copy), digests = try XCTUnwrap(golden()["store"])
-        let landscape = try XCTUnwrap(digests["landscape"]?.string), clear = try XCTUnwrap(digests["clear"]?.string), original = try XCTUnwrap(digests["original"]?.string)
-        XCTAssertEqual(PicturePreview.pixelSize(try XCTUnwrap(store.bytes(landscape)))?.width, 480)
-        XCTAssertEqual(store.path(clear)?.pathExtension, "png")
-        // The digest of a provider picture is its bytes'; that of a file photo's proxy is the original's.
-        XCTAssertEqual(PictureHash.sha256(store.bytes(landscape)!), landscape)
-        XCTAssertNotEqual(PictureHash.sha256(store.bytes(original)!), original)
-        for digest in [landscape, clear, original] { XCTAssertTrue(PicturePreview.isWhole(store.bytes(digest)!)) }
-        XCTAssertNil(store.path(String(repeating: "0", count: 64)))
-    }
-
-    /// The other way: the Electron app's own code reads what Swift wrote, and shares its renditions.
-    func testElectronReadsAStoreSwiftWrote() async throws {
-        let root = Self.fixtures.appendingPathComponent("../../../..").standardizedFileURL
-        let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { $0 + "/node" }
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("node_modules/sharp").path), let program = node.first(where: FileManager.default.isExecutableFile) else {
-            throw XCTSkip("Needs node and the repository's node_modules.")
-        }
-        let store = try store(), jpeg = try PicturePreview.compact(testPicture(2000, 1000)), png = try PicturePreview.compact(testPicture(300, 200, as: .png, alpha: true))
-        try store.put(PictureHash.sha256(jpeg), jpeg)
-        try store.put(PictureHash.sha256(png), png)
-        let original = folder.appendingPathComponent("original.jpg")
-        try testPicture(900, 600).write(to: original)
-        let renditions = try PictureRenditions(folder: folder.appendingPathComponent("renditions"))
-
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: program)
-        process.arguments = [Self.fixtures.appendingPathComponent("make.mjs").path, "check", store.folder.path, original.path, renditions.folder.path]
-        process.standardOutput = pipe
-        try process.run()
-        let answer = try PictureJSON(parsing: pipe.fileHandleForReading.readDataToEndOfFile())
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
-        XCTAssertEqual(answer["read"]?[PictureHash.sha256(jpeg)], .object(["name": .string(PictureHash.sha256(jpeg) + "-preview-v1.jpg"), "width": .number(1400), "height": .number(700), "format": .string("jpeg")]))
-        XCTAssertEqual(answer["read"]?[PictureHash.sha256(png)]?["format"], .string("png"))
-        // The thumbnail it made is the one Swift looks for.
-        let source = try XCTUnwrap(PictureRenditions.Source(original: original))
-        XCTAssertEqual(source.key, answer["key"]?.string)
-        XCTAssertEqual(renditions.stored(source, .thumb)?.lastPathComponent, answer["thumb"]?.string)
-    }
 
     func testStoresOnePreviewOfADigestAtomically() throws {
         let store = try store(), digest = String(repeating: "a", count: 64), jpeg = testPicture(200, 100), png = testPicture(200, 100, as: .png)
@@ -282,20 +222,6 @@ final class PictureRenditionsTests: PicturesTestCase {
         XCTAssertTrue(again.allSatisfy { next.stored($0.source, .thumb) != nil })
         let second = await collect(next.thumbnails(again))
         XCTAssertEqual(try second.mapValues { try XCTUnwrap(FileStamp($0.get())).inode }, inodes)
-    }
-
-    /// Another key would make every thumbnail of every user anew.
-    func testKeysAreElectrons() throws {
-        let keys = try XCTUnwrap(golden()["keys"]), stamp = try XCTUnwrap(keys["stamp"]?.string), digest = try XCTUnwrap(keys["digest"]?.string)
-        XCTAssertEqual(PictureRenditions.Source.key(preview: digest, identity: stamp.split(separator: ":").prefix(2).joined(separator: ":")), keys["preview"]?.string)
-        XCTAssertEqual(PictureRenditions.Source.key(original: try XCTUnwrap(keys["path"]?.string), stamp: stamp), keys["original"]?.string)
-        XCTAssertEqual(PictureRenditions.Source.key(stored: digest), keys["stored"]?.string)
-        // And sources use them, with what the file system says.
-        let store = try store(), file = try store.put(digest, testPicture(30, 20)), info = try XCTUnwrap(FileStamp(file))
-        XCTAssertEqual(PictureRenditions.Source(original: file)?.key, PictureRenditions.Source.key(original: file.path, stamp: "\(info.inode):\(info.size):\(info.modified):\(info.changed)"))
-        XCTAssertEqual(PictureRenditions.Source(stored: digest, at: file)?.key, PictureRenditions.Source.key(stored: digest))
-        // Last, as looking a preview up touches its times.
-        XCTAssertEqual(PictureRenditions.Source(preview: digest, in: store)?.key, PictureRenditions.Source.key(preview: digest, identity: "\(info.inode):\(info.size)"))
     }
 
     func testAReplacedPreviewIsFollowed() async throws {

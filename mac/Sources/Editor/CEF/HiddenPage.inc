@@ -65,8 +65,8 @@ NSMutableSet<IFHiddenPage *> *gHiddenPages = nil;
 
 // Chromium calls the handlers below from the middle of its own work on a browser. Closing that browser, or letting go
 // of the last reference to its request context, from inside such a call pulls the browser out from under Chromium and
-// crashes the app (checks/hidden-pages.mjs: the unserved document, the killed renderer and the browser closed while
-// it is created). Both wait for the call to
+// crashes the app: with an unserved document, a killed renderer, and a browser closed while
+// it is created. Both wait for the call to
 // return: they run in a later turn of the main queue.
 void IFHPAfterCallback(dispatch_block_t work) {
   dispatch_async(dispatch_get_main_queue(), work);

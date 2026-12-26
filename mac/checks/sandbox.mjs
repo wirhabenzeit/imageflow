@@ -3,7 +3,7 @@
 // window or start a download is refused, in the live editor's frames and in the preview's hidden page where a sheet is
 // the top-level page, while the editor keeps working; and a copy of the app without the sandbox library does not
 // start.
-// Usage: npm run build && bash mac/build.sh && node mac/checks/sandbox.mjs (opens a window; the Mac must be unlocked)
+// Usage: npm run build && bash mac/build.sh && node mac/checks/sandbox.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -11,56 +11,23 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { withApp } from './document-app.mjs';
 
 const bundle = resolve('.build/mac/ImageFlow.app');
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-sandbox-'));
-const appArguments = work => ['--work', work, '--document-service', '--node', process.execPath, '--service', resolve('mac/service/worker.mjs'),
-  '--use-mock-keychain', '--disable-background-networking'];
+const appArguments = work => ['--work', work, '--user-data', join(work, 'user'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking'];
 const environment = work => ({ ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache') });
 
-const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), appArguments(dir),
-  { env: environment(dir), stdio: ['pipe', 'ignore', 'pipe'], detached: true });
-const output = createInterface({ input: child.stderr });
-const exited = new Promise(resolve => child.once('exit', resolve));
-let pending, book;
-const passes = [];
-output.on('line', line => {
-  if (line.startsWith('TEST ')) return pending?.(JSON.parse(line.slice(5)));
-  console.error(line);
-  book ??= /^ImageFlow document service book: (.+)$/.exec(line)?.[1];
-  const pass = /^Preview pass finished: \d+ sheets, (\d+) failures/.exec(line);
-  if (pass) passes.push(Number(pass[1]));
-});
-function request(command) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('No reply to ' + command.cmd)), 30000);
-    pending = result => {
-      clearTimeout(timer);
-      pending = undefined;
-      if (result.error) reject(new Error(result.error));
-      else resolve(result);
-    };
-    child.stdin.write(JSON.stringify(command) + '\n');
-  });
-}
+let app;
+const request = command => app.request(command);
 const sidebar = (op, args) => request({ cmd: 'sidebar', op, ...args });
 const evaluate = async script => (await request({ cmd: 'eval', script })).result;
 const refusals = async () => (await request({ cmd: 'refusals' })).refusals;
-
-async function until(what, read, done, timeout = 90000) {
-  const deadline = Date.now() + timeout;
-  let value;
-  do {
-    value = await read();
-    if (done(value)) return value;
-    await sleep(150);
-  } while (Date.now() < deadline);
-  throw new Error(what + ' did not happen: ' + JSON.stringify(value));
-}
-const settled = (more = () => true) => until('The app settling', () => sidebar('state'),
-  state => state.ready && state.rendered && state.aligned && more(state));
+const until = (what, read, done, timeout = 90000) => app.until(what, read, done, timeout);
+const settled = more => app.settled(more);
+/// How many sheets each preview pass so far failed to draw.
+const passes = () => [...app.log().matchAll(/^Preview pass finished: \d+ sheets, (?:(\d+) failures|all cached)/gm)].map(match => Number(match[1] ?? 0));
 
 /// macOS's own answer for a process (`sandbox_check`, behind Activity Monitor's Sandbox column): whether it is in a
 /// sandbox, and whether that denies it a file in the account's home folder and the network.
@@ -86,7 +53,7 @@ int main(int argc, char **argv) {
 function helpers() {
   return execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command=']).toString().split('\n').flatMap(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*ImageFlow Helper.*)$/.exec(line);
-    if (!match || Number(match[2]) !== child.pid) return [];
+    if (!match || Number(match[2]) !== app.child.pid) return [];
     const type = /--type=([a-z-]+)/.exec(match[3])?.[1];
     const service = /--utility-sub-type=([\w.]+)/.exec(match[3])?.[1];
     return [{ pid: Number(match[1]), type, service }];
@@ -130,9 +97,9 @@ const escape = download => `
 async function checkTemplateCode() {
   assert.deepEqual(await refusals(), [], 'opening a book was refused something');
   const before = await settled();
-  const passed = passes.length;
+  const passed = passes().length;
   const name = 'imageflow-check-' + randomUUID() + '.txt';
-  await appendFile(join(book, 'template/index.tsx'), escape(name));
+  await appendFile(join(app.book, 'template/index.tsx'), escape(name));
   const wanted = {
     'leaving a preview page, its popup refused': (app, preview) => preview.some(r => r.kind === 'navigation' &&
       r.url === 'https://away.invalid/preview?popup=refused'),
@@ -149,8 +116,8 @@ async function checkTemplateCode() {
     return Object.keys(wanted).filter(what => !wanted[what](app, preview));
   }, missing => !missing.length);
   // The previews of the changed template still render: the refused pages stayed where they were.
-  await until('A preview pass with the changed template', async () => passes.length, count => count > passed);
-  assert.deepEqual(passes.slice(passed).filter(failures => failures), [], 'a preview failed');
+  await until('A preview pass with the changed template', async () => passes().length, count => count > passed);
+  assert.deepEqual(passes().slice(passed).filter(failures => failures), [], 'a preview failed');
   await settled(state => state.revision !== before.revision);
   assert.equal(existsSync(join(userInfo().homedir, 'Downloads', name)), false, 'the download was written');
 }
@@ -220,7 +187,6 @@ async function checkWithoutSandboxLibrary() {
     if (code === 'running') process.kill(-app.pid, 'SIGKILL');
     assert.equal(code, 1, 'the app without a sandbox library did not stop: ' + log);
     assert.match(log, /ImageFlow cannot start: Chromium’s sandbox library cannot be loaded/);
-    assert.doesNotMatch(log, /document service book/);
   } finally {
     await rm(resolve('.build/sandbox-check'), { recursive: true, force: true });
   }
@@ -239,25 +205,23 @@ async function checkSandboxSwitchesRefused() {
     if (code === 'running') process.kill(-app.pid, 'SIGKILL');
     assert.equal(code, 1, 'the app started with ' + flag + ': ' + log);
     assert.match(log, /ImageFlow cannot start: The launch argument --[a-z-]+ would turn Chromium’s sandbox off/);
-    assert.doesNotMatch(log, /document service book/);
   }
 }
 
 try {
-  await until('The editor opening', async () => passes.length && book ? (await sidebar('state')).ready : false, Boolean);
-  await settled();
-  await checkSandbox();
-  await checkTemplateCode();
-  await checkSandbox();
-  await checkEditorPage();
-  await request({ cmd: 'close' });
-  assert.equal(await Promise.race([exited, sleep(15000, 'running')]), 0, 'the app did not quit');
+  await withApp({}, async window => {
+    app = window;
+    await settled();
+    await until('The previews', async () => passes().length);
+    await checkSandbox();
+    await checkTemplateCode();
+    await checkSandbox();
+    await checkEditorPage();
+    await app.quit();
+  });
   await checkWithoutSandboxLibrary();
   await checkSandboxSwitchesRefused();
   console.log('Sandbox and navigation guard check passed');
 } finally {
-  if (child.exitCode === null) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
-  }
   await rm(dir, { recursive: true, force: true });
 }

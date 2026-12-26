@@ -18,14 +18,30 @@ has only that. Where this page speaks of the service, it means that mode, unless
 ```sh
 npm run build        # the editor the app embeds, and the type check of mac/service
 npm run start:mac    # builds and opens the app with the CEF editor (node mac/run.mjs --webkit for WebKit)
-npm run test:mac     # Swift unit tests, the document service check and the window smoke test
-npm run test:mac:headless  # the part that needs no window; it also runs nightly in CI (after npm run build)
+npm run test:mac:quick     # builds the app, opens a book in it, edits, types, saves and quits: for every change of the app
+npm run test:mac           # all Swift tests and all checks of the app
+node mac/test.mjs          # all Swift tests, about a minute; `node mac/test.mjs SyncTests` those of one target
+npm run test:mac:headless  # the same with nothing left out; also nightly in CI
 ```
 
-`swift test --package-path mac`, which each pull request runs, takes a little over a minute: it replays the golden cases of each kind once and skips disk images and long timeouts.
+`node mac/test.mjs` runs the test targets in four processes at once. It replays the golden cases of each kind once, skips disk images and long timeouts, and does not wait for the disk after each file that is saved (`DiskFlush`), like `swift test --package-path mac`, which each pull request runs.
 `IMAGEFLOW_FULL_TESTS=1` runs everything, as `test:mac:headless` does each night. Set it after a change of the rules, their fixtures or how a book is saved.
 
 The app needs macOS 15. Its first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum, and fetches the packages of the [agents' helper](#agent-access) at their exact versions.
+
+### Checks
+
+`node mac/checks/run.mjs` runs the checks in `mac/checks` with the built app, up to four at a time, and `node mac/checks/run.mjs zoom sync` these two. The app stays in the background meanwhile:
+it has no icon in the Dock, never takes the keyboard, and its windows lie behind those of all other apps (`QuietChecks.swift`). `IMAGEFLOW_VISIBLE=1` shows it, one check at a time. A locked screen is no hindrance.
+
+A check that fails is run once more by itself. One that then passes is listed as `UNSTEADY`: the check needs work, or is to go. No check may take longer than five minutes.
+
+The checks are of the app as it is used. The document service (`--document-service`) and the WebKit build are no longer checked, beyond the protocol test in `tests/`; they are to be removed (#726).
+
+- **What a check is for:** what only the running app can show, such as windows, Chromium, processes, quitting and other programs. Rules of the book, its files, sync and the state of a view belong in the Swift tests.
+- **No new test compares with the Electron app or runs its code.** What still has to be true of 1.0 is that its books and settings open here. The golden cases were recorded from the TypeScript rules and stay as cases of the book rules.
+- **What does not belong in a check:** each case of a rule (one edit of a kind is enough to see that edits arrive), and limits on how long something takes.
+- **A change of the app's window or its views** is not tested by the Swift tests alone: `npm run test:mac:quick`, before it is merged.
 
 ### Xcode
 
@@ -52,8 +68,7 @@ The service's own jobs that run the template (its declarations and sheet names, 
 of two hosts for their pages (`service/pages.ts`), chosen when the app says `hello`:
 
 - **The app's hidden pages**, in the CEF build. The service then never loads Playwright, and the app starts, looks for
-  and needs no other browser: `checks/one-browser.mjs` holds that none is started, and
-  `tests/mac-service-one-browser.test.ts` that Playwright is not even loaded.
+  and needs no other browser: `checks/no-node.mjs` holds that every process it starts is its own or macOS's.
 - **A Chromium outside the app**, driven by Playwright (`service/chromium.ts`), for hosts that have no pages: the
   headless checks, the unit tests and the WebKit build. The WebKit build is a development variant and bundles no browser,
   so it needs this one (`npx playwright-core install chromium`, or name a Chromium in
@@ -63,10 +78,8 @@ of two hosts for their pages (`service/pages.ts`), chosen when the app says `hel
 In the CEF build the hidden page (`service/app-frames.ts`, `Sources/Editor/CEF/HiddenPage.inc`) is a
 windowless browser in a request context of its own, held in memory, whose renderer can be ended alone. The app asks the
 service for each resource (`pageResource`), runs the service's script in the page within a deadline and size limit,
-and refuses navigation, popups, downloads, dialogs, permissions and printing. `checks/hidden-pages.mjs` and
-`checks/rendering.mjs` drive it. The second compares the app's PDF with one from Playwright's Chromium and passes only
-when that browser is near the app's Chromium version (build 1255 does; the build this repository pins, 1200, differs in
-fonts and pixels): point `PLAYWRIGHT_CHROMIUM_EXECUTABLE` at the full browser, not the headless shell. In Playwright's Chromium the pages are sandboxed too, with no popups, no WebRTC around
+and refuses navigation, popups, downloads, dialogs, permissions and printing. `checks/sandbox.mjs` and
+`checks/template-trust.mjs` try to get out of one. In Playwright's Chromium the pages are sandboxed too, with no popups, no WebRTC around
 the proxy and, unless the template is a trusted one with declared origins, no network but the render origin (the
 declarations page: no network at all).
 `tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
@@ -77,7 +90,7 @@ to its servers or the service's. The app drives the page, because the picture is
 the service only says what may be loaded (`preparePreview`, `pageResource`, `releasePreview`), with the network rule of
 the check and export. Two pages draw sheets side by side, each navigated from one to the next, and a third draws the tiles.
 Pages of a book that Swift serves have their requests answered off the main thread (`PreviewSource.answer`). The pictures are sRGB,
-whatever the display's colour profile. `checks/previews.mjs` drives it. A sheet is ready before the pictures its
+whatever the display's colour profile. A sheet is ready before the pictures its
 template draws itself (`<RenderedImage>`, a map from network tiles, say): its preview shows without them at first, and
 is rendered again, waiting for them, in two more hidden pages. These start once every visible sheet
 has a preview, so they delay none of them, and take visible sheets first: a map that is looked at does not wait for the
@@ -152,7 +165,7 @@ other:
 - A disposable copy (`--book`) is a new folder with no approvals, and its approvals live in its own workspace, so it asks the
   same question and its answer neither reaches the desktop app's store nor outlives the copy.
 
-`tests/mac-service-template-trust.test.ts` holds the decision, `checks/template-trust.mjs` the sheet in the app. Not done here, and different from Electron:
+`checks/template-trust.mjs` holds this for the books that the app edits itself. Not done here, and different from Electron:
 Settings → Templates' trust by template hash is not consulted; a built-in or trusted template that is edited in a book that
 is not itself trusted loses its sites and asks (Electron's `updateNetwork` carries them over); a declined question is not asked
 again when an element editor opens; there is no notice naming newly declared sites, and no way to stop trusting a book.
@@ -178,8 +191,7 @@ Trust belongs to the book, as in Electron: a trusted one is never asked about ag
   was made with the sites; a check that the user had asked for is made again. An untrusted book never syncs, so its sync ends on this Mac (`SyncScheduler.endHere`), also without a storage or with one that is out of reach. The question comes again when the book is opened again, or when its template or its sites change.
 - Not done: a declined question is not asked again when an element editor opens.
 
-`checks/swift-trust.mjs`, the second half of `checks/template-trust.mjs` (`--only swift`), runs it in the app with a server on this Mac as the sites, a service that sends no content security policy, and that service stopped while the
-question is asked and answered.
+`checks/template-trust.mjs` runs it in the app with a server on this Mac as the sites, and pages without a content security policy.
 
 ## Template panel surfaces (ADR 0016)
 
@@ -199,24 +211,9 @@ The document service declares what this app cannot draw once, at start (`setHost
 
 ## Off-screen CEF editor (#537)
 
-After `npm run build`, run from the repository root on an unlocked Mac.
-
-```sh
-node mac/run.mjs
-node mac/checks/assets.mjs
-node mac/checks/asset-panel.mjs
-node mac/checks/import.mjs
-node mac/checks/import-files.mjs
-node mac/checks/sidebar.mjs
-node mac/checks/previews.mjs
-node mac/checks/broken-template.mjs
-node mac/checks/service-restart.mjs
-node mac/checks/photos.mjs [authorized|editing|denied|asks|refused]
-```
-
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
 exercise the software paint callback. The WebKit build remains windowed.
-To check the WebKit build, run `bash mac/build.sh --webkit && node mac/checks/sidebar.mjs --webkit`.
+No check runs the WebKit build.
 Each build compiles its own `EditorPresentation.swift`. Only WebKit includes the viewport overlay,
 zoom transform and screenshot cover.
 
@@ -232,11 +229,8 @@ without the marks after one with both in place is the next to be presented (`IFT
 The log identifies the paint path, dimensions, synchronous copy time and the time since the zoom for the first frame at
 each size. The copy time excludes the IOSurface lock, downstream compositing and display latency.
 
-The assets check exercises viewport and iframe size, layer raster width, native hit testing,
-text composition, drag selection, and crop and inline text geometry across zoom. The sidebar check
-switches spreads rapidly during real text and crop edits, verifies saved values and revisions,
-and closes during a handoff. On Metal it also samples a per-spread color marker from the first
-observed frame after each navigation burst. Both run on disposable copies in `npm run test:mac`.
+`checks/input.mjs` exercises viewport and iframe size, layer raster width, native hit testing,
+text composition, drag selection, and crop and inline text geometry across zoom.
 
 When jumping beyond the canvas cache, the canvas can use the matching sidebar thumbnail until
 the full-size decode completes. A replacement preview has its own ID even at the same file path.
@@ -263,7 +257,7 @@ composes in one and reads back what an input method would. It holds whether such
 renderer process or has its own, as now: Chromium then leaves the sizes of composed characters unscaled and does not report
 a commit that keeps the caret's offset, and `Sources/Editor/CEF/SurfaceText.inc` makes up for both.
 
-`checks/popups.mjs` runs through the assets check. In test mode the menu is built normally but
+`checks/popups.mjs` is a part of `checks/input.mjs`. In test mode the menu is built normally but
 the harness chooses or cancels its command without entering AppKit's modal menu loop. For a manual
 check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
 menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
@@ -346,7 +340,7 @@ previews until they are drawn, a preview pass while an edit is under way, CEF's 
 while anything happens, 4 times when nothing has for a quarter of a second, `Bridge.mm`), and the page's long poll of
 the document service (`editor-bridge.js`), which is not a channel to the app.
 
-`checks/page-channel.mjs` runs all of this in the app (`--webkit` for that build, `--measure` for times).
+`checks/page-channel.mjs` runs all of this in the app (`--measure` for times).
 
 ## Layout
 
@@ -361,7 +355,7 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `follower.mjs` that a followed book answers as a full load does and nothing is written; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one; `page-channel.mjs` checks the channel between the page and the app; `book-check.mjs` checks when the Book check runs by itself; `swift-document.mjs` runs it without `--document-service`, and `swift-document-edits.mjs` is the part of it that edits. |
+| `checks` | What drives the built app: see [Checks](#checks). |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app with `--document-service` (see [The book store](#the-book-store)). |
 | `Sources/BookDocument` | `ImageFlowBookDocument`: what books as documents need besides AppKit: one opening per folder, the questions on closing and quitting, which commands are offered (see [Books as documents](#books-as-documents)). |
 | `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app with `--document-service` (see [The document core](#the-document-core)). |
@@ -401,7 +395,7 @@ Sync proxies of originals that are not on this Mac are not read.
 
 Where Swift's `BookSession` edits a book (`docs/decisions/0018-native-app-swift-session.md`), it is the book's only writer and the
 service can follow it (`service/follower.ts`). **The app no longer does this**: it answers its pages itself ([Pages without the document service](#pages-without-the-document-service)).
-The service's side is still here, held by `checks/follower.mjs`, until the service goes. The app opened the book with
+The service's side is still here until the service goes. The app opened the book with
 `openBook {follow: {folder, approvals?}}` and hands over every committed edit with `followBook {revision, order?, project,
 photos, approvals?, reachesSites?, reload?}`: the text of the two manifests, saved or not. The state queries, renders and PDF export then
 answer from it; the Book check is of the last save.
@@ -454,8 +448,7 @@ itself and hands over what it learns in `photoFacts` events.
 The facts of a photo that leaves the book go from `assets-meta.json`, and come back if Undo brings it back. Known gap: the Mac's sync record is
 not read either, so a photo whose newer original is still uploading elsewhere is not marked as such.
 
-`getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos. `checks/follower.mjs`
-compares a followed book's answers with those of a full load after edits of each kind, also in a book without facing pages.
+`getSidebar {assets: false}` leaves out the assets, most of the answer in a book with many photos.
 
 ## Changes from outside
 
@@ -520,8 +513,7 @@ Without `--document-service` the app reads the libraries itself, one set for all
   for a reason not yet found. The window checks in `mac/checks/` start the binary directly: they use the fake library.
 - **Testing without a library.** The app uses a fake library only with `IMAGEFLOW_TEST_CONTROL=1` and
   `IMAGEFLOW_FAKE_PHOTOS=<fixture>`; the `photos` test-control command changes its status. `IMAGEFLOW_SERVICE_USER_DATA`
-  (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
-  four access scenarios. No automated check reads the real library; the PhotoKit path is tried by hand.
+  (also only with test control) keeps the service's state out of the real user folder. No automated check reads the real library; the PhotoKit path is tried by hand.
 
 ## Pictures in Swift
 
@@ -777,8 +769,7 @@ What it finds otherwise than the check of the Electron app (`desktop/typecheck.t
 
 And from the snapshot it is given: dotfiles are not checked, and a link that leads nowhere counts as absent (the service gives up on the whole check).
 
-**Tests:** `swift test --package-path mac --filter TemplateCompilerTests`. `ServiceBundleTests` has the service's own code compile the samples, the compatibility books and small books with planted errors
-(`service-bundles.mjs`) and compares; it needs node and the repository's `node_modules` and is skipped without them. `IMAGEFLOW_TEMPLATE_BOOK=<copy of a book>` adds a book and prints times.
+**Tests:** `node mac/test.mjs TemplateCompilerTests`, and `node mac/checks/run.mjs template` with the app.
 
 Differences from the service, all in what a template hardly does:
 
@@ -808,7 +799,7 @@ the other two interfaces; a platform without packages passes none. `NpmTemplateP
 the other's for old. Both are no part of the book, and opening a book writes neither. [A new book and an exported template](#starting-a-book) get the declarations at once. The agent tool `rebuild_dependencies` is this same rebuild.
 Nothing is written through a symbolic link in the book, such as a `.claude/skills` that leads to a shared folder. What was not written, for that or another reason, the window and the tool's `notice` say; the bundle is saved all the same.
 
-`PackagesTests` compares with the Electron app's code (`service-packages.mjs`). The npm of all tests and checks is a script; none asks a registry.
+The npm of all tests and checks is a script; none asks a registry.
 
 ### The template of an open book
 
@@ -936,13 +927,7 @@ under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `
 (`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
 
 `ServiceRestart.swift` holds the decisions (restart or stop, the request in flight, the rescued text, the draft store),
-`BookWindowController+Restart.swift` carries them out, and `ServiceRestartTests` in `mac/Tests/DocumentTests` runs them without a
-window. `checks/service-restart.mjs` ends the service of its own app run by pid (or through the test control, in the same
-turn as an edit that waits behind the save): idle, with text typed into the Heading editor or an Inspector field, with a
-change, a Duplicate Spread or an import waiting, with a crop editor open, twice in a row while the book opens, three
-times in a minute, and while reconnecting, and holds that the book is usable again, the text saved or offered, the notice
-names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
-app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
+`BookWindowController+Restart.swift` carries them out.
 
 ## Books as documents
 
@@ -1077,7 +1062,7 @@ Without `--document-service` the rows, their labels, what may be done to each, t
 - **A sheet that is gone while it opens** (Duplicate and at once Undo) is given up by the page (`gone`), and the one that is then selected opens (`DocumentCoordinator.openOvertaken`).
 
 `node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo, and checks the list and what is on disk.
-`--only names` (`checks/swift-names.mjs`, also part of `panels`) compares the names in the three samples with those of a window with `--document-service`, renames sheets, and prints how long a name takes.
+`--only names` (`checks/swift-names.mjs`, also part of `panels`) reads the names in the three samples, renames sheets, and prints how long a name takes.
 
 ### The layout picker and the Inspector
 
@@ -1109,7 +1094,7 @@ an export, which closes the page.
 - **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
 - A window with `--document-service` has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
-`checks/book-check.mjs` runs this in both windows, and cancels checks at every moment of their start (`--only cancel`, without the app); with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
+`checks/book-check.mjs` runs this in the app; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
 
@@ -1518,8 +1503,7 @@ since the lock and the journal would have the names of Electron's.
 Giving up: files that a run had moved aside go back or are kept; if the book was taken over before, `abandoned` goes into the store's own `sync.json` *first*, and then into Electron's, each in one rename. *A crash between the two:* Electron's marker is still there and it is given up again.
 The other way round the store's `lastSynced` would make the mixture look like edits of that version. A book that was taken over before and whose pull is finished keeps the store's older `lastSynced`: a merge from there finds the same changes on both sides.
 
-`Tests/SyncTests/Fixtures/electron-pulls.json` has every state that 1.0's code leaves when it stops at any of its writes, and what it makes of each when it opens the book (`node mac/Tests/SyncTests/Fixtures/make-electron-pulls.mjs`, about 3 s; each run draws other ids).
-`ElectronPullTests` opens each, and compares; without `IMAGEFLOW_FULL_TESTS=1` one of three of the stops.
+No test covers these any more: they were compared with what 1.0 itself made of each state, when this was written.
 
 ### What is known of the pictures
 
@@ -1689,8 +1673,7 @@ the caller says what reading each file gave.
 - `SyncSchema` refuses what a newer version wrote (`SyncFormatError.newer`): a higher version, or a field it does not know. Such a commit is never skipped.
 - `SyncDecision` says what a sync has to do, `ObservedPhotos` and `CaptureTime` what changed about the photos.
 
-`SnapshotTests` compares it with `Fixtures/sync/` (`Generator/sync/`): bytes, digests and revisions of 1,298 states of the sample books and of merges of them, each also taken by
-another Mac and sent again; changed or damaged records; and folders on a disk with links that lead nowhere, in a circle or out of the book.
+`SnapshotTests` has the form of the JSON and the digests.
 
 It differs from TypeScript where a Swift string or the parser holds less, or a refusal is safer (`KnownDifferenceTests`):
 
@@ -1837,13 +1820,11 @@ Differences from TypeScript:
 - *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
 - *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
 
-`Fixtures/cloudkit.json` holds the records that the Electron app's store writes (`node mac/Tests/SyncTests/Fixtures/make-cloudkit.mjs`). No test reaches the real CloudKit.
+No test reaches the real CloudKit.
 
 ### Tests of the storage
 
-`swift test --package-path mac --filter SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it. `ElectronFolderTests` reads a folder that the
-Electron app's code wrote (`Tests/SyncTests/Fixtures`, made by `node mac/Tests/SyncTests/Fixtures/make.mjs`), and has that code read and continue one that Swift wrote; the second needs node and
-the repository's `node_modules` and is skipped without them.
+`node mac/test.mjs SyncTests`. `StoreConformance.swift` is the contract of a store: a new store subclasses it.
 
 ## The sync engine
 
@@ -2034,8 +2015,7 @@ One engine per book and session: two would send the same edits twice.
 For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last
 returns it without reading or merging anything again; the ID names all it was made of. `leftError` says why originals were left, as an error and not only as text.
 
-`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `SyncCopiedBookTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
-(`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
+`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `SyncCopiedBookTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request.
 
 ## When books sync
 
@@ -2206,15 +2186,14 @@ IMAGEFLOW_EDITING_STRESS=3000 swift test --package-path mac --filter EditingStre
 
 `AgentContract.call` takes a tool's name and arguments and returns an `AgentCall`, or throws an `ArgumentError` with the message
 `parseMcpArguments` gives. The MCP Swift SDK does not check arguments. The order of the checks and their words are Zod's; an update of `zod`
-that changes them shows in the fixtures. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
-their message and refuses one it does not know; a changed function under the same message shows in the fixtures, if a case reaches the difference.
+can change them. Rules that are functions in TypeScript are written again in `WrittenRule.swift`. The generator knows them by
+their message and refuses one it does not know.
 
-The Swift tests replay calls TypeScript took or refused (`Tests/AgentsTests/Generator`). After changing the contract:
+After changing the contract:
 
 ```sh
 npm run generate:mcp-contract
-node mac/Tests/AgentsTests/Generator/generate.mjs
-swift test --package-path mac --filter AgentsTests
+node mac/test.mjs AgentsTests
 ```
 
 ## Agent access
@@ -2332,20 +2311,13 @@ For the starter with one more sheet, 19 of 20 answers of the two apps were the s
 - *A write* of a book that has changes to fetch, or that differs on two Macs, answers with `sync` and its `notice`, in Electron's words (`AgentSync.told`).
 - *Not there:* a sync before an agent's write, and so `pulled`: the scheduler takes changes as soon as it hears of them. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
 
-`Tests/AgentToolsTests/Generator/sync.ts` has the Electron app's own code answer for two Macs over a folder; `AgentSyncTests` (in `SyncTests`) expects the same.
-
 **The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
 Several edits that one save puts on disk have a line each; Electron saves each edit by itself. Lines are written after the save. A crash in between loses the line but not the
 edit, and an agent that asks again is told `REVISION_CONFLICT`. A history that cannot be written holds up no save and no closing; its lines wait
 for the next save and are tried once more when the book closes. At most 1000 wait, as digests; beyond that the oldest are given up. An edit that the user discarded has no line, unless Undo brings it back, and a line that is in the file already is not written again. Synced versions have no line yet, so they count as changes from outside.
 
-`Tests/AgentToolsTests/Generator` makes the same calls to the Electron app's service and writes down its answers, which the Swift tests expect from `AgentBook`; `tests/mac-agent-contract.test.ts` fails when they are out of date:
-
-```sh
-node mac/Tests/AgentToolsTests/Generator/generate.mjs
-swift test --package-path mac --filter AgentToolsTests
-```
+`node mac/test.mjs AgentToolsTests` has calls with their recorded answers.
 
 **Old registrations** start `ImageFlow …/mcp-bridge.cjs --connection FILE` with `ELECTRON_RUN_AS_NODE=1`. `HelperLaunch`, first of all in `main.swift`, makes
 exactly that the helper beside the running executable. It uses no other path of the command line, and everything else starts the app as usual.
@@ -2378,7 +2350,7 @@ when a message changes in a way an older build would not understand.
    output can have changed.
 
 Every replacement preview is decoded before it is installed, so neither the canvas nor the sidebar flashes a
-placeholder; `checks/sidebar.mjs` counts placeholder draws to hold that.
+placeholder.
 
 ## Menus, Settings and logs
 

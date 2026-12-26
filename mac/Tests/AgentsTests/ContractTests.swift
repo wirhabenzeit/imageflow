@@ -3,8 +3,7 @@ import Foundation
 import ImageFlowBookCore
 @testable import ImageFlowAgents
 
-/// Replays what the TypeScript contract does with thousands of calls (Fixtures/, written by Generator/generate.mjs):
-/// each is taken or refused alike, with the same message or the same arguments, byte for byte.
+/// The names of the tools, and the form of their results.
 final class ContractTests: XCTestCase {
     private static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     private static let resources = folder.appendingPathComponent("../../Sources/Agents/Resources").standardizedFileURL
@@ -14,54 +13,6 @@ final class ContractTests: XCTestCase {
         try XCTUnwrap(JSONParser.parse(Data(contentsOf: Self.folder.appendingPathComponent("Fixtures/" + name + ".json"))).object)
     }
     private func text(_ json: JSON?) -> String { json.map { AgentValue(Value($0)).text } ?? "undefined" }
-
-    func testEveryCallIsTakenOrRefusedAsByTypeScript() throws {
-        let contract = try Self.contract.get()
-        for tool in AgentTool.allCases {
-            let file = try fixture("arguments/" + tool.rawValue), calls = try XCTUnwrap(file.array("calls")).items
-            var accepted = 0, refused = 0, problems: [String] = []
-            for item in try XCTUnwrap(file.array("cases")).items {
-                let item = try XCTUnwrap(item.object), sent = try arguments(of: item, calls)
-                let error = item.string("error"), expected = error ?? text(item["data"] ?? sent)
-                var found = ""
-                do {
-                    let (_, checked) = try contract.check(tool.rawValue, sent)
-                    found = checked.text
-                    // The types hold all of it.
-                    let call = try AgentCall(tool, checked)
-                    XCTAssertEqual(call.tool, tool)
-                    XCTAssertEqual(try AgentValue(encoding: call.arguments).text, found)
-                    accepted += 1
-                    if error != nil { problems.append("taken: " + text(sent) + "\n  TypeScript: " + expected); continue }
-                } catch let refusal as ArgumentError {
-                    found = refusal.message
-                    refused += 1
-                    if error == nil { problems.append("refused: " + text(sent) + "\n  " + found); continue }
-                }
-                if ExactString(found) != ExactString(expected) { problems.append(String(text(sent).prefix(600)) + "\n  Swift:      " + found + "\n  TypeScript: " + expected) }
-            }
-            print("CONTRACT \(tool.rawValue) | \(accepted) accepted, \(refused) refused | \(problems.count) differ")
-            XCTAssertGreaterThan(accepted, 0); XCTAssertGreaterThan(refused, 0)
-            if !problems.isEmpty { XCTFail("\(tool.rawValue): \(problems.count) differ\n" + problems.prefix(8).map { String($0.prefix(2000)) }.joined(separator: "\n")) }
-        }
-    }
-    /// The arguments a case means (Generator/cases.ts).
-    private func arguments(of item: JObject, _ calls: [JSON]) throws -> JSON? {
-        if let text = item.string("text") { return try JSONParser.parse(text) }
-        guard let call = item.number("call") else { return nil }
-        let copy = calls[Int(call)].clone()
-        guard let path = item.array("at")?.items else { return copy }
-        let new = item.has("remove") ? nil : expanded(try XCTUnwrap(item["set"]))
-        guard let last = path.last else { return new }
-        var parent = copy
-        for step in path.dropLast() { parent = try XCTUnwrap(step.string.map { parent.object?[$0] } ?? step.number.map { parent.array?.items[Int($0)] } ?? nil) }
-        if let key = last.string { parent.object?[key] = new } else if let index = last.number, let new { parent.array?.items[Int(index)] = new }
-        return copy
-    }
-    private func expanded(_ value: JSON) -> JSON {
-        guard let parts = value.object?.array("$repeat")?.items, let times = parts.last?.number.map({ Int($0) }) else { return value }
-        return parts[0].string.map { .string(String(repeating: $0, count: times)) } ?? .list(Array(repeating: parts[0], count: times))
-    }
 
     func testToolsAreFoundByTheirNames() throws {
         let contract = try Self.contract.get()

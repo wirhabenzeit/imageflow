@@ -107,13 +107,6 @@ final class PictureLibrariesTests: PicturesTestCase {
         await pictures.close()
         libraries.stop()
     }
-    func testTheMarksAreNamedAsElectronDoes() throws {
-        let extra: [String: PictureJSON] = ["rating": .number(9), "flag": .string("pick"), "color": .string("red"), "colorLabel": .string(" To print "), "other": .bool(true)]
-        let marks = try PicturesForSync.Marks(extra, .lightroom)
-        XCTAssertEqual(marks.digest, PictureHash.sha256(#"{"lightroom:color":{"kind":"color","label":"To print","value":"red"},"lightroom:flag":{"kind":"flag","value":"pick"}}"#))
-        XCTAssertEqual(String(decoding: marks.values, as: UTF8.self), #"{"color":"red","colorLabel":"To print","flag":"pick"}"#)
-        XCTAssertEqual(try PicturesForSync.Marks(["favorite": .bool(true)], .photos).digest, PictureHash.sha256(#"{"photos:favorite":{"kind":"heart"}}"#))
-    }
 
     /// What an import puts into the book.
     func testTheChosenPhotosAreNamed() async throws {

@@ -36,45 +36,6 @@ final class CloudKitSyncStoreTests: XCTestCase {
         XCTAssertEqual(try named.locate("remote.json"), place("test-1-index", "remote.json"))
     }
 
-    private struct Layout: Decodable {
-        struct Put: Decodable { let key: String, size: Int, from: String }
-        struct Object: Decodable { let key: String, size: Int }
-        struct Record: Decodable, Equatable { let zone: String, name: String, size: Int, sha256: String, field: String }
-        struct Case: Decodable { let namespace: String, zones: [String], records: [Record] }
-        let puts: [Put], batch: [Object], deletes: [String], cases: [Case], refused: [String]
-    }
-    /// The same calls as in Fixtures/make-cloudkit.mjs, whose answer is what the Electron app's store wrote.
-    func testRecordsAreThoseThatElectronWrites() async throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/cloudkit.json")
-        let layout = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: file)), source = try scratch().appendingPathComponent("source")
-        XCTAssertEqual(layout.cases.count, 2)
-        for expected in layout.cases {
-            let (fake, store) = makeCloudKit { $0.namespace = expected.namespace }
-            for put in layout.puts {
-                let content = Data(repeating: 0x78, count: put.size)
-                try content.write(to: source)
-                try await store.putIfAbsent(put.key, put.from == "file" ? .file(source) : .bytes(content))
-            }
-            let batch = try await store.putAllIfAbsent(layout.batch.map { StoreBatchObject(key: $0.key, bytes: Data(repeating: 0x78, count: $0.size)) })
-            XCTAssertEqual(batch, .created)
-            try await store.delete(layout.deletes)
-            var records: [Layout.Record] = []
-            let zones = await fake.database
-            for (zone, content) in zones {
-                for stored in content.records.values {
-                    var field = "data"
-                    if case .asset = stored.record.value { field = "asset" }
-                    XCTAssertEqual(SyncDigest.of(stored.bytes), stored.record.sha256)
-                    records.append(Layout.Record(zone: zone, name: stored.record.name, size: stored.record.size, sha256: stored.record.sha256, field: field))
-                }
-            }
-            records.sort { StoreKey.precedes($0.zone + " " + $0.name, $1.zone + " " + $1.name) }
-            XCTAssertEqual(zones.keys.sorted(by: StoreKey.precedes), expected.zones)
-            XCTAssertEqual(records, expected.records)
-        }
-        for key in layout.refused { await assertThrows(.invalidKey, key) { try await makeCloudKit().store.get(key) } }
-    }
-
     func testDeletingABookRemovesItsZoneAndKeepsItsTombstone() async throws {
         let (fake, store) = makeCloudKit(), remote = SyncRemote(store)
         for book in [book, other] { try await store.putIfAbsent(key("content/one", book), bytes("1")) }

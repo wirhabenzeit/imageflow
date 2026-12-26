@@ -57,6 +57,7 @@ final class BookPresentation: NSObject, NSWindowDelegate {
         editing.onBook = { [weak channel] in channel?.post(AppEventBookChanged.self, $0) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         fit()
+        QuietChecks.keepBack(window)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
     }

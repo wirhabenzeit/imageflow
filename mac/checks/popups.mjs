@@ -1,4 +1,4 @@
-// Run by node mac/checks/assets.mjs next to checkSurface, on the disposable starter cover with the CEF editor.
+// Run by node mac/checks/input.mjs next to checkSurface, on the disposable starter cover with the CEF editor.
 // Covers cursors, the native context menu, <select> dropdowns (paint, click, wheel, dismissal, zoom) and mouse buttons.
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';

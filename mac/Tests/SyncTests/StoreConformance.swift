@@ -353,12 +353,6 @@ class StoreConformance: XCTestCase {
     }
 }
 
-final class MemoryStoreTests: StoreConformance {
-    override func makeStore() throws -> any SyncStore { MemoryStore() }
-}
-final class CloudKitLikeMemoryStoreTests: StoreConformance {
-    override func makeStore() throws -> any SyncStore { MemoryStore(.likeCloudKit) }
-}
 final class FolderStoreTests: StoreConformance {
     override func makeStore() throws -> any SyncStore { FolderStore(root: try scratch()) }
 

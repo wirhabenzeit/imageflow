@@ -15,9 +15,6 @@ final class MergeRulesTests: XCTestCase {
     }
     private func rules(_ topic: String) throws -> Golden { try Golden.named("merge-rules/" + topic) }
     private func side(_ value: JSON?) throws -> MergeSide { try XCTUnwrap(value?.string.flatMap(MergeSide.init)) }
-    private func mergeLines(_ item: JObject) throws -> (text: [UInt8], conflicted: Bool) {
-        mergeTextLines(ArraySlice((item.string("base") ?? "").utf8), ArraySlice((item.string("local") ?? "").utf8), ArraySlice((item.string("remote") ?? "").utf8), prefer: try side(item["prefer"]))
-    }
 
     /// What the reader leaves alone it has to say it does not support, and the merge then goes by lines. Those texts are counted here so that a change does not go unseen.
     func testYAMLAsTheYAMLPackage() throws {
@@ -44,60 +41,6 @@ final class MergeRulesTests: XCTestCase {
         writing.replay("YAML texts written", writing.items("cases")) { item in
             let made = YAMLWriter.text(for: item.object?["value"] ?? .null), expected = item.object?.string("text") ?? ""
             return sameBytes(made, expected) ? nil : "\(shown(.string(made))), not \(shown(.string(expected)))"
-        }
-    }
-
-    func testTextsAsTypeScript() throws {
-        let golden = try rules("texts"), placeholders = try rules("placeholders"), lines = try rules("lines")
-        lines.replay("line merges", lines.items("cases")) { item in
-            let item = try XCTUnwrap(item.object), merged = try mergeLines(item), expected = item.object("result")
-            return merged.text == Array((expected?.string("text") ?? "").utf8) && merged.conflicted == expected?["conflicted"]?.bool ? nil : shown(.object(item))
-        }
-        var byLine = 0, half = 0, asWritten = 0, byField = 0
-        for (golden, name) in [(golden, "Markdown merges"), (placeholders, "merges with placeholders")] { golden.replay(name, golden.items("cases")) { item in
-            let item = try XCTUnwrap(item.object), choose = item.object("choose"), expected = try XCTUnwrap(item.object("result"))
-            if expected.has("halfCharacter") { half += 1; return nil }
-            let versions = ["base", "local", "remote"].map { item.string($0) ?? "" }
-            let merged = mergeMarkdown(versions[0], versions[1], versions[2], prefer: try side(item["prefer"])) { field, side in choose?.string(field ?? "").flatMap(MergeSide.init) ?? side }
-            let conflicts = JSON.list(merged.conflicts.map { conflict in
-                let winner = [("winner", JSON.string(conflict.winner.rawValue))]
-                guard let field = conflict.field else { return .record(winner) }
-                return .record([("field", .string(field)), ("local", conflict.local.map(plain) ?? .string("§undefined")), ("remote", conflict.remote.map(plain) ?? .string("§undefined"))] + winner)
-            })
-            if sameBytes(merged.text, expected.string("text") ?? "") && JSON.equal(conflicts, expected["conflicts"]) { return nil }
-            if versions.contains(where: Self.hasUnsupportedHeader) { byLine += 1; return nil }
-            // The lines are kept as they were written (KnownDifferenceTests).
-            if JSON.equal(conflicts, expected["conflicts"]), sayTheSame(merged.text, expected.string("text") ?? "") { asWritten += 1; return nil }
-            let sides = versions.map(Markdown.init)
-            // A header with a placeholder is merged by field, where TypeScript has to do it by line; and one that was only respelled is an edit against its removal.
-            if sides.contains(where: { !$0.collectionKeys.isEmpty }) || (sides[1].header == nil) != (sides[2].header == nil) { byField += 1; return nil }
-            return "\(shown(.string(merged.text))) with \(shown(conflicts)) for \(shown(.object(item)))"
-        } }
-        print("GOLDEN \(golden.name) | Markdown texts merged by line, not by key: \(byLine); with the lines as they were: \(asWritten); by field where TypeScript does it by line, or conflicts it has not: \(byField); with half characters: \(half)")
-        XCTAssertLessThanOrEqual(byLine, 6)
-        XCTAssertLessThanOrEqual(half, 5)
-        XCTAssertLessThanOrEqual(asWritten, 7)
-        XCTAssertLessThanOrEqual(byField, 39)
-    }
-    private static func hasUnsupportedHeader(_ text: String) -> Bool {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        guard let end = lines.indices.dropFirst().first(where: { trimmed(lines[$0]) == "---" || trimmed(lines[$0]) == "..." }) else { return false }
-        if case .unsupported = YAMLReader.read(lines[1..<end].joined(separator: "\n")) { return true }
-        return false
-    }
-
-    func testOrdersAndAncestorsAsTypeScript() throws {
-        let sequences = try rules("sequences"), ancestors = try rules("ancestors")
-        sequences.replay("orders", sequences.items("cases")) { item in
-            let fields = item.array?.strings ?? [], ids = fields.map { $0.split(separator: " ").map(String.init) }
-            let merged = mergeIDSequence(ids[0], ids[1], ids[2], prefer: try XCTUnwrap(MergeSide(rawValue: fields[4]))) { ids[3].contains($0) }
-            return merged.ids == ids[5] && merged.movedConflicts == ids[6] && merged.conflicted == !ids[6].isEmpty ? nil : "\(merged.ids) for \(fields)"
-        }
-        ancestors.replay("histories", ancestors.items("cases")) { item in
-            let item = try XCTUnwrap(item.object), a = ExactString(item.string("a") ?? ""), b = ExactString(item.string("b") ?? "")
-            let commits = (item.array("commits")?.items ?? []).compactMap(\.array?.items).map { Commit(id: ExactString($0[0].string ?? ""), parents: texts($0[1]), createdAt: $0[2].string ?? "") }
-            let history = CommitHistory(commits)
-            return history.commonAncestor(of: a, and: b)?.id.text == item.string("common") && history.isAncestor(a, of: b) == item["isAncestor"]?.bool ? nil : shown(.object(item))
         }
     }
 

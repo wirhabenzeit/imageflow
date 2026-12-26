@@ -159,24 +159,8 @@ final class BookInspectionTests: AgentToolsTestCase {
         }
     }
 
-    func testTheStarterIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("starter", sample: "starter") }
-    func testTheCalendarIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("calendar", sample: "calendar") }
-    func testTheTypographyBookIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("typography", sample: "typography") }
     /// Photo sets, split spreads, content that is set aside, sources that are not there.
     func testABookWithEverythingIsDescribedAsElectronDescribesIt() async throws { try await repeatCalls("everything", sample: "starter") }
-
-    func testPhotoSheetsAreLaidOutAsInElectron() throws {
-        let all = try Self.fixture("photo-sheets"), layouts = all.array("layouts")?.items.compactMap(\.object) ?? [], texts = all.array("texts")?.items.compactMap(\.object) ?? []
-        XCTAssertEqual([layouts.count, texts.count], [12, 4])
-        for one in layouts {
-            let sizes = (one.array("sizes")?.items ?? []).map { size -> CGSize? in (size.array?.items.compactMap(\.number)).flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil } }
-            let layout = PhotoSheet.Layout(sizes, maxEdge: Int(one.number("maxEdge")!), columns: Int(one.number("columns")!)), sheet = one.object("sheet")!
-            XCTAssertEqual([layout.columns, layout.width, layout.height].map(Double.init), ["columns", "width", "height"].map { sheet.number($0)! })
-            let cells = layout.cells.map { cell -> [Double] in [cell.photo.minX, cell.photo.minY, cell.photo.width, cell.photo.height, cell.label.minX, cell.label.minY, cell.label.width].map { Double($0) } }
-            XCTAssertEqual(cells, one.array("cells")!.items.map { $0.array!.items.map { $0.number! } })
-        }
-        for one in texts { XCTAssertEqual(PhotoSheet.fitted(one.string("text")!, one.number("width")!), one.string("fitted")) }
-    }
 
     // MARK: One revision
 

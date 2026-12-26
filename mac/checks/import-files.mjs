@@ -1,25 +1,23 @@
-// Files imported by the app, from the panel and from a drop, and originals that were moved. The saved book is compared with what the Electron app's own import
-// (desktop/project.ts) writes for the same files into a copy of the book. Photos that are dragged out of Photos are linked there. Undo leaves the copies in the folder, for Redo;
+// Files imported by the app, from the panel and from a drop, and originals that were moved.
+// Photos that are dragged out of Photos are linked there. Undo leaves the copies in the folder, for Redo;
 // relinking is no step of Undo. The facts of photos go with them.
 // Photos is a stand-in (mac/Sources/Photos/FakePhotosLibrary.swift), and none of the account's own ImageFlow folders is touched. The panels are not opened: the check hands over what they would.
 // Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/import-files.mjs [--webkit]
 // It opens a window; a locked screen is enough.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
 import sharp from 'sharp';
 import { copySample } from '../../desktop/sample-book.mjs';
 
 const webkit = process.argv.includes('--webkit');
 const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-import-files-')));
-const folder = join(work, 'Files.imageflow'), theirs = join(work, 'Electron.imageflow'), user = join(work, 'user'), originals = join(work, 'originals');
+const folder = join(work, 'Files.imageflow'), user = join(work, 'user'), originals = join(work, 'originals');
 
 async function until(what, read, seconds = 30) {
   for (const end = Date.now() + seconds * 1000; ;) {
@@ -34,13 +32,7 @@ const text = name => readFile(join(folder, name), 'utf8'), manifest = async name
 let child, log = '';
 try {
   await access(join(bundle, 'Contents/MacOS/ImageFlow'));
-  // Electron's import, with the state it keeps beside the book in this check's folder.
-  await build({ stdin: { contents: "export { importIntoProject, loadProject } from './desktop/project'; export { configurePersistence } from './desktop/persistence';", resolveDir: resolve('.') },
-    bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: resolve('.build/unit/import-files.mjs'), logLevel: 'error' });
-  const electron = await import(pathToFileURL(resolve('.build/unit/import-files.mjs')));
-  electron.configurePersistence(join(work, 'persistence'));
   await copySample(resolve('sample/starter'), folder);
-  await cp(folder, theirs, { recursive: true });
 
   await mkdir(join(originals, 'vault/.obsidian'), { recursive: true });
   const original = name => join(originals, name), color = async (name, background) => { await sharp({ create: { width: 320, height: 240, channels: 3, background } }).toFile(original(name)); return original(name); };
@@ -92,36 +84,18 @@ try {
       for (const [id, entry] of Object.entries(list ?? {})) if (!before?.[id]) all[basename(entry.path ?? (typeof entry === 'string' ? entry : entry.photos?.name)).replace(/^(ph|tx|fl)-[a-f0-9-]{12}-/, '')] = id;
     return all;
   };
-  /** The two books, with the ids that each app gave numbered in the order of the lists. */
-  const same = async what => {
-    const read = async book => {
-      let project = await readFile(join(book, 'project.json'), 'utf8'), photos = await readFile(join(book, 'photos.json'), 'utf8'), n = 0;
-      for (const id of new Set((photos + project).match(/\b(ph|tx|fl)-[0-9a-f]{8}-[0-9a-f]{3}\b/g))) { n += 1; [project, photos] = [project, photos].map(one => one.replaceAll(id, 'id' + n)); }
-      return { project: project.replace(/"bookId": "[^"]*"/, '"bookId": ""'), photos };
-    };
-    const [mine, reference] = [await read(folder), await read(theirs)];
-    assert.equal(mine.photos, reference.photos, what);
-    assert.equal(mine.project, reference.project, what);
-  };
-  const electrons = async (mode, paths) => {
-    const book = await electron.loadProject(theirs, join(work, 'fallback'));
-    return (await electron.importIntoProject(book, { mode, accept: ['.gpx'] }, paths)).message;
-  };
-
   // From the panel, copied as the book does it.
   const chosen = [cove, notes, png, gpx, note, damaged, other];
   let answer = await tell({ cmd: 'import', op: 'files', paths: chosen, mode: 'copy' });
   assert.equal(answer.error, null, JSON.stringify(answer));
   await settled();
-  await electrons(undefined, chosen);
-  await same('copied');
   const copied = await ids();
   assert.deepEqual(Object.keys(copied).sort(), ['a.gpx', 'cove é-.jpg', 'day.md', 'field-notes.md', 'summit.png']);
   assert.match(answer.message, /^Imported 2 photos, 2 texts and 1 file/);
   await states(Object.values(copied), 'available');
   assert.deepEqual(await readFile(join(folder, (await manifest('photos.json'))[copied['summit.png']].path)), await readFile(png));
   assert.equal((await editing()).undo, 'Import assets');
-  console.log('ok   Copied: the book on disk is what Electron writes: ' + answer.message);
+  console.log('ok   Copied into the book: ' + answer.message);
 
   const number = (await editing()).number;
   answer = await tell({ cmd: 'import', op: 'files', paths: [cove, gpx], mode: 'copy' });
@@ -129,7 +103,6 @@ try {
   assert.equal((await editing()).number, number);
   answer = await tell({ cmd: 'import', op: 'files', paths: [other], mode: 'copy' });
   assert.equal((await editing()).number, number);
-  await same('nothing new');
   console.log('ok   What the book has, and what it cannot take, changes nothing: ' + answer.status);
 
   // Dropped with Option: linked, where the book copies.
@@ -137,14 +110,16 @@ try {
   answer = await tell({ cmd: 'import', op: 'drop', paths: away, option: true });
   assert.equal(answer.error, null, JSON.stringify(answer));
   await settled();
-  await electrons('link', away);
-  await same('linked');
   const linked = Object.fromEntries(Object.entries(await ids()).filter(([, id]) => !Object.values(copied).includes(id)));
+  // A copy is named by its place in the book, a link by where the original is.
+  const photosNow = await manifest('photos.json');
+  assert.match(photosNow[copied['summit.png']].path, /^photos\//);
+  assert.ok(JSON.stringify(photosNow[linked['far.jpg']]).includes(JSON.stringify(far)), JSON.stringify(photosNow[linked['far.jpg']]));
   // The note is in both, by the same name.
   const linkedNote = Object.keys((await manifest('project.json')).texts).at(-1);
   await states([linked['far.jpg'], linked['farther.jpg'], linkedNote, linked['b.gpx']], 'available');
   await until('the copies in mirror/', async () => (await readdir(join(folder, 'mirror'), { recursive: true }).catch(() => [])).filter(name => /\.(md|gpx)$/.test(name)).length === 2);
-  console.log('ok   Linked by a drop with Option: as Electron writes it, approved, and mirrored: ' + answer.message);
+  console.log('ok   Linked by a drop with Option: approved, and mirrored: ' + answer.message);
 
   // Out of Photos.
   answer = await tell({ cmd: 'import', op: 'drop', paths: [inPhotos] });

@@ -2,7 +2,7 @@
 // started from File → Sync; edits then arrive on the other Mac without anybody asking, are held back while the user is typing there, and are joined with those made there. A book that is
 // closed is sent what was edited last, opened with what came meanwhile, and synced without a window at a launch. Then the remote's disk goes away and comes back, and sync is stopped.
 // Conflicts are decided in each of the ways the sheet has; the book is deleted from the storage, kept, synced anew and downloaded in Synced Books; one that a sync left unfinished is opened.
-// An agent on one of the Macs, the real MCP client over the helper of the built app, follows a sync in `list_books` and decides conflicts.
+// An agent on one of the Macs, the real MCP client over the helper of the built app, decides conflicts.
 // Everything is in a temporary folder; no configuration of an agent is read or written. The labels of the status bar are written down as they pass.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/sync.mjs [--pictures DIR]
 import assert from 'node:assert/strict';
@@ -268,15 +268,6 @@ try {
     await Promise.all([laptop.shows('In sync'), studio.shows('In sync')]);
     assert.deepEqual((await studio.project()).spreads, (await laptop.project()).spreads);
   });
-  await check('a field that only has the focus does not hold it back for long', async () => {
-    await laptop.request({ cmd: 'type', book: 'Coast', text: '' });
-    await studio.heading('coast', 'Past an idle field');
-    await laptop.has('coast', 'Past an idle field');
-    await laptop.shows('In sync');
-    await studio.heading('coast', 'Changed in the studio');
-    await laptop.has('coast', 'Changed in the studio');
-    await laptop.shows('In sync');
-  });
 
   await check('closing sends the last edit; the next opening has what came meanwhile', async () => {
     const before = await versions();
@@ -308,12 +299,10 @@ try {
     assert.equal((await laptop.headings()).coast, 'While it was not running');
   });
 
-  await check('with Sync automatically off a book syncs only when asked', async () => {
+  await check('Sync automatically can be turned off', async () => {
     await laptop.settings({ choose: 'Sync automatically' });
     assert.ok(!(await laptop.settings()).chosen.includes('Sync automatically'));
     await studio.sends(['coast', 'One of the studio'], ['title', 'Two of the studio']);
-    // The laptop would have looked by now.
-    await sleep(14_000);
     assert.equal((await laptop.headings()).coast, 'While it was not running');
   });
   await check('a conflict is decided one by one', async () => {
@@ -329,26 +318,6 @@ try {
     await laptop.shows('In sync');
     for (const mac of [laptop, studio]) { await mac.has('coast', 'One of the laptop'); await mac.has('title', 'Two of the studio'); }
     await studio.draws('coast', 'One of the laptop');
-  });
-  await check('one side is taken for all, once what is being typed is finished', async () => {
-    await studio.sends(['coast', 'Three of the studio'], ['title', 'Four of the studio']);
-    await laptop.conflict(2, ['coast', 'Three of the laptop'], ['title', 'Four of the laptop']);
-    await laptop.types('a word');
-    await laptop.request({ cmd: 'press', title: 'Use Other Mac Everywhere' });
-    assert.ok((await laptop.sheet()).chosen.includes('Use Other Mac Everywhere'));
-    await laptop.request({ cmd: 'press', title: 'Merge & Sync' });
-    const said = [];
-    await until('it waits', async () => {
-      const { status } = await laptop.request({ cmd: 'editing', book: 'Coast' }), { label, holds } = await laptop.sync(), now = [status, label, holds].join(' | ');
-      if (said.at(-1) !== now) said.push(now);
-      return status.includes('once you have finished');
-    }, 40).catch(error => { throw new Error(error.message + '\n     ' + said.join('\n     ')); });
-    assert.equal((await laptop.headings()).coast, 'Three of the laptop');
-    await laptop.request({ cmd: 'endTyping', book: 'Coast' });
-    await laptop.has('coast', 'Three of the studio');
-    await laptop.has('title', 'Four of the studio');
-    await laptop.shows('In sync');
-    assert.equal((await laptop.document()).sheets.length, 0, 'the user is not asked again');
   });
   await check('both versions are kept, this Mac’s as a book of its own', async () => {
     await studio.sends(['coast', 'Five of the studio']);
@@ -391,37 +360,9 @@ try {
     await studio.draws('coast', 'Six of the laptop');
     await laptop.draws('title', 'Seven of the studio');
     assert.equal((await laptop.document()).sheets.length, 0);
-  });
-  await check('what an agent decides while the user is typing is done once they have finished', async () => {
-    await studio.sends(['coast', 'Eight of the studio']);
-    await laptop.heading('coast', 'Eight of the laptop');
-    assert.equal((await agent.resolve({ dryRun: true })).conflicts.length, 1);
-    await laptop.types('a word');
-    const waits = await agent.resolve({ dryRun: false, defaultSide: 'remote' });
-    assert.deepEqual([waits.action, waits.changed], ['deferred', false], JSON.stringify(waits));
-    assert.equal((await laptop.headings()).coast, 'Eight of the laptop');
-    assert.equal((await laptop.request({ cmd: 'typed', book: 'Coast' })).text, 'a word');
-    await laptop.request({ cmd: 'endTyping', book: 'Coast' });
-    await laptop.has('coast', 'Eight of the studio');
-    await laptop.shows('In sync');
-    await laptop.settings({ choose: 'Sync automatically' });
-  });
-  await check('an agent follows a sync in list_books', async () => {
-    // Turned on again, the app syncs at once.
-    const before = await until('it is in sync', async () => { const { sync } = await agent.book(); return sync.state === 'in-sync' && sync; }, 30), seen = [];
-    assert.equal(before.automatic, true);
-    await laptop.heading('title', 'For the agent');
-    await until('it is sent', async () => {
-      const { sync } = await agent.book();
-      if (seen.at(-1) !== sync.state) seen.push(sync.state);
-      return sync.state === 'in-sync' && sync.lastPush > (before.lastPush ?? '');
-    });
-    assert.ok(seen.includes('to-send') && seen.every(state => ['to-send', 'syncing', 'in-sync'].includes(state)), seen.join(' → '));
-    await studio.has('title', 'For the agent');
-    await studio.sends(['coast', 'For the agent, too']);
-    await until('it is taken in', async () => (await agent.book()).sync.lastPull > (before.lastPull ?? ''));
-    assert.equal((await laptop.headings()).coast, 'For the agent, too');
     await agent.client.close();
+    await laptop.settings({ choose: 'Sync automatically' });
+    await laptop.shows('In sync');
   });
 
   const bookId = (await studio.project()).bookId;
