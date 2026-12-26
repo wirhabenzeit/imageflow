@@ -133,6 +133,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The print export and the book check, which the document service runs beside the editor.
     lazy var jobs = BookJobs(book: self)
     lazy var check = BookCheckController(book: self)
+    lazy var canvasShows = CanvasController(book: self)
     /// The panels' modes before Focus Mode hid them; nil outside Focus Mode.
     var focusRestore: (sidebar: PanelMode, assets: PanelMode, inspector: PanelMode)?
     /// Focus Mode is hiding or restoring the panels one after another.
@@ -369,6 +370,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self, let browser = self.browser else { return PageMenuChoice() }
             let chosen = await self.pageMenu.show(self.check.added(to: ask), in: browser)
             return PageMenuChoice(id: self.check.takes(chosen) ? nil : chosen)
+        }
+        next.answer(AppAsksCanvasInfo.self) { [weak self] ask in
+            self?.canvasShows.take(ask)
+            return PageActionResult(ok: self != nil)
         }
         next.answer(AppAsksStartPresentation.self) { [weak self] in PageActionResult(ok: self?.present(from: $0.spread) ?? false) }
         next.answer(AppAsksSpreadCommand.self) { [weak self] ask in PageActionResult(ok: self?.perform(ask) ?? false) }
@@ -1232,6 +1237,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
         }
         canvas.onViewportChange = { [weak self] in self?.viewportChanged() }
+        canvasShows.start()
         // Scrolling and Ctrl+scroll zoom over the editor go straight to the canvas, except Ctrl+scroll
         // over an open CropEditor's photo box, which zooms the photo inside its frame via the edit bar bridge.
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
@@ -2450,6 +2456,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetManager?.close()
         jobs.end()
         check.close()
+        canvasShows.end()
         editing?.end()
         previewsDue?.cancel()
         assetsDue?.cancel()

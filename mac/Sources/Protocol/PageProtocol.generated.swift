@@ -28,6 +28,14 @@ enum PageErrorCode: String, Codable, Equatable {
     case unavailable
 }
 
+struct CanvasGuideShape: Codable, Equatable {
+    let kind: String
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
 struct EditBarButton: Codable, Equatable {
     let id: String
     let label: String
@@ -265,6 +273,14 @@ struct AppAsksShowMenu: AppAsk {
     var x: Double? = nil
     var y: Double? = nil
     var sheet: Bool? = nil
+}
+
+struct AppAsksCanvasInfo: AppAsk {
+    typealias Reply = PageActionResult
+    static let operation = "canvasInfo"
+    let spread: [CanvasGuideShape]
+    let cover: [CanvasGuideShape]
+    let coverLabel: String
 }
 
 struct AppAsksSpreadCommand: AppAsk {

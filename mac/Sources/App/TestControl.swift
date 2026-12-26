@@ -107,6 +107,7 @@ final class TestControl {
         guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "sidebar": sidebar(command, book)
+        case "canvas": canvasShows(command, book)
         case "emptyBook":
             if let choice = command["press"] as? String, !book.emptyBook.press(choice) { return reply(["error": "no choice " + choice]) }
             reply(["text": book.emptyBook.text, "choices": book.emptyBook.choices])
@@ -830,6 +831,58 @@ final class TestControl {
                "sheetWidthPoints": Double((sheet?.width ?? 0) * canvas.magnification),
                "actualMagnification": canvas.actualSizeMagnification.map { Double($0) } ?? 0,
                "label": book.windowToolbar.testState.first { $0["id"] as? String == "zoom" }?["value"] as? String ?? ""])
+    }
+
+    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"pan"}`: what the canvas shows over and around its sheets.
+    private func canvasShows(_ command: [String: Any], _ book: BookWindowController) {
+        let canvas = book.canvas, document = canvas.document, shows = book.canvasShows
+        func numbers(_ rect: CGRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height] }
+        let sheet = command["sheet"] as? Int ?? book.requested
+        func point() -> CGPoint? {
+            guard document.sheetFrames.indices.contains(sheet) else { return nil }
+            let frame = document.sheetFrames[sheet]
+            return CGPoint(x: frame.minX + frame.width * (command["x"] as? Double ?? 0.5), y: frame.minY + frame.height * (command["y"] as? Double ?? 0.5))
+        }
+        switch command["op"] as? String {
+        case "hover": document.hover(at: point())
+        case "key": _ = book.step(command["key"] as? String ?? "")
+        case "menu":
+            guard let menu = document.onMenu?(sheet) else { return reply(["titles": [String]()]) }
+            if let title = command["press"] as? String {
+                guard let item = menu.items.first(where: { $0.title == title }), let action = item.action else { return reply(["error": "no item " + title]) }
+                return reply(["done": NSApp.sendAction(action, to: item.target, from: item)])
+            }
+            return reply(["titles": menu.items.filter { !$0.isSeparatorItem }.map(\.title)])
+        case "pan":
+            // Space, a drag of `by` points over the canvas, and the key up, by the way of real events.
+            guard let by = command["by"] as? [Double], by.count == 2 else { return reply(["error": "pan needs by"]) }
+            book.window.makeFirstResponder(document)
+            let before = canvas.contentView.bounds.origin
+            let start = canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: nil)
+            func key(_ type: NSEvent.EventType) {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49).map(NSApp.sendEvent)
+            }
+            func mouse(_ type: NSEvent.EventType, _ at: NSPoint) {
+                NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+            }
+            let end = NSPoint(x: start.x + by[0], y: start.y + by[1])
+            key(.keyDown); mouse(.leftMouseDown, start); mouse(.leftMouseDragged, end); mouse(.leftMouseUp, end); key(.keyUp)
+            let after = canvas.contentView.bounds.origin
+            return reply(["moved": [after.x - before.x, after.y - before.y], "magnification": canvas.magnification])
+        default: break
+        }
+        let hover = document.hoverView?.hover.map { hover in ["sheet": numbers(hover.sheet), "box": hover.box.map(numbers) ?? []] }
+        let overlays = document.guideViews.sorted { $0.key < $1.key }.map { index, view in
+            ["sheet": index, "frame": numbers(view.frame), "kinds": view.guides.map(\.kind.rawValue)] as [String: Any]
+        }
+        let topmost = document.subviews.last
+        reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
+               "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
+               "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
+               "shown": overlays, "hover": hover ?? NSNull(), "width": document.bounds.width,
+               "guidesOnTop": document.guideViews.values.contains { $0 === topmost }])
     }
 
     private func sidebar(_ command: [String: Any], _ book: BookWindowController) {

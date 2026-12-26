@@ -25,6 +25,7 @@ const parameterValue = named('ParameterValue', z.union([boolean, number, string,
 
 // ── The edit bar ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+const canvasGuide = named('CanvasGuideShape', z.object({ kind: z.enum(['trim', 'safe', 'fold', 'avoid']), x: number, y: number, width: number, height: number }));
 const editBarButton = named('EditBarButton', z.object({
   /** What the action `format` takes. */
   id: string, label: string,
@@ -123,6 +124,9 @@ export const appAsks = {
     /** It is the menu of the selected sheet: the app adds Check This Spread where its Book check found something there. */
     sheet: z.boolean().optional() },
     named('PageMenuChoice', z.object({ id: string.optional() }))),
+  /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
+   * (src/canvas-guides.ts). Sent when it changes. */
+  canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),

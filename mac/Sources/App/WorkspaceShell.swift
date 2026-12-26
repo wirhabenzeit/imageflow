@@ -549,6 +549,7 @@ extension BookWindowController {
         windowToolbar.refreshState()
         statusBar.refreshState(from: self)
         check.refresh()
+        canvasShows.refresh()
         sync?.lookAtWork()
         jobs.checkIfQuiet()
         emptyBook.isEnabled = acceptsEdits

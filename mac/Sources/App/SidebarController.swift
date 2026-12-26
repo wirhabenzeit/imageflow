@@ -139,6 +139,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         let focusItem = view.addItem(withTitle: "Focus Sidebar", action: #selector(focus), keyEquivalent: "1")
         focusItem.target = self
         view.addItem(.separator())
+        book.canvasShows.installItems(in: view)
         let zoomOutItem = view.addItem(withTitle: "Zoom Out", action: #selector(WorkspaceShell.zoomOut),
                                        keyEquivalent: "-")
         zoomOutItem.keyEquivalentModifierMask = [.command]

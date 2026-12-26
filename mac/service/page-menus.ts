@@ -53,6 +53,7 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<De
   const hostWindow: HostWindow & { show(source: { kind: 'photo' | 'text'; id: string }, action: Action): void } = {
     arrowKey: (key) => { channel.request('arrowKey', { key }).catch(() => undefined); },
     showLayouts: () => { channel.request('showLayouts', {}).catch(() => undefined); },
+    canvasInfo: (info) => { channel.request('canvasInfo', info).catch(() => undefined); },
     // In a message's size: words of a template can be any length.
     notice: (text, isError) => { channel.request('showNotice', { text: text.slice(0, 2000), isError }).catch(() => undefined); },
     quickLook: (source) => hostWindow.show(source, 'quick-look'),

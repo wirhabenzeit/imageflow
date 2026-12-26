@@ -379,6 +379,8 @@ export type HostWindow = {
   arrowKey(key: 'up' | 'down' | 'left' | 'right'): void;
   /** The layouts of the selected sheet. */
   showLayouts(): void;
+  /** The guides of the spreads and of the cover, and what the cover's sheet is called, for the window's canvas. */
+  canvasInfo(info: { spread: import('./canvas-guides').CanvasGuide[]; cover: import('./canvas-guides').CanvasGuide[]; coverLabel: string }): void;
   notice(text: string, isError: boolean): void;
   quickLook(source: { kind: 'photo' | 'text'; id: string }): void;
   /** Shows it in the asset panel or its library, or opens it in the app it is linked from. */
