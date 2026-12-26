@@ -1,6 +1,6 @@
 # 0018: In the native Mac app, Swift owns the book and Chromium draws it
 
-Status: accepted, 2026-12-22 (#612). The target is decided; the switch-over is not, and waits for the checks under [Before switching over](#before-switching-over). Until then the app on `main` still runs every book through the Node document service.
+Status: accepted, 2026-12-22 (#612), and carried out: the app on `main` edits every book itself, and the Node document service is removed (#726, 2026-12-26). The WebKit build of the app went with it, as it could only show books of the service. Still open of [Before switching over](#before-switching-over): the performance check with a large book in CI, a signed and packaged build that passes preview, check and export, and measuring the memory again.
 
 ## Context
 

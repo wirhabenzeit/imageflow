@@ -49,9 +49,9 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
     'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
-  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/service/backend.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
-    'tests/mac-service-protocol.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
-  assert.equal(desktopRelevant(['mac/service/backend.ts', 'src/service-protocol.ts']), true, 'the native app together with shared code');
+  assert.equal(desktopRelevant(['mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/page/page-host.ts', 'mac/checks/zoom.mjs', 'mac/README.md',
+    'tests/mac-editor-bridge.test.ts', 'tests/book-core-session.test.ts']), false, 'the native Mac app');
+  assert.equal(desktopRelevant(['mac/page/page-host.ts', 'src/page-protocol.ts']), true, 'the native app together with shared code');
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
 });
 
@@ -60,7 +60,7 @@ test('nothing the desktop job runs reads the native app, which is why it is skip
     entry.isDirectory() ? read(folder + '/' + entry.name) : /\.(?:m?[jt]sx?|json)$/.test(entry.name) ? [folder + '/' + entry.name] : []))).flat();
   // Three scripts name the folder without the job depending on it: this decision itself, and the generators of the Swift
   // protocol and of the Swift agent contract, whose `--check` in `npm run build` also runs in the `check` job.
-  const apart = ['scripts/ci-changes.mjs', 'scripts/service-protocol-swift.mjs', 'scripts/generate-mcp-contract.mjs'];
+  const apart = ['scripts/ci-changes.mjs', 'scripts/page-protocol-swift.mjs', 'scripts/generate-mcp-contract.mjs'];
   const files = [...await read('src'), ...await read('desktop'), ...(await read('scripts')).filter((file) => !apart.includes(file))];
   for (const file of files) assert.doesNotMatch(await readFile(file, 'utf8'), /['"`](?:\.\.?\/)*mac\//, file);
 });
@@ -69,7 +69,7 @@ test('the Swift tests run on a pull request exactly when the Swift package, or w
   for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', 'mac/AgentHelper/Package.resolved', 'mac/AgentHelper/Sources/AgentHelper/AgentHelper.swift', 'mac/AgentHelper/Tests/a.swift', 'desktop/project.ts', 'desktop/template-library.ts', 'package-lock.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
     assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
   }
-  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/zoom.mjs', 'mac/service/backend.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/zoom.mjs', 'mac/page/page-host.ts', 'mac/AgentHelper/licenses/a.txt', 'docs/decisions/0018-x.md']), false);
   assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
   const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);

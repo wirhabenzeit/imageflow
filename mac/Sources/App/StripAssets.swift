@@ -5,7 +5,7 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowUI
 
-/// What the asset strip shows of a book that the app edits itself, from the book, its pictures and its files. No service is asked.
+/// What the asset strip shows of a book, from the book, its pictures and its files.
 @MainActor
 final class StripAssets {
     /// `state` has changed for another reason than an edit: a picture came or went, a linked file, a thumbnail.

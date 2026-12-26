@@ -4,12 +4,9 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowUI
-#if IMAGEFLOW_WEBKIT
-import ScreenCaptureKit
-#endif
 
-/// UI tests drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`: JSON lines on stdin, each answered by a
-/// `TEST {json}` line on stderr with the window's state.
+/// The commands of the UI checks to one window, which `DocumentTestControl` passes on when `IMAGEFLOW_TEST_CONTROL=1`. Each is answered with
+/// the window's state.
 ///
 ///   {"cmd":"sidebar","op":"select"|"move"|"swap"|"undo"|"redo"|"toggle"|"divider"|"key"|"rect"|"state", ...}
 ///   {"cmd":"assets","op":"state"|"tab"|"filter"|"search"|"view"|"select"|"menu"|"toggle"|"drop", ...}   inspects and
@@ -31,77 +28,33 @@ import ScreenCaptureKit
 ///                                  `rect`: [x, y, width, height] in window coordinates crops the capture)
 ///   {"cmd":"chrome"}  the toolbar's and status bar's state, with the rects a cropped capture wants
 ///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
-///   {"cmd":"service","op":"state"|"retry"|"close"|"dismiss"|"drafts"}  the document service's pid and restarts, what the
-///                                       window says about them, and presses the banner's buttons
+///   {"cmd":"drafts"}  the texts typed on the page that are not in the book yet, as the app keeps them, and where
 ///   {"cmd":"trust","op":"state"|"answer","trust":true|false}  the sheet that asks whether to trust the book's template
 ///                                       (its text, buttons and sites), and answers it as a click on one of its buttons
-///   {"cmd":"photos","op":"state"|"status"|"change"|"delay","status":…,"ids":[…],"ms":…}  the Photos bridge's activity (requests
-///                                       answered, the photos tracked, the statuses and changes reported to the service) and,
-///                                       with the fake library (IMAGEFLOW_FAKE_PHOTOS), its status and requests; `status` sets
-///                                       the fake's, `change` reports ids as changed, `delay` makes pictures take `ms`
+///   {"cmd":"photos","op":"state"|"status"|"change"|"delay","status":…,"ids":[…],"ms":…}  the Photos library of a check
+///                                       (IMAGEFLOW_FAKE_PHOTOS): its status and requests; `status` sets
+///                                       it, `change` reports ids as changed, `delay` makes pictures take `ms`
 ///   {"cmd":"pointer",…}  drags and the motion of the canvas (PointerTestControl)
 ///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
-///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
+///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied
 ///   {"cmd":"hiddenPages","op":"brief"}  makes an editor browser and closes it while Chromium still creates it
 ///   {"cmd":"hiddenPages","op":"probe","files":{url: {headers, body}},"url":…,"script":…,"timeoutMs":…}  runs a
 ///                                                                       script in a hidden page served from `files`
-///
-/// Commands run one at a time in the order they arrived, each reply emitted before the next command starts,
-/// so pipelined input still gets strictly ordered replies.
 @MainActor
 final class TestControl {
-    private weak var book: BookWindowController?
     /// `{"cmd":"surface","backing":2}`: the editor paints as for a display with this many pixels per point. `window` gives the window a size,
     /// `scroll` moves the canvas by so much of the document.
     static var backingScale: CGFloat?
 
-    init?(_ book: BookWindowController) {
-        guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
-        self.book = book
-        // stdin is blocking, so a plain thread feeds an ordered stream that the main actor drains.
-        let (lines, source) = AsyncStream<String>.makeStream()
-        Thread.detachNewThread {
-            while let line = readLine() { source.yield(line) }
-            source.finish()
-        }
-        Task { @MainActor [weak self] in
-            for await line in lines {
-                await self?.handle(line)
-            }
-        }
-    }
-
-    /// For a check of the app with books as documents, which names the window (DocumentTestControl).
-    init() {}
     /// One for all windows: a recording outlasts the command that began it.
     private static let pointer = PointerTestControl()
     private var answered: [String: Any]?
-    private var isAsked = false
     func answer(_ command: [String: Any], _ book: BookWindowController) async -> [String: Any] {
-        isAsked = true
         await run(command, book)
         return answered ?? [:]
     }
-
-    private func reply(_ value: [String: Any]) {
-        if isAsked { answered = value; return }
-        guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
-        Self.emit(data)
-    }
-
-    /// The document service has the same stderr, and Node makes a pipe non-blocking for all who have it: a long reply would then be cut where the pipe is full.
-    static func emit(_ reply: Data) {
-        let flags = fcntl(STDERR_FILENO, F_GETFL)
-        if flags & O_NONBLOCK != 0 { _ = fcntl(STDERR_FILENO, F_SETFL, flags & ~O_NONBLOCK) }
-        fputs("TEST " + String(decoding: reply, as: UTF8.self) + "\n", stderr)
-    }
-
-    private func handle(_ line: String) async {
-        guard let book, let command = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-        else { return reply(["error": "bad command"]) }
-        await run(command, book)
-    }
+    private func reply(_ value: [String: Any]) { answered = value }
 
     private func run(_ command: [String: Any], _ book: BookWindowController) async {
         guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
@@ -124,16 +77,12 @@ final class TestControl {
             reply(["closing": true])
             book.window.performClose(nil)
         case "refusals":
-            #if IMAGEFLOW_CEF
             reply(["refusals": (try? JSONSerialization.jsonObject(with: Data(IFCEFRefusals().utf8))) ?? []])
-            #else
-            reply(["error": "only the CEF build records refusals"])
-            #endif
         case "surface":
             surface(command, book)
         case "screenshot":
             await screenshot(command, book)
-        case "service": serviceState(command, book)
+        case "drafts": reply(["drafts": book.drafts.json, "file": book.draftsURL.path])
         case "trust": await trust(command, book)
         case "photos": photos(command, book)
         case "export": exportJob(command, book)
@@ -217,8 +166,8 @@ final class TestControl {
         case "pointer": reply(await Self.pointer.run(command, book))
         case "writeText":
             // Nothing in the window writes a text yet. `stale`: against a book before the last edit.
-            guard let editing = book.editing, let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
-            let revision = await editing.session.current.snapshot.revision
+            guard let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
+            let editing = book.editing, revision = await editing.session.current.snapshot.revision
             reply(["written": await editing.write(text, to: id, basedOn: command["stale"] as? Bool == true ? BookRevision(id: "") : revision)])
         case "place":
             if let path = command["import"] as? String, let box = command["box"] as? String, let spread = book.selectedSpread {
@@ -269,12 +218,10 @@ final class TestControl {
             state["sheet"] = shown.sheet
             state["connected"] = shown.page.isConnected
             state["fills"] = shown.window.frame == shown.window.screen?.frame && shown.view.frame.size == shown.window.frame.size
-            #if IMAGEFLOW_CEF
             state["surface"] = IFSurfaceDebugState(shown.view) ?? "{}"
             if let path = command["path"] as? String, let engine = book.engine as? CEFEngine {
                 do { try await engine.capture(shown.view, .zero, scale: 1).write(to: URL(fileURLWithPath: path)) } catch { state["error"] = error.localizedDescription }
             }
-            #endif
             if let script = command["script"] as? String {
                 do { state["result"] = try await book.engine.evaluate(shown.view, script) ?? NSNull() } catch { state["error"] = error.localizedDescription }
             }
@@ -344,7 +291,7 @@ final class TestControl {
             reply(["connected": page.isConnected, "page": page.page ?? "", "refused": page.refused, "inFlight": page.inFlight,
                    "note": book.pageNote, "held": Self.heldPing, "bar": book.editBarState.kind.rawValue, "barVersion": book.editBarState.version,
                    "barAt": book.editBarAppliedAt.timeIntervalSince1970 * 1000,
-                   "editing": book.reportedEditing?.active ?? false])
+                   "editing": book.isEditingInPage])
         }
     }
 
@@ -364,63 +311,9 @@ final class TestControl {
                "buttons": state?.buttonTitles ?? [], "origins": state?.origins ?? []])
     }
 
-    /// `{"cmd":"service", …}`: the state of the window's document service and its restart, for the restart check.
-    private func serviceState(_ command: [String: Any], _ book: BookWindowController) {
-        var pressed: Bool?
-        switch command["op"] as? String {
-        case "retry": pressed = book.banner.press("Try Again")
-        case "close": pressed = book.banner.press("Close Book")
-        case "dismiss": pressed = book.banner.press("OK")
-        case "copy": pressed = book.banner.press("Copy Text")
-        case "drafts":
-            return reply(["drafts": book.drafts.json, "file": book.draftsURL.path])
-        case "kill", "setAndKill", "duplicateAndKill", "importAndKill":
-            // Ends this window's own service by the pid the window holds. The other ops first start an edit, which waits
-            // behind the live editor's save (the request that is out when the service ends), so what the window does with
-            // an edit it holds back is reached in the same turn, whatever the machine's speed.
-            let pid = book.service?.processID ?? 0
-            guard pid > 0 else { return reply(["error": "no service process"]) }
-            switch command["op"] as? String {
-            case "setAndKill":
-                guard let key = command["key"] as? String, let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
-                    return reply(["error": "setAndKill needs a key and a scalar value"])
-                }
-                let form = book.inspector.sections.parameters
-                form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value.value, form.basis)
-            case "duplicateAndKill":
-                book.sidebar.list.onAction?("duplicate", command["sheet"] as? Int ?? book.requested)
-            case "importAndKill":
-                book.importFiles(paths: command["paths"] as? [String] ?? [], mode: command["mode"] as? String ?? "copy")
-            default: break
-            }
-            kill(pid, SIGKILL)
-            return reply(["killed": Int(pid)])
-        default: break
-        }
-        let phase: String
-        switch book.supervisor.phase {
-        case .running: phase = "running"
-        case .reconnecting: phase = "reconnecting"
-        case .stopped: phase = "stopped"
-        }
-        var value: [String: Any] = [
-            "phase": phase, "restarts": book.supervisor.restarts, "pid": Int(book.service?.processID ?? 0),
-            "acceptsEdits": book.acceptsEdits, "ready": book.coordinator.ready, "failed": book.coordinator.isFailed,
-            "reconnecting": book.coordinator.reconnecting, "banner": book.banner.text,
-            "buttons": book.banner.buttonTitles, "editor": book.browser != nil,
-            "inspectorBusy": book.inspector.busy, "sidebarBusy": book.sidebar.busy,
-            "status": book.statusText, "undo": book.sidebar.state?.canUndo ?? false,
-            "redo": book.sidebar.state?.canRedo ?? false,
-        ]
-        if let reason = book.supervisor.stoppedReason { value["reason"] = reason }
-        if let pressed { value["pressed"] = pressed }
-        reply(value)
-    }
-
     /// `{"cmd":"photos", …}`: see the list above.
     private func photos(_ command: [String: Any], _ book: BookWindowController) {
-        let bridge = book.service?.photos
-        guard let library = book.photosLibrary else { return reply(["error": "the app reads no Photos library"]) }
+        let library = PhotosLibraries.shared
         let fake = library as? FakePhotosLibrary
         switch command["op"] as? String {
         case "status":
@@ -434,11 +327,7 @@ final class TestControl {
             fake.imageDelay = .milliseconds(command["ms"] as? Int ?? 0)
         default: break
         }
-        var value: [String: Any] = ["status": bridge?.status ?? library.status, "fake": fake != nil, "editingReported": book.reportedEditing?.active ?? false]
-        if let activity = bridge?.activity {
-            value.merge(["answered": activity.answered, "cancelled": activity.cancelled, "tracked": activity.tracked, "generation": activity.generation,
-                         "statusesSent": activity.statusesSent, "changesSent": activity.changesSent]) { $1 }
-        }
+        var value: [String: Any] = ["status": library.status, "fake": fake != nil, "editingReported": book.isEditingInPage]
         if let fake {
             value["requestAccessCalls"] = fake.requestAccessCalls
             value["imageRequests"] = fake.imageRequests
@@ -457,7 +346,7 @@ final class TestControl {
             book.engine.closeEditorView(view)
             return reply(["closed": true])
         }
-        guard let pages = book.editing?.pages.host ?? book.service?.pages else { return reply(["error": "this engine has no hidden pages"]) }
+        let pages = book.editing.pages.host
         guard command["op"] as? String == "probe" else { return reply(await pages.record()) }
         let files = command["files"] as? [String: [String: Any]] ?? [:]
         let request = OpenHiddenPageRequest(page: "probe-" + UUID().uuidString, script: command["script"] as? String ?? "",
@@ -465,7 +354,7 @@ final class TestControl {
             url: command["url"] as? String ?? "", network: command["network"] as? [String],
             print: command["print"] == nil ? nil : true, maxRequests: command["maxRequests"] as? Int)
         let result = await pages.open(request) { url, _ in
-            guard let file = files[url] else { throw ServiceFailure(message: "Not served.") }
+            guard let file = files[url] else { throw EditorError("Not served.") }
             return HiddenPageResponse(status: 200, headers: file["headers"] as? [String: String] ?? [:],
                                       body: Data((file["body"] as? String ?? "").utf8))
         }
@@ -489,7 +378,7 @@ final class TestControl {
     }
 
     private func surface(_ command: [String: Any], _ book: BookWindowController) {
-        guard book.presentation.usesDocumentSurface, let view = book.browser else {
+        guard let view = book.browser else {
             return reply(["error": "no document surface"])
         }
         if let size = command["window"] as? [Double], size.count == 2 {
@@ -508,7 +397,6 @@ final class TestControl {
             clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: by[0], dy: by[1])).origin)
             book.canvas.reflectScrolledClipView(clip)
         }
-        #if IMAGEFLOW_CEF
         if let watch = command["watch"] as? [Double], watch.count == 2 { IFSurfaceWatch(view, watch[0], watch[1]) }
         if command["popups"] as? Bool == true { return reply(["popups": IFSurfaceDebugState(view) ?? "{}"]) }
         if let menu = command["menu"] as? Int32 {
@@ -527,7 +415,6 @@ final class TestControl {
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(event) }
             }
         }
-        #endif
         var flags: NSEvent.ModifierFlags = []
         for modifier in command["modifiers"] as? [String] ?? [] {
             switch modifier {
@@ -628,7 +515,7 @@ final class TestControl {
         }
         let rect = view.convert(view.bounds, to: book.canvas.document)
         reply(["raster": raster, "zoom": book.canvas.magnification, "layoutWidth": Double(view.bounds.width),
-               "aligned": Self.matches(rect, book.expectedEditorFrame(for: book.requested))])
+               "aligned": Self.matches(rect, Self.requestedFrame(book))])
     }
 
     /// `{"cmd":"screenshot","path":…}`: saves the whole window — title bar and toolbar included — as a PNG,
@@ -655,29 +542,6 @@ final class TestControl {
         }
     }
 
-    #if IMAGEFLOW_WEBKIT
-    /// The WebKit build runs on macOS 14, where the window server's image list gave way to ScreenCaptureKit.
-    /// Capturing the app's own window needs no screen-recording permission; the content filter's own
-    /// coordinates grow from the window's top-left, so a window rectangle flips before it crops.
-    private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
-        guard let content = try? await SCShareableContent.current,
-              let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
-            return nil
-        }
-        let configuration = SCStreamConfiguration()
-        configuration.captureResolution = .best
-        configuration.showsCursor = false
-        if let rect {
-            configuration.sourceRect = CGRect(x: rect.minX, y: window.frame.height - rect.maxY,
-                                              width: rect.width, height: rect.height)
-        }
-        guard let image = try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: scWindow), configuration: configuration) else {
-            return nil
-        }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    }
-    #else
     /// The window as the window server shows it, frame included, whole or cropped to `rect`. Capturing the
     /// app's own window is allowed without the screen-recording permission other apps' windows need.
     private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
@@ -694,7 +558,6 @@ final class TestControl {
         guard let image = WindowPicture.of(window, bounds: bounds, [.bestResolution, .boundsIgnoreFraming]) else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
-    #endif
 
     /// The window's own view tree, drawn into a bitmap — the capture that needs no permission at all. The
     /// frame view above the content view carries the title bar and toolbar with it.
@@ -912,7 +775,7 @@ final class TestControl {
         }
         book.window.contentView?.layoutSubtreeIfNeeded()
         let document = book.canvas.document
-        let ready = !sidebar.busy && book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
+        let ready = book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
         let hasFrame = book.browser?.layer?.contents != nil
         var labels: [[String: Any]] = []
         if let known = state.labels {
@@ -935,7 +798,7 @@ final class TestControl {
                         "cover": known.cover, "coverLabel": known.coverLabel.map { $0 as Any } ?? NSNull()]
         }
         reply(["editorFocus": book.window.firstResponder === book.browser,
-               "ready": ready && (!book.presentation.usesDocumentSurface || hasFrame),
+               "ready": ready && hasFrame,
                "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
                "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
                "settingsFormat": format,
@@ -948,7 +811,7 @@ final class TestControl {
                "settingsFields": list.bookSettings.visibleFields.map(\.target.key.text),
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
-                   && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
+                   && Self.matches(book.editorContainer?.frame, Self.requestedFrame(book)),
                "swapped": zip(state.ids, document.sheets).filter { $1.isExchanged }.map(\.0), "coversLiveSheet": book.swappedLiveSheet != nil,
                "items": document.sheets.map(\.id.uuidString), "placeholders": zip(state.ids, document.sheets).filter { !$1.isReadable }.map(\.0), "status": book.statusText,
                "placeholderDraws": document.placeholderDraws,
@@ -957,6 +820,10 @@ final class TestControl {
 
     /// `{"cmd":"assets", …}`: the strip's state for checks, plus the actions that drive it. A drop goes to the page as one
     /// on the live editor does, with x and y as fractions of the editor view; `pointer` has the drag before it.
+    private static func requestedFrame(_ book: BookWindowController) -> NSRect {
+        let frames = book.canvas.document.sheetFrames
+        return frames.indices.contains(book.requested) ? frames[book.requested] : .zero
+    }
     /// Whether a frame sits within a point of the expected one.
     private static func matches(_ frame: NSRect?, _ expected: NSRect) -> Bool {
         guard let frame else { return false }
@@ -1044,19 +911,17 @@ final class TestControl {
             guard let browser = book.browser, browser.alphaValue >= 0.5, let id = command["id"] as? String else {
                 return reply(["error": "drop needs a live editor and an asset id"])
             }
-            let kind = AssetKind(rawValue: command["kind"] as? String ?? "") ?? .photo
             let size = browser.bounds.size
             let fx = min(max(command["x"] as? Double ?? 0.5, 0), 1)
             let fy = min(max(command["y"] as? Double ?? 0.5, 0), 1)
             let inView = NSPoint(x: fx * size.width, y: browser.isFlipped ? fy * size.height : (1 - fy) * size.height)
-            let place = book.pointInEditor(browser.convert(inView, to: nil)) ?? .zero
-            dropped = await withCheckedContinuation { answer in book.dragBridge.drop(kind: kind, id: id, at: place) { answer.resume(returning: $0) } }
+            dropped = book.canvasDropped(.assets([DraggedAsset(kind: AssetKind(rawValue: command["kind"] as? String ?? "") ?? .photo, id: id)]), at: browser.convert(inView, to: nil))
         case "peek":
             // The strip as the app keeps it: nothing is read anew.
             break
         case "state", nil:
             // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
-            book.refreshAssets()
+            book.showAssets()
         default:
             return reply(["error": "unknown assets op"])
         }
@@ -1121,6 +986,7 @@ final class TestControl {
             "photos": state?.photos.count ?? 0,
             "texts": state?.texts.count ?? 0,
             "visibleCount": strip.visibleCount,
+            "livePhotoBoxes": book.selectedSpread.flatMap { book.livePlaces[$0] }?.places.filter { $0.kind == "photo" }.map { [$0.x, $0.y, $0.width, $0.height] } ?? [],
             "photoUsage": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, $0.usage) }) } ?? [:],
             "textUsage": state.map { Dictionary(uniqueKeysWithValues: $0.texts.map { ($0.id, $0.usage) }) } ?? [:],
             "unusedPhotos": state?.photos.filter(\.unused).count ?? 0,
@@ -1141,32 +1007,9 @@ final class TestControl {
         reply(value)
     }
 
-    /// A book-changing command's outcome, once its reply arrived: the service's notice or its error, with the
-    /// strip's fresh state already applied by the window's reply path.
-    private static func changeOutcome<R: ServiceRequest>(
-        _ book: BookWindowController, _ operation: DocumentCoordinator.Operation,
-        _ request: @escaping (_ sheet: Int) -> R) async -> [String: Any] where R.Reply == BookEdit {
-        await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
-            book.runBookChange(operation, completion: { result in
-                var outcome: [String: Any] = [
-                    "photos": book.assets?.photos.count ?? 0,
-                    "texts": book.assets?.texts.count ?? 0,
-                    "files": book.assets?.fileList.count ?? 0,
-                    "status": book.statusText,
-                    "error": NSNull(),
-                    "message": NSNull(),
-                ]
-                switch result {
-                case .failure(let failure): outcome["error"] = failure.message
-                case .success(let reply): if let message = reply.message { outcome["message"] = message }
-                }
-                continuation.resume(returning: outcome)
-            }, request: request)
-        }
-    }
-
-    /// The same for a book that the app edits.
-    private static func sourceOutcome(_ book: BookWindowController, _ editing: BookEditing, _ change: () -> Void) async -> [String: Any] {
+    /// What came of a change of the book's files.
+    private static func sourceOutcome(_ book: BookWindowController, _ change: () -> Void) async -> [String: Any] {
+        let editing = book.editing
         let before = editing.refusals.count
         change()
         await editing.whenDone()
@@ -1183,16 +1026,14 @@ final class TestControl {
             let paths = command["paths"] as? [String] ?? []
             guard !paths.isEmpty else { return reply(["error": "import needs paths"]) }
             let mode = command["mode"] as? String ?? "copy"
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.importFiles(paths: paths, mode: mode) }) }
-            book.report("Importing files…")
-            reply(await Self.changeOutcome(book, .importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) })
+            reply(await Self.sourceOutcome(book) { book.importFiles(paths: paths, mode: mode) })
         case "lightroom":
             book.importSelectedFromLightroom()
             reply(["asked": true])
         case "picked":
             // What the system's picker hands over; no check can choose in it.
             book.importPicked(command["ids"] as? [String] ?? [])
-            await book.editing?.whenDone()
+            await book.editing.whenDone()
             reply(["status": book.statusText])
         case "sheet":
             // The question on the window, and with `press` the answer.
@@ -1203,28 +1044,25 @@ final class TestControl {
                 guard let button = buttons.first(where: { $0.title == title }) else { return reply(["error": "the sheet has no button " + title]) }
                 button.performClick(nil)
                 for _ in 0..<100 where book.window.attachedSheet === sheet { try? await Task.sleep(for: .milliseconds(20)) }
-                await book.editing?.whenDone()
+                await book.editing.whenDone()
             }
             reply(["buttons": buttons.map(\.title), "texts": views.compactMap { ($0 as? NSTextField)?.stringValue }, "status": book.statusText])
         case "drop":
             let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
             book.assetStrip.performFileDrop(files, optionHeld: command["option"] as? Bool ?? false)
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) {}) }
-            reply(["dropped": true])
+            reply(await Self.sourceOutcome(book) {})
         default:
             reply(["error": "unknown import op"])
         }
     }
 
-    /// `{"cmd":"source",…}`: a repair without its panel — the path or folder the panel would have chosen — or
-    /// the Lightroom connection query alone.
+    /// `{"cmd":"source",…}`: a repair without its panel — the path or folder the panel would have chosen.
     private func source(_ command: [String: Any], _ book: BookWindowController) async {
         switch command["op"] as? String {
         case "retry":
-            if book.editing != nil { book.retrySources(); return reply(["status": book.statusText]) }
-            book.report("Reading the sources again…")
-            reply(await Self.changeOutcome(book, .source) { RetrySourcesRequest(sheet: $0) })
+            book.retrySources()
+            reply(["status": book.statusText])
         case "offered":
             // Which repairs the Assets menu offers now.
             func isOffered(_ action: Selector) -> Bool { book.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
@@ -1234,44 +1072,22 @@ final class TestControl {
             guard let key = command["key"] as? String, let path = command["path"] as? String, !key.isEmpty, !path.isEmpty else {
                 return reply(["error": "locate needs a key and a path"])
             }
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.locateAsset(key, at: path) }) }
-            book.report("Looking for the original…")
-            reply(await Self.changeOutcome(book, .source) { LocateSourceRequest(sheet: $0, key: key, path: path) })
+            reply(await Self.sourceOutcome(book) { book.locateAsset(key, at: path) })
         case "remove":
             // Remove from Book, Rename… and New Text without their prompts (their keys and names as the panels chose).
             let keys = command["keys"] as? [String] ?? []
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.removeSources(keys) }) }
-            reply(await Self.changeOutcome(book, .source) { RemoveSourcesRequest(sheet: $0, keys: keys) })
+            reply(await Self.sourceOutcome(book) { book.removeSources(keys) })
         case "rename":
             let key = command["key"] as? String ?? "", name = command["name"] as? String ?? ""
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.renameSource(key, to: name) }) }
-            reply(await Self.changeOutcome(book, .source) { RenameSourceRequest(sheet: $0, key: key, name: name) })
+            reply(await Self.sourceOutcome(book) { book.renameSource(key, to: name) })
         case "new-text":
             let name = command["name"] as? String ?? ""
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.addText(name + ".md") }) }
-            reply(await Self.changeOutcome(book, .source) { CreateTextRequest(sheet: $0, name: name) })
+            reply(await Self.sourceOutcome(book) { book.addText(name + ".md") })
         case "locate-folder":
             guard let folder = command["folder"] as? String, !folder.isEmpty else {
                 return reply(["error": "locate-folder needs a folder"])
             }
-            if let editing = book.editing { return reply(await Self.sourceOutcome(book, editing) { book.locateMissing(in: folder) }) }
-            book.report("Looking for the originals…")
-            reply(await Self.changeOutcome(book, .source) { LocateSourcesInFolderRequest(sheet: $0, folder: folder) })
-        case "lightroom-state":
-            let outcome: [String: Any] = await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
-                book.callService(GetLightroomConnectionRequest()) { result in
-                    var value: [String: Any] = ["error": NSNull(), "lightroom": NSNull()]
-                    switch result {
-                    case .failure(let failure): value["error"] = failure.message
-                    case .success(let status):
-                        if let lightroom = status.lightroom {
-                            value["lightroom"] = ["catalog": lightroom.catalog.map { $0 as Any } ?? NSNull(), "plugin": lightroom.plugin]
-                        }
-                    }
-                    continuation.resume(returning: value)
-                }
-            }
-            reply(outcome)
+            reply(await Self.sourceOutcome(book) { book.locateMissing(in: folder) })
         default:
             reply(["error": "unknown source op"])
         }
@@ -1392,7 +1208,6 @@ final class TestControl {
             "choices": state.choices.map(\.id),
             "allowedChoices": state.choices.filter(\.allowed).map(\.id),
             "spans": state.choices.map(\.span),
-            "busy": inspector.busy,
             "width": inspector.pane.frame.width,
             "canvasWidth": book.canvas.frame.width,
             "revision": book.currentRevision ?? "",
@@ -1451,9 +1266,9 @@ final class TestControl {
 
     /// Operations that reach the book before the control's own edit. Says what is wrong with them.
     private func submitMeanwhile(_ command: [String: Any], _ book: BookWindowController) -> String? {
-        guard let editing = book.editing, let others = command["meanwhile"] as? [[String: Any]] else { return nil }
+        guard let others = command["meanwhile"] as? [[String: Any]] else { return nil }
         guard let data = try? JSONSerialization.data(withJSONObject: others), let list = try? JSONParser.parse(data).array else { return "meanwhile needs operations" }
-        editing.queue.submit(EditRequest(basedOn: book.shownSheets?.revision ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
+        book.editing.queue.submit(EditRequest(basedOn: book.shownSheets?.revision ?? BookRevision(id: ""), edit: .operations(list.items.map { EditOperation(Record($0.object ?? JObject([]))) })))
         return nil
     }
 
@@ -1570,7 +1385,6 @@ final class TestControl {
             "axes": state.axes.map { ["tag": $0.tag, "current": $0.current ?? NSNull(), "layouts": $0.options.map(\.layout)] as [String: Any] },
             "fields": Self.fields(form.visibleFields),
             "bookFields": Self.fields(book.sidebar.list.bookSettings.visibleFields),
-            "busy": inspector.busy,
             "pickerHeight": inspector.layoutPicker.window == nil ? 0 : inspector.layoutPicker.frame.height,
             "inspectorHeight": inspector.sections.showsParameters ? form.fold.height : 0,
             "contentsTitle": contents.title,
@@ -1743,7 +1557,7 @@ final class TestControl {
             "assetsWidth": book.assetStrip.frame.width, "inspectorHeight": inspector.pane.frame.height, "sidebarHeight": sidebar.split.sidebarColumnHeight,
             "windowNumber": book.window.windowNumber,
             "aligned": book.canvas.document.sheetFrames.indices.contains(book.requested)
-                && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
+                && Self.matches(book.editorContainer?.frame, Self.requestedFrame(book)),
         ])
     }
 

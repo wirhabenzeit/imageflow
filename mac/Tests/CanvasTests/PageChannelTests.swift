@@ -238,7 +238,7 @@ final class PageChannelTests: XCTestCase {
         // Another request does not overtake them.
         bar.perform("zoomStep", pinch(1.5))
         bar.perform("zoomStep", pinch(0.5))
-        channel.send(PageAsksDragCancel()) { _ in }
+        channel.send(PageAsksReadDrafts()) { _ in }
         XCTAssertEqual(actions(page).suffix(3), ["zoomStep 1.500", "zoomStep 0.500", "?"])
     }
 

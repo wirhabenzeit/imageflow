@@ -26,7 +26,7 @@ final class TemplatePages: TemplateDeclarationsSource {
         var errorDescription: String? { message }
     }
 
-    /// This app cannot compile templates: the document service does it, which nobody asks for the declarations.
+    /// This app cannot compile templates.
     private struct NoCompiler: LocalizedError {
         let why: String
         var errorDescription: String? { why }
@@ -191,11 +191,10 @@ final class TemplatePages: TemplateDeclarationsSource {
             case .file(let file): return HiddenPageResponse(status: 200, headers: answer.headers, file: file.path)
             }
         }
-        // As the document service words them (pages.ts, app-frames.ts).
         switch reply.failure {
         case nil: break
         case "timeout": throw TemplateDeclarationFault(message: "Timed out loading the template: it did not finish within \(limitSeconds) s.")
-        case "too-large": throw TemplateDeclarationFault(message: "The template reported more than the service reads.")
+        case "too-large": throw TemplateDeclarationFault(message: "The template reported more than ImageFlow reads.")
         default: throw Failure(message: reply.message ?? "The template’s page gave no answer.")
         }
         guard let value = reply.value else { throw Failure(message: "The template’s page gave no answer.") }
@@ -206,7 +205,7 @@ final class TemplatePages: TemplateDeclarationsSource {
 
     /// Compiles a template of the library; what comes of it is kept as that of a book is, which has it at once then.
     nonisolated static func compiled(_ template: TemplateSnapshot) async throws -> URL {
-        let compiler = EsbuildTemplateCompiler.inApp(), cache = await TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")), hash = template.templateHash
+        let compiler = EsbuildTemplateCompiler.inApp(), cache = TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")), hash = template.templateHash
         if let hash, let file = cache.bundle(templateHash: hash, compiler: compiler.fingerprint) { return file }
         return try cache.store(try await compiler.compile(template), templateHash: hash, compiler: compiler.fingerprint)
     }

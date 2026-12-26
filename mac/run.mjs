@@ -1,5 +1,5 @@
 // Builds and opens the native app on a disposable copy of the starter book.
-// Usage: npm run build && node mac/run.mjs [--webkit | --document-service] [--as-app] [--book PATH | --edit PATH [--state DIR]]
+// Usage: npm run build && node mac/run.mjs [--as-app] [--book PATH | --edit PATH [--state DIR]]
 // --as-app starts the app through LaunchServices (`open`), as the Finder does: ImageFlow, not the terminal, is then the
 // app macOS asks about Photos and about the folders the book and this checkout are in. Without it the app is a child of
 // this shell and the terminal answers for it: Photos pictures then need a terminal that declares Photos use
@@ -9,7 +9,6 @@
 // --book and the starter are copied into the work folder here, with a state folder of their own that goes with them. A book opened with --edit, or by
 // File > Open, has its state in ImageFlow's folder in Application Support. --state DIR keeps it elsewhere, for tests.
 // The app's settings are the user's with --edit only. Otherwise they are in the work folder: what the app takes over from the Electron app's settings, it takes once.
-// --document-service runs the app as it was before it owned its books: one window, whose book mac/service has. --webkit always does.
 import { spawn, execFileSync } from 'node:child_process';
 import { constants, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,10 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { appArguments as argumentsOfApp } from './run-arguments.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const webkit = process.argv.includes('--webkit');
 const asApp = process.argv.includes('--as-app');
-const swiftDocument = !webkit && !process.argv.includes('--document-service');
-const usage = () => { console.error('Usage: node mac/run.mjs [--webkit | --document-service] [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
+const usage = () => { console.error('Usage: node mac/run.mjs [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
 function pathArgument(flag) {
   const index = process.argv.indexOf(flag);
   if (index < 0) return undefined;
@@ -38,34 +35,24 @@ function bookArgument(flag) {
 const bookPath = bookArgument('--book');
 const editPath = bookArgument('--edit');
 const statePath = pathArgument('--state');
-if (bookPath && editPath || statePath && !(swiftDocument && editPath)) usage();
-// The document service reads these (mac/service/backend.ts). A book is edited in place only when --edit asks for it,
-// never because the variable was left in the shell.
+if (bookPath && editPath || statePath && !editPath) usage();
 const env = { ...process.env };
-delete env.IMAGEFLOW_EDIT;
-delete env.IMAGEFLOW_EDIT_LAUNCH;
-if (bookPath) env.IMAGEFLOW_BOOK = bookPath;
-// The marker beside the path is what makes the service believe it (backend.ts, editFromEnvironment).
-if (editPath) { delete env.IMAGEFLOW_BOOK; env.IMAGEFLOW_EDIT = editPath; env.IMAGEFLOW_EDIT_LAUNCH = '1'; }
-execFileSync('bash', ['mac/build.sh', ...(webkit ? ['--webkit'] : [])], { cwd: root, stdio: 'inherit' });
+execFileSync('bash', ['mac/build.sh'], { cwd: root, stdio: 'inherit' });
 const work = mkdtempSync(join(tmpdir(), 'imageflow-native-'));
-const appArguments = argumentsOfApp({ work, root, webkit, swiftDocument, editPath, statePath });
-if (swiftDocument) {
-  for (const name of ['IMAGEFLOW_BOOK', 'IMAGEFLOW_EDIT', 'IMAGEFLOW_EDIT_LAUNCH']) delete env[name];
-  let book = editPath;
-  if (!book) {
-    mkdirSync(join(work, 'settings'));
-    const source = bookPath ?? join(root, 'sample/starter');
-    book = join(work, 'copies', basename(source).replace(/(\.imageflow)?$/, '.imageflow'));
-    cpSync(source, book, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => basename(path) !== 'node_modules' });
-  }
-  appArguments.push('--book', book);
+const appArguments = argumentsOfApp({ work, editPath, statePath });
+let book = editPath;
+if (!book) {
+  mkdirSync(join(work, 'settings'));
+  const source = bookPath ?? join(root, 'sample/starter');
+  book = join(work, 'copies', basename(source).replace(/(\.imageflow)?$/, '.imageflow'));
+  cpSync(source, book, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => basename(path) !== 'node_modules' });
 }
+appArguments.push('--book', book);
 if (!asApp) {
   let child;
   let stopped;
   try {
-    child = spawn(join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`), appArguments, { cwd: root, stdio: 'inherit', env });
+    child = spawn(join(root, `.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow`), appArguments, { cwd: root, stdio: 'inherit', env });
     // Ctrl-C or `kill` stops the app first and still runs the temp-folder cleanup below: the child exit
     // settles the await, so the handler only has to ask the app to stop (escalating if it hangs).
     for (const received of ['SIGINT', 'SIGTERM']) {
@@ -90,9 +77,9 @@ if (!asApp) {
 }
 // --as-app: started by LaunchServices (`open -n -W`), not as a child of this shell, so the app itself is the one macOS
 // asks (spikes/apple-photos/README.md launches this way too).
-// `open` hands over no environment of its own: what the app and its service read is passed with --env, and the
+// `open` hands over no environment of its own: what the app reads is passed with --env, and the
 // app's output reaches this terminal through pipes (named pipes in the work folder).
-const appBinary = join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app`);
+const appBinary = join(root, `.build/mac/ImageFlow.app`);
 const passed = Object.entries(env).filter(([name, value]) =>
   (name.startsWith('IMAGEFLOW_') || ['PATH', 'HOME', 'CFFIXED_USER_HOME', 'TMPDIR', 'LANG', 'LC_ALL'].includes(name)) && !/[\r\n]/.test(value));
 const pipes = ['stdout', 'stderr'].map((name) => ({ name, path: join(work, name + '.pipe') }));
@@ -133,7 +120,7 @@ try {
     app.on('exit', (code) => code === 0 ? done() : fail(new Error('open could not start ImageFlow (exit ' + code + ')')));
   });
 } finally {
-  // What the app wrote last reaches the terminal before the pipes go (a reader ends when the app and its service close theirs).
+  // What the app wrote last reaches the terminal before the pipes go (a reader ends when the app closes its end).
   await Promise.race([
     Promise.all(readers.map((reader) => new Promise((done) => reader.once('close', done)))),
     new Promise((done) => setTimeout(done, 2000)),

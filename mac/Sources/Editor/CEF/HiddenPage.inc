@@ -148,7 +148,7 @@ dispatch_queue_t IFHPFiles() {
 constexpr size_t kIFHPMaxUpload = 64 * 1024 * 1024;
 
 // The most all pages' requests may hold in the app at one time. A page can send one buffer any number of times at
-// no cost to itself, while the app and the service each hold a copy per request until it is answered: without this
+// no cost to itself, while the app holds a copy per request until it is answered: without this
 // a template could take the app down, the editor with it. Two of the largest pictures fit; a request over what is
 // left is refused, which to the page is a picture that was not kept.
 constexpr size_t kIFHPMaxUploading = 2 * kIFHPMaxUpload;

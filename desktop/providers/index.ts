@@ -15,17 +15,6 @@ export function providerOf(locator: Locator): SourceProvider<Locator> {
 }
 
 /**
- * Puts a provider in the place of the one for files in the book or linked files, for a process that is told how they are
- * instead of reading them, and returns a function that puts that one back.
- */
-export function replaceFileProvider<L extends PackageLocator | LinkedLocator>(replacement: (files: SourceProvider<L>) => SourceProvider<L>, name: L['provider']): () => void {
-  const files = providers.get(name)!;
-  const own = replacement(files as unknown as SourceProvider<L>) as unknown as SourceProvider<Locator>;
-  providers.set(name, own);
-  return () => { if (providers.get(name) === own) providers.set(name, files); };
-}
-
-/**
  * Adds a provider and returns a function that removes it again. A provider without files registers here together with
  * its locator kind (`registerLocatorKind` in src/source-locator.ts); until one ships, only tests do.
  */

@@ -243,8 +243,6 @@ export async function bundleTemplate(folder: string) {
 }
 
 type TemplateAssets = Awaited<ReturnType<typeof bundleTemplate>>;
-/** A compiled template, and the hash of the files it was made from (none for a template with links). */
-export type CompiledTemplate = Pick<OpenProject, 'assets' | 'templateHash'>;
 export type OpenProject = ProjectFiles & {
   folder: string; viewKey?: string; cache: string; assets: TemplateAssets; photos: Map<string, ProjectPhoto>;
   texts: Record<string, string>; files: Record<string, ProjectFile>; readOnly: boolean;
@@ -257,8 +255,6 @@ export type OpenProject = ProjectFiles & {
   fixture?: FixtureMarking;
   // The hash of the template files as loaded (see templateHash); network approvals hold for this hash only (ADR 0006).
   templateHash?: string;
-  // The template was compiled by the process that writes the book (`LoadOptions.template`), not from the files here.
-  templateGiven?: true;
   // Set only by an export load: the photos without a file it prints from their full-resolution originals, with the
   // provider revision each original was made from, so the export can tell them from what the open book has seen.
   materialized?: Record<string, string>;
@@ -274,31 +270,8 @@ const fileName = (path: string) => basename(path).replace(/^fl-[0-9a-f-]{12}-/, 
  * Its `signal` ends the load, which then throws. `surface: 'cover'` is Export Cover PDF's load: it materializes only the
  * photos the cover can show (`coverPhotos`). `previews: 'background'` leaves the previews a read-only load lacks to the
  * book's `backgroundPreviews`, as a writable one does.
- *
- * `manifests` is the load of a book whose writer is another process (mac/service/follower.ts): project.json and
- * photos.json are the bytes that process handed over, or `'as-stored'` for the ones in the folder. A save or a sync pull
- * found cut off there is that process's to finish, so it is neither finished nor a reason to refuse the book.
- * `template` is the template as that process compiled it, or an open book that has one: `template/` is then not read.
  */
-export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover'; manifests?: Record<ManifestName, Buffer> | 'as-stored'; template?: CompiledTemplate | null };
-
-/**
- * An open book with some of its photos read again, as a load would show them now. Nothing else is read: not the template, nor any other source. For a
- * book another process writes, whose facts that process hands over (mac/service/handed-pictures.ts).
- */
-export async function withPhotosReadAgain(book: OpenProject, ids: ReadonlySet<string>): Promise<OpenProject> {
-  if (!book.readOnly) throw new Error('A book this process writes is loaded as a whole.');
-  const read = await readContent(book, false, { previews: 'background', manifests: book.manifests }, ids);
-  const photos = new Map(book.photos), unavailablePhotos = { ...book.unavailablePhotos };
-  for (const id of ids) {
-    if (!read.photos.has(id)) photos.delete(id);
-    delete unavailablePhotos[id];
-  }
-  for (const [id, photo] of read.photos) photos.set(id, photo);
-  Object.assign(unavailablePhotos, read.unavailablePhotos);
-  const { unavailablePhotos: _before, ...rest } = book;
-  return { ...rest, photos, sources: { ...book.sources, ...read.sources }, ...(Object.keys(unavailablePhotos).length ? { unavailablePhotos } : {}) };
-}
+export type LoadOptions = MaterializeOptions & { previews?: 'none' | 'background'; surface?: 'cover' };
 
 /**
  * Loads a book. `pinSources` is an export's load: every photo is read from a private copy in `fallback`'s
@@ -307,38 +280,28 @@ export async function withPhotosReadAgain(book: OpenProject, ids: ReadonlySet<st
  */
 export async function loadProject(path: string, fallback: string, readOnly = false, pinSources = false, options: LoadOptions = {}): Promise<OpenProject> {
   const folder = await realpath(path);
-  const { manifests: given } = options;
-  if (given && !readOnly) throw new Error('A book another process writes is only read.');
-  if (!given) {
-    await recoverProjectSave(folder, { readOnly });
-    // A sync pull interrupted after it began changing the book is finished from what it staged (ADR 0010).
-    await resumeSyncPull(folder, { readOnly });
-  }
-  const handed = typeof given === 'object' ? given : undefined;
-  const [{ document: project, source: projectFile }, { document: photoIndex, source: photoFile }] = handed ? [
-    { document: parseProjectDocument('project.json', handed['project.json']), source: handed['project.json'] },
-    { document: parseProjectDocument('photos.json', handed['photos.json']), source: handed['photos.json'] },
-  ] : await Promise.all([readProjectDocument(folder, 'project.json'), readProjectDocument(folder, 'photos.json')]);
+  await recoverProjectSave(folder, { readOnly });
+  // A sync pull interrupted after it began changing the book is finished from what it staged (ADR 0010).
+  await resumeSyncPull(folder, { readOnly });
+  const [{ document: project, source: projectFile }, { document: photoIndex, source: photoFile }] =
+    await Promise.all([readProjectDocument(folder, 'project.json'), readProjectDocument(folder, 'photos.json')]);
   // Hashed before bundling: if the template changes in between, the watcher loads the book again.
-  const { template } = options;
-  const hash = template ? template.templateHash : await templateHash(join(folder, 'template')).catch(() => undefined);
-  const assets = template?.assets ?? await bundleTemplate(folder);
+  const hash = await templateHash(join(folder, 'template')).catch(() => undefined);
+  const assets = await bundleTemplate(folder);
   const cache = fallback;
-  return readContent({ folder, viewKey: createHash('sha256').update(await sourceBookKey(folder)).digest('hex'), assets, cache, readOnly, project: withBookFormat(project, photoIndex), photoIndex, ...(hash ? { templateHash: hash } : {}), ...(template ? { templateGiven: true as const } : {}), manifests: { 'project.json': projectFile, 'photos.json': photoFile } }, pinSources, options);
+  return readContent({ folder, viewKey: createHash('sha256').update(await sourceBookKey(folder)).digest('hex'), assets, cache, readOnly, project: withBookFormat(project, photoIndex), photoIndex, ...(hash ? { templateHash: hash } : {}), manifests: { 'project.json': projectFile, 'photos.json': photoFile } }, pinSources, options);
 }
 
-async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>, pinSources = false, options: LoadOptions = {}, only?: ReadonlySet<string>): Promise<OpenProject> {
+async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>, pinSources = false, options: LoadOptions = {}): Promise<OpenProject> {
   const photos = new Map<string, ProjectPhoto>();
   const texts: Record<string, string> = {};
   const files: Record<string, ProjectFile> = {};
   const sources: Record<string, SourceStatus> = {};
-  // `only`: these photos, and no other source.
-  const entries = only ? sourceEntries(book).filter((entry) => entry.kind === 'photo' && only.has(entry.id)) : sourceEntries(book);
+  const entries = sourceEntries(book);
   // Only a writable, unpinned load keeps derived facts up to date, and only that one registers them for the session
-  // that owns the book; read-only, pinned and temporary loads just read the file. A book another process writes has them
-  // registered by whoever follows it: what a load learns of photos without a file goes to that process (`AssetFacts.keptBy`).
+  // that owns the book; read-only, pinned and temporary loads just read the file.
   const writable = !book.readOnly && !pinSources;
-  const facts = writable || (options.manifests && !pinSources) ? await AssetFacts.forBook(book.folder) : await AssetFacts.readOnly(book.folder);
+  const facts = writable ? await AssetFacts.forBook(book.folder) : await AssetFacts.readOnly(book.folder);
   if (!entries.length) {
     // The last source was removed: its facts go too, and so does what was mirrored.
     if (writable) facts.prune([]);

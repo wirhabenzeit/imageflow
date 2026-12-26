@@ -118,8 +118,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onRename: ((AssetKind, String, String) -> Void)?
     /// The pencil and Edit Text…: the host's editor.
     var onEditText: ((TextAsset) -> Void)?
-    /// Whether the host edits a text whose original is away: from the book's copy of it.
-    var editsAwayTexts = false
     /// The program that a text's folder belongs to, as Obsidian for a note in one of its vaults: its name, and what opens the text there.
     var programOf: ((TextAsset) -> (name: String, open: () -> Void)?)?
     /// New Text, the bar's button on the Texts tab: the host prompts for the name and creates the text (C-7).
@@ -178,8 +176,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if changed { onPreferredHeightChanged?() }
     }
 
-    /// Whether the tiles say what is wrong with their source. A window of the document service leaves that to the menus.
-    var showsStates = false
     /// A single row of small thumbnails filling the height, without the tab, filter and toolbar bar. Drag,
     /// selection and Quick Look keep working; the active tab, search and filters still apply.
     var compact = false {
@@ -1024,7 +1020,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var tileDetail: AssetTileDetail {
         AssetTileDetail(showSourceBadge: viewOptions.showSourceIndicators && multipleSources,
                         showCaptureTime: viewOptions.showCaptureTime,
-                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150, hiddenMarks: viewOptions.hiddenMarks)
+                        timeOnly: viewOptions.grouping == .day, isLarge: tileHeight > 150, hiddenMarks: viewOptions.hiddenMarks)
     }
 
     // MARK: - Reload and reconfigure
@@ -1069,9 +1065,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         case (.photo(let photo), let photoItem as AssetPhotoItem):
             photoItem.configure(photo: photo, at: index, selected: selected, detail: detail)
         case (.text(let text), let textItem as AssetTextItem):
-            textItem.configure(text: text, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, showState: showsStates, onEdit: editHandler(for: text))
+            textItem.configure(text: text, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, onEdit: editHandler(for: text))
         case (.file(let file), let fileItem as AssetFileItem):
-            fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge, showState: showsStates)
+            fileItem.configure(file: file, at: index, selected: selected, showSourceBadge: detail.showSourceBadge)
         default:
             break
         }
@@ -1082,7 +1078,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         guard canEdit(text) else { return nil }
         return { [weak self] in self?.onEditText?(text) }
     }
-    private func canEdit(_ text: TextAsset) -> Bool { !isReadOnly && (text.originalPath != nil || editsAwayTexts && text.provider == "linked") }
+    /// A linked text whose original is away is edited from the book's copy of it.
+    private func canEdit(_ text: TextAsset) -> Bool { !isReadOnly && (text.originalPath != nil || text.provider == "linked") }
 
     /// An item's position in the whole list, for its accessibility identifier.
     private func flatIndex(of indexPath: IndexPath) -> Int {

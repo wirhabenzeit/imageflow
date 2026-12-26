@@ -1,6 +1,19 @@
 import Foundation
 import ImageFlowBookPages
 
+enum RenderURL {
+    /// The book in a render URL (`/render/<id>?…`).
+    static func revision(_ string: String) -> String? {
+        guard let url = URL(string: string), let range = url.path.range(of: "/render/") else { return nil }
+        return url.path[range.upperBound...].split(separator: "/").first.map(String.init)
+    }
+
+    /// The spread ID in a render URL's `spread` query item.
+    static func spread(_ string: String) -> String? {
+        URLComponents(string: string)?.queryItems?.first { $0.name == "spread" }?.value
+    }
+}
+
 extension HiddenPageResponse {
     init(_ answer: BookPageServer.Answer) {
         switch answer.body {
@@ -11,15 +24,12 @@ extension HiddenPageResponse {
 }
 
 extension SwiftPages: PreviewSource {
-    var pages: HiddenPageHost? { host }
-    var session: (base: URL, cookieName: String, secret: String)? { nil }
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
-        guard let id = ServiceURL.revision(url), let book = server.book(id) else { throw EditorError("The book has changed since.") }
-        return (url, sites.among(book.network))
+    var pages: HiddenPageHost { host }
+    func network(of url: String) throws -> [String] {
+        guard let id = RenderURL.revision(url), let book = server.book(id) else { throw EditorError("The book has changed since.") }
+        return sites.among(book.network)
     }
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await answer(url, upload) }
-    var answer: HiddenPageAnswer? { Self.answer(server) }
-    func release(_ page: String) {}
+    var answer: HiddenPageAnswer { Self.answer(server) }
 
     /// What a hidden page asks for.
     func answer(_ url: String, _ upload: HiddenPageUpload? = nil) async throws -> HiddenPageResponse {
@@ -34,23 +44,6 @@ extension SwiftPages: PreviewSource {
             return response
         }
     }
-}
-
-/// The previews of a book that the document service has.
-@MainActor
-final class ServicePreviews: PreviewSource {
-    private let service: DocumentService
-    let session: (base: URL, cookieName: String, secret: String)?
-    init(_ service: DocumentService, _ session: (base: URL, cookieName: String, secret: String)) { (self.service, self.session) = (service, session) }
-
-    var pages: HiddenPageHost? { service.pages }
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String]) {
-        let preview = try await service.ask(PreparePreviewRequest(page: page, url: url))
-        return (preview.url, preview.network)
-    }
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse { try await service.resource(page: page, url: url, upload: upload) }
-    var answer: HiddenPageAnswer? { nil }
-    func release(_ page: String) { service.send(ReleasePreviewRequest(page: page)) { _ in } }
 }
 
 /// What a check changes of the pages of a book (mac/checks/template-trust.mjs): they come without their security policies, and with the script in the file `IMAGEFLOW_TEST_PROBE`

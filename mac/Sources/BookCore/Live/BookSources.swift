@@ -1,4 +1,4 @@
-/// The photos, texts and parameter files of a book and where it uses them, for the panel that lists them all (`assetsUsage` of mac/service/backend.ts, with
+/// The photos, texts and parameter files of a book and where it uses them, for the panel that lists them all (as
 /// src/asset-usage.ts and src/editing.ts). What their files are like is not known here.
 public struct BookSources: Equatable, Sendable {
     /// A sheet that uses a source.

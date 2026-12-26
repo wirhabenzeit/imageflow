@@ -268,7 +268,7 @@ export function createPageChannel({ page, post, log = (message) => console.warn(
 
 declare global {
   interface Window {
-    /** Only in an editor page the native app shows (mac/service/page-host.ts installs it). */
+    /** Only in an editor page the native app shows (mac/page/page-host.ts installs it). */
     readonly __imageflowChannel?: PageChannel;
   }
 }

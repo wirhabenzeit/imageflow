@@ -1,5 +1,4 @@
-/// The book as a whole, as the window's title, its export menu and the zoom to print size need it (`bookInfo` of the document
-/// service).
+/// The book as a whole, as the window's title, its export menu and the zoom to print size need it.
 public struct BookFacts: Equatable, Sendable {
     public struct Format: Equatable, Sendable {
         public let label: String

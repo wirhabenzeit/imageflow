@@ -56,20 +56,10 @@ final class DropSession {
 /// What is dragged onto the canvas: tiles of the strip, files, or what a box of the live sheet has. Where the boxes are is known of every sheet (`SheetPlaces`), so
 /// no page is asked, and a drop is one edit of the book, wherever it lands.
 extension BookWindowController: CanvasDropTarget {
-    /// Of a book that the document service has: a drop on a sheet that is not live waits for it, and the page places it.
-    struct QueuedDrop {
-        let kind: AssetKind
-        let id: String
-        let sheet: Int
-        /// As parts of the sheet's size.
-        let place: CGPoint
-    }
-
     var acceptedFileTypes: [String] { assets?.fileTypes ?? [] }
 
     func canvasDragged(_ drag: CanvasDrag, at point: NSPoint, _ info: NSDraggingInfo) -> (operation: NSDragOperation, count: Int) {
         guard acceptsEdits else { return refuseDrag() }
-        guard let editing else { return draggedOfService(drag, at: point, info) }
         let session = dropSession ?? DropSession(editing)
         dropSession = session
         // The sources of another book.
@@ -97,13 +87,11 @@ extension BookWindowController: CanvasDropTarget {
     func canvasDragLeft() {
         outline(nil)
         dropSession = nil
-        dragBridge.left()
     }
 
     func canvasDropped(_ drag: CanvasDrag, at point: NSPoint) -> Bool {
         defer { canvasDragLeft() }
         guard acceptsEdits else { return false }
-        guard let editing else { return droppedOfService(drag, at: point) }
         let before = requested
         switch drag {
         case .files(let files):
@@ -155,7 +143,6 @@ extension BookWindowController: CanvasDropTarget {
     /// Files from another app: imported and, if they were dropped on a box, placed there, in one step of Undo. They are copied off the main thread.
     func importDropped(_ dropped: DroppedFiles, mode: String, onto place: DropPlace? = nil) {
         guard acceptsEdits else { return NSSound.beep() }
-        guard editing != nil else { return importFiles(paths: dropped.files.map(\.path), mode: mode) }
         let paths = dropped.files.map(\.path), before = requested, promised = dropped.receive()
         // Read before anything else is dragged.
         let photos = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
@@ -240,12 +227,12 @@ extension BookWindowController: CanvasDropTarget {
     /// The page drags a photo or text out of its box itself while the drag stays on its sheet. Where it leaves the sheet, or comes to the edge that the canvas
     /// scrolls at, the drag becomes one of the system, which goes to any sheet.
     func carrying(_ report: PageCarrying) {
-        guard editing != nil, report.active, let kind = report.kind, let source = report.source, let spread = report.spread, let box = report.box else { return carried = nil }
+        guard report.active, let kind = report.kind, let source = report.source, let spread = report.spread, let box = report.box else { return carried = nil }
         carried = DraggedContent(isPhoto: kind == "photo", source: source, spread: spread, page: report.page, box: box)
         guard carryMonitor == nil else { return }
         carryMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
             guard let self, let content = self.carried, event.window === self.window, self.acceptsEdits,
-                  self.pointInEditor(event.locationInWindow) == nil || self.canvas.dropEdge(at: event.locationInWindow) != 0 else { return event }
+                  !self.isOverLiveEditor(event.locationInWindow) || self.canvas.dropEdge(at: event.locationInWindow) != 0 else { return event }
             self.carryOut(content, event)
             return nil
         }
@@ -278,55 +265,6 @@ extension BookWindowController: CanvasDropTarget {
         return image
     }
 
-    // MARK: A book of the document service
-
-    private func draggedOfService(_ drag: CanvasDrag, at point: NSPoint, _ info: NSDraggingInfo) -> (NSDragOperation, Int) {
-        if case .files(let files) = drag { return files.files.isEmpty ? ([], 0) : (files.operation(info.draggingSourceOperationMask, mode: DroppedFiles.mode(assets)), files.accepted) }
-        guard case .assets(let assets) = drag, let asset = assets.first, asset.kind != .file else { return refuseDrag() }
-        if let inPage = pointInEditor(point) {
-            outline(nil)
-            return (dragBridge.moved(kind: asset.kind, id: asset.id, to: inPage) ? .copy : [], 1)
-        }
-        dragBridge.left()
-        guard let (sheet, _) = sheetPlace(point) else { return refuseDrag() }
-        canvas.document.drop = .init(sheet: sheet, box: nil)
-        return (.copy, 1)
-    }
-
-    private func droppedOfService(_ drag: CanvasDrag, at point: NSPoint) -> Bool {
-        if case .files(let files) = drag {
-            importDropped(files, mode: DroppedFiles.mode(assets))
-            return true
-        }
-        guard case .assets(let assets) = drag, let asset = assets.first, asset.kind != .file else { return false }
-        if let inPage = pointInEditor(point) {
-            dragBridge.drop(kind: asset.kind, id: asset.id, at: inPage) { _ in }
-            return true
-        }
-        guard let (sheet, place) = sheetPlace(point) else { return false }
-        select(sheet)
-        guard coordinator.requested == sheet else {
-            NSSound.beep()
-            return false
-        }
-        queuedDrop = QueuedDrop(kind: asset.kind, id: asset.id, sheet: sheet, place: place)
-        deliverDropIfReady()
-        return true
-    }
-
-    func deliverDropIfReady() {
-        guard let drop = queuedDrop, editorShowsSheet, pending == nil, requested == drop.sheet, let browser else { return }
-        queuedDrop = nil
-        let point = NSPoint(x: drop.place.x * browser.bounds.width, y: drop.place.y * browser.bounds.height)
-        dragBridge.drop(kind: drop.kind, id: drop.id, at: point) { _ in }
-    }
-
-    /// The sheet that a click or a drop waits for does not become live, or another one is wanted.
-    func forgetQueued() {
-        queuedClick = nil
-        guard queuedDrop != nil else { return }
-        queuedDrop = nil
-        report("What you dropped was not placed.")
-        NSSound.beep()
-    }
+    /// The sheet that a click waits for does not become live, or another one is wanted.
+    func forgetQueued() { queuedClick = nil }
 }

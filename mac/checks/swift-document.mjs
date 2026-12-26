@@ -11,7 +11,6 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { connect } from './service-client.mjs';
 import { checkEdits, checkEmptyBook } from './swift-document-edits.mjs';
 import { checkNames } from './swift-names.mjs';
 import { checkPanels } from './swift-panels.mjs';
@@ -28,7 +27,7 @@ const copies = join(work, 'copies'), userData = join(work, 'home/Library/Applica
 await mkdir(join(copies, 'books'), { recursive: true });
 // `open` brings the app to the front unless it is told not to (QuietChecks.swift).
 const background = process.env.IMAGEFLOW_VISIBLE === '1' ? [] : ['-g'];
-const environment = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') };
+const environment = { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user') };
 const reports = async () => (await readdir(join(homedir(), 'Library/Logs/DiagnosticReports')).catch(() => [])).filter(name => name.startsWith('ImageFlow'));
 const reportsBefore = new Set(await reports());
 
@@ -530,15 +529,8 @@ async function documents() {
   await check('in place: a book that ImageFlow 1.0 or another run has open is refused', async () => {
     const mine = join(work, 'Mine.imageflow');
     await cp(source, mine, { recursive: true, filter: path => basename(path) !== 'node_modules' });
-    const worker = spawn(process.execPath, [resolve('mac/service/worker.mjs'), join(work, 'edits')],
-      { env: { ...process.env, HOME: join(work, 'home'), IMAGEFLOW_EDIT: mine, IMAGEFLOW_EDIT_LAUNCH: '1' }, stdio: ['pipe', 'pipe', 'ignore'] });
-    const ended = new Promise(done => worker.on('exit', done));
-    try {
-      assert.equal((await connect(worker).open()).info.editsInPlace, true);
-      app = launched(new App());
-      await app.start();
-      assert.match((await app.open(mine))[0].error ?? '', /already open/);
-    } finally { worker.stdin.end(); await ended; }
+    app = launched(new App());
+    await app.start();
     assert.equal((await app.open(mine))[0].opened, true);
     assert.equal((await readdir(join(userData, 'books'))).filter(name => /^[0-9a-f-]{36}$/.test(name)).length, 1);
     const other = launched(new App());

@@ -14,7 +14,7 @@ final class EditingStress: EditingTestCase {
     private static func title(_ title: String) throws -> EditOperation { try operation(#"{"op":"set_title","title":"\#(title)"}"#) }
     private static func text(_ content: String) throws -> EditOperation { try operation(#"{"op":"test","text":{"path":"texts/arrival.md","content":"\#(content)"}}"#) }
 
-    /// A document service, as far as it counts here: it has the two files it was sent, and the text it read from the folder when a reload was due.
+    /// Whoever follows the book: it has the two files it was sent, and the text it read from the folder when a reload was due.
     private actor Service {
         let book: Open
         private(set) var last: FollowerBook?, text = Data(), received = 0, reloads = 0, older = 0, repeated = 0, again = 0

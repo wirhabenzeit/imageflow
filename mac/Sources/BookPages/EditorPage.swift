@@ -1,7 +1,7 @@
 import Foundation
 
 /// The live page of one window, around the frames that draw its book (`BookPageServer`): the editor app, the scripts that connect it to this one, and the
-/// book as it is now. What editor-server.mjs is to a book of the document service, but nothing listens anywhere, and nobody else can ask.
+/// book as it is now. Nothing listens on a port, so nobody else can ask.
 public final class EditorPage: Sendable {
     public static let url = BookPageServer.editorOrigin + "/"
     /// The page that presents the book, from this spread on.
@@ -53,7 +53,7 @@ public final class EditorPage: Sendable {
     /// In front of every script of the editor app, which finds the way to this one there.
     private static let scripts = """
         <script src="/__imageflow/channel.js"></script>
-            <script>window.__imageflowHost={"app":true,"follows":true,"embedded":true,"basePath":"/","without":["picker-components"]};</script>
+            <script>window.__imageflowHost={"basePath":"/","without":["picker-components"]};</script>
             <script src="/__imageflow/bridge.js"></script>
             <script>window.__imageflowHost={embedded:true};</script>
 

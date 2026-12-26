@@ -5,10 +5,9 @@ import ImageIO
 private struct RenderFailure: Error { let message: String }
 
 /// Previews, pictured in a hidden page of their own (HiddenPage.inc) that loads one render after another: template code
-/// runs there without the editor's cookie or storage, and is answered by `PreviewSource` alone. The image is the app's and stays in its memory.
+/// runs there without the editor's storage, and is answered by `PreviewSource` alone. The image is the app's and stays in its memory.
 @MainActor
 final class CEFPreviewRenderer: PreviewRenderer {
-    private let pages: HiddenPageHost
     private let source: PreviewSource
     /// Its backing scale is the page's, so a preview's text and hairlines are drawn for the display it is shown on.
     private let window: NSWindow
@@ -31,8 +30,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// How long beyond a script's own limit the app waits for the page to answer before it gives the page up.
     private static let grace = 5000
 
-    init(pages: HiddenPageHost, source: PreviewSource, window: NSWindow) {
-        self.pages = pages
+    init(source: PreviewSource, window: NSWindow) {
         self.source = source
         self.window = window
     }
@@ -147,7 +145,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     ///
     /// The user goes from sheet to sheet faster than a page loads. So a cancelled batch ends its step first, which is short, instead of closing the
     /// page; only one that waits for pictures is told to stop.
-    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
+    func tiles(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult {
         await acquire()
         defer { release() }
         try requireOpen()
@@ -194,7 +192,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     // What a batch that failed leaves on the page is not drawn over.
                     discard()
                     throw EditorError(message)
-                case .ready(let tiles, let targets, let drawn):
+                case .ready(let tiles, let drawn):
                     page?.batches += 1
                     note("drawn")
                     try requireOpen()
@@ -212,7 +210,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     do {
                         let images = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
-                        return PreviewBatchResult(pngs: [:], images: images, targets: targets, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
+                        return PreviewBatchResult(images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -231,11 +229,10 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// The page as the last batch left it, if it can draw another one, and the batch's address there.
     private func reusable(_ url: String, side: CGFloat, scale: Double) async throws -> (view: HiddenView, url: String)? {
         guard let current = page, !current.view.isGone, current.scale == scale, (1..<Self.maxBatches).contains(current.batches) else { return nil }
-        let preview = try await source.prepare(current.id, url)
         try requireOpen()
-        guard preview.network == current.network else { return nil }
+        guard try source.network(of: url) == current.network else { return nil }
         _ = Self.grow(current.view, toFitWidth: side, height: side)
-        return (current.view, preview.url)
+        return (current.view, url)
     }
     /// A page is loaded again after this many batches: what it holds, and the requests it may send, have an end.
     private static let maxBatches = 200
@@ -335,40 +332,30 @@ final class CEFPreviewRenderer: PreviewRenderer {
     /// document. Returns the page with the address it has there.
     private func show(_ url: String, side: CGFloat, scale: Double) async throws -> (view: HiddenView, url: String) {
         if let current = page, !current.view.isGone, current.scale == scale {
-            let preview = try await source.prepare(current.id, url)
+            let network = try source.network(of: url)
             try requireOpen()
             _ = Self.grow(current.view, toFitWidth: side, height: side)
-            if preview.network == current.network, current.view.navigate(to: preview.url) {
+            if network == current.network, current.view.navigate(to: url) {
                 page?.batches = 0
                 try await current.view.loaded(timeout: .seconds(Self.budget))
-                return (current.view, preview.url)
+                return (current.view, url)
             }
         }
         discard()
-        let id = "preview-" + UUID().uuidString
-        var opened = false
-        // Nobody else would tell that this page will never be.
-        defer { if !opened { source.release(id) } }
-        let preview = try await source.prepare(id, url)
+        let id = "preview-" + UUID().uuidString, network = try source.network(of: url)
         try requireOpen()
-        let source = source, network = preview.network
-        guard let view = pages.openView(id, url: preview.url, network: network,
-                                        viewport: CGSize(width: side, height: side), scale: scale, load: {
-            [weak source] resource, upload in
-            guard let source else { throw CancellationError() }
-            return try await source.load(id, resource, upload)
-        }, answer: source.answer) else { throw EditorError("Cannot create the preview page.") }
-        opened = true
+        guard let view = source.pages.openView(id, url: url, network: network, viewport: CGSize(width: side, height: side), scale: scale, answer: source.answer) else {
+            throw EditorError("Cannot create the preview page.")
+        }
         page = (id, view, network, scale, 0)
         try await view.loaded(timeout: .seconds(Self.budget))
-        return (view, preview.url)
+        return (view, url)
     }
 
     private func discard() {
         guard let page else { return }
         self.page = nil
         page.view.close()
-        source.release(page.id)
     }
 
     /// Grows the page's viewport so it covers `width` × `height` points. Returns whether it changed. Only ever grows.

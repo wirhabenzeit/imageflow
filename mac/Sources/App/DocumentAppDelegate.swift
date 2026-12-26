@@ -6,11 +6,10 @@ import ImageFlowPictures
 import ImageFlowSyncSetup
 import ImageFlowUI
 
-/// The app: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app with `--document-service`.
+/// The app: each book is an `NSDocument` with a `BookSession`.
 @MainActor
 final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
-    /// Only an engine with hidden pages: the templates of the books say in one what they declare.
-    private let engine: any EditorEngine & HiddenPageProviding
+    private let engine: EditorEngine
     private let options: LaunchOptions
     private let launch: DocumentLaunch
     private var controller: BookDocumentController!
@@ -29,7 +28,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var library = TemplatesWindow(templates, sync)
     private(set) lazy var welcome = WelcomeWindow(recents, synced, controller)
 
-    init(engine: any EditorEngine & HiddenPageProviding, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
+    init(engine: EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
@@ -180,7 +179,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents?.stop()
-        for document in controller.books { document.book?.close() }
+        for document in controller.books { document.book?.stopWork() }
         pictures?.stop()
         engine.stop()
         Logs.app("quit")

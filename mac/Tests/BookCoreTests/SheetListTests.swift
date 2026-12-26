@@ -1,8 +1,7 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The list of sheets and the facts of a book, for every book of the repository and some made up, each in many states
-/// (Generator/sheet-list.ts): as the document service answers.
+/// The list of sheets and the facts of a book, for every book of the repository and some made up, each in many states (recorded).
 final class SheetListTests: XCTestCase {
     private static let files = Result { try read() }
     private func goldens() throws -> [Golden] { try Self.files.get() }

@@ -29,11 +29,11 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         QuietChecks.keepBack(window)
         window.center()
         model.onCommand = { [weak self] in self?.run($0, $1) }
-        model.onCancel = { [weak book] in book?.editing?.copying?.cancel() }
+        model.onCancel = { [weak book] in book?.editing.copying?.cancel() }
         model.onTrash = { [weak self] in self?.trash($0) }
         model.onRevealUnused = { [weak book] path in
             Task {
-                guard let folder = await book?.editing?.session.current.snapshot.folder else { return }
+                guard let folder = await book?.editing.session.current.snapshot.folder else { return }
                 Self.reveal([folder.appendingPathComponent(path).path], book)
             }
         }
@@ -56,7 +56,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         guard let window, window.isVisible, let assets = book.assets else { return }
         window.subtitle = book.window.title
         model.show(assets.items)
-        model.isEnabled = book.acceptsEdits && book.editing?.copying == nil
+        model.isEnabled = book.acceptsEdits && book.editing.copying == nil
         lookForUnused()
     }
     func show(progress: String?) {
@@ -77,7 +77,8 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     private var clearing: Task<Void, Never>?
 
     private func lookForUnused() {
-        guard let session = book.editing?.session, window?.isVisible == true else { return }
+        guard window?.isVisible == true else { return }
+        let session = book.editing.session
         asked += 1
         let turn = asked
         Task { [weak self] in
@@ -88,7 +89,8 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         }
     }
     private func trash(_ paths: [String]) {
-        guard let editing = book.editing, book.acceptsEdits else { return book.refuseUnsupported() }
+        guard book.acceptsEdits else { return book.refuseUnsupported() }
+        let editing = book.editing
         let files = paths.compactMap { unused[$0] }, move = Self.trash
         editing.begin { [weak self] in
             do {

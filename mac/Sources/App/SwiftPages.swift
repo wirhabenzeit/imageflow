@@ -6,7 +6,7 @@ import ImageFlowEditing
 import ImageFlowPictures
 import ImageFlowTemplateCompiler
 
-/// The pages of an open book as the app itself answers them, without the document service: the book as it is now, made anew after each change.
+/// The pages of an open book as the app answers them: the book as it is now, made anew after each change.
 @MainActor
 final class SwiftPages {
     /// What the pages of all books keep of their maps.

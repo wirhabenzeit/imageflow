@@ -2,285 +2,141 @@ import XCTest
 @testable import ImageFlowDocument
 
 final class DocumentCoordinatorTests: XCTestCase {
-    private func readyCoordinator() -> DocumentCoordinator {
+    private func begin(_ action: DocumentCoordinator.Operation, _ sheet: Int, in coordinator: inout DocumentCoordinator) throws -> DocumentCoordinator.Command {
+        try XCTUnwrap(coordinator.beginCommand(action, sheet: sheet))
+    }
+    /// With this sheet in the editor.
+    private func opened(_ sheet: Int) throws -> DocumentCoordinator {
         var coordinator = DocumentCoordinator()
-        coordinator.serviceReady()
+        coordinator.bookOpened()
+        XCTAssertEqual(coordinator.select(sheet), [.openSheet(sheet)])
+        let open = try begin(.open, sheet, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(open.id), open)
+        XCTAssertEqual(coordinator.openSucceeded(open), [])
         return coordinator
     }
 
-    private func open(_ sheet: Int, in coordinator: inout DocumentCoordinator) throws -> DocumentCoordinator.Command {
-        XCTAssertEqual(coordinator.select(sheet, sidebarBusy: false), [.openSheet(sheet)])
-        return try XCTUnwrap(coordinator.beginCommand(.open, sheet: sheet))
+    func testNothingOpensBeforeTheBookDoes() {
+        var coordinator = DocumentCoordinator()
+        XCTAssertEqual(coordinator.select(1), [])
+        coordinator.bookOpened()
+        XCTAssertEqual(coordinator.advance(), [.openSheet(1)])
     }
 
-    // MARK: - Transitions
+    // MARK: Selections
 
-    func testRapidSelectionsDuringOpenOnlyOpenLatest() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.active, 0)
-        XCTAssertEqual(coordinator.pending, open0)
-
-        // Selections while the open is in flight only update the requested sheet.
-        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.select(2, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.select(3, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.requested, 3)
-        XCTAssertEqual(coordinator.pending, open0)
-
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-
-        // Finishing 0 opens the latest request (3), never 1 or 2.
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: false), [.openSheet(3)])
+    func testOnlyTheLastOfSelectionsDuringAnOpenOpens() throws {
+        var coordinator = DocumentCoordinator()
+        coordinator.bookOpened()
+        XCTAssertEqual(coordinator.select(0), [.openSheet(0)])
+        let open = try begin(.open, 0, in: &coordinator)
+        for sheet in 1...3 { XCTAssertEqual(coordinator.select(sheet), []) }
+        XCTAssertEqual(coordinator.acknowledgeReply(open.id), open)
+        XCTAssertNil(coordinator.acknowledgeReply(open.id), "a second answer")
+        XCTAssertEqual(coordinator.openSucceeded(open), [.finishSheet(0)])
+        let finish = try begin(.finish, 0, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish), [.openSheet(3)])
         XCTAssertEqual(coordinator.active, 3)
-
-        let open3 = try XCTUnwrap(coordinator.beginCommand(.open, sheet: 3))
-        XCTAssertEqual(coordinator.acknowledgeReply(open3.id), open3)
-        XCTAssertEqual(coordinator.openSucceeded(open3, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.active, 3)
-        XCTAssertNil(coordinator.pending)
     }
 
-    func testRapidSelectionsDuringFinishSwitchToLatest() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.select(2, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.requested, 2)
-        XCTAssertEqual(coordinator.pending, finish0)
-
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: false), [.openSheet(2)])
-        XCTAssertEqual(coordinator.active, 2)
+    func testOnlyTheLastOfSelectionsDuringAFinishOpens() throws {
+        var coordinator = try opened(0)
+        XCTAssertEqual(coordinator.select(1), [.finishSheet(0)])
+        let finish = try begin(.finish, 0, in: &coordinator)
+        XCTAssertEqual(coordinator.select(2), [])
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish), [.openSheet(2)])
     }
 
-    func testSidebarEditWaitsForActiveFinishThenReopensSelectedSheet() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.advance(sidebarBusy: true), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.advance(sidebarBusy: true), [])
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: true), [.requestSidebarEdit])
-
-        let edit = try XCTUnwrap(coordinator.beginCommand(.sidebar, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(edit.id), edit)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.openSheet(0)])
-        XCTAssertEqual(coordinator.active, 0)
-    }
-
-    func testFailedFinishKeepsLiveSheetAndRetriesOnNextSelection() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        // The worker keeps the live sheet after a rejected finish; do not discard it or retry in a loop.
-        XCTAssertEqual(coordinator.fail(finish0, message: "Save failed", sidebarBusy: false),
-                       [.report("Save failed")])
-        XCTAssertEqual(coordinator.active, 0)
-        XCTAssertEqual(coordinator.requested, 1)
-        XCTAssertNil(coordinator.pending)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
-
-        // Selecting again retries the save, and a successful retry opens the requested sheet.
-        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
-        let retry = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(retry.id), retry)
-        XCTAssertEqual(coordinator.finishSucceeded(retry, sidebarBusy: false), [.openSheet(1)])
-        XCTAssertEqual(coordinator.active, 1)
-    }
-
-    func testFailedFinishWithQueuedSidebarEditFailsTheEditAndKeepsLiveSheet() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.advance(sidebarBusy: true), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.fail(finish0, message: "Save failed", sidebarBusy: true),
-                       [.report("Save failed"), .failSidebar("Save failed")])
-        XCTAssertEqual(coordinator.active, 0)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
-        // A new sidebar edit retries the pending save instead of leaving the sidebar busy forever.
-        XCTAssertEqual(coordinator.advance(sidebarBusy: true), [.finishSheet(0)])
-    }
-
-    func testBrowserCreationFailureIsRecoverable() throws {
-        var coordinator = readyCoordinator()
-        XCTAssertEqual(coordinator.select(0, sidebarBusy: false), [.openSheet(0)])
-        XCTAssertEqual(coordinator.active, 0)
-        XCTAssertEqual(coordinator.openFailed(0, message: "Cannot create the embedded editor.", sidebarBusy: false),
-                       [.report("Cannot create the embedded editor.")])
-        XCTAssertNil(coordinator.active)
-        XCTAssertNil(coordinator.pending)
-        XCTAssertEqual(coordinator.select(0, sidebarBusy: false), [.openSheet(0)])
-    }
-
-    func testCaptureBlocksCommandsUntilItCompletes() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
+    func testACaptureHoldsBackTheNextSheet() throws {
+        var coordinator = try opened(0)
+        XCTAssertEqual(coordinator.select(1), [.finishSheet(0)])
+        let finish = try begin(.finish, 0, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
         XCTAssertTrue(coordinator.beginCapture())
-        XCTAssertEqual(coordinator.blockingID, finish0.id)
+        XCTAssertEqual(coordinator.blockingID, finish.id)
         XCTAssertNil(coordinator.beginCommand(.open, sheet: 1))
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.completeCapture(sidebarBusy: false), [.openSheet(1)])
-        XCTAssertEqual(coordinator.active, 1)
+        XCTAssertEqual(coordinator.advance(), [])
+        XCTAssertEqual(coordinator.completeCapture(), [.openSheet(1)])
         XCTAssertNil(coordinator.blockingID)
     }
 
-    // MARK: - Orderly close and termination
-
-    func testOrderlyCloseFinishesActiveEditorBeforeStoppingService() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.finishSheet(0)])
-        XCTAssertTrue(coordinator.isClosing)
-        XCTAssertFalse(coordinator.isDrained)
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.select(2, sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.requested, 0)
-        XCTAssertNil(coordinator.beginCommand(.open, sheet: 2))
-
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: false), [.stopService])
-        XCTAssertTrue(coordinator.isDrained)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
-        // The service's exit after an explicit stop is expected and silent.
-        XCTAssertEqual(coordinator.serviceStopped(message: "The document service stopped.", sidebarBusy: false), [])
+    func testASheetOpensOnceItIsDrawn() {
+        var coordinator = DocumentCoordinator()
+        coordinator.bookOpened()
+        coordinator.undrawn = [1]
+        XCTAssertEqual(coordinator.select(1), [])
+        coordinator.undrawn = []
+        XCTAssertEqual(coordinator.advance(), [.openSheet(1)])
     }
 
-    func testOrderlyCloseDrainsQueuedSidebarEditBeforeStoppingService() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
+    // MARK: Failures
 
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: true), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: true), [.requestSidebarEdit])
-
-        let edit = try XCTUnwrap(coordinator.beginCommand(.sidebar, sheet: 0))
-        XCTAssertEqual(coordinator.advance(sidebarBusy: true), [])
-        XCTAssertEqual(coordinator.acknowledgeReply(edit.id), edit)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.stopService])
-        XCTAssertTrue(coordinator.isDrained)
+    func testASheetThatCannotBeFinishedStaysUntilTheNextSelection() throws {
+        var coordinator = try opened(0)
+        XCTAssertEqual(coordinator.select(1), [.finishSheet(0)])
+        let finish = try begin(.finish, 0, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.fail(finish, message: "Save failed"), [.report("Save failed")])
+        XCTAssertEqual(coordinator.active, 0, "with what was typed there")
+        XCTAssertEqual(coordinator.advance(), [], "not again and again")
+        XCTAssertEqual(coordinator.select(1), [.finishSheet(0)])
     }
 
-    func testOrderlyCloseWhileOpenIsInFlightFinishesTheOpenedSheet() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [])
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: false), [.stopService])
+    func testASheetThatDidNotOpenCanBeSelectedAgain() throws {
+        var coordinator = DocumentCoordinator()
+        coordinator.bookOpened()
+        XCTAssertEqual(coordinator.select(0), [.openSheet(0)])
+        XCTAssertEqual(coordinator.openFailed(0, message: "No editor"), [.report("No editor")])
+        XCTAssertNil(coordinator.active)
+        XCTAssertEqual(coordinator.advance(), [])
+        XCTAssertEqual(coordinator.select(0), [.openSheet(0)])
+        let open = try begin(.open, 0, in: &coordinator)
+        XCTAssertEqual(coordinator.fail(open, message: "No answer"), [.report("No answer")])
+        coordinator.bookLoaded()
+        XCTAssertEqual(coordinator.advance(), [.openSheet(0)], "the book was drawn again")
     }
 
-    func testCloseDoesNotWaitForASheetOpeningWhileTheBookLoads() throws {
-        var coordinator = readyCoordinator()
-        coordinator.bookLoading = true
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.stopService])
-        XCTAssertNil(coordinator.acknowledgeReply(open0.id))
+    // MARK: Closing
+
+    func testNothingOpensInAClosingWindow() throws {
+        var coordinator = try opened(0)
+        coordinator.close()
+        XCTAssertFalse(coordinator.isOpen)
+        XCTAssertEqual(coordinator.select(1), [])
+        XCTAssertEqual(coordinator.advance(), [])
+        XCTAssertNil(coordinator.beginCommand(.finish, sheet: 0))
     }
 
-    func testFailedSaveCancelsCloseAndAllowsRetry() throws {
-        var coordinator = readyCoordinator()
-        let open0 = try open(0, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
-        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
-
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.finishSheet(0)])
-        let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.acknowledgeReply(finish0.id), finish0)
-        XCTAssertEqual(coordinator.fail(finish0, message: "Save failed", sidebarBusy: false),
-                       [.report("Save failed"), .cancelClose])
-        XCTAssertFalse(coordinator.isDrained)
-        XCTAssertFalse(coordinator.isClosing)
-        XCTAssertEqual(coordinator.active, 0)
-        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.finishSheet(0)])
-    }
-
-    // MARK: - Unreadable replies
-
-    // MARK: - Sheets changed outside the app
-
-    private func openedCoordinator(_ sheet: Int) throws -> DocumentCoordinator {
-        var coordinator = readyCoordinator()
-        let command = try open(sheet, in: &coordinator)
-        XCTAssertEqual(coordinator.acknowledgeReply(command.id), command)
-        XCTAssertEqual(coordinator.openSucceeded(command, sidebarBusy: false), [])
-        return coordinator
-    }
+    // MARK: The sheets change
 
     func testAMovedSheetKeepsItsEditor() throws {
-        var coordinator = try openedCoordinator(1)
+        var coordinator = try opened(1)
         coordinator.sheetsChanged(selected: 2, place: { [0, 2, 1][$0] })
         XCTAssertEqual(coordinator.active, 2)
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
+        XCTAssertEqual(coordinator.advance(), [])
     }
 
     func testAGoneSheetFinishesItsEditorAndOpensTheSheetNowInItsPlace() throws {
-        var coordinator = try openedCoordinator(1)
+        var coordinator = try opened(1)
         coordinator.sheetsChanged(selected: 1, place: { $0 == 1 ? nil : $0 == 0 ? 0 : 1 })
-        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.finishSheet(1)])
-        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 1))
+        XCTAssertEqual(coordinator.advance(), [.finishSheet(1)])
+        let finish = try begin(.finish, 1, in: &coordinator)
         XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
-        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [.openSheet(1)])
+        XCTAssertEqual(coordinator.finishSucceeded(finish), [.openSheet(1)])
     }
 
-    func testAnOpenInFlightWhenSheetsMoveOpensAgain() throws {
-        var coordinator = readyCoordinator()
-        let first = try open(1, in: &coordinator)
+    func testASheetThatMovesWhileItOpensOpensAgain() throws {
+        var coordinator = DocumentCoordinator()
+        coordinator.bookOpened()
+        XCTAssertEqual(coordinator.select(1), [.openSheet(1)])
+        let open = try begin(.open, 1, in: &coordinator)
         coordinator.sheetsChanged(selected: 2, place: { [0, 2, 1][$0] })
-        let answered = try XCTUnwrap(coordinator.acknowledgeReply(first.id))
-        XCTAssertEqual(coordinator.openSucceeded(answered, sidebarBusy: false), [.finishSheet(2)])
-        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 2))
+        let answered = try XCTUnwrap(coordinator.acknowledgeReply(open.id))
+        XCTAssertEqual(coordinator.openSucceeded(answered), [.finishSheet(2)])
+        let finish = try begin(.finish, 2, in: &coordinator)
         XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
-        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [.openSheet(2)])
-    }
-
-    // MARK: - Preview shutdown timeout
-
-    func testTimeoutReturnsWhenTaskIgnoresCancellation() async {
-        let task = Task.detached {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { continuation.resume() }
-            }
-        }
-        task.cancel()
-        let began = ProcessInfo.processInfo.systemUptime
-        let finished = await TaskTimeout.wait(task, timeout: .milliseconds(50))
-        let elapsed = ProcessInfo.processInfo.systemUptime - began
-        XCTAssertFalse(finished)
-        XCTAssertLessThan(elapsed, 0.4)
+        XCTAssertEqual(coordinator.finishSucceeded(finish), [.openSheet(2)])
     }
 }

@@ -1,7 +1,7 @@
 import CFNetwork
 import Foundation
 
-extension CEFEngine: HiddenPageProviding {
+extension CEFEngine {
     func makeHiddenPages() -> HiddenPageHost { CEFHiddenPages() }
 }
 
@@ -27,11 +27,10 @@ extension HiddenPageProxy {
 /// Hidden pages in the app's CEF (HiddenPage.inc): their jobs, deadlines and requests.
 @MainActor
 private final class CEFHiddenPages: HiddenPageHost {
-    /// The most pages the service may have open. The reader keeps three per book (template-reader.ts), and the check and
-    /// an export render one each; more than a few is a fault.
+    /// The most pages that run a book's template: its declarations, a check and an export have one each, so more than a
+    /// few is a fault.
     private static let maxPages = 8
-    /// The most pages the app has open for its previews, which are not the service's and must neither use up its
-    /// share nor be refused when it has. A book has two for the sheets, two for those that wait for their
+    /// The most pages for previews, which are counted apart, so that neither kind is refused for the other. A book has two for the sheets, two for those that wait for their
     /// pictures, twice as many while one pass takes over from another, and one for the layout picker.
     private static let maxViews = 8
 
@@ -88,17 +87,17 @@ private final class CEFHiddenPages: HiddenPageHost {
     }
 
     func openView(_ id: String, url: String, network: [String], viewport: CGSize, scale: Double,
-                  load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView? {
+                  answer: @escaping HiddenPageAnswer) -> HiddenView? {
         guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
               let rule = HiddenPageRule(url: url, network: network, storesPictures: true) else { return nil }
-        // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
+        // A book's render asks once for each picture, as the check's and an export's do (`HiddenPageRule`).
         let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
-        guard make(id, page, url: url, viewport: viewport, scale: scale, load: load, answer: answer) else { return nil }
+        guard make(id, page, url: url, viewport: viewport, scale: scale, answer: answer) else { return nil }
         return View(host: self, id: id, page: page, viewport: viewport)
     }
 
     private func make(_ id: String, _ page: Page, url: String, viewport: CGSize, scale: Double,
-                      load: @escaping HiddenPageLoad, answer: HiddenPageAnswer? = nil) -> Bool {
+                      load: HiddenPageLoad? = nil, answer: HiddenPageAnswer? = nil) -> Bool {
         pages[id] = page
         records?.opened(id, url: url)
         let delegate = delegate(for: id, page, load)
@@ -172,7 +171,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         return result
     }
 
-    /// A job of the service's, whose result is a reply.
+    /// A job whose result is a reply.
     private func job(_ id: String, _ page: Page, _ limits: HiddenPageLimits,
                      _ work: @escaping @MainActor () async -> HiddenPageReply) async -> HiddenPageReply {
         let started = ContinuousClock.now
@@ -363,7 +362,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         }
     }
 
-    private func delegate(for id: String, _ page: Page, _ load: @escaping HiddenPageLoad) -> IFHiddenPageDelegate {
+    private func delegate(for id: String, _ page: Page, _ load: HiddenPageLoad?) -> IFHiddenPageDelegate {
         let delegate = IFHiddenPageDelegate()
         let rule = page.rule
         let records = self.records
@@ -394,9 +393,11 @@ private final class CEFHiddenPages: HiddenPageHost {
             }
         }
         delegate.mayNavigate = { rule.mayNavigate($0, isMainFrame: $1) }
-        delegate.load = { [weak self, weak page] url, body, type, respond in
-            guard let self, let page else { return respond(0, nil, nil, nil) }
-            self.load(id, page, url, body.map { HiddenPageUpload(data: $0, type: type ?? "") }, load, respond)
+        if let load {
+            delegate.load = { [weak self, weak page] url, body, type, respond in
+                guard let self, let page else { return respond(0, nil, nil, nil) }
+                self.load(id, page, url, body.map { HiddenPageUpload(data: $0, type: type ?? "") }, load, respond)
+            }
         }
         delegate.committed = { [weak page] in
             page?.isLoaded = true

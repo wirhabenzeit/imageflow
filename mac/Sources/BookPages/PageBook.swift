@@ -64,7 +64,7 @@ public final class PageBook: Sendable {
     let folder: URL
     let scope: String
 
-    /// What the pages of this app do without (`setHostWithout` in mac/service/context.ts).
+    /// What the pages of this app do without (`setHostWithout` of src/desktop.ts).
     private static let without = ["picker-components"]
 
     /// Not for the main thread. `scope` names the open book in the addresses of its photos, which stay the same from edit to edit. Throws what is wrong with the two files.

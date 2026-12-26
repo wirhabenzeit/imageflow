@@ -18,7 +18,7 @@ extension AssetState {
     /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
     var importPolicy: String { importMode == "link" ? "link" : "copy" }
 
-    /// The files the service reported, or none.
+    /// The files, or none.
     var fileList: [FileAsset] { files ?? [] }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the

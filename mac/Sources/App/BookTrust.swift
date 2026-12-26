@@ -71,7 +71,7 @@ final class BookTrustQuestion {
         }
     }
 
-    /// Takes the sheet down as not trusted: the window is closing, or the service that asked is gone.
+    /// Takes the sheet down as not trusted: the window is closing.
     func dismiss() {
         guard let question = pending else { return }
         complete(question, trusted: false)

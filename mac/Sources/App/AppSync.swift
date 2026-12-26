@@ -42,7 +42,7 @@ final class AppSync {
         func send(_ signal: SyncSignal) { sender.yield(signal) }
     }
 
-    init(_ userData: URL, engine: any HiddenPageProviding, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, templates library: @escaping () -> AppTemplates) {
+    init(_ userData: URL, engine: EditorEngine, locations: @escaping (URL) -> BookLocations, pictures: PictureLibraries?, templates library: @escaping () -> AppTemplates) {
         (settings, self.locations, signals) = (NativeSettings.ofApp(userData), locations, Signals())
         (self.userData, self.pictures) = (userData, pictures)
         setting = settings.sync
@@ -255,7 +255,7 @@ final class AppSync {
 /// A book that syncs without a window, as `BookDocumentController` opens one with it: the same rules and pictures, and nothing that shows it. All of it ends with the session.
 @MainActor
 private enum ClosedBook {
-    static func open(_ folder: URL, _ engine: any HiddenPageProviding, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?) async throws -> SyncableBook {
+    static func open(_ folder: URL, _ engine: EditorEngine, _ locations: (URL) -> BookLocations, _ libraries: PictureLibraries?) async throws -> SyncableBook {
         // What the template declares is only asked for by edits, of which there are none here.
         let parts = BookParts(engine), place = BookPlace.canonical(folder)
         let session = try await BookSession.open(place, locations: locations(place), rules: parts.rules)

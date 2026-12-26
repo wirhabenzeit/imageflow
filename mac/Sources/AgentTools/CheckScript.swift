@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowBookCore
 import JavaScriptCore
 
-/// The code of the Electron app that says what a check draws, and what it found (mac/service/agent-checks.ts), so that agents are told the same by both. It has an engine
+/// The code of the Electron app that says what a check draws, and what it found (mac/page/agent-checks.ts), so that agents are told the same by both. It has an engine
 /// of its own, with nothing in it besides: no template code runs there. One for each check, since it remembers how far that is.
 public final class CheckScript: @unchecked Sendable {
     private let queue = DispatchQueue(label: "imageflow.check-script", qos: .userInitiated)

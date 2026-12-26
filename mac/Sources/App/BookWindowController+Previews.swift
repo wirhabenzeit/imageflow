@@ -22,7 +22,7 @@ extension BookWindowController {
     }
 
     /// Keeps a capture for the next launch, under the new content revision. Fire-and-forget on purpose: the
-    /// summary POST, the 2400-pixel resize and the disk write run on a background task of their own, off the
+    /// summary, the 2400-pixel resize and the disk write run on a background task of their own, off the
     /// main actor, so they never block the sheet handoff that goes on without it.
     func storeInCache(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String) {
         let cache = previewCache
@@ -30,23 +30,14 @@ extension BookWindowController {
         Task.detached(priority: .utility) {
             guard let identity = await cache.identity(summary),
                   let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
-            cache.store(canonical, places: places, index: index, spread: ServiceURL.spread(previewURL), identity: identity)
+            cache.store(canonical, places: places, index: index, spread: RenderURL.spread(previewURL), identity: identity)
         }
     }
 
     /// Reads what is known of the book that a preview is of; nil when nobody has it.
     private func summary(of previewURL: String) -> (@Sendable () async throws -> [String: Any])? {
-        if let editing {
-            guard let book = ServiceURL.revision(previewURL).flatMap(editing.pages.server.book) else { return nil }
-            return { try JSONSerialization.jsonObject(with: book.summary) as? [String: Any] ?? [:] }
-        }
-        return base.map { base in { try await PreviewCache.summary(base: base) } }
-    }
-    /// Where the pages of the previews get what they load; nil without a book.
-    func previewSource() -> PreviewSource? {
-        if let editing { return editing.pages }
-        guard let service, let base, let cookieName, let secret = ServiceURL.secret(base) else { return nil }
-        return ServicePreviews(service, (base, cookieName, secret))
+        guard let book = RenderURL.revision(previewURL).flatMap(editing.pages.server.book) else { return nil }
+        return { try JSONSerialization.jsonObject(with: book.summary) as? [String: Any] ?? [:] }
     }
 
     /// Starts a preview pass, cancelling and superseding any running one. The pass is numbered: when it ends
@@ -87,9 +78,10 @@ extension BookWindowController {
     func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         // A sidebar edit that finishes while the window is closing must not start another preview pass.
         guard !coordinator.isClosing else { throw CancellationError() }
-        guard urls.indices.contains(first), let source = previewSource() else {
+        guard urls.indices.contains(first) else {
             throw EditorError("The book has no previews.")
         }
+        let source = editing.pages
         let pass = PreviewPass(urls: urls, isRefresh: refreshing != nil)
         let cache = previewCache, summary = summary(of: urls[first])
         let identity = Task.detached(priority: refreshing == nil ? .userInitiated : .utility) { () -> PreviewCache.Identity? in
@@ -165,7 +157,7 @@ extension BookWindowController {
         changedBeforeShown = false
         if !changed {
             previewURLs = urls
-            currentRevision = ServiceURL.revision(urls[first])
+            currentRevision = RenderURL.revision(urls[first])
         }
         showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
         note(preview.pictures, of: first)
@@ -314,7 +306,7 @@ extension BookWindowController {
     /// Only a preview with all its pictures is kept for the next launch.
     private func keep(_ preview: SheetPreview, _ index: Int, _ pass: PreviewPass) {
         guard let identity = pass.identity, preview.pictures == .drawn else { return }
-        previewCache.store(preview.png, places: preview.places, index: index, spread: ServiceURL.spread(pass.urls[index]), identity: identity)
+        previewCache.store(preview.png, places: preview.places, index: index, spread: RenderURL.spread(pass.urls[index]), identity: identity)
     }
 
     /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the
@@ -323,7 +315,7 @@ extension BookWindowController {
         guard changesToShow.isEmpty, let ids = sidebar.state?.ids, previewURLs == pass.urls, ids.count == canvas.document.sheets.count, ids.count == pass.urls.count else { return }
         let cache = previewCache
         let held = cache.hold(ids.indices.filter { canvas.document.sheets[$0].isReadable && !sidebar.dirtyIDs.contains(ids[$0]) && !lackingPreviews.contains(ids[$0]) }
-            .map { ($0, ServiceURL.spread(pass.urls[$0]), previewFile($0)) })
+            .map { ($0, RenderURL.spread(pass.urls[$0]), previewFile($0)) })
         Task.detached(priority: .utility) { cache.keep(held, identity: await identity.value) }
     }
 
@@ -342,9 +334,9 @@ extension BookWindowController {
     /// the sheet until the pass has drawn it. Returns the indices of those that are as they should be.
     private func loadCached(_ urls: [String], first: Int, identity: PreviewCache.Identity?) -> Set<Int> {
         guard let identity else { return [] }
-        let expected = urls.indices.map { previewCache.url(index: $0, spread: ServiceURL.spread(urls[$0]), identity: identity) }
+        let expected = urls.indices.map { previewCache.url(index: $0, spread: RenderURL.spread(urls[$0]), identity: identity) }
         let valid = Set(urls.indices.filter { previewCache.isValid(expected[$0]) })
-        let older = previewCache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, ServiceURL.spread(urls[$0])) }, identity: identity)
+        let older = previewCache.older(urls.indices.filter { !valid.contains($0) }.map { ($0, RenderURL.spread(urls[$0])) }, identity: identity)
         previewCache.prune(identity, keeping: expected + older.values)
         var cached: [Int: SheetItem] = [:]
         for index in urls.indices {
@@ -362,7 +354,7 @@ extension BookWindowController {
         let reference = cached[first] ?? cached.keys.sorted().compactMap { cached[$0] }.first
         let size = reference?.pixelSize ?? CGSize(width: PreviewCache.width, height: 1600)
         previewURLs = urls
-        currentRevision = ServiceURL.revision(urls[first])
+        currentRevision = RenderURL.revision(urls[first])
         showItems(urls.indices.map { cached[$0] ?? SheetItem(url: previewFile($0), placeholderSize: size) })
         if let ids = sidebar.state?.ids { sidebar.markDirty(Set(outdated.filter(ids.indices.contains).map { ids[$0] })) }
         select(first)

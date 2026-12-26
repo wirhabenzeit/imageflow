@@ -1,0 +1,6 @@
+// Type checks what the app runs in the editor page and in JavaScriptCore, with the desktop and editor code it imports: `tsc -p mac/page`.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
+  "include": ["page-host.ts", "agent-checks.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
+}

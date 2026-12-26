@@ -20,19 +20,6 @@ struct HiddenPageResponse: Sendable {
     }
 
     init(status: Int, headers: [String: String], file: String) { (self.status, self.headers, body) = (status, headers, .file(file)) }
-
-    /// The service's answer. Not for the main thread: an inline body is decoded.
-    init(_ resource: PageResource) throws {
-        status = resource.status
-        headers = resource.headers
-        if let path = resource.path {
-            body = .file(path)
-        } else if let data = resource.body.flatMap({ Data(base64Encoded: $0) }) {
-            body = .data(data)
-        } else {
-            throw ServiceFailure(message: "The document service sent a page resource without a body.")
-        }
-    }
 }
 
 /// The body of a `PUT` a page sends: a picture for the book's picture cache.
@@ -53,12 +40,12 @@ struct HiddenPageFailure: LocalizedError {
     var errorDescription: String? { reply.message ?? "The page gave no answer." }
 }
 
-/// Pages of the app's browser engine that are never shown, in which template code runs: for the document service, and for the app itself (`TemplatePages`). A
+/// Pages of the app's browser engine that are never shown, in which template code runs. A
 /// page reaches nothing but what `load` answers and the network origins it was opened with, and stays until it is
 /// closed or a job on it ends in a timeout or a lost renderer.
 @MainActor
 protocol HiddenPageHost: AnyObject {
-    /// The folder the service named in its `hello` reply: the only one a page is printed into.
+    /// The only folder a page is printed into.
     var printFolder: String? { get set }
     /// The first job runs as soon as the document arrives, before it has been read: a script waits for what it needs.
     func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply
@@ -67,10 +54,10 @@ protocol HiddenPageHost: AnyObject {
     func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply
     /// Also for a page not opened yet, which then never is.
     func close(_ page: String)
-    /// A page the app drives itself, for a preview. It reaches what `load` answers, the network origins given here,
-    /// and may store pictures. `answer` takes the place of `load` where there is one. Nil if none can be made.
+    /// A page the app drives itself, for a preview. It reaches what `answer` gives, the network origins given here,
+    /// and may store pictures. Nil if none can be made.
     func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double,
-                  load: @escaping HiddenPageLoad, answer: HiddenPageAnswer?) -> HiddenView?
+                  answer: @escaping HiddenPageAnswer) -> HiddenView?
     /// Closes every page at once: nothing waits for what they were doing.
     func closeAll()
     /// What each page did, for the window checks. Empty unless `IMAGEFLOW_TEST_CONTROL` is set.
@@ -93,19 +80,4 @@ protocol HiddenView: AnyObject {
     /// A PNG of a rectangle of the page in CSS pixels, at `scale` times the device scale.
     func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data
     func close()
-}
-
-/// An editor engine that can present a book on the whole screen (BookPresentation.swift).
-@MainActor
-protocol PresentationProviding {
-    /// The page at `url` in a view that fills a window, sharp on its screen. The rest is as for `EditorEngine.makeEditorView`, and `closeEditorView` closes it.
-    func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView?
-    /// The view has another size or is on another screen.
-    func presentationMoved(_ view: NSView, scale: CGFloat)
-}
-
-/// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there, and books are not opened as documents.
-@MainActor
-protocol HiddenPageProviding {
-    func makeHiddenPages() -> HiddenPageHost
 }

@@ -1,52 +1,20 @@
-// Runs in the embedded editor page, served by editor-server.mjs, or by the app itself (`config.app`, mac/Sources/BookPages/EditorPage.swift).
+// Runs in the editor page that the app serves itself (mac/Sources/BookPages/EditorPage.swift).
 //
-// Defines the small allowlisted `window.imageflow` API the React editor needs. Document methods
-// (currentProject, renderData, saveProject, history, ...) cross HTTP to the document service.
-// Everything else is a local event subscription, a harmless UI no-op, or a "not available" result. A page of the app reads the
-// book from the app and hears of it, as of what to do, over its message channel: it has no secret and polls nobody.
+// Defines the small allowlisted `window.imageflow` API the React editor needs: the page reads the book from the app at
+// addresses of its own, and hears of it, as of what to do, over its message channel (page-host.ts). Everything else is a
+// local event subscription, a harmless UI no-op, or a "not available" result.
 //
 // The lifecycle (openSpread, finishEditing, reload, dispose) is implemented by React in the page and exposed at
-// `window.__imageflowEmbedded` (see src/embedded-editor.ts). This bridge only transports host commands to that
-// explicit typed interface and reports results back; it never inspects editor state or synthesizes interactions.
+// `window.__imageflowEmbedded` (see src/embedded-editor.ts). This bridge only transports the app's commands to that
+// explicit typed interface; it never inspects editor state or synthesizes interactions.
 (function () {
   const config = window.__imageflowHost;
-  if (!config || (!config.app && typeof config.secret !== 'string') || typeof config.basePath !== 'string') {
-    throw new Error('The ImageFlow editor bridge configuration is missing.');
-  }
-  // The session secret must not sit on a page global for any later script to scrape; this closure keeps the
-  // only copy (the server restores a secret-free marker for observers after this script has run).
-  delete window.__imageflowHost;
-  const secret = config.secret;
+  if (!config || typeof config.basePath !== 'string') throw new Error('The ImageFlow editor bridge configuration is missing.');
   const basePath = config.basePath;
-  // The panel surfaces the app lacks (ADR 0016), as the document service declares them (backend.ts).
+  // The panel surfaces the app lacks (ADR 0016).
   const without = Array.isArray(config.without) ? [...config.without] : [];
   const apiBase = basePath + '__imageflow/';
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  async function requestJson(path, { method = 'GET', body } = {}) {
-    const headers = { 'x-imageflow-secret': secret };
-    if (body !== undefined) headers['content-type'] = 'application/json';
-    const response = await fetch(apiBase + path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: 'no-store',
-    });
-    let payload;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new Error('ImageFlow bridge returned an unreadable response (' + response.status + ').');
-    }
-    if (!response.ok) throw new Error(payload && typeof payload.error === 'string' ? payload.error : 'ImageFlow bridge request failed (' + response.status + ').');
-    return payload;
-  }
-
-  async function bridgeCall(method, args) {
-    if (config.app) return askApp(method, args);
-    const payload = await requestJson('bridge/' + encodeURIComponent(method), { method: 'POST', body: { args } });
-    return payload.result;
-  }
 
   // What the app answers, at addresses of this page's own.
   async function readApp(path) {
@@ -63,7 +31,7 @@
     looks = summary.looks;
     return { summary, isSame };
   }
-  async function askApp(method, [id, wanted]) {
+  async function askApp(method, id, wanted) {
     const said = (error) => ({ error: error instanceof Error ? error.message : String(error) });
     if (method === 'currentProject') return readBook().then(({ summary }) => ({ value: summary }), said);
     // Without it the frame loads the page of the book anew, which waits for it.
@@ -107,23 +75,18 @@
   const asyncNoop = async () => undefined;
 
   const api = {
-    currentProject: () => bridgeCall('currentProject', []),
+    currentProject: () => askApp('currentProject'),
     // LiveSheetFrame retains its current iframe until a replacement reports ready
     // when no warm revision data is supplied. In-place updates clear flowed text
     // before awaiting image decoding, which flashes the facing page on crop saves.
     renderData: async () => null,
-    saveProject: async (id, files, label) => {
-      const saved = await bridgeCall('saveProject', [id, files, typeof label === 'string' ? label : undefined]);
-      // The app catches up with the save (a photo dropped from its asset strip shows as placed). In the editor's own
-      // reply, not the service's: the page may have been replaced meanwhile.
-      if (typeof saved?.value?.id === 'string') window.__imageflowChannel?.event('saved', { revision: saved.value.id });
-      return saved;
-    },
-    history: (id, direction) => bridgeCall('history', [id, direction]),
-    editorNetwork: (id, origins) => bridgeCall('editorNetwork', [id, Array.isArray(origins) ? origins.filter((origin) => typeof origin === 'string') : []]),
-    requestBookStatus: (project) => bridgeCall('requestBookStatus', [typeof project === 'string' ? project : null]),
+    // Edits go to the app over the channel (`followHost`).
+    saveProject: unavailable,
+    history: unavailable,
+    editorNetwork: (id, origins) => askApp('editorNetwork', id, Array.isArray(origins) ? origins.filter((origin) => typeof origin === 'string') : []),
+    requestBookStatus: (project) => askApp('requestBookStatus', typeof project === 'string' ? project : null),
 
-    // Events and commands (populated by the poll loop below).
+    // Events and commands (what the app says, and what `askApp` finds out).
     onBookStatus: (listener) => on('bookStatus', listener),
     onProjectChanged: (listener) => on('projectChanged', listener),
     onCommand: (listener) => on('command', listener),
@@ -155,7 +118,6 @@
     canvasArtwork: async () => null,
     thumbnailArtwork: async () => null,
     layoutArtwork: async () => null,
-    ...window.__imageflowMenus,
     pathsForFiles: () => [],
     setMinimumContentSize: asyncNoop,
     setToolbarDragRegions: asyncNoop,
@@ -172,8 +134,8 @@
     templateAction: unavailable,
     templatePreview: unavailable,
     // ⇧W (App.tsx). The app shows the book in a window of its own (mac/Sources/App/BookPresentation.swift).
-    startPresentation: config.app ? (spread) => window.__imageflowChannel.request('startPresentation', { spread })
-      .then(({ ok }) => ok ? { value: undefined } : { error: 'The book cannot be presented now.' }) : unavailable,
+    startPresentation: (spread) => window.__imageflowChannel.request('startPresentation', { spread })
+      .then(({ ok }) => ok ? { value: undefined } : { error: 'The book cannot be presented now.' }),
     presentationState: unavailable,
     setPresentationSpread: asyncNoop,
     closePresentation: asyncNoop,
@@ -239,28 +201,27 @@
     restartUpdate: asyncNoop,
     dismissUpdate: asyncNoop,
     setAssetsTextEditing: asyncNoop,
-    // Of a page of the app: what its window does (mac/service/page-menus.ts).
-    ...(config.app ? window.__imageflowWindow() : {}),
+    // What the app's window does (page-menus.ts).
+    ...window.__imageflowWindow,
   };
   // Keep only the real implementation for editorNetwork (the placeholder key above makes it
   // clear this shim lists its surface explicitly).
   delete api.editorNetworkFallback;
-  if (config.follows) followHost();
+  followHost();
   window.imageflow = api;
 
-  // A book the app edits itself: edits go to the app, whose changes the page shows at once, and the document service only
-  // brings whole books (src/host-edits.ts).
+  // Edits go to the app, whose changes the page shows at once; a whole book is read only where those do not lead (src/host-edits.ts).
   function followHost() {
     const host = window.__imageflowHostEdits({
-      renderData: (id) => bridgeCall('renderData', [id]),
-      requestBookStatus: (id) => bridgeCall('requestBookStatus', [id]),
+      renderData: (id) => askApp('renderData', id),
+      requestBookStatus: (id) => askApp('requestBookStatus', id),
       tellStatus: (status) => emit('bookStatus', status),
     });
     api.hostEdits = host.edits;
     api.renderData = host.renderData;
     api.requestBookStatus = host.requestBookStatus;
     on('bookStatus', host.onStatus);
-    if (config.app) followApp(host.edits);
+    followApp(host.edits);
     api.onProjectChanged = (listener) => on('projectChanged', (change) => { for (const one of host.changes(change)) listener(one); });
   }
   // The app has a book that the changes it sent do not lead to. One read after the other, each of the newest.
@@ -283,7 +244,7 @@
   };
 
   // Opens an editor by name (App.tsx, `openEditor`): a document editor listed in the native Book settings, or the
-  // editor of an element the sheet does not draw. It waits its turn among the host's open, finish and reload commands.
+  // editor of an element the sheet does not draw. It waits its turn behind the sheets the app opens.
   window.__imageflowOpenEditor = (request) => new Promise((resolve, reject) => enqueueEvent(() => waitForEmbeddedEditor()
     .then((editor) => editor.openEditor(request)).then((opened) => resolve({ opened }), reject), 'open editor'));
 
@@ -342,11 +303,7 @@
     return { opened: true, ...(state && state.kind ? { kind: state.kind, label: state.label } : {}) };
   };
 
-  let closed = false;
-  let cursor = Number.isInteger(config.cursor) && config.cursor >= 0 ? config.cursor : 0;
-  let bootDone;
   let liveEditorPromise;
-  const POLL_WAIT_MS = 20000;
 
   function loadLiveEditor() {
     if (!liveEditorPromise) {
@@ -394,35 +351,6 @@
     });
   }
 
-  async function currentBook() {
-    const current = await api.currentProject();
-    if (current && typeof current === 'object' && 'error' in current) throw new Error(current.error);
-    const summary = current && current.value;
-    if (!summary || !summary.project) throw new Error('The editor has no open book.');
-    return summary;
-  }
-
-  function sheetIds(summary) {
-    if (Array.isArray(summary.sheets)) return summary.sheets;
-    return [
-      ...(summary.project.cover ? ['.cover'] : []),
-      ...(summary.project.spreads || []).map((spread) => spread.id),
-    ];
-  }
-
-  async function resolveSpreadId(sheet) {
-    if (!Number.isInteger(sheet) || sheet < 0) throw new Error('The selected sheet must be a zero-based integer.');
-    const summary = await currentBook();
-    const spreadId = sheetIds(summary)[sheet];
-    if (!spreadId) throw new Error('Sheet ' + sheet + ' does not exist in the open book.');
-    return spreadId;
-  }
-
-  async function report(payload) {
-    await requestJson('report', { method: 'POST', body: payload });
-    window.__ifStage = 'reported ' + payload.kind;
-  }
-
   async function liveEditor() {
     return await loadLiveEditor();
   }
@@ -451,180 +379,17 @@
       }
     }
   }
-  if (config.app) window.__imageflowOpenSheet = (spread, page) => new Promise((resolve, reject) => enqueueEvent(() => openSheet(spread, page).then(resolve, reject), 'open'));
+  window.__imageflowOpenSheet = (spread, page) => new Promise((resolve, reject) => enqueueEvent(() => openSheet(spread, page).then(resolve, reject), 'open'));
 
   async function boot() {
-    if (config.app) {
-      await waitForEmbeddedEditor();
-      (await liveEditor()).activate();
-      return;
-    }
-    const params = new URLSearchParams(location.search);
-    const rawSheet = params.get('sheet');
-    const sheet = rawSheet === null ? 0 : Number(rawSheet);
-    if (!Number.isInteger(sheet) || sheet < 0) throw new Error('The sheet query parameter must be a zero-based integer.');
-    const editor = await waitForEmbeddedEditor();
-    const layout = await liveEditor();
-    layout.activate();
-    const spreadId = await resolveSpreadId(sheet);
-    const opened = await editor.openSpread(spreadId);
-    const geometry = await afterOpen(opened.spreadId ?? spreadId);
-    await report({
-      kind: 'ready',
-      sheet: Number.isInteger(opened.sheet) ? opened.sheet : sheet,
-      spreadId: opened.spreadId ?? spreadId,
-      revision: opened.revision ?? null,
-      geometry: geometry ?? null,
-    });
-  }
-
-  async function openFromHost(event) {
-    try {
-      const editor = await waitForEmbeddedEditor();
-      const spreadId = typeof event.spreadId === 'string' ? event.spreadId : await resolveSpreadId(event.sheet);
-      const opened = await editor.openSpread(spreadId, typeof event.revision === 'string' ? { revision: event.revision } : undefined);
-      const geometry = await afterOpen(opened.spreadId ?? spreadId);
-      await report({
-        kind: 'ready',
-        id: event.id,
-        sheet: Number.isInteger(opened.sheet) ? opened.sheet : event.sheet,
-        spreadId: opened.spreadId ?? spreadId,
-        revision: opened.revision ?? event.revision ?? null,
-        geometry: geometry ?? null,
-      });
-    } catch (error) {
-      await reportFailure('ready-error', event.id, error);
-    }
-  }
-
-  async function finishFromHost(event) {
-    try {
-      const editor = await waitForEmbeddedEditor();
-      const committed = await editor.finishEditing();
-      const summary = await currentBook();
-      const spreadId = committed.spreadId ?? null;
-      const sheet = Number.isInteger(committed.sheet) ? committed.sheet
-        : spreadId ? sheetIds(summary).indexOf(spreadId) : -1;
-      await report({
-        kind: 'finish',
-        id: event.id,
-        ok: true,
-        sheet: Number.isInteger(sheet) && sheet >= 0 ? sheet : null,
-        spreadId,
-        revision: committed.revision ?? summary.id ?? null,
-        summary,
-      });
-    } catch (error) {
-      await reportFailure('finish', event.id, error, true);
-    }
-  }
-
-  async function reloadFromHost(event) {
-    try {
-      const editor = await waitForEmbeddedEditor();
-      const reloaded = await editor.reload(event.revision);
-      const geometry = await afterOpen(reloaded.spreadId);
-      await report({
-        kind: 'reload',
-        id: event.id,
-        ok: true,
-        sheet: reloaded.sheet ?? null,
-        spreadId: reloaded.spreadId,
-        revision: reloaded.revision ?? event.revision ?? null,
-        geometry: geometry ?? null,
-      });
-    } catch (error) {
-      await reportFailure('reload', event.id, error);
-    }
-  }
-
-  async function disposeFromHost(event) {
-    try {
-      const editor = await waitForEmbeddedEditor();
-      await editor.dispose();
-      const layout = await liveEditor();
-      layout.dispose();
-      await report({ kind: 'dispose', id: event.id, ok: true });
-    } catch (error) {
-      // ok:false makes the server reject its dispose waiter instead of resolving it as a success.
-      await reportFailure('dispose', event.id, error, true);
-    } finally {
-      closed = true;
-    }
-  }
-
-  async function reportFailure(kind, id, error, finished = false) {
-    const message = error instanceof Error ? error.message : String(error);
-    const payload = { kind, error: message };
-    if (Number.isInteger(id)) payload.id = id;
-    if (finished) payload.ok = false;
-    if (error && typeof error === 'object' && typeof error.revision === 'string') payload.revision = error.revision;
-    try {
-      await report(payload);
-    } catch (reportError) {
-      console.error('ImageFlow could not report the editor error:', reportError);
-    }
-    console.error('ImageFlow editor lifecycle failed:', error);
+    await waitForEmbeddedEditor();
+    (await liveEditor()).activate();
   }
 
   let eventQueue = Promise.resolve();
   function enqueueEvent(task, label) {
     eventQueue = eventQueue.then(task).catch((error) => console.error('ImageFlow ' + label + ' command failed:', error));
   }
-  function handleEvent(event) {
-    if (!event || typeof event !== 'object') return;
-    if (event.type === 'event') {
-      emit(event.channel, event.payload);
-    } else if (event.type === 'open' || event.type === 'select') {
-      enqueueEvent(() => openFromHost(event), 'open');
-    } else if (event.type === 'finish') {
-      enqueueEvent(() => finishFromHost(event), 'finish');
-    } else if (event.type === 'reload') {
-      enqueueEvent(() => reloadFromHost(event), 'reload');
-    } else if (event.type === 'dispose') {
-      enqueueEvent(() => disposeFromHost(event), 'dispose');
-    } else if (event.type === 'command') {
-      emit('command', event.command);
-    }
-  }
-
-  async function pollOnce() {
-    const payload = await requestJson('poll?since=' + encodeURIComponent(String(cursor)) + '&wait=' + POLL_WAIT_MS);
-    const previousCursor = cursor;
-    if (Array.isArray(payload.events)) {
-      for (const event of payload.events) {
-        if (!event || typeof event !== 'object') continue;
-        if (typeof event.seq === 'number' && event.seq <= previousCursor) continue;
-        handleEvent(event);
-      }
-    }
-    if (Number.isInteger(payload.cursor) && payload.cursor > cursor) cursor = payload.cursor;
-  }
-
-  async function pollLoop() {
-    let failures = 0;
-    while (!closed) {
-      try {
-        await pollOnce();
-        failures = 0;
-      } catch (error) {
-        if (closed) break;
-        failures++;
-        await sleep(Math.min(1000, 150 * failures));
-      }
-    }
-  }
-
-  // Not `beforeunload`: it also fires for a navigation the app then refuses (template code can try one), and the
-  // page that stays has to keep answering.
-  window.addEventListener('pagehide', () => { closed = true; });
-
-  bootDone = boot().catch(async (error) => {
-    if (config.app) return console.error('ImageFlow could not start the editor:', error);
-    await reportFailure('ready-error', undefined, error);
-  });
-  // Host commands can arrive while the page is still booting; they queue behind boot's completion so an
-  // early open/finish/reload/dispose can never interleave with boot()'s own open of the initial sheet.
-  eventQueue = bootDone.then(() => undefined, () => undefined);
-  if (!config.app) void pollLoop();
+  // The app can ask for a sheet while the page is still booting: it waits for that.
+  eventQueue = boot().catch((error) => console.error('ImageFlow could not start the editor:', error));
 })();

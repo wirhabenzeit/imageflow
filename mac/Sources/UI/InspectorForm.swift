@@ -107,8 +107,6 @@ public struct InspectorForm: Equatable {
     /// nil where files cannot be chosen: a setting that names one is then only shown.
     public var files: [File]?
     public var contents: [InspectorContentItem] = [], contentsTitle: String?
-    /// The texts marked on the page are in `contents`. The document service leaves them to the window.
-    public var listsTexts = false
     public var formats: FormatOptionList?
     public var documentEditors: [DocumentEditorChoice] = []
     public var selectedPhoto: SelectedPhoto?
@@ -121,7 +119,7 @@ public struct InspectorForm: Equatable {
     public init(_ model: InspectorModel, readOnly: Bool, texts: [InspectorContentItem] = [], files: [File]? = []) {
         let place = model.place
         (spreadId, page, layout) = (place.sheet.text, place.page?.rawValue, place.layout?.text)
-        (title, contentsTitle, self.readOnly, self.files, listsTexts) = (place.settingsTitle, place.contentsTitle, readOnly, files, true)
+        (title, contentsTitle, self.readOnly, self.files) = (place.settingsTitle, place.contentsTitle, readOnly, files)
         if place.problem == .unknownLayout { notice = "This \(place.isCover ? "cover" : place.page == nil ? "spread" : "page") uses a layout the template no longer has: \(place.layout?.text ?? "")." }
         axes = model.family?.axes ?? []
         if let own = model.section("layout") { sheet = Settings(own) }
@@ -153,7 +151,7 @@ public struct InspectorForm: Equatable {
 }
 
 public extension ParameterAddress {
-    /// As the requests to the document service name it.
+    /// As requests name it.
     var scope: String { sheet == nil ? "document" : "spread" }
 }
 

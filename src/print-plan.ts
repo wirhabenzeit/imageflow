@@ -7,7 +7,7 @@ import { isUnavailableSource } from './source-diagnostics';
 
 /**
  * What a finished PDF of the book has to be, worked out from what its render reports: the paper, each page's trim box and
- * the resources its format forbids. The Electron app and the document service ask with the status they waited for
+ * the resources its format forbids. The Electron app asks with the status it waited for
  * (desktop/export-pdf.ts); the page that rendered the book for the native app answers itself (`window.imageflowPrintPlan`),
  * and Swift boxes and checks the PDF by it. Pure module: no host APIs.
  */

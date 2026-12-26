@@ -1,12 +1,13 @@
 import AppKit
 import CoreLocation
 import Foundation
+import ImageFlowPictures
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
 
 // The Photos library on this Mac through PhotoKit, for the Apple Photos source provider (desktop/providers/photos.ts,
-// ADR 0013), answering the document service's requests (PhotosBridge.swift). Read only: nothing here makes a change
+// ADR 0013). Read only: nothing here makes a change
 // request. A port to Swift of desktop/native/photos.mm, which is written against Node's addon API and so could not be
 // compiled into the app; its behaviour is kept, section by section (the comments name the parts).
 //
@@ -139,7 +140,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     /// The archival cloud identifier of each, or nil.
     func cloudIdentifiers(_ locals: [String]) async throws -> [String?] {
-        guard authorized else { throw ServiceFailure.photosNoAccess }
+        guard authorized else { throw PhotosSourceFailure.photosNoAccess }
         guard #available(macOS 15.2, *) else { return locals.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
@@ -152,7 +153,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     /// This library's local identifier of each archival cloud identifier, or nil.
     func localIdentifiers(_ clouds: [String]) async throws -> [String?] {
-        guard authorized else { throw ServiceFailure.photosNoAccess }
+        guard authorized else { throw PhotosSourceFailure.photosNoAccess }
         guard #available(macOS 15.2, *) else { return clouds.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
             let identifiers = clouds.map { PHCloudIdentifier(archivalString: $0) }
@@ -180,7 +181,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
     /// on this Mac or records none, that of the time zone of the place it was taken. Until then, and for a photo
     /// neither tells, it is this Mac's offset at that instant, and `offsetGuessed` is true.
     func facts(_ locals: [String]) async throws -> [PhotosFact?] {
-        guard authorized else { throw ServiceFailure.photosNoAccess }
+        guard authorized else { throw PhotosSourceFailure.photosNoAccess }
         if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { throw Self.failure(unavailable) }
         return await Task.detached(priority: .userInitiated) { [offsets] in
             let options = PHFetchOptions()
@@ -232,9 +233,9 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     // MARK: Pictures
 
-    /// An error as the service reads it: `<domain>:<code>`, and the network error PhotoKit wrapped (a failed download:
+    /// An error as `PhotosProvider` reads it: `<domain>:<code>`, and the network error PhotoKit wrapped (a failed download:
     /// NSURLErrorDomain -1009) found in the errors of its own iCloud domains.
-    static func failure(_ error: Error) -> ServiceFailure {
+    static func failure(_ error: Error) -> PhotosSourceFailure {
         let ns = error as NSError
         var underlying: String?
         var next = ns.userInfo[NSUnderlyingErrorKey] as? NSError
@@ -244,7 +245,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
             next = inner.userInfo[NSUnderlyingErrorKey] as? NSError
             depth += 1
         }
-        return ServiceFailure.photos(ns.localizedDescription.isEmpty ? "Photos could not answer." : ns.localizedDescription,
+        return PhotosSourceFailure.photos(ns.localizedDescription.isEmpty ? "Photos could not answer." : ns.localizedDescription,
                                      domain: ns.domain, code: ns.code, underlying: underlying)
     }
 
@@ -264,14 +265,14 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
 
     private func start(_ request: ImageRequest, local: String, file: String, full: Bool, progress: @escaping @Sendable (Double) -> Void,
                        once: Once<PhotosImageResult>) {
-        guard authorized else { request.finish(); return once.resume(.failure(ServiceFailure.photosNoAccess)) }
+        guard authorized else { request.finish(); return once.resume(.failure(PhotosSourceFailure.photosNoAccess)) }
         // A library on a disk that went away answers no photo at all: that is no photo gone from it.
         if let unavailable = PHPhotoLibrary.shared().unavailabilityReason { request.finish(); return once.resume(.failure(Self.failure(unavailable))) }
         let fetch = PHFetchOptions()
         fetch.includeHiddenAssets = true
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [local], options: fetch).firstObject else {
             request.finish()
-            return once.resume(.failure(ServiceFailure.photosGone))
+            return once.resume(.failure(PhotosSourceFailure.photosGone))
         }
         let options = PHImageRequestOptions()
         options.version = .current
@@ -280,14 +281,14 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         options.isNetworkAccessAllowed = true
         options.progressHandler = { fraction, _, _, _ in progress(fraction) }
         let target = full ? PHImageManagerMaximumSize : CGSize(width: 1400, height: 1400)
-        guard request.mayStart else { request.finish(); return once.resume(.failure(ServiceFailure.photosCancelled)) }
+        guard request.mayStart else { request.finish(); return once.resume(.failure(PhotosSourceFailure.photosCancelled)) }
         let handle = PHImageManager.default().requestImage(for: asset, targetSize: target, contentMode: full ? .default : .aspectFit, options: options) { image, info in
             if (info?[PHImageResultIsDegradedKey] as? Bool) == true { return }
             request.finish()
-            if (info?[PHImageCancelledKey] as? Bool) == true { return once.resume(.failure(ServiceFailure.photosCancelled)) }
+            if (info?[PHImageCancelledKey] as? Bool) == true { return once.resume(.failure(PhotosSourceFailure.photosCancelled)) }
             guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                 let error = info?[PHImageErrorKey] as? Error
-                return once.resume(.failure(error.map(Self.failure) ?? ServiceFailure.photos("Photos returned no picture.", domain: "ImageFlowPhotos", code: 2)))
+                return once.resume(.failure(error.map(Self.failure) ?? PhotosSourceFailure.photos("Photos returned no picture.", domain: "ImageFlowPhotos", code: 2)))
             }
             // The handler runs on the main thread: the conversion, about 150 ms for a full-size photo, does not.
             DispatchQueue.global(qos: .userInitiated).async {
@@ -308,7 +309,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw ServiceFailure.photos("Not enough memory to convert the picture.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("Not enough memory to convert the picture.", domain: "ImageFlowPhotos", code: 2)
         }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -316,11 +317,11 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let converted = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw ServiceFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
         }
         CGImageDestinationAddImage(destination, converted, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
-            throw ServiceFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
+            throw PhotosSourceFailure.photos("The picture could not be written.", domain: "ImageFlowPhotos", code: 2)
         }
     }
 

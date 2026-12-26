@@ -453,7 +453,6 @@ struct AssetTileDetail: Equatable {
     /// The time alone, the day's heading already naming the date (C-11).
     var timeOnly = false
     /// Whether a photo that is not as it should be says so (`assetStateLabel`).
-    var showState = false
     /// The tile is taller than its thumbnail is sharp at.
     var isLarge = false
     var hiddenMarks: Set<AssetViewOptions.Mark> = []
@@ -599,7 +598,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             : nil
         timeChip.configure(text: capture.map { photo.capturedEstimated == true ? "~" + $0 : $0 }, maxWidth: 96)
         configureMarks(for: photo, hidden: detail.hiddenMarks)
-        let state = detail.showState ? assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true) : nil
+        let state = assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true)
         stateChip.configure(text: state, maxWidth: 96)
         stateBottom.constant = capture == nil ? -4 : -21
 
@@ -651,7 +650,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             thumbnailView.image = nil
             thumbnailView.loadState = path == nil ? .failed : .loading
         }
-        // A photo whose preview the service is still fetching shows as loading, not as failed.
+        // A photo whose preview is still being fetched shows as loading, not as failed.
         if path == nil { thumbnailView.loadState = photo.sourcePending == true ? .loading : .failed }
         guard let path else { return }
         if let image = AssetThumbnailCache.shared.cachedImage(for: path) {
@@ -762,7 +761,7 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
         excerptLabel.frame = frame(top, CGFloat(lines) * Self.lineHeight, x: left - 2, width: width + 4)
     }
 
-    func configure(text: TextAsset, at index: Int, selected: Bool, showSourceBadge: Bool = false, showState: Bool = false, onEdit: (() -> Void)?) {
+    func configure(text: TextAsset, at index: Int, selected: Bool, showSourceBadge: Bool = false, onEdit: (() -> Void)?) {
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: text.id)
 
@@ -774,7 +773,7 @@ final class AssetTextItem: NSCollectionViewItem, AssetTile {
         editButton.isEnabled = onEdit != nil
         editButton.onAction { onEdit?() }
 
-        let state = showState ? assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem) : nil
+        let state = assetStateLabel(text.sourceState, isPending: false, problem: text.sourceProblem)
         // A text that is not here has no words to count, unless the book kept a copy.
         let isAbsent = text.words == 0 && text.excerpt.isEmpty && text.sourceState != nil && text.sourceState != "available"
         excerptLabel.attributedStringValue = NSAttributedString(
@@ -836,7 +835,7 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         sourceBadge.frame = NSRect(x: bounds.maxX - side - 16, y: bounds.maxY - inset - 16, width: 16, height: 16)
     }
 
-    func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool, showState: Bool = false) {
+    func configure(file: FileAsset, at index: Int, selected: Bool, showSourceBadge: Bool) {
         assetID = file.id
         tileView.isSelected = selected
         view.identifier = NSUserInterfaceItemIdentifier(rawValue: file.id)
@@ -846,7 +845,7 @@ final class AssetFileItem: NSCollectionViewItem, AssetTile {
         sourceBadge.configure(provider: file.provider)
         sourceBadge.isHidden = !showSourceBadge
 
-        let state = showState ? assetStateLabel(file.sourceState, isPending: false, problem: file.sourceProblem) : nil
+        let state = assetStateLabel(file.sourceState, isPending: false, problem: file.sourceProblem)
         let usage = file.unused || file.usage.isEmpty ? "Not used" : file.usage
         // Electron says the folder of a linked file beside its name.
         let folder = file.provider == "linked" ? file.originalPath.map { (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent } : nil

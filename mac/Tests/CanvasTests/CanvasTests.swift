@@ -111,7 +111,7 @@ final class SidebarResizeTests: XCTestCase {
         let state = SidebarState(ids: items.indices.map { "spread-\($0)" },
                                  movable: Array(repeating: false, count: rows),
                                  swappable: Array(repeating: false, count: rows), canUndo: true, canRedo: false)
-        list.update(items: items, state: state, selection: 0, busy: false)
+        list.update(items: items, state: state, selection: 0)
         window.contentView?.layoutSubtreeIfNeeded()
         func table(in view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap { table(in: $0) }.first }
         let tableView = try XCTUnwrap(table(in: list))
@@ -144,8 +144,7 @@ final class SidebarResizeTests: XCTestCase {
     }
 }
 
-/// The asset strip's state: decoding the document service's payload, the filters that narrow it, and the
-/// strip view that applies it.
+/// The filters of the asset strip, and the view that applies them.
 @MainActor
 final class AssetStripTests: XCTestCase {
     private func photo(_ id: String, usage: String = "Page 1", unused: Bool = false,
@@ -325,8 +324,7 @@ final class AssetStripTests: XCTestCase {
     }
 }
 
-/// The layout picker's state: decoding the document service's payload, and the picker view that applies it
-/// and its rendered preview tiles.
+/// The picker view, which applies the layout picker's state and its rendered preview tiles.
 @MainActor
 final class LayoutPickerTests: XCTestCase {
     private func choice(_ id: String, allowed: Bool = true, span: String = "spread") -> LayoutChoice {
@@ -401,153 +399,50 @@ final class LayoutPickerTests: XCTestCase {
     }
 }
 
-/// The layout previews the picker paints: decoded off the main thread and kept per spread, least recently
-/// used first.
-@MainActor
-final class LayoutPreviewCacheTests: XCTestCase {
-    private func png() -> Data {
-        let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let image = context.makeImage()!
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
-    }
-}
-
-/// The parameter inspector (#536): the JSON values and states the document service sends, `when` conditions
-/// across the two scopes, and the form that applies them in place.
+/// The settings of a sheet: a change of the book goes into the controls that are there, and a change by the user names what it changes.
 @MainActor
 final class ParameterInspectorTests: XCTestCase {
-    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
-        try JSONDecoder().decode(type, from: Data(json.utf8))
+    private func field(_ key: String, _ kind: Parameter.Kind, _ value: Value, sheet: String? = "coast", when: ControlCondition? = nil) -> InspectorModel.Item {
+        let parameter = Parameter(kind, label: key.capitalized)
+        return .field(.init(target: ParameterAddress(sheet: sheet.map { ExactString($0) }, key: ExactString(key)), parameter: parameter, label: parameter.label, description: nil, value: value, when: when))
     }
-
-    private func field(_ key: String, kind: String = "string", scope: String = "spread", value: ParameterValue = .null,
-                       options: [ParameterOption]? = nil, when: [String: [ParameterValue]]? = nil) -> ParameterField {
-        ParameterField(key: key, scope: scope, label: key.capitalized, description: nil, kind: kind, value: value,
-                       defaultValue: nil, min: nil, max: nil, step: nil, unit: nil, options: options, multiline: nil,
-                       when: when)
+    private func form(_ sheet: [InspectorModel.Item], book: [InspectorModel.Item] = [], values: [(ExactString, Value)] = []) -> InspectorForm {
+        var form = InspectorForm(), record = Record()
+        for (key, value) in values { record.set(key, value) }
+        (form.spreadId, form.sheet, form.book) = ("coast", .init(items: sheet, values: record), .init(items: book))
+        return form
     }
+    private let text = Parameter.Kind.string(maxLength: nil, isMarkdown: false)
 
-    private func family(current: String = "2") -> FamilyChoiceGroup {
-        FamilyChoiceGroup(family: "columns", label: "Columns", tag: "columns", current: current, options: [
-            FamilyChoiceOption(value: "1", label: "1", definition: "columns-1"),
-            FamilyChoiceOption(value: "2", label: "2", definition: "columns-2"),
-        ])
-    }
-
-    private func state(spread: String = "coast", families: [FamilyChoiceGroup] = [], sections: [ParameterSection],
-                       values: [String: ParameterValue], documentValues: [String: ParameterValue]? = nil) -> InspectorState {
-        InspectorState(spreadId: spread, page: nil, title: "Spread settings", readOnly: false, familyChoices: families,
-                       sections: sections, values: values, documentValues: documentValues)
-    }
-
-    private func form(spread: String = "coast", families: [FamilyChoiceGroup] = [], sections: [ParameterSection],
-                      values: [String: ParameterValue], documentValues: [String: ParameterValue]? = nil) -> InspectorForm {
-        InspectorForm(state(spread: spread, families: families, sections: sections, values: values, documentValues: documentValues))
-    }
-
-    // MARK: Values
-
-    // MARK: Conditions
-
-    // MARK: State
-
-    // MARK: Model
-
-    func testApplyShowsFamilyAxesAndVisibleFieldsInOrder() {
-        let view = ParameterInspector()
-        XCTAssertEqual(view.state.axes.count, 0)
-        XCTAssertEqual(view.visibleFieldKeys, [])
-        let sections = [
-            ParameterSection(title: nil, description: nil, when: nil, fields: [
-                field("heading", value: .string("Hello")), field("gap", kind: "number", value: .number(4)),
-            ]),
-            ParameterSection(title: "Book", description: nil, when: nil, fields: [
-                field("style", kind: "enum", scope: "document", value: .string("plain"),
-                      options: [ParameterOption(value: "plain", label: "Plain")]),
-            ]),
-        ]
-        view.apply(form(families: [family()], sections: sections, values: ["heading": .string("Hello")]))
-        XCTAssertEqual(view.state.axes.count, 1)
-        XCTAssertEqual(view.visibleFieldKeys, ["heading", "gap"], "only this spread's settings show; the document field stays in the sidebar")
-        XCTAssertEqual(view.state.spreadId, "coast")
-    }
-
-    func testWhenTogglesFieldsInPlaceWithoutRebuildingTheControls() {
-        let view = ParameterInspector()
-        let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [
-            field("mode", kind: "enum", value: .string("plain"),
-                  options: [ParameterOption(value: "plain", label: "Plain"), ParameterOption(value: "grid", label: "Grid")]),
-            field("columns", kind: "number", value: .number(2), when: ["mode": [.string("grid")]]),
-        ])]
-        view.apply(form(sections: sections, values: ["mode": .string("plain")]))
-        XCTAssertEqual(view.visibleFieldKeys, ["mode"])
+    func testAChangeOfTheBookKeepsTheControls() {
+        var onGrid = ControlCondition()
+        onGrid["mode"] = [.text("grid")]
+        let items = [field("mode", text, .text("plain")), field("columns", text, .text("2"), when: onGrid)], view = ParameterInspector()
+        view.apply(form(items, book: [field("style", text, .text("plain"), sheet: nil)], values: [("mode", .text("plain"))]))
+        XCTAssertEqual(view.visibleFieldKeys, ["mode"], "the settings of the book are in the sidebar")
         let controls = view.settings
-
-        // Same schema, new value: the field appears, and the very same controls are still on screen.
-        view.apply(form(sections: sections, values: ["mode": .string("grid")]))
+        view.apply(form(items, values: [("mode", .text("grid"))]))
         XCTAssertEqual(view.visibleFieldKeys, ["mode", "columns"])
-        XCTAssertTrue(view.settings === controls, "a value refresh keeps the controls")
-
-        view.apply(form(sections: sections, values: ["mode": .string("plain")]))
-        XCTAssertEqual(view.visibleFieldKeys, ["mode"])
+        XCTAssertTrue(view.settings === controls)
     }
 
-    func testDocumentConditionsReadDocumentValuesAndSpreadOnesReadSpreadValues() {
+    func testAChangeByTheUserNamesTheParameterAndTheLayout() throws {
         let view = ParameterInspector()
-        // The same key `bleed` is false for the spread and true for the book: each scope sees its own.
-        let sections = [
-            ParameterSection(title: nil, description: nil, when: nil, fields: [
-                field("trim", kind: "number", scope: "spread", value: .number(1), when: ["bleed": [.bool(true)]]),
-                field("margin", kind: "number", scope: "spread", value: .number(1), when: ["bleed": [.bool(false)]]),
-            ]),
-            ParameterSection(title: "Book", description: nil, when: nil, fields: [
-                field("printTrim", kind: "number", scope: "document", value: .number(3), when: ["bleed": [.bool(true)]]),
-                field("printMargin", kind: "number", scope: "document", value: .number(3), when: ["bleed": [.bool(false)]]),
-            ]),
-            ParameterSection(title: "Hidden", description: nil, when: ["bleed": [.bool(false)]], fields: [
-                field("never", kind: "number", scope: "document", value: .number(3)),
-            ]),
-        ]
-        view.apply(form(sections: sections, values: ["bleed": .bool(false)], documentValues: ["bleed": .bool(true)]))
-        XCTAssertEqual(view.visibleFieldKeys, ["margin"], "document-scope fields are left out of the inspector")
-        XCTAssertEqual(view.state.book.values["bleed"], .bool(true),
-                       "the state still carries the book's values for the sidebar's Book settings")
-
-        // Without document values the book's conditions read the spread's, as a service that predates them sends.
-        view.apply(form(sections: sections, values: ["bleed": .bool(false)]))
-        XCTAssertEqual(view.visibleFieldKeys, ["margin"])
-    }
-
-    func testCommittingAControlReportsKeyValueAndScope() throws {
-        let view = ParameterInspector()
-        var reported: [(String, Value, String)] = []
-        view.onChangeParameter = { target, value, _ in reported.append((target.key.text, value, target.scope)) }
-        var chosen: [String] = []
+        var changed: [(ParameterAddress, Value)] = [], chosen: [String] = []
+        view.onChangeParameter = { target, value, _ in changed.append((target, value)) }
         view.onChooseLayout = { chosen.append($0) }
-        let sections = [ParameterSection(title: nil, description: nil, when: nil, fields: [
-            field("heading", value: .string("Hello")),
-            field("loud", kind: "boolean", scope: "document", value: .bool(false)),
-        ])]
-        view.apply(form(families: [family(current: "2")], sections: sections, values: [:]))
-
+        var shown = form([field("heading", text, .text("Hello"))])
+        shown.axes = [.init(label: "Columns", tag: "columns", current: "2", options: [.init(value: "1", label: "1", layout: "columns-1"), .init(value: "2", label: "2", layout: "columns-2")])]
+        view.apply(shown)
         let heading = try XCTUnwrap(view.settings.state(forKey: "heading"))
-        XCTAssertEqual(heading.text, "Hello")
         heading.text = "Native"
-        XCTAssertEqual(reported.count, 0)
+        XCTAssertEqual(changed.count, 0)
         heading.submit()
-        XCTAssertEqual(reported.count, 1)
-        XCTAssertEqual(reported.first?.0, "heading")
-        XCTAssertEqual(reported.first?.1, .text("Native"))
-        XCTAssertEqual(reported.first?.2, "spread")
-
-        XCTAssertNil(view.settings.state(forKey: "loud"), "a setting of the book is in the sidebar")
-
-        // A family axis names the layout of the option picked, and ignores the current one.
-        let axis = try XCTUnwrap(view.state.axes.first)
-        view.choose("1", on: axis)
-        view.choose("2", on: axis)
-        XCTAssertEqual(chosen, ["columns-1"], "choosing the current option switches nothing")
+        XCTAssertEqual(changed.map(\.0), [ParameterAddress(sheet: "coast", key: "heading")])
+        XCTAssertEqual(changed.map(\.1), [.text("Native")])
+        view.choose("1", on: shown.axes[0])
+        view.choose("2", on: shown.axes[0])
+        XCTAssertEqual(chosen, ["columns-1"], "the current one switches nothing")
     }
 }
 

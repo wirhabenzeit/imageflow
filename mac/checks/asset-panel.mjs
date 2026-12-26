@@ -66,7 +66,7 @@ const pending = new Map();
 function start() {
   child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', join(work, 'run'), '--user-data', join(work, 'data'), '--copies', copies, '--book', folder,
     '--use-mock-keychain', '--disable-background-networking', '-ApplePersistenceIgnoreState', 'YES'],
-  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: library },
+  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: library },
     stdio: ['pipe', 'ignore', 'pipe'] });
   createInterface({ input: child.stderr }).on('line', line => {
     if (!line.startsWith('TEST ')) { log += line + '\n'; return; }

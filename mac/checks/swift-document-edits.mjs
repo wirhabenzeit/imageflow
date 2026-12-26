@@ -19,24 +19,7 @@ const watch = `(() => {
   }
   return JSON.stringify(window.__shown);
 })()`;
-/** A place where the page takes a photo, by asking its own drag bridge. */
-const dropPlace = id => `(async () => {
-  const drag = window.__imageflowDrag, frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
-  if (!drag || !frame) return 'null';
-  const rect = frame.getBoundingClientRect();
-  let found = null;
-  for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
-    drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
-    // Turns of the page's loop, not timers: WebKit gives a window behind a locked screen one of those a second, and no frame.
-    for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
-    const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
-    if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
-  }
-  drag.cancel();
-  return JSON.stringify(found);
-})()`;
-
-/** Without what the service writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
+/** Without what the rules leave away: an empty record, and the id a book gets when it is first saved. */
 const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
   : value;
@@ -124,52 +107,32 @@ export function windowOf(tell, until) {
       const definition = allowedChoices.find(one => one !== current && one !== '__blank__' && spans[choices.indexOf(one)] === spans[choices.indexOf(current)]);
       return definition && { sheet, id, definition, current };
     }),
-    /** A photo on a page, and where; `any` is the id of a photo to look with. */
-    findPhoto: async () => {
-      const [any] = Object.keys((await tell({ cmd: 'assets', op: 'state' })).photoPlaces);
+    /** The boxes for photos on the sheet in the editor, as the page says them: the middle, and the height, as parts of the sheet. */
+    async photoBoxes() {
+      const boxes = await until('the boxes of the sheet', async () => { const { livePhotoBoxes } = await tell({ cmd: 'assets', op: 'peek' }); return livePhotoBoxes.length && livePhotoBoxes; }, 2).catch(() => []);
+      return boxes.filter(([, , width, height]) => width > .05 && height > .05).map(([x, y, width, height]) => [x + width / 2, y + height / 2, height]);
+    },
+    /** A photo on a page, and where. */
+    findPhoto() {
       return window.find(async (sheet, id) => {
         if (!Object.values((await tell({ cmd: 'assets', op: 'state' })).photoPlaces).some(places => places.includes(sheet))) return undefined;
-        const place = await evaluate(dropPlace(any));
         // The sheet may be scrolled: not every point of it can be clicked.
-        for (const part of place ? [0, -0.3, 0.3] : []) {
+        for (const place of await window.photoBoxes()) for (const part of [0, -0.3, 0.3]) {
           const point = [place[0], place[1] + part * place[2]];
           if (await window.opensCrop(point)) return { sheet, id, place: point };
         }
       });
     },
     bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
-    /** A click as the view gets it; WebKit's gives checks no way in, so there it is one that the page is told of. */
-    async click(x, y) {
-      try { await tell({ cmd: 'surface', click: true, x, y }); return true; }
-      catch (error) { if (error.message !== 'no document surface') throw error; }
-      await evaluate(`(() => {
-        const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, detail: 1, pointerId: 1, isPrimary: true };
-        const target = document.elementFromPoint(at.clientX, at.clientY);
-        for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) target.dispatchEvent(new Kind(type, at));
-        return 'true';
-      })()`);
-      return false;
-    },
-    /** A press on the page, moved to another place and let go there; for WebKit the page is told of it. */
+    /** A click as the view gets it. */
+    click: (x, y) => tell({ cmd: 'surface', click: true, x, y }),
+    /** A press on the page, moved to another place and let go there. */
     async drag(from, to) {
       const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-      const moves = [['down', from], ['drag', middle], ['drag', to], ['up', to]];
-      const underWay = () => until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
-      try {
-        for (const [mouse, { x, y }] of moves) {
-          // Let go once the page has drawn the photo under way, as any hand would.
-          if (mouse === 'up') await underWay();
-          await tell({ cmd: 'surface', mouse, x, y });
-        }
-        return;
-      } catch (error) { if (error.message !== 'no document surface') throw error; }
-      for (const [mouse, { x, y }] of moves) {
-        if (mouse === 'up') await underWay();
-        await evaluate(`(() => {
-          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
-          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
-          return 'true';
-        })()`);
+      for (const [mouse, { x, y }] of [['down', from], ['drag', middle], ['drag', to], ['up', to]]) {
+        // Let go once the page has drawn the photo under way, as any hand would.
+        if (mouse === 'up') await until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
+        await tell({ cmd: 'surface', mouse, x, y });
       }
     },
     /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
@@ -180,17 +143,7 @@ export function windowOf(tell, until) {
       return { menu, place };
     },
     /** A press of the other button of the mouse, which asks for the menu of what is there. */
-    async rightClick(x, y) {
-      try { await tell({ cmd: 'surface', mouse: 'right', x, y }); }
-      catch (error) {
-        if (error.message !== 'no document surface') throw error;
-        await evaluate(`(() => {
-          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, cancelable: true, button: 2 };
-          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent('contextmenu', at));
-          return 'true';
-        })()`);
-      }
-    },
+    rightClick: (x, y) => tell({ cmd: 'surface', mouse: 'right', x, y }),
     async opensCrop([x, y]) {
       if (!await window.click(x, y).then(() => true, () => false)) return false;
       const opened = await until('', async () => await window.bar() === 'crop', 3).catch(() => false);
@@ -211,7 +164,7 @@ export function windowOf(tell, until) {
       const strip = await tell({ cmd: 'assets', op: 'state' });
       return window.find(async (sheet, id) => {
         const photo = Object.keys(strip.photoPlaces).find(one => !strip.photoPlaces[one].includes(sheet));
-        const place = photo && await evaluate(dropPlace(photo));
+        const [place] = photo ? await window.photoBoxes() : [];
         return place && { sheet, id, photo, place };
       });
     },
@@ -303,7 +256,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const { ids } = await window.settled(), sheet = ids.indexOf('title');
     if (sheet < 0) return console.log('     (only the starter has a heading at a known place)');
     await window.select(sheet);
-    if (!await window.click(0.73, 0.83)) return console.log('     (WebKit takes no keys from a check)');
+    await window.click(0.73, 0.83);
     await until('the text is open', async () => await window.bar() === 'text', 10);
     await until('typing', async () => (await state()).typing, 5);
     const { number } = await state(), before = await project();
@@ -758,16 +711,19 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const one = await window.typeInInspector();
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(one.value)));
   });
-  await check('edits: closed while the page still has two drops to tell, both are in the book', async () => {
-    const one = await window.findDrop(), { photoPlaces } = await tell({ cmd: 'assets', op: 'state' });
-    const other = Object.keys(photoPlaces).find(photo => photo !== one.photo && !photoPlaces[photo].includes(one.sheet));
-    const { number } = await state();
+  await check('edits: closed while the page still has two edits to tell, both are in the book', async () => {
+    const { id, place: [x, y] } = await window.findPhoto();
+    await window.finishCrop();
+    await window.settled();
+    const { number } = await state(), before = boxesOf(sheetOf(await project(), id));
     // As while the template is read, or the app is busy.
     await window.evaluate(requests({ delay: 700 }));
-    for (const photo of [one.photo, other]) assert.equal((await window.drop({ ...one, photo })).dropped, true);
+    for (const title of ['Rotate Right', 'Flip Vertically']) await window.chooses(() => window.rightClick(x, y), title);
     assert.equal((await state()).number, number, 'the app knows of neither');
-    // The second is where the first was: what counts is the last one.
-    assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));
+    const after = boxesOf(sheetOf(await reopen(), id)), box = Object.keys(before).find(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+    assert.ok(box, 'the photo was turned');
+    assert.equal(after[box].rotation, ((before[box].rotation ?? 0) + 90) % 360);
+    assert.notEqual(!!after[box].mirror, !!before[box].mirror);
   });
 }
 

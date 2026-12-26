@@ -93,5 +93,5 @@ export async function printBook(url: string, fontNames: string[], signal: AbortS
   });
 }
 
-// Saved and staged by the Electron-free half (export-pdf.ts), which the native document service shares.
+// Saved and staged by the Electron-free half (export-pdf.ts).
 export { savePdf };

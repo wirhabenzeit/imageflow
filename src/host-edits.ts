@@ -2,8 +2,8 @@
 // src/project-commands.ts, and the app tells it what each edit changed, whoever made it. The page then shows its book with
 // that change instead of loading the book again. mac/README.md, "Edits from the page", describes the whole.
 //
-// Two ways lead here: the app's changes, one after the other, and the document service's whole books (`projectChanged`),
-// which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
+// Two ways lead here: the app's changes, one after the other, and whole books read from the app (`projectChanged`), which
+// bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
 import type { HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
 import type { PageChannel } from './page-channel';
@@ -72,7 +72,7 @@ type Service = {
   tellStatus(status: Status): void;
 };
 
-/** `service`: how the page asks the document service, whose answers for the book it loaded hold for every change of it. */
+/** `service`: how the page reads the whole book. What it answers for a book holds for every change of that book. */
 export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' | 'event'>, service: Service) {
   /** What the page shows: `revision` is the app's name of the book, `shown.id` the one of its drawing. */
   let shown: ProjectSummary | undefined, revision: string | undefined, order = -1;
@@ -160,7 +160,7 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
       // A change asked before the service had answered for the book it changed.
       if (first && shown && shown.id !== next.project && patched.has(shown.id)) service.tellStatus({ ...next, project: shown.id });
     },
-    /** What the editor is to hear of a change the document service tells: nothing of a book the page has, or is past. */
+    /** What the editor is to hear of a whole book that was read: nothing of a book the page has, or is past. */
     changes(change: ProjectChange): ProjectChange[] {
       // Said again with the book that comes: the one that is being read may turn out to be old.
       if ('building' in change) return [];

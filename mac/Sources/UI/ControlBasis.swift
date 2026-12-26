@@ -2,7 +2,7 @@ import Foundation
 
 /// What a control was showing when the user began to change it: which book, and what its value belonged to there. The change is meant for that.
 public struct ControlBasis: Equatable, Sendable {
-    /// The app's own revision of the book; nil where the document service edits it.
+    /// The app's own revision of the book.
     public let revision: String?
     public let spread: String
     public let page: String?

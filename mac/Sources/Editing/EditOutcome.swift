@@ -52,10 +52,10 @@ public struct EditReport: Equatable, Sendable {
     }
 }
 
-/// The book as the document service has to show it: what the session will save, before it does.
+/// The book as the window has to show it: what the session will save, before it does.
 public struct FollowerBook: Equatable, Sendable {
     /// Orders the states of one open book: of two, the one with the higher number is the later one, whatever changed the book. So whoever
-    /// has one already leaves out any with a lower number. It is for the app and no part of what the service is sent; the count starts
+    /// has one already leaves out any with a lower number. The count starts
     /// anew when the book is opened again.
     public let number: Int
     /// `revision.id` has the form the render routes want.
@@ -65,7 +65,7 @@ public struct FollowerBook: Equatable, Sendable {
     public let photos: Data
     /// What Undo and Redo offer. It can change while the book stays, which is then a book with the revision of the one before.
     public let history: BookHistoryState
-    /// The two files are not enough: texts, sources or the template are others, which the service reads from the folder. So the app has the
+    /// The two files are not enough: texts, sources or the template are others, which are read from the folder. So the app has the
     /// queue save first (`EditQueue.saveNow`). A photo is no reason, whichever file it is: whoever follows the photos says how they are.
     public let needsReload: Bool
     public let snapshot: BookSnapshot
@@ -143,7 +143,7 @@ public struct EditRefusal: Error, Equatable, Sendable {
 }
 
 extension FollowerBook {
-    /// Whether an edit changed more than the service can take from the two files. `withProjectFiles` of desktop/project.ts takes the
+    /// Whether an edit changed more than the two files say. They hold the
     /// layout, the title and settings, how photos are described, and that sources are gone; what it has loaded of the others stays as it was.
     /// If the rules cannot say what changed, everything is read again.
     static func needsReload(_ paths: [String], from before: BookSnapshot, to after: BookSnapshot, _ rules: SwiftBookRules) async -> Bool {

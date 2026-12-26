@@ -88,25 +88,6 @@ void IFSetBrowserProxy(NSView *view, NSDictionary<NSString *, NSString *> *proxy
   }
 }
 
-void IFDeleteSessionCookie(const char *url, const char *name) {
-  if (!NSThread.isMainThread || !gCEFInitialized || gCEFStopping || !url || !*url || !name || !*name) return;
-  @autoreleasepool {
-    cef_string_t cefURL{}, cefName{};
-    IFSetCefString(&cefURL, url);
-    IFSetCefString(&cefName, name);
-    for (IFCefBrowserBox *box in gBoxes) {
-      if (!box.contextReady || !box.context) continue;
-      cef_cookie_manager_t *manager = box.context->get_cookie_manager(box.context, nullptr);
-      if (!manager) continue;
-      // Nothing waits for the deletion, so no callback.
-      manager->delete_cookies(manager, &cefURL, &cefName, nullptr);
-      IFHPRelease(manager);
-    }
-    cef_string_clear(&cefURL);
-    cef_string_clear(&cefName);
-  }
-}
-
 void IFEditorCookieNames(void (^completion)(NSArray<NSString *> *)) {
   if (!gCEFInitialized || gCEFStopping) return completion(@[]);
   NSMutableArray<NSString *> *found = [NSMutableArray array];

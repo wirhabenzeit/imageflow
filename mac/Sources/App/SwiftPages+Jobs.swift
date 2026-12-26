@@ -23,7 +23,7 @@ extension SwiftPages {
         }
         var timeoutMs = idleMs + 30_000
         var reply = await host.open(OpenHiddenPageRequest(page: page, script: Self.wait, timeoutMs: timeoutMs, maxLength: 1000, url: BookPageServer.origin + "/render/" + book.id + view,
-                                                          network: try await prepare(page, BookPageServer.origin + "/render/" + book.id).network, print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
+                                                          network: try network(of: BookPageServer.origin + "/render/" + book.id), print: print, maxRequests: Self.maxRequests)) { [weak self] url, upload in
             guard let self else { throw CancellationError() }
             return try await self.answer(url, upload)
         }
@@ -97,7 +97,7 @@ extension SwiftPages {
             let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: "window.imageflowPreparePrint().then(JSON.stringify)", timeoutMs: Self.printMs, maxLength: Self.maxLength))
             let text = try Self.value(said, timedOut: "Timed out preparing the PDF.", crashed: "The PDF could not be prepared: the renderer process of its page ended.")
             let plan = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(PrintPlan.self, from: Data(text.utf8)) }.value
-            // As Playwright's `page.pdf` turns mm into inches (mac/service/pages.ts), so that both make the same paper.
+            // As Playwright's `page.pdf` turns mm into inches (desktop/export-pdf.ts), so that both apps make the same paper.
             let inches = { (mm: Double) -> Double in mm * 3.78 / 96 }
             let made = await host.print(PrintHiddenPageRequest(page: page, path: printed.path, timeoutMs: Self.printMs, paperWidthInches: inches(plan.outputWidth),
                                                                paperHeightInches: inches(plan.height), scale: 1, preferCSSPageSize: true, printBackground: true))

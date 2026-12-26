@@ -4,8 +4,6 @@ import ImageFlowEditing
 import ImageFlowUI
 
 /// The sidebar beside the canvas, and the book edits it makes: move, swap, undo and redo.
-/// One edit runs at a time. It waits for the live editor to finish, then goes to the document service; while it
-/// runs the sidebar shows as busy and ignores further edits.
 @MainActor
 final class SidebarController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
@@ -15,16 +13,6 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private var pane: SidePane { split.sidebar }
     private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
 
-    private struct Edit {
-        let op: String
-        let sheet: Int
-        let target: Int
-        let spread: String
-        /// The format a "format" edit chooses.
-        var format: String? = nil
-    }
-    private var edit: Edit? { didSet { book.chromeChanged() } }
-    var busy: Bool { edit != nil }
     /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
     private(set) var dirtyIDs = Set<String>()
 
@@ -55,8 +43,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.perform(op, sheet: self.book.requested)
         }
-        // The Book settings section commits through the inspector's own edit path: one undoable step, queued
-        // exactly like any other edit (the live editor finishes first).
+        // The Book settings section commits through the inspector's own edit path: one undoable step.
         list.bookSettings.onChangeParameter = { [weak self] target, value, basis in
             self?.commitBookSetting(target, value, basis)
         }
@@ -71,39 +58,29 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         }
     }
 
-    /// The book's format from the Book settings' Format selector (Electron's changeFormat): queued like any other
-    /// edit, so the live editor finishes first; a choice that could not run shows the format the book still has.
+    /// The book's format from the Book settings' Format selector. A choice that could not run shows the format the book still has.
     private func commitFormat(_ format: String) {
-        guard book.acceptsEdits, !busy, !book.inspector.busy, let state,
-              state.ids.indices.contains(book.requested) else {
-            list.bookSettings.revert()
+        let settings = list.bookSettings, editing = book.editing
+        guard book.acceptsEdits, let state, state.ids.indices.contains(book.requested) else {
+            settings.revert()
             NSSound.beep()
             return
         }
-        if let editing = book.editing {
-            let settings = list.bookSettings, label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format
-            let shown = settings.basis?.book
-            return editing.begin {
-                // As any setting of the whole book, it is the same one in any book.
-                if await editing.edit([.selectFormat(ExactString(format))], label: "Format changed to " + label, basedOn: shown, ifStale: .apply) { return }
-                settings.revert()
-            }
+        let label = settings.state?.formats?.options.first { $0.id == format }?.label ?? format, shown = settings.basis?.book
+        editing.begin {
+            // As any setting of the whole book, it is the same one in any book.
+            if await editing.edit([.selectFormat(ExactString(format))], label: "Format changed to " + label, basedOn: shown, ifStale: .apply) { return }
+            settings.revert()
         }
-        edit = Edit(op: "format", sheet: book.requested, target: book.requested, spread: state.ids[book.requested],
-                    format: format)
-        book.cancelSettling()
-        sync()
-        book.advance()
     }
 
     /// A book setting from the sidebar's Book settings section: the inspector's own parameter edit, whose scope
     /// is the document, so it saves as one undoable step exactly as the inspector's does.
     private func commitBookSetting(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
-        guard book.acceptsEdits, !busy, !book.inspector.busy, book.inspector.inspectorSheet != nil else {
+        guard book.acceptsEdits, book.inspector.inspectorSheet != nil else {
             // A commit that could not run must not keep showing the value nothing took.
             list.bookSettings.revert()
-            if let editing = book.editing { editing.refuse(InspectorController.notTaken) } else { NSSound.beep() }
-            return
+            return book.editing.refuse(InspectorController.notTaken)
         }
         book.inspector.perform(target, value: value, basis: basis)
     }
@@ -112,7 +89,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     /// same document parameters the inspector does, whichever sheet the state describes.
     func applyBookSettings(_ state: InspectorForm, revision: String? = nil) {
         // As in the Inspector: controls that go enter what they hold back first.
-        if book.editing != nil, !list.bookSettings.keepsControls(for: state) { list.bookSettings.commitPending() }
+        if !list.bookSettings.keepsControls(for: state) { list.bookSettings.commitPending() }
         list.bookSettings.apply(state, revision: revision)
     }
 
@@ -168,7 +145,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         focusModeItem.keyEquivalentModifierMask = [.option, .command]
         focusModeItem.target = book
         book.installPresentation(menu: view)
-        if book.editing != nil { DocumentMenu.addFullScreen(to: view) }
+        DocumentMenu.addFullScreen(to: view)
         menu.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = view
     }
 
@@ -225,12 +202,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
-        list.canStartBook = book.editing != nil && state.isWithoutSpreads
-        list.update(items: book.canvas.document.sheets, state: state, selection: book.requested, busy: busy)
+        list.canStartBook = state.isWithoutSpreads
+        list.update(items: book.canvas.document.sheets, state: state, selection: book.requested)
     }
 
     func navigate(_ index: Int, animated: Bool = false) {
-        guard !busy, book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
+        guard book.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
         book.inspector?.asset.hide()
         book.select(index)
         book.canvas.focusSheetForEditing(index, animated: animated)
@@ -238,118 +215,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     }
 
     func perform(_ op: String, sheet: Int, target: Int? = nil) {
-        guard book.acceptsEdits, !busy, let state else { return }
-        if let editing = book.editing { return book.edit(op, sheet: sheet, target: target ?? sheet, in: editing) }
-        guard state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
-        edit = Edit(op: op, sheet: sheet, target: target ?? sheet, spread: state.ids[sheet])
-        book.cancelSettling()
-        sync()
-        book.advance()
-    }
-
-    /// An edit of the sidebar that has not been sent, as the window tells of it when the service ends; one the service
-    /// holds (`sending` is a sidebar command) is told with that request instead.
-    func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
-        guard let edit, DocumentCoordinator.Operation.heldBack(by: [.sidebar], whileSending: operation) else { return nil }
-        let names = ["move": "Move Spread", "swap": "Swap Pages", "undo": "Undo", "redo": "Redo", "add": "Add Spread",
-                     "duplicate": "Duplicate Spread", "delete": "Delete Spread", "start": "Move Spread to Start",
-                     "end": "Move Spread to End", "format": "The format change"]
-        return .notSent((names[edit.op] ?? "Your last change to the spreads") + " was not applied")
-    }
-
-    func sendEdit() {
-        guard let edit else { return }
-        let (sheet, spread, revision) = (edit.sheet, edit.spread, book.currentRevision)
-        switch edit.op {
-        case "move":
-            book.sendSidebarEdit(sheet, MoveSpreadRequest(sheet: sheet, spread: spread, revision: revision, target: edit.target))
-        case "swap": book.sendSidebarEdit(sheet, SwapSpreadPagesRequest(sheet: sheet, spread: spread, revision: revision))
-        case "undo": book.sendSidebarEdit(sheet, UndoRequest(sheet: sheet, spread: spread, revision: revision))
-        case "redo": book.sendSidebarEdit(sheet, RedoRequest(sheet: sheet, spread: spread, revision: revision))
-        case "add": book.sendSidebarEdit(sheet, AddSpreadRequest(sheet: sheet, spread: spread, revision: revision))
-        case "duplicate": book.sendSidebarEdit(sheet, DuplicateSpreadRequest(sheet: sheet, spread: spread, revision: revision))
-        case "delete": book.sendSidebarEdit(sheet, DeleteSpreadRequest(sheet: sheet, spread: spread, revision: revision))
-        case "start": book.sendSidebarEdit(sheet, MoveSpreadToStartRequest(sheet: sheet, spread: spread, revision: revision))
-        case "end": book.sendSidebarEdit(sheet, MoveSpreadToEndRequest(sheet: sheet, spread: spread, revision: revision))
-        case "format":
-            book.sendSidebarEdit(sheet, ChangeFormatRequest(sheet: sheet, spread: spread, revision: revision,
-                                                            format: edit.format ?? ""))
-        default: fail("Unknown sidebar edit: \(edit.op)")
-        }
-    }
-
-    func fail(_ message: String) {
-        edit = nil
-        sync()
-        book.report(message)
-        NSSound.beep()
-    }
-
-    /// The coordinator already reported the failure; drop the pending edit and alert, without reporting twice.
-    func abandon(_ message: String) {
-        edit = nil
-        sync()
-        NSSound.beep()
-    }
-
-    func receive(_ result: Result<BookEdit, ServiceFailure>) {
-        guard edit != nil else { return }
-        let reply: BookEdit
-        switch result {
-        case .success(let value): reply = value
-        case .failure(let failure):
-            fail(failure.message)
-            return
-        }
-        // A quick action changes the set of sheets (an added or deleted spread), so the reply is consistent when
-        // it agrees with the previews and names a sheet, not when it is a permutation of the previous order.
-        let (next, urls, selected) = (reply.sidebar, reply.previews, reply.sheet)
-        guard let previous = state, next.ids.count == urls.count,
-              next.ids.indices.contains(selected) || (next.ids.isEmpty && selected == 0),
-              Set(previous.ids).count == previous.ids.count,
-              previous.ids.count == book.canvas.document.sheets.count else {
-            fail("The document service sent an inconsistent sidebar state.")
-            return
-        }
-        // Previews stay with their spread. The service names the spreads whose output changed; history conservatively
-        // names every spread, so undoing a swap after navigating elsewhere refreshes the spread it changed too.
-        let old = Dictionary(uniqueKeysWithValues: zip(previous.ids, book.canvas.document.sheets))
-        let nextIDs = Set(next.ids)
-        for id in reply.affectedSpreadIDs where nextIDs.contains(id) { dirtyIDs.insert(id) }
-        for id in next.ids where old[id]?.isReadable != true {
-            dirtyIDs.insert(id)
-        }
-        if next.ids.indices.contains(selected) { dirtyIDs.insert(next.ids[selected]) }
-        state = next
-        self.edit = nil
-        // A saved edit whose template cannot be read says so.
-        if let message = reply.message { book.report(message) }
-        book.previewURLs = urls
-        book.currentRevision = reply.revision
-        book.requested = selected
-        if book.canvas.document.sheets.count != next.ids.count {
-            book.canvas.document.selection = -1
-        } else {
-            book.canvas.document.selection = selected
-        }
-        let before = book.canvas.document.sheets.map(\.id)
-        // A sheet that keeps its identity keeps its item; a sheet that did not exist before (an added or
-        // duplicated spread) starts as a placeholder at its preview file, which the preview pass renders.
-        let reference = book.canvas.document.sheets.first?.pixelSize ?? CGSize(width: 2400, height: 1600)
-        book.showItems(next.ids.enumerated().map { index, id in
-            old[id] ?? SheetItem(url: book.previewFile(index), placeholderSize: reference)
-        })
-        // While the window is closing this reply only drains the queued edit: no reorder animation, no
-        // navigation and no preview pass on the way out.
-        guard !book.coordinator.isClosing else { return }
-        // Slide the sheets to their new places and scroll there, instead of jumping.
-        book.canvas.document.animateReorder(from: before)
-        if next.ids.indices.contains(selected) {
-            navigate(selected, animated: true)
-        } else {
-            sync()
-        }
-        refresh(urls, ids: next.ids, first: min(selected, max(0, next.ids.count - 1)))
+        guard book.acceptsEdits else { return }
+        book.edit(op, sheet: sheet, target: target ?? sheet)
     }
 
     func previewReady(_ index: Int) {
@@ -366,11 +233,5 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func isPreviewOwed(_ index: Int) -> Bool {
         guard let state, state.ids.indices.contains(index) else { return false }
         return dirtyIDs.contains(state.ids[index])
-    }
-
-    private func refresh(_ urls: [String], ids: [String], first: Int) {
-        let dirty = Set(ids.indices.filter { dirtyIDs.contains(ids[$0]) })
-        guard !dirty.isEmpty else { return }
-        book.beginPreviewPass(urls, first: first, refreshing: dirty)
     }
 }

@@ -4,8 +4,7 @@ import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowUI
 
-/// The two sections of the Inspector with what layout changes set aside on the sheet it shows, in a window whose book the app edits itself. The list comes from the
-/// book, not from the document service. What Electron's Inspector does beyond it, dragging an item onto the page, is not here.
+/// The two sections of the Inspector with what layout changes set aside on the sheet it shows, as the book has them. What Electron's Inspector does beyond it, dragging an item onto the page, is not here.
 @MainActor
 final class InspectorKept {
     private unowned let book: BookWindowController
@@ -28,9 +27,8 @@ final class InspectorKept {
     func items(in view: KeptContents) -> [KeptContent.Item] { shown?.content.items.filter { ($0.displaced != nil) == (view === replaced) } ?? [] }
 
     func show(_ sheet: String) {
-        guard let editing = book.editing else { return }
         asked += 1
-        let number = asked
+        let number = asked, editing = book.editing
         Task { [weak self] in
             let answer = try? await editing.queue.keptContent(of: ExactString(sheet))
             guard let self, number == self.asked else { return }
@@ -93,7 +91,8 @@ final class InspectorKept {
         send(.discardKept(item, of: ExactString(shown.sheet)), label + (item.displaced != nil ? " discarded" : " removed from " + from), .apply)
     }
     private func send(_ operation: EditOperation, _ label: String, _ rule: EditRequest.StaleRule) {
-        guard let editing = book.editing, let shown, !isBusy else { return }
+        guard let shown, !isBusy else { return }
+        let editing = book.editing
         guard book.acceptsEdits else { return editing.refuse(InspectorController.notTaken) }
         isBusy = true
         refresh()

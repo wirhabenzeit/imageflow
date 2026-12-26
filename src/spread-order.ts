@@ -71,30 +71,3 @@ export function spreadSelectionOrder(spreads: SpreadState[], ids: readonly strin
   if (!valid(ordered) || ordered.every((spread, i) => spread.id === spreads[i].id)) return;
   return ordered;
 }
-
-/** What moving one spread can do: whether any other position takes it, and what `spreadSelectionOrder` does for it alone. */
-export type SpreadMoves = { movable: boolean; up: boolean; down: boolean; start: boolean; end: boolean };
-
-/**
- * The moves of every spread, by index, as asking `spreadOrder` for each target and `spreadSelectionOrder` for each
- * direction would tell, in time linear in the book's length. A position rule distinguishes only the opening, the interior
- * and the closing, and a move shifts the spreads between its two positions by one. So only the moved spread and the two at
- * either end of the book can come under another rule, and one interior target stands for all of them.
- */
-export function spreadMoves(spreads: SpreadState[], template: Book): SpreadMoves[] {
-  const count = spreads.length;
-  const footprints = spreads.map((spread) => layoutFootprint(spread, template.spreads));
-  const allowed = (spread: number, at: number) => spanAllowedAt(footprints[spread].span, at, count, template.format, footprints[spread].sides);
-  const misplaced = footprints.map((_, index) => !allowed(index, index));
-  const ends = [0, 1, count - 2, count - 1].filter((index) => index >= 0 && index < count);
-  const valid = (from: number, to: number) => [from, ...ends].every((spread) => misplaced[spread] || allowed(spread,
-    spread === from ? to : spread < from && spread >= to ? spread + 1 : spread > from && spread <= to ? spread - 1 : spread));
-  return spreads.map((_, from) => {
-    const can = (to: number) => to >= 0 && to < count && to !== from && valid(from, to);
-    // The nearest position to that end which the format allows; where that is its own place, there is nothing to do.
-    const nearest = (positions: number[]) => positions.find((to) => to === from || valid(from, to));
-    const start = nearest(count > 2 ? [0, 1] : [0]), end = nearest(count > 2 ? [count - 1, count - 2] : [count - 1]);
-    return { movable: [0, 1, 2, count - 2, count - 1].some(can), up: can(from - 1), down: can(from + 1),
-      start: start !== undefined && start !== from, end: end !== undefined && end !== from };
-  });
-}

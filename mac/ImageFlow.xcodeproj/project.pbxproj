@@ -346,7 +346,6 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native;
 				PRODUCT_NAME = ImageFlow;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_CEF;
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
 			};
 			name = Debug;
@@ -374,7 +373,6 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native;
 				PRODUCT_NAME = ImageFlow;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_CEF;
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
 			};
 			name = Release;

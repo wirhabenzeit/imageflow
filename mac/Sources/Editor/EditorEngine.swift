@@ -10,20 +10,17 @@ struct EditorError: LocalizedError {
 typealias EditorAnswer = @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?
 
 /// The embedded browser that runs the React editor over the selected sheet and renders sheet previews.
-/// build.sh compiles exactly one implementation: CEFEngine (default) or WebKitEngine (`--webkit`), and each
-/// defines `makeEditorEngine()`.
+/// `CEFEngine` is the one implementation.
 @MainActor
 protocol EditorEngine: AnyObject {
     var name: String { get }
-    /// Whether a click on a sheet's preview can be replayed into the editor once it is ready.
-    var forwardsClicks: Bool { get }
     /// Called once before `NSApplication.shared` is first used. Throws why the engine cannot run.
     func start() throws
     /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
     /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
     /// to its page and back; closing it when the view closes is the caller's. `sites`: its pages load nothing but what the app serves and these
     /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers https://editor and
-    /// https://render, off the main thread; nil where a service listens at `url`.
+    /// https://render, off the main thread; nil for a page that asks for neither.
     func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView?
     /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
     func closeEditorView(_ view: NSView)
@@ -35,8 +32,12 @@ protocol EditorEngine: AnyObject {
     func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data
     /// A renderer for full-resolution previews, whose pages get what they load from `source`.
     func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer
-    /// Takes the session cookie of a book whose servers stop out of any store that outlives the book's views.
-    func removeSessionCookie(base: URL, name: String)
+    /// Pages that are never shown.
+    func makeHiddenPages() -> HiddenPageHost
+    /// The page at `url` in a view that fills a window, sharp on its screen. The rest is as for `makeEditorView`, and `closeEditorView` closes it.
+    func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView?
+    /// The view has another size or is on another screen.
+    func presentationMoved(_ view: NSView, scale: CGFloat)
     func stop()
     /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
     func exposeChannelToFrames(_ view: NSView)
@@ -45,17 +46,12 @@ protocol EditorEngine: AnyObject {
 /// Where the pages that draw previews get what they load.
 @MainActor
 protocol PreviewSource: AnyObject {
-    /// Where they are opened; nil without an engine that has hidden pages.
-    var pages: HiddenPageHost? { get }
-    /// The page is about to show the render at `url`: its address there, and the sites it may reach.
-    func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String])
-    func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
-    /// What answers in place of `load`, where that needs nothing of the main thread.
-    var answer: HiddenPageAnswer? { get }
-    /// The page is closed, or never was.
-    func release(_ page: String)
-    /// For an engine that loads renders from where the editor's page is: the session the render origin requires.
-    var session: (base: URL, cookieName: String, secret: String)? { get }
+    /// Where they are opened.
+    var pages: HiddenPageHost { get }
+    /// The sites that a page may reach which is about to show the render at `url`. Throws if there is no such render any more.
+    func network(of url: String) throws -> [String]
+    /// What answers the page, off the main thread.
+    var answer: HiddenPageAnswer { get }
 }
 
 @MainActor
@@ -65,10 +61,9 @@ protocol PreviewRenderer: AnyObject {
     /// `waitForPictures` pictures it once they are done, or their time is up.
     func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview
     /// Captures multiple layout preview tiles from one batch render URL, keyed by each tile's choice
-    /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off, together
-    /// with the marked text targets the layouts draw. Without `waitForPictures`, a picture the template draws (a map) that is not kept
-    /// from before is left out, and the result says so (`isOwed`), where the engine can do that. A batch whose task is cancelled ends soon.
-    func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult
+    /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off. Without `waitForPictures`, a picture the template draws (a map) that is not kept
+    /// from before is left out, and the result says so (`isOwed`). A batch whose task is cancelled ends soon.
+    func tiles(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult
     /// Returns when a batch that is drawn may be pictured.
     var beforePictured: (@MainActor () async -> Void)? { get set }
     func close() async
@@ -153,25 +148,9 @@ struct PreviewTile: Equatable {
     let rect: CGRect
 }
 
-/// One standalone marked text a layout draws on the page, as the layout preview geometry reports it:
-/// the layout choice it belongs to, the fields it edits, its page on a split sheet, its occurrence and
-/// its position on the page (for reading order). Box and element targets are not text rows, so only
-/// targets without an owner are sent.
-struct LayoutPreviewTarget: Equatable {
-    let spread: String
-    let edits: [String]
-    let page: String?
-    let occurrence: Int
-    let x: Double
-    let y: Double
-}
-
-/// What one batch layout preview capture produces: each choice's PNG (or already-decoded CGImage), and the text targets of every
-/// layout the page rendered.
+/// What one batch layout preview capture produces: each choice's picture.
 struct PreviewBatchResult {
-    let pngs: [String: Data]
-    var images: [String: CGImage]? = nil
-    let targets: [LayoutPreviewTarget]
+    let images: [String: CGImage]
     /// Some tiles lack a picture that their template draws.
     var isOwed = false
     /// What the page spent its time on, for the log.
@@ -221,8 +200,7 @@ struct PreviewSentinel {
     }
 }
 
-/// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`), shared by the CEF
-/// and WebKit renderers: the script that waits for every choice's tile to be rendered and reports where
+/// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`): the script that waits for every choice's tile to be rendered and reports where
 /// each landed, and the answer it returns. One batch page holds one container per choice —
 /// `.if-spread-container[data-spread="<choice id>"]`, ImageFlow's blank-page stand-in included as
 /// `"__blank__"` — each drawing the sheet it renders (`.if-sheet`, or `.if-cover-sheet` on the cover's
@@ -232,9 +210,8 @@ struct PreviewSentinel {
 enum PreviewBatch {
     /// The outcome of one ready-script poll.
     enum Answer {
-        /// Every tile rendered with fonts and images settled, at the measured rectangles, with the layouts'
-        /// standalone marked text targets.
-        case ready([PreviewTile], [LayoutPreviewTarget], PreviewBatchPage)
+        /// Every tile rendered with fonts and images settled, at the measured rectangles.
+        case ready([PreviewTile], PreviewBatchPage)
         /// The page reported a render failure.
         case failed(String)
         /// Still rendering, or still navigating to the asked URL; poll again.
@@ -263,24 +240,8 @@ enum PreviewBatch {
             tiles.append(PreviewTile(id: id, rect: CGRect(x: x, y: y, width: width, height: height)))
         }
         guard !tiles.isEmpty else { return .rendering }
-        var targets: [LayoutPreviewTarget] = []
-        if let list = object["targets"] as? [[String: Any]] {
-            for entry in list {
-                guard let spread = entry["spread"] as? String, !spread.isEmpty,
-                      let edits = entry["edits"] as? [String], !edits.isEmpty,
-                      !edits.contains(where: { $0.isEmpty }) else { continue }
-                let page = entry["page"] as? String
-                if let page, page != "left" && page != "right" { continue }
-                let occurrence = (entry["occurrence"] as? NSNumber)?.intValue ?? 0
-                let x = (entry["x"] as? NSNumber)?.doubleValue ?? 0
-                let y = (entry["y"] as? NSNumber)?.doubleValue ?? 0
-                guard x.isFinite, y.isFinite else { continue }
-                targets.append(LayoutPreviewTarget(spread: spread, edits: edits, page: page,
-                                                   occurrence: occurrence, x: x, y: y))
-            }
-        }
         let size = CGSize(width: (object["width"] as? NSNumber)?.doubleValue ?? 0, height: (object["height"] as? NSNumber)?.doubleValue ?? 0)
-        return .ready(tiles, targets, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
+        return .ready(tiles, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
     }
 
     /// The viewport width a batch starts at. The layout page lays its previews out in a four-column grid
@@ -382,20 +343,10 @@ enum PreviewBatch {
               tile.x >= 0 && tile.y >= 0 && tile.width >= 1 && tile.height >= 1 &&
               tile.x + tile.width <= page.width + 1 && tile.y + tile.height <= page.height + 1);
           if (!found.length) return JSON.stringify({ state: 'error', message: 'The rendered layouts are not visible.' });
-          const targets = (page && Array.isArray(geometry.targets) ? geometry.targets : [])
-            .filter((target) => target && !target.owner && Array.isArray(target.edits) && target.edits.length)
-            .map((target) => ({
-              spread: String(target.spread ?? ''),
-              edits: target.edits.map((edit) => String(edit)),
-              page: target.page === 'left' || target.page === 'right' ? target.page : null,
-              occurrence: Number.isFinite(Number(target.occurrence)) ? Number(target.occurrence) : 0,
-              x: Number(target.x) || 0, y: Number(target.y) || 0,
-            }))
-            .filter((target) => target.spread && target.edits.length);
           const marks = performance.getEntriesByType('mark').filter(({ name }) => name.startsWith('tiles.'));
           const start = marks.find(({ name }) => name === 'tiles.start')?.startTime ?? 0;
           const times = marks.map(({ name, startTime }) => name.slice(6) + ' ' + Math.round(startTime - start)).join(', ');
-          return JSON.stringify({ state: 'ready', tiles: found, targets, times, width: page.width, height: page.height,
+          return JSON.stringify({ state: 'ready', tiles: found, times, width: page.width, height: page.height,
             owed: !!document.querySelector('.if-rendered-image[data-rendered="pending"]') });
         })()
         """

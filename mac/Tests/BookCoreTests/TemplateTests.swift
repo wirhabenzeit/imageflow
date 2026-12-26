@@ -1,8 +1,8 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// What a template declares and what follows from it, for every template of the repository and one that declares everything
-/// (Generator/template.ts): as the TypeScript helpers of src/ have it.
+/// What a template declares and what follows from it, for every template of the repository and one that declares everything,
+/// as the TypeScript helpers of src/ have it.
 final class TemplateTests: XCTestCase {
     private static let files = Result { try read() }
     private func goldens() throws -> [Golden] { try Self.files.get() }
@@ -23,7 +23,7 @@ final class TemplateTests: XCTestCase {
         JSON.equal(made, expected) ? nil : "\(what): \(shown(made))\nnot \(expected.map(shown) ?? "nothing")"
     }
 
-    /// Single changes of the declarations: refused as the document service refuses them, at the same place, or read.
+    /// Single changes of the declarations: refused, at the place that was recorded, or read.
     /// Without the full run, the first change of each kind: the last name on its way, whether it is accepted, and the message.
     func testChecksAsTypeScript() throws {
         var sample = CaseSample()
