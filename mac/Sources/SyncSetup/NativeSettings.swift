@@ -27,7 +27,16 @@ public struct NativeSettings: Sendable {
                 onProblem("native-settings.json cannot be read, and is not written over")
                 throw Unreadable()
             }
-            if let object = Self.object(data) { values = object } else { aside = file.deletingLastPathComponent().appendingPathComponent(Self.asideName()) }
+            if let object = Self.object(data) { values = object } else {
+                // Two damaged files in the same instant must not share a name: the move would fail, and nothing could be set.
+                let folder = file.deletingLastPathComponent(), name = Self.asideName()
+                var candidate = folder.appendingPathComponent(name), number = 2
+                while (try? files.attributesOfItem(atPath: candidate.path)) != nil {
+                    candidate = folder.appendingPathComponent(name.replacingOccurrences(of: ".json", with: "-\(number).json"))
+                    number += 1
+                }
+                aside = candidate
+            }
         }
         change(&values)
         let data = try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys])
