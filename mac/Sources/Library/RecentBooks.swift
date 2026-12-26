@@ -61,7 +61,8 @@ public final class RecentBooks {
 
     /// The book was opened, or has this place, name or ID now. `isOpening`: it becomes the first.
     public func note(_ folder: URL, title: String, bookID: String?, isOpening: Bool = true, at time: Date = Date()) {
-        let bookID = bookID?.lowercased()
+        // As the file has it, which counts from another year and so keeps a little less of it.
+        let bookID = bookID?.lowercased(), time = Date(timeIntervalSince1970: time.timeIntervalSince1970)
         // The same place is the same book for the list, whatever is there now. One that has moved is known by its ID, unless the book that had it is still where it was: a copy the Finder made.
         let at = index(of: folder) ?? books.firstIndex { $0.bookID != nil && $0.bookID == bookID && !FileManager.default.fileExists(atPath: $0.folder.path) }
         guard at != nil || isOpening else { return }
