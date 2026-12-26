@@ -86,6 +86,8 @@ final class BookTrustQuestion {
     private func complete(_ question: Pending, trusted: Bool) {
         Self.active[ObjectIdentifier(question.sheet)] = nil
         if pending === question { pending = nil }
+        // Before the sheet ends: that calls its handler at once, which answers for a sheet that was taken away.
+        question.finish(trusted)
         if !question.didEndSheet {
             question.didEndSheet = true
             // Call `endSheet` unconditionally on `parent` (not only when `sheetParent === parent`)
@@ -97,6 +99,5 @@ final class BookTrustQuestion {
                 question.sheet.orderOut(nil)
             }
         }
-        question.finish(trusted)
     }
 }
