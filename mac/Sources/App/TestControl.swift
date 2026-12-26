@@ -892,7 +892,7 @@ final class TestControl {
         let sheet = command["sheet"] as? Int ?? book.requested
         switch command["op"] as? String {
         case "select": list.onSelect?(sheet)
-        case "key", "click":
+        case "press", "click":
             // A key to the list, or a click on a row with ⌘ or ⇧, by the way of real events.
             var flags: NSEvent.ModifierFlags = []
             if command["command"] as? Bool == true { flags.insert(.command) }

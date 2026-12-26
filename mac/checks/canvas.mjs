@@ -102,11 +102,11 @@ try {
   await listUntil('⌘-click adds a third', (s) => s.selected.join() === [a, b, d].join() && s.requested === 5);
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 5, command: true });
   await listUntil('⌘-click takes it away again', (s) => s.selected.join() === [a, b].join());
-  await app.inWindow({ cmd: 'sidebar', op: 'key', code: 125, characters: '\uF701', shift: true });
+  await app.inWindow({ cmd: 'sidebar', op: 'press', code: 125, characters: '\uF701', shift: true });
   await listUntil('⇧-down extends', (s) => s.selected.length === 3);
   await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 2 });
   await listUntil('a plain click selects one', (s) => s.selected.join() === a && s.requested === 2);
-  await app.inWindow({ cmd: 'sidebar', op: 'key', code: 0, characters: 'a', command: true });
+  await app.inWindow({ cmd: 'sidebar', op: 'press', code: 0, characters: 'a', command: true });
   let group = await listUntil('⌘A selects the spreads, not the cover', (s) => s.selected.length === s.ids.length - 1 && !s.selected.includes('.cover'));
   assert.equal(group.requested, 2, 'the sheet on show stays');
   console.log('ok   ⇧-click, ⌘-click, ⇧-arrows and ⌘A select several spreads, not the cover');
