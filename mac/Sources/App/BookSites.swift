@@ -31,6 +31,8 @@ final class BookSites {
     private let declarations: TemplatePages
     private var gate = TemplateGate()
     private var isAsking = false, isEnded = false
+    /// How often the user took the trust back, and whether that is being recorded.
+    private var withdrawals = 0, isWithdrawing = false
     /// What was allowed since the book was opened, nil if nothing was. It holds from the answer on: a look that read the record before the answer was in it must not ask again. In
     /// a book that is only read, which keeps nothing, it holds until the book is closed.
     private var answered: [String]?
@@ -58,12 +60,22 @@ final class BookSites {
 
     /// The user trusts the book no longer. It reaches nothing from here on, and they are asked again when it is opened the next time, or its template is another one.
     func stopTrusting() async throws {
+        // The gate first: no page starts another request while the rest is done, and nothing that has read the record before opens it again.
+        withdrawals += 1
+        isWithdrawing = true
+        allowed = []
+        reachable.set([])
+        var isRecorded = false
+        defer {
+            isWithdrawing = false
+            // Not recorded, the book is trusted as before, which the user is told.
+            if !isRecorded { lookSoon() }
+        }
         // Before the record is another one, which is looked at.
         if let template = await template() { gate.decline(template) }
         answered = nil
         try await session.stopTrustingTemplate()
-        allowed = []
-        reachable.set([])
+        isRecorded = true
         onChange?()
     }
 
@@ -81,11 +93,11 @@ final class BookSites {
     }
 
     private func decide() async {
-        guard !isEnded else { return }
-        let template = await template()
+        guard !isEnded, !isWithdrawing else { return }
+        let withdrawals = withdrawals, template = await template()
         var trust = TemplateTrust(await session.approvals)
         if let answered { trust = trust.trusting(answered) }
-        guard !isEnded else { return }
+        guard !isEnded, withdrawals == self.withdrawals else { return }
         let step = gate.look(at: template, trust), isOther = step.allowed != allowed
         allowed = step.allowed
         reachable.set(allowed)

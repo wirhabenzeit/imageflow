@@ -21,7 +21,7 @@ typedef NS_ENUM(NSInteger, IFHiddenPageAccess) {
 /// the result was over the limit and was left unread.
 typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable error, BOOL tooLarge);
 
-/// The page's owner. Set every block before the page is made; they are not changed afterwards.
+/// The page's owner. Set every block before the page is made; they are not changed afterwards, but for `proxy` by `setProxy`.
 @interface IFHiddenPageDelegate : NSObject
 /// What becomes of a request of the page. Called on CEF's IO thread.
 @property(nonatomic, copy) IFHiddenPageAccess (^access)(NSString *url, NSString *method);
@@ -76,6 +76,8 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 /// Loads another document in the page, which the delegate's `mayNavigate` must allow. `committed` is called again
 /// once it has arrived.
 - (void)load:(NSString *)url;
+/// Gives the page's context another `proxy`. A page that refuses it is closed.
+- (void)setProxy:(NSDictionary<NSString *, NSString *> *)proxy;
 /// Gives the page's viewport another size, in points.
 - (void)resize:(CGSize)size;
 /// A PNG of a rectangle of the page, in CSS pixels, at `scale` times the device scale. `completion` is called once,

@@ -60,6 +60,8 @@ struct HiddenPageFailure: LocalizedError {
 protocol HiddenPageHost: AnyObject {
     /// The folder the service named in its `hello` reply: the only one a page is printed into.
     var printFolder: String? { get set }
+    /// The sites that the open book may reach now, for pages of one. What is taken from them is closed to every page at once, also to one that is still being closed.
+    var sites: ReachableSites? { get set }
     /// The first job runs as soon as the document arrives, before it has been read: a script waits for what it needs.
     func open(_ request: OpenHiddenPageRequest, load: @escaping HiddenPageLoad) async -> HiddenPageReply
     func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply

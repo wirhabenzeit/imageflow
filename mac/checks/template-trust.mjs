@@ -29,7 +29,11 @@ async function checkTrust() {
   await mkdir(root, { recursive: true });
   const [key, cert] = ['key.pem', 'cert.pem'].map(name => join(root, name));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', key, '-out', cert], { stdio: 'ignore' });
-  const hit = (request, by = '') => hits.push({ site: request.headers.host.split('.')[0], where: new URL(request.url, 'https://x').searchParams.get('where') + by });
+  /** `at`: when the page asked, as it says itself, or else when the server heard of it. */
+  const hit = (request, by = '') => {
+    const query = new URL(request.url, 'https://x').searchParams;
+    hits.push({ site: request.headers.host.split('.')[0], where: query.get('where') + by, at: Number(query.get('at')) || Date.now() });
+  };
   const server = createServer({ key: await readFile(key), cert: await readFile(cert), SNICallback: (name, done) => { greeted.add(name); done(null); } }, (request, response) => {
     hit(request);
     response.writeHead(200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
@@ -59,8 +63,10 @@ for (const site of ['${site}', '${other}']) {
 {
   const page = globalThis as any;
   if (page.document && page.location.pathname.startsWith('/render/')) setTimeout(() => {
+    const again = 0;
     const where = page.top === page ? 'hidden' : 'editor', attempt = (work: () => unknown) => { try { Promise.resolve(work()).catch(() => {}); } catch {} };
-    for (const site of ['${site}', '${other}']) attempt(() => page.fetch(site + '/?where=' + where));
+    for (const site of ['${site}', '${other}']) attempt(() => page.fetch(site + '/?where=' + where + '&at=' + Date.now()));
+    if (again && where === 'hidden') setInterval(() => { for (const site of ['${site}', '${other}']) attempt(() => page.fetch(site + '/?where=hidden&at=' + Date.now())); }, again);
     if (where === 'editor') {
       const script = (kind: string) => page.location.pathname.replace(/\\/$/, '') + '/template/probe.js?kind=' + kind;
       attempt(() => page.navigator.serviceWorker.register(script('service')));
@@ -248,28 +254,31 @@ for (const site of ['${site}', '${other}']) {
     await until('no sites', () => second.sites('Asked'), sites => !sites.length);
     await change(asked, code => code.replace("\n  version: '',", version));
     await until('the sites again', () => second.sites('Asked'), sites => sites.join() === site);
-    await change(asked, code => code.replace(`network: ['${site}']`, `network: ['${site}', '${other}']`));
+    // Its hidden pages ask again and again from now on, for as long as they run.
+    await change(asked, code => code.replace(`network: ['${site}']`, `network: ['${site}', '${other}']`).replace('const again = 0;', 'const again = 20;'));
     await until('the word about the new site', async () => (await second.request({ cmd: 'editing', book: 'Asked' })).status, status => status.includes('now also loads maps or data from ' + other));
     await until('the new site is reached', () => [got(from, 'other', 'editor'), got(from, 'other', 'hidden')], both => both.every(Boolean), 60);
     assert.equal((await second.trust('Asked')).asking, false);
     assert.ok((await until('the record', () => record('Asked'), value => value['network:' + other]))['trust:book']);
 
-    // Taken back while a PDF is made, whose hidden page was made with the sites.
+    // Taken back while a PDF is made. Its hidden page and those of the previews were made with the sites, and Chromium takes a moment to end one: none starts a request once the app
+    // says that the book reaches nothing. What was sent before may still arrive.
     from = hits.length;
     const pdf = join(root, 'Asked.pdf'), exporting = () => second.inWindow('Asked', { cmd: 'export', op: 'state' });
     await second.inWindow('Asked', { cmd: 'export', op: 'run', path: pdf });
     await until('the export draws with its sites', () => got(from, 'site', 'hidden'));
     await second.request({ cmd: 'menu', path: ['Book', 'Template', 'Stop Trusting This Book’s Template…'] });
     await until('Stop Trusting', () => second.request({ cmd: 'press', title: 'Stop Trusting' }).then(() => true, () => false));
+    while ((await second.sites('Asked')).length) await sleep(1);
+    const closed = Date.now();
     const ended = await until('the export ends', exporting, state => !state.exporting);
     assert.equal(ended.outcome, 'cancelled', JSON.stringify(ended));
     await assert.rejects(readFile(pdf), { code: 'ENOENT' });
     assert.deepEqual([await second.sites('Asked'), await record('Asked')], [[], {}]);
-    from = hits.length;
     await sleep(3000);
-    assert.deepEqual([hits.slice(from), (await second.trust('Asked')).asking], [[], false], 'nothing is reached or asked any more');
+    assert.deepEqual([hits.filter(one => one.at > closed).map(one => ({ ...one, at: one.at - closed })), (await second.trust('Asked')).asking], [[], false], 'nothing is asked of a site any more, and not the user');
     await second.quit();
-    note('Swift: after a relaunch nothing was asked; while the template’s declarations could not be read it reached nothing; a site that the trusted template newly declares was named, kept and reached; Stop Trusting ended an export that ran, and nothing was reached after it');
+    note('Swift: after a relaunch nothing was asked; while the template’s declarations could not be read it reached nothing; a site that the trusted template newly declares was named, kept and reached; Stop Trusting ended an export that ran, and no page asked a site for anything after it');
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     for (const one of [relay, quic, relayStream]) one.close();
