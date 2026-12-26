@@ -451,7 +451,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         let sameRowCount = ids.count == previousIDs.count
         let bothUnique = Set(ids).count == ids.count && Set(previousIDs).count == previousIDs.count
         if rowsChanged && ids != previousIDs && sameRowCount && bothUnique && Set(ids) == Set(previousIDs)
-            && tableView.numberOfRows == ids.count {
+            && tableView.numberOfRows == ids.count && group.isEmpty {
+            // Rows that move together are not slid into place: the table can leave one of them where another now is.
             animateRowMoves(from: previousIDs, to: ids, desiredSelection: desiredSelection)
         } else if rowsChanged {
             reloadTablePreservingScroll(desiredSelection: desiredSelection, previousSelection: lastSyncedSelection)
