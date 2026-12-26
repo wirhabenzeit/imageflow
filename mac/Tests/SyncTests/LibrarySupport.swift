@@ -10,6 +10,8 @@ final class LibraryMac: @unchecked Sendable {
     let folder: URL, library: TemplateLibrary, store: WatchedStore
     /// The first lines of the templates that went to the Trash.
     let trashed = Locked<[String]>([]), hasNoTrash = Locked(false)
+    /// What the user finds there.
+    let trashNames = Locked<[String]>([])
     var remote: SyncRemote, memory = LibrarySyncMemory()
     var record: URL { folder.appendingPathComponent("template-library-sync.json") }
     var root: URL { library.root }
@@ -18,10 +20,11 @@ final class LibraryMac: @unchecked Sendable {
         self.folder = folder
         self.store = WatchedStore(store)
         remote = SyncRemote(self.store)
-        library = TemplateLibrary(root: folder.appendingPathComponent("Templates"), builtIns: [], caches: folder.appendingPathComponent("caches"), version: "1", sdk: nil, patience: 0, trash: { [trashed, hasNoTrash] folder in
+        library = TemplateLibrary(root: folder.appendingPathComponent("Templates"), builtIns: [], caches: folder.appendingPathComponent("caches"), version: "1", sdk: nil, patience: 0, trash: { [trashed, trashNames, hasNoTrash] folder in
             if hasNoTrash.value { throw CocoaError(.featureUnsupported) }
             let line = Self.line(of: folder.appendingPathComponent("template"))
             trashed.change { $0.append(line) }
+            trashNames.change { $0.append(folder.lastPathComponent) }
             try FileManager.default.removeItem(at: folder)
         }) { snapshot in
             let words = String(decoding: snapshot.files["index.tsx"] ?? Data(), as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
@@ -60,9 +63,9 @@ final class LibraryMac: @unchecked Sendable {
     var leftovers: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix(".") } }
 
     @discardableResult
-    func sync(adopts: Bool = false) async throws -> LibrarySyncOutcome {
+    func sync(adopts: Bool = false, _ answers: [LibrarySyncQuestion: Bool] = [:]) async throws -> LibrarySyncOutcome {
         var outcome = LibrarySyncOutcome()
-        try await LibraryPass(library: library, remote: remote, record: record, adopts: adopts).run(&memory, &outcome)
+        try await LibraryPass(library: library, remote: remote, record: record, adopts: adopts, answers: answers).run(&memory, &outcome)
         return outcome
     }
     /// The app ended, and starts again: all that is left is on the disk.

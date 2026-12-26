@@ -84,7 +84,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         state.onAddAgent = { [weak self] id in if let app = AgentApp(rawValue: id) { self?.add(to: app) } }
         state.onCopyConfiguration = { [weak self] in self?.copyConfiguration() }
         state.onSyncWayOut = { _ in Outside.open(URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud")!) }
-        state.onSyncTemplatesHere = { [weak self] in self?.sync.templates.answer(.syncHere, self?.sync.connection?.storage.id) }
+        state.onSyncTemplatesHere = { [weak self] in self?.sync.templates.answer(.syncHere, to: nil, self?.sync.connection?.storage.id) }
         state.onSetAgents = { [weak self] enabled in self?.setAgents(enabled) }
         state.onChooseSync = { [weak self] choice in self?.chooseSync(choice) }
         state.onChangeFolder = { [weak self] in self?.changeFolder() }

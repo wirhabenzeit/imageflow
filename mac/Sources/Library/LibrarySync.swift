@@ -24,7 +24,7 @@ public struct LibrarySyncStatus: Equatable, Sendable {
     public var last = LibrarySyncOutcome()
     /// Templates that are left as they are, and tried again.
     public var failed: [LibrarySyncOutcome.Failure] { last.failed }
-    /// Templates whose change here lost to one of another Mac since the user was last told, and is in the Trash.
+    /// Templates of which another version was here before that of another Mac came, or a change before they were removed there, since the user was last told. What was here is in the Trash.
     public var lost: [String] = []
     public init() {}
 }
@@ -40,7 +40,7 @@ public actor LibrarySync {
 
     private var storage: SyncStorage = .none(reason: ""), isAutomatic = true, isOnline = true, isOver = false
     private var status = LibrarySyncStatus() { didSet { if status != oldValue { changed(status) } } }
-    private var memory = LibrarySyncMemory()
+    private var memory = LibrarySyncMemory(), answers: [LibrarySyncQuestion: Bool] = [:]
     /// The user has chosen a storage that is not there yet; and wants this one, until a pass over it was whole.
     private var isChosen = false, adopts = false
 
@@ -70,7 +70,7 @@ public actor LibrarySync {
         guard !isSame else { return }
         run?.cancel()
         dropTimer()
-        (memory, again, isAsked) = (LibrarySyncMemory(), nil, false)
+        (memory, again, isAsked, answers) = (LibrarySyncMemory(), nil, false, [:])
         var status = LibrarySyncStatus()
         (status.isOn, status.isSyncing, status.lost) = (next.id != nil, run != nil, self.status.lost)
         self.status = status
@@ -124,6 +124,14 @@ public actor LibrarySync {
     public func syncHere(_ asked: SyncStorageID? = nil) async -> LibrarySyncStatus {
         guard asked == nil || asked == storage.id else { return status }
         adopts = true
+        return await syncNow()
+    }
+
+    /// The user has chosen which of two templates holds: that of this Mac, or the other one.
+    @discardableResult
+    public func answer(_ question: LibrarySyncQuestion, keepsMine: Bool) async -> LibrarySyncStatus {
+        guard status.last.questions.contains(question) else { return status }
+        answers[question] = keepsMine
         return await syncNow()
     }
 
@@ -184,7 +192,7 @@ public actor LibrarySync {
         (again, isAsked) = (nil, false)
         begun += 1
         status.isSyncing = true
-        let pass = LibraryPass(library: library, remote: remote, record: record, adopts: adopts), known = memory
+        let pass = LibraryPass(library: library, remote: remote, record: record, adopts: adopts, answers: answers), known = memory
         run = Task {
             var memory = known, outcome = LibrarySyncOutcome(), problem: Error?
             do { try await pass.run(&memory, &outcome) } catch { problem = error }
@@ -206,14 +214,17 @@ public actor LibrarySync {
             return next()
         }
         self.memory = memory
+        // The next one that is there needs a wish of its own.
+        if memory.hasJoined { adopts = false }
         if error is CancellationError || Task.isCancelled {
             self.status = status
             return next()
         }
-        let now = clock.now(), wait: TimeInterval
+        let now = clock.now(), wait: TimeInterval, open = status.last.questions
         status.last = outcome
         if let error {
-            (status.problem, status.last.failed) = (TemplateLibrary.problem(error).message, [])
+            // What was asked before is still open.
+            (status.problem, status.last.failed, status.last.questions) = (TemplateLibrary.problem(error).message, [], open)
             switch error as? LibrarySyncError {
             case .otherRemote: status.pause = .otherRemote
             case .newerFormat: status.pause = .newerFormat
@@ -223,7 +234,8 @@ public actor LibrarySync {
             rests = now + max(timing.backOff(failures), (error as? SyncStoreError)?.retryAfter ?? 0)
             wait = 0
         } else {
-            adopts = false
+            // One that could not be carried out yet stays.
+            answers = answers.filter { answer in outcome.failed.contains { $0.template == answer.key.template } }
             (status.pause, status.problem, status.lastSynced) = (nil, nil, clock.date())
             failures = 0
             failuresOfTemplates = outcome.failed.isEmpty ? 0 : failuresOfTemplates + 1

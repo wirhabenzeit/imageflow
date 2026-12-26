@@ -101,7 +101,8 @@ final class LibrarySyncTests: XCTestCase {
         await sync.use(storage)
         await waits(until: 60)
         // As when another account is signed in.
-        let other = MemoryStore(), next = SyncStorage.ready(SyncRemote(other), account: "two")
+        let other = MemoryStore(), watched = WatchedStore(other), isAway = Locked(false), next = SyncStorage.ready(SyncRemote(watched), account: "two")
+        watched.step = { _, _ in if isAway.value { throw SyncStoreError(.offline) } }
         await sync.use(next)
         await eventually("the pause") { self.status.pause == .otherRemote }
         advance(1000)
@@ -118,6 +119,23 @@ final class LibrarySyncTests: XCTestCase {
         stored = try await other.list(TemplateOperation.operations).count
         XCTAssertEqual(stored, 1)
 
+        // Two templates with one ID: neither is touched until the user has chosen, also if the storage did not answer then.
+        let away = try LibraryMac(try scratch(), other)
+        try await away.add("coast 1.0.0")
+        try await away.sync()
+        try await mac.add("coast 1.0.0 mine")
+        let asked = await sync.syncNow(), question = try XCTUnwrap(asked.last.questions.first)
+        XCTAssertEqual(asked.last.questions.count, 1)
+        XCTAssertEqual(asked.notices().map(\.answers), [[.ok], [.keepMine, .takeOther]].suffix(asked.lost.isEmpty ? 1 : 2))
+        isAway.change { $0 = true }
+        let failed = await sync.answer(question, keepsMine: true)
+        XCTAssertNotNil(failed.problem)
+        XCTAssertEqual(failed.last.questions, [question])
+        isAway.change { $0 = false }
+        let kept = await sync.syncNow()
+        XCTAssertEqual([kept.last.sent, kept.last.questions.map(\.template)], [["coast"], []])
+        XCTAssertEqual(mac.templates["coast"], "coast 1.0.0 mine")
+
         // Chosen in the settings: that says it.
         let third = MemoryStore()
         await sync.chosen()
@@ -126,6 +144,6 @@ final class LibrarySyncTests: XCTestCase {
         await eventually("the chosen storage") { self.status.lastSynced != nil }
         XCTAssertNil(status.pause)
         stored = try await third.list(TemplateOperation.operations).count
-        XCTAssertEqual(stored, 1)
+        XCTAssertEqual(stored, 2)
     }
 }

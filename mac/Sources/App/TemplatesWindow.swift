@@ -24,7 +24,7 @@ final class TemplatesWindow: NSWindowController {
         state.onImport = { [weak self] in self?.importTemplates($0) }
         state.onAllow = { [weak self] isAllowed, template in self?.attempt { try self?.templates.allow(isAllowed, template) } }
         // Of the storage that the notice is about.
-        state.onAnswer = { [weak self] in self?.sync.templates.answer($0, self?.sync.connection?.storage.id) }
+        state.onAnswer = { [weak self] in self?.sync.templates.answer($0, to: $1.question, self?.sync.connection?.storage.id) }
         templates.onChange { [weak self] in self?.show() }
         sync.onChange { [weak self] in self?.showSync() }
         showSync()

@@ -97,7 +97,7 @@ public final class AppSettingsState {
             let photos = photosAccess.map(SourceStatus.init(photos:))
             list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
         case .sync:
-            list = ["Sync", "Keeps books and your imported templates the same on your Macs. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount, templatesStatus.map { "Templates: " + $0 }]
+            list = ["Sync", "Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.", "Sync through:", syncChoice == .folder ? folderName : nil, syncStatus, syncAccount, templatesStatus.map { "Templates: " + $0 }]
         case .agents:
             list = ["Agent access", "Lets agents such as Claude Code and Codex on this Mac use the books that are open.", agentsStatus] + agentApps.flatMap { [$0.name, $0.stateText] } + [agentNotice, agentError]
         }

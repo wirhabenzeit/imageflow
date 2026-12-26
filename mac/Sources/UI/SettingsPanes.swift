@@ -97,7 +97,7 @@ private struct SyncPane: View {
                     }
                 }
             }
-        } footer: { Footnote("Keeps books and your imported templates the same on your Macs. A book syncs once you choose File → Sync → Start Syncing for it.") }
+        } footer: { Footnote("Keeps books and your imported templates the same on your Macs. Choosing a storage merges the templates there with those of this Mac. A book syncs once you choose File → Sync → Start Syncing for it.") }
         Section {
             Toggle(isOn: Binding { state.syncAutomatically } set: { state.onSetAutomatically?($0) }) {
                 Text("Sync automatically")

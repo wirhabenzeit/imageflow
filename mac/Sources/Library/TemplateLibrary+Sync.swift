@@ -60,24 +60,33 @@ extension TemplateLibrary {
         return snapshot.files
     }
 
-    /// What a template of another Mac declares. Throws a fault for one that is not what its record says.
+    /// Which version the user has here, or nil if this app cannot load it.
+    func version(of id: String, _ hash: String) async -> String? {
+        guard let files = try? files(of: id, hash) else { return nil }
+        return try? await declared(by: TemplateSnapshot(files: files), hash).template.version
+    }
+
+    /// Whether two IDs are one for most volumes, and so in a library or a sync folder there.
+    static func isSamePlace(_ one: String, _ other: String) -> Bool { one.lowercased() == other.lowercased() }
+
+    /// What a template of another Mac declares. Throws a fault for one that is not what its record says. `id`: of the record, which may have another spelling than the template by now.
     @discardableResult
     func check(_ snapshot: TemplateSnapshot, _ id: String, _ hash: String) async throws -> DeclaredTemplate {
         guard snapshot.templateHash == hash else { throw TemplateProblem("The downloaded template does not match its sync record.") }
         let declared = try await declared(by: snapshot, hash)
-        guard TemplateOperation.isTemplateID(id), declared.template.id == id else { throw TemplateProblem("The downloaded template declares a different template. It was not imported.") }
+        guard TemplateOperation.isTemplateID(id), TemplateOperation.isTemplateID(declared.template.id), Self.isSamePlace(declared.template.id, id) else { throw TemplateProblem("The downloaded template declares a different template. It was not imported.") }
         return declared
     }
 
-    /// Puts a template of another Mac into the library, without any trust. `expected`: what sync has seen here, nil for nothing; false if it is something else by now, and nothing was changed. What it replaces goes to the
+    /// Puts a template of another Mac into the library, without any trust. `mine`: the ID that the one here has, if there is one. `expected`: what sync has seen here, nil for nothing; false if it is something else by now, and nothing was changed. What it replaces goes to the
     /// Trash, or stays if the Trash does not take it.
-    func take(_ snapshot: TemplateSnapshot, id: String, hash: String, inPlaceOf expected: String?) async throws -> Bool {
-        let declared = try await check(snapshot, id, hash)
+    func take(_ snapshot: TemplateSnapshot, id: String, hash: String, mine: String?, inPlaceOf expected: String?) async throws -> Bool {
+        let declared = try await check(snapshot, id, hash), mine = mine ?? declared.template.id
         // Nothing waits from here on, so that no import of the user comes in between.
-        let now = try present(id)
+        let now = try present(mine)
         if now == hash { return true }
         guard now == expected else { return false }
-        try put(snapshot, declared, hash, from: nil, over: now == nil ? nil : root.appendingPathComponent(id, isDirectory: true))
+        try put(snapshot, declared, hash, from: nil, over: now == nil ? nil : root.appendingPathComponent(mine, isDirectory: true))
         changed()
         return true
     }
@@ -86,7 +95,7 @@ extension TemplateLibrary {
     func removed(_ id: String, _ expected: String) throws -> Bool {
         guard let now = try present(id) else { return true }
         guard now == expected else { return false }
-        try trash(root.appendingPathComponent(id, isDirectory: true))
+        try discard(root.appendingPathComponent(id, isDirectory: true))
         changed()
         return true
     }

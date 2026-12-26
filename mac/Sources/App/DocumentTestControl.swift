@@ -254,8 +254,8 @@ final class DocumentTestControl {
             if let files = command["import"] as? [String] { window.importTemplates(files.map { URL(fileURLWithPath: $0) }) }
             if let action = TemplatesState.Action(rawValue: text("action")), !state.perform(action, on: text("template")) { throw EditorError("Not offered: " + action.rawValue) }
             if let answer = LibrarySyncNotice.Answer(rawValue: text("answer")) {
-                guard state.syncNotices.contains(where: { $0.answer == answer }) else { throw EditorError("Not offered: " + answer.rawValue) }
-                state.onAnswer?(answer)
+                guard let notice = state.syncNotices.first(where: { $0.answers.contains(answer) }) else { throw EditorError("Not offered: " + answer.rawValue) }
+                state.onAnswer?(answer, notice)
             }
             if let allow = command["allow"] as? Bool, let template = state.current { state.onAllow?(allow, template) }
             try Self.picture(window.window, text("path"))

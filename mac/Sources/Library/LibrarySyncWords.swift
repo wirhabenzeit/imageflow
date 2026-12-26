@@ -7,11 +7,19 @@ public struct LibrarySyncNotice: Equatable, Identifiable, Sendable {
         case syncHere = "Sync Templates Here"
         /// The user has read it.
         case ok = "OK"
+        /// Of the two templates that its `question` is about.
+        case keepMine = "Keep This Mac’s", takeOther = "Use the Other"
         public var help: String {
-            switch self { case .syncHere: "Merges this Mac’s imported templates with the ones synced through this account or folder."; case .ok: "Hide this message" }
+            switch self {
+            case .syncHere: "Merges this Mac’s imported templates with the ones synced through this account or folder."
+            case .ok: "Hide this message"
+            case .keepMine: "Sends the template of this Mac to your other Macs. Theirs goes to the Trash there."
+            case .takeOther: "Replaces the template of this Mac, which goes to the Trash."
+            }
         }
     }
-    public let words: String, details: [String], isProblem: Bool, answer: Answer?
+    public let words: String, details: [String], isProblem: Bool, answers: [Answer]
+    public var question: LibrarySyncQuestion?
     public var id: String { words }
 }
 
@@ -30,6 +38,10 @@ extension LibrarySyncStatus {
         guard isOn else { return nil }
         if pause == .otherRemote { return (Self.otherRemote, true) }
         if let problem { return (problem, true) }
+        if let question = last.questions.first {
+            let words = last.questions.count == 1 ? "The template \(Self.quoted(question.template, names)) differs from the one" : "\(last.questions.count) templates differ from those"
+            return (words + " on your other Macs. Choose in Window → Templates.", true)
+        }
         if let failures = failures(names) { return (failures, true) }
         // A look that finds nothing is not worth a word each time.
         if lastSynced == nil { return (isSyncing ? "Syncing…" : "Not synced yet", false) }
@@ -41,15 +53,20 @@ extension LibrarySyncStatus {
         var notices: [LibrarySyncNotice] = []
         if !lost.isEmpty {
             let all = lost.map { Self.quoted($0, names) }.joined(separator: ", ")
-            let words = lost.count == 1 ? "The template \(all) was changed on another Mac, too, and that change was kept. The version of this Mac is in the Trash."
-                : "The templates \(all) were changed on another Mac, too, and those changes were kept. The versions of this Mac are in the Trash."
-            notices.append(LibrarySyncNotice(words: words, details: [], isProblem: false, answer: .ok))
+            let words = lost.count == 1 ? "The template \(all) was changed on another Mac. The version that was on this Mac is in the Trash."
+                : "The templates \(all) were changed on another Mac. The versions that were on this Mac are in the Trash."
+            notices.append(LibrarySyncNotice(words: words, details: [], isProblem: false, answers: [.ok]))
         }
         guard isOn else { return notices }
-        if pause == .otherRemote { notices.append(LibrarySyncNotice(words: Self.otherRemote, details: [], isProblem: true, answer: .syncHere)) } else if pause != nil, let problem {
-            notices.append(LibrarySyncNotice(words: problem, details: [], isProblem: true, answer: nil))
+        for one in pause == nil ? last.questions : [] {
+            let mine = one.mine.map { "version " + $0 } ?? "cannot be loaded"
+            let words = "The template \(Self.quoted(one.template, names)) on this Mac (\(mine)) differs from the one on your other Macs (version \(one.theirs)). It is not synced until you choose one."
+            notices.append(LibrarySyncNotice(words: words, details: [], isProblem: false, answers: [.keepMine, .takeOther], question: one))
+        }
+        if pause == .otherRemote { notices.append(LibrarySyncNotice(words: Self.otherRemote, details: [], isProblem: true, answers: [.syncHere])) } else if pause != nil, let problem {
+            notices.append(LibrarySyncNotice(words: problem, details: [], isProblem: true, answers: []))
         } else if let words = failures(names) {
-            notices.append(LibrarySyncNotice(words: words, details: failed.count == 1 ? [] : failed.map { Self.quoted($0.template, names) + ": " + $0.message }, isProblem: true, answer: nil))
+            notices.append(LibrarySyncNotice(words: words, details: failed.count == 1 ? [] : failed.map { Self.quoted($0.template, names) + ": " + $0.message }, isProblem: true, answers: []))
         }
         return notices
     }

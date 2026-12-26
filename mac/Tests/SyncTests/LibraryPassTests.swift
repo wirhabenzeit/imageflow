@@ -35,9 +35,10 @@ final class LibraryPassTests: XCTestCase {
             done = try await b.sync()
             XCTAssertEqual(done, outcome(sent: ["travel"]))
             done = try await a.sync()
-            // Nothing of this Mac was lost, but what it had is in the Trash all the same.
-            XCTAssertEqual(done, outcome(taken: ["travel"]))
+            // The user hears of it, and finds it in the Trash.
+            XCTAssertEqual(done, outcome(taken: ["travel"], lost: ["travel"]))
             XCTAssertEqual(a.trashed.value, ["travel 1.0.0"])
+            XCTAssertEqual(a.trashNames.value, ["travel 1.0.0"])
             try await a.library.remove("travel")
             done = try await a.sync()
             XCTAssertEqual(done, outcome(sent: ["travel"]))
@@ -59,7 +60,7 @@ final class LibraryPassTests: XCTestCase {
             try await a.sync()
             try await b.sync()
             try await b.add("travel 2.0.0 of b")
-            try await a.add("travel 9.0.0 of a")
+            try await a.add("travel 2.0.0 of a")
             try await a.sync()
             try await Task.sleep(for: .milliseconds(5))
             let done = try await b.sync(), revisions = try await store.revisions()
@@ -67,20 +68,50 @@ final class LibraryPassTests: XCTestCase {
             // That of b does not claim to come after that of a, which it had not seen.
             XCTAssertEqual(revisions, [1, 2, 2])
             let lost = try await a.sync()
-            XCTAssertEqual(lost, outcome(taken: ["travel"]))
+            // Also on the Mac that sent first.
+            XCTAssertEqual(lost, outcome(taken: ["travel"], lost: ["travel"]))
             XCTAssertEqual(a.templates, ["travel": "travel 2.0.0 of b"])
-            XCTAssertEqual(a.trashed.value.last, "travel 9.0.0 of a")
+            XCTAssertEqual(a.trashed.value.last, "travel 2.0.0 of a")
             let archives = try await store.list(TemplateOperation.archives).count
             XCTAssertEqual(archives, 3)
-
-            // A Mac that never synced has one of its own: that does not win over a history, and the user hears of it.
-            let c = try mac("c", store, scratch())
-            try await c.add("travel 9.0.0 own")
-            let first = try await c.sync()
-            XCTAssertEqual(first, outcome(sent: ["travel"], taken: ["travel"], lost: ["travel"]))
-            XCTAssertEqual(c.templates, ["travel": "travel 2.0.0 of b"])
-            XCTAssertEqual(c.trashed.value, ["travel 9.0.0 own"])
         }
+    }
+
+    /// When something is stored does not say when it was made. A Mac that syncs for the first time, or has not for long, has an older version than the others, or one that nobody can compare.
+    func testWhatIsOnlyStoredLaterIsNotTheLaterOne() async throws {
+        let store = MemoryStore(), (a, b) = try pair(store), c = try mac("c", store, scratch())
+        for text in ["coast 1.0.0", "gone 1.0.0", "travel 1.0.0"] { try await a.add(text) }
+        try await a.sync()
+        try await c.sync()
+        for text in ["coast 3.0.0", "gone 2.0.0", "travel 2.0.0"] { try await a.add(text) }
+        try await a.sync()
+        let stored = try await store.list("").count
+
+        // Without anything in common the higher version is taken from the storage. Otherwise the user is asked, and nothing is changed or sent until then.
+        for text in ["coast 1.0.0", "gone 3.0.0", "travel 2.0.0 other"] { try await b.add(text) }
+        var done = try await b.sync()
+        XCTAssertEqual([done.sent, done.taken, done.lost, done.questions.map(\.template)], [[], ["coast"], ["coast"], ["gone", "travel"]])
+        XCTAssertEqual([done.questions[0].mine, done.questions[0].theirs], ["3.0.0", "2.0.0"])
+        XCTAssertEqual(b.templates, ["coast": "coast 3.0.0", "gone": "gone 3.0.0", "travel": "travel 2.0.0 other"])
+        XCTAssertEqual(b.trashNames.value, ["coast 1.0.0"])
+        let still = try await store.list("").count
+        XCTAssertEqual(still, stored)
+        done = try await b.sync([done.questions[0]: true, done.questions[1]: false])
+        XCTAssertEqual(done, outcome(sent: ["gone"], taken: ["travel"], lost: ["travel"]))
+        done = try await a.sync()
+        XCTAssertEqual(done, outcome(taken: ["gone"], lost: ["gone"]))
+        let expected = ["coast": "coast 3.0.0", "gone": "gone 3.0.0", "travel": "travel 2.0.0"]
+        XCTAssertEqual([a.templates, b.templates], [expected, expected])
+
+        // Changed and removed while it was offline for long: neither holds over what the others have made meanwhile, but a higher version does.
+        try await c.add("coast 2.0.0")
+        try await c.library.remove("gone")
+        try await c.add("travel 9.0.0")
+        done = try await c.sync()
+        XCTAssertEqual(done, outcome(sent: ["travel"], taken: ["coast", "gone"], lost: ["coast"]))
+        try await a.sync()
+        let last = ["coast": "coast 3.0.0", "gone": "gone 3.0.0", "travel": "travel 9.0.0"]
+        XCTAssertEqual([a.templates, c.templates], [last, last])
     }
 
     /// The user imports a version while another one is being fetched.
@@ -99,7 +130,7 @@ final class LibraryPassTests: XCTestCase {
         done = try await b.sync()
         XCTAssertEqual(done, outcome(sent: ["travel"]))
         let revisions = try await store.revisions()
-        XCTAssertEqual(revisions, [1, 2, 2])
+        XCTAssertEqual(revisions, [1, 2, 3])
         try await a.sync()
         XCTAssertEqual(a.templates, ["travel": "travel 3.0.0 mine"])
     }
@@ -259,10 +290,112 @@ final class LibraryPassTests: XCTestCase {
         XCTAssertEqual(b.templates, ["gone": "gone 1.0.0", "travel": "travel 1.0.0"])
         b.hasNoTrash.change { $0 = false }
         done = try await b.sync()
-        XCTAssertEqual(done, outcome(taken: ["travel"], removed: ["gone"]))
+        XCTAssertEqual(done, outcome(taken: ["travel"], removed: ["gone"], lost: ["travel"]))
+    }
+
+    /// Where most volumes have one place for both, neither Mac loses its template, and no other one is told to remove it.
+    func testIDsThatDifferInCaseOnly() async throws {
+        let store = FolderStore(root: try scratch()), (a, b) = try pair(store), c = try mac("c", store, scratch())
+        try await a.add("travel 1.0.0")
+        try await a.sync()
+        guard FileManager.default.fileExists(atPath: a.root.appendingPathComponent("TRAVEL").path) else { throw XCTSkip("This volume tells them apart.") }
+        try await b.sync()
+        // One that has nothing to do with it is not sent, and the user hears of both.
+        try await c.add("Travel 5.0.0 own")
+        var done = try await c.sync()
+        XCTAssertEqual(done.sent + done.taken, [])
+        XCTAssertEqual(done.failed.map(\.template), ["Travel"])
+        XCTAssertTrue(done.failed[0].message.contains("“travel”") && done.failed[0].message.contains("“Travel”"))
+        XCTAssertEqual(c.templates, ["Travel": "Travel 5.0.0 own"])
+        // As ImageFlow 1.x stores it: in the folder of the other one, whose latest change it seems to be.
+        let hash = String(repeating: "a", count: 64), astray = TemplateOperation(id: UUID().uuidString.lowercased(), template: "Travel", revision: 9, state: .present(hash: hash, archive: hash))
+        _ = try await store.putIfAbsent(astray.key, .bytes(astray.stored()))
+        done = try await b.sync()
+        XCTAssertEqual(done, outcome())
+
+        // The user has replaced one by the other: that is a new version of it, on every Mac.
+        try await b.add("Travel 2.0.0")
+        done = try await b.sync()
+        XCTAssertEqual(done, outcome(sent: ["Travel"]))
+        done = try await a.sync()
+        XCTAssertEqual(done, outcome(taken: ["travel"], lost: ["travel"]))
+        for mac in [a, b] {
+            done = try await mac.sync()
+            XCTAssertEqual(done, outcome())
+            XCTAssertEqual(mac.templates, ["Travel": "Travel 2.0.0"])
+        }
+        let removals = try await records(of: store).contains("deleted")
+        XCTAssertFalse(removals)
+
+        // Without a record of its own a library that has one in the place of another does not give it away.
+        let whole = try await b.library.files(of: "Travel"), files = try XCTUnwrap(whole).files, other = TemplateSnapshot(files: ["index.tsx": Data("TRAVEL 1.0.0".utf8)])
+        XCTAssertFalse(files.isEmpty)
+        do { _ = try await b.library.take(other, id: "TRAVEL", hash: XCTUnwrap(other.templateHash), mine: nil, inPlaceOf: nil); XCTFail("taken") } catch {}
+        XCTAssertEqual(b.templates, ["Travel": "Travel 2.0.0"])
     }
 
     // MARK: The storage
+
+    /// The library comes back to a storage, or to one with a history: what was noted or removed there before takes nothing away, neither here nor there.
+    func testJoiningAStorageRemovesNothing() async throws {
+        let first = MemoryStore(), second = MemoryStore(), (a, b) = try pair(first)
+        for text in ["coast 1.0.0", "travel 1.0.0"] { try await a.add(text) }
+        try await a.sync()
+        try await b.sync()
+        try await b.library.remove("coast")
+        try await b.sync()
+        a.remote = SyncRemote(second)
+        a.memory = LibrarySyncMemory()
+        try await a.sync(adopts: true)
+        try await a.library.remove("travel")
+        try await a.sync()
+        a.remote = SyncRemote(first)
+        a.memory = LibrarySyncMemory()
+        var done = try await a.sync(adopts: true)
+        XCTAssertEqual(done, outcome(sent: ["coast"], taken: ["travel"]))
+        done = try await b.sync()
+        XCTAssertEqual(done, outcome(taken: ["coast"]))
+        let all = ["coast": "coast 1.0.0", "travel": "travel 1.0.0"]
+        XCTAssertEqual([a.templates, b.templates], [all, all])
+        // From then on a removal is one.
+        try await b.library.remove("coast")
+        try await b.sync()
+        done = try await a.sync()
+        XCTAssertEqual(done, outcome(removed: ["coast"]))
+    }
+
+    /// A backup of the storage: its older versions are no changes, and hold over nothing.
+    func testAStorageFromABackupGetsTheLaterVersionsAgain() async throws {
+        let store = MemoryStore(), (a, b) = try pair(store)
+        try await a.add("travel 1.0.0")
+        try await a.sync()
+        let backup = try await store.list(TemplateOperation.operations).map(\.key)
+        try await a.add("travel 2.0.0")
+        try await a.sync()
+        try await store.delete(store.list(TemplateOperation.operations).map(\.key).filter { !backup.contains($0) })
+        let done = try await a.sync(), revisions = try await store.revisions()
+        XCTAssertEqual(done, outcome(sent: ["travel"]))
+        XCTAssertEqual(revisions, [1, 2])
+        try await b.sync()
+        XCTAssertEqual([a.templates, b.templates], [["travel": "travel 2.0.0"], ["travel": "travel 2.0.0"]])
+    }
+
+    /// iCloud: somebody else is signed in by the time that something is stored.
+    func testNothingIsStoredForAnotherAccount() async throws {
+        let store = MemoryStore(), (a, _) = try pair(store), isOther = Locked(false)
+        a.remote = SyncRemote(a.store, beforeCommit: { if isOther.value { throw SyncStoreError(.accountChanged) } })
+        for text in ["coast 1.0.0", "travel 1.0.0"] { try await a.add(text) }
+        try await a.sync()
+        let before = try await store.list("").count
+        isOther.change { $0 = true }
+        try await a.library.remove("travel")
+        await assertThrows(.accountChanged) { try await a.sync() }
+        try await a.add("coast 2.0.0")
+        await assertThrows(.accountChanged) { try await a.sync() }
+        let after = try await store.list("").count
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(a.store.requests().last?.hasPrefix("list"), true)
+    }
 
     func testAnotherStorageIsOnlyTakenIfTheUserWantsIt() async throws {
         let first = MemoryStore(), second = MemoryStore(), (a, _) = try pair(first), c = try mac("c", second, scratch())
@@ -286,6 +419,15 @@ final class LibraryPassTests: XCTestCase {
         await assertProblem(.otherRemote) { try await a.sync() }
         let nothing = try await empty.list("").count
         XCTAssertEqual(nothing, 0)
+
+        // Also if the first pass over the one before was cut off.
+        let (d, _) = try pair(first)
+        try await d.add("city 1.0.0")
+        d.store.step = { now, request in if now == .before, request.hasPrefix("put templates/operations") { throw SyncStoreError(.offline) } }
+        await assertThrows(.offline) { try await d.sync() }
+        d.restart()
+        d.remote = SyncRemote(second)
+        await assertProblem(.otherRemote) { try await d.sync() }
     }
 
     // MARK: Trust

@@ -155,7 +155,7 @@ final class TemplateLibraryTests: LibraryTestCase {
         try write(["library.json": #"{"info":{"id":"travel"}}"#], to: root.appendingPathComponent(".replaced-2"))
         all = await library(patience: 0).templates()
         XCTAssertEqual(all.map(\.version), ["1.0.0"])
-        XCTAssertEqual(trashed.value, [".replaced-2"])
+        XCTAssertEqual(trashed.value, ["travel"])
     }
 
     func testVersions() {

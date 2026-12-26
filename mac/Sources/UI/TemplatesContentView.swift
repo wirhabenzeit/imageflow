@@ -16,7 +16,7 @@ public final class TemplatesState {
     public var results: [Result] = []
     /// What the user should know of the sync of the library.
     public var syncNotices: [LibrarySyncNotice] = []
-    @ObservationIgnored public var onAnswer: ((LibrarySyncNotice.Answer) -> Void)?
+    @ObservationIgnored public var onAnswer: ((LibrarySyncNotice.Answer, LibrarySyncNotice) -> Void)?
     public struct Result: Identifiable, Equatable, Sendable {
         public let id = UUID(), words: String, details: [String], isProblem: Bool
         public init(_ words: String, details: [String] = [], isProblem: Bool = false) { (self.words, self.details, self.isProblem) = (words, details, isProblem) }
@@ -129,7 +129,7 @@ public struct TemplatesContentView: View {
             Label(notice.words, systemImage: notice.isProblem ? "exclamationmark.triangle" : "info.circle").foregroundStyle(notice.isProblem ? .red : .secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).help(notice.details.joined(separator: "\n"))
             Spacer(minLength: 0)
-            if let answer = notice.answer { Button(answer.rawValue) { state.onAnswer?(answer) }.help(answer.help) }
+            ForEach(notice.answers, id: \.self) { answer in Button(answer.rawValue) { state.onAnswer?(answer, notice) }.help(answer.help).fixedSize() }
         }
         .font(.footnote).padding(.horizontal, 20).padding(.vertical, 9)
     }

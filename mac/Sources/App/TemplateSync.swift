@@ -51,8 +51,14 @@ final class TemplateSync {
     func remoteChanged() { Task { await sync?.remoteChanged() } }
     func syncNow() { Task { await sync?.syncNow() } }
     /// `storage`: the one the user saw.
-    func answer(_ answer: LibrarySyncNotice.Answer, _ storage: SyncStorageID?) {
-        Task { switch answer { case .syncHere: if let storage { await sync?.syncHere(storage) }; case .ok: await sync?.told() } }
+    func answer(_ answer: LibrarySyncNotice.Answer, to question: LibrarySyncQuestion?, _ storage: SyncStorageID?) {
+        Task {
+            switch answer {
+            case .syncHere: if let storage { await sync?.syncHere(storage) }
+            case .ok: await sync?.told()
+            case .keepMine, .takeOther: if let question { await sync?.answer(question, keepsMine: answer == .keepMine) }
+            }
+        }
     }
     func shutDown() async { await sync?.shutDown() }
 
@@ -68,6 +74,7 @@ final class TemplateSync {
             if !parts.isEmpty { Logs.sync("templates", parts.map { $0 + " " + $1.joined(separator: ",") }.joined(separator: "; ")) }
         }
         if let problem = next.problem, problem != before.problem { Logs.sync("templates", problem) }
+        for one in next.last.questions where !before.last.questions.contains(one) { Logs.sync("templates", "asks which " + one.template + " holds") }
         for one in next.failed where !before.failed.contains(one) { Logs.sync("templates", "not synced " + one.template + ": " + one.message) }
         onChange()
     }

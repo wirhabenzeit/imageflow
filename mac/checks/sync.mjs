@@ -237,12 +237,12 @@ try {
     if (pictures) await studio.settings({ path: join(pictures, 'settings.png') });
     assert.equal(await versions(), 0, 'no book syncs by itself');
   });
+  const source = join(work, 'Mapped'), site = 'https://tiles.example', code = await readFile('sample/typography/template/index.tsx', 'utf8');
+  const version = async (number, label) => {
+    await cp('sample/typography/template', source, { recursive: true });
+    await writeFile(join(source, 'index.tsx'), code.replace(/version: '[^']+',/, `version: '${number}',`).replace("id: 'imageflow-typography',", `id: 'mapped', network: ['${site}'],`).replace("label: 'Typography',", `label: '${label}',`));
+  };
   await check('a template that is imported on one Mac arrives on the other, which still asks before it may reach its sites', async () => {
-    const source = join(work, 'Mapped'), site = 'https://tiles.example', code = await readFile('sample/typography/template/index.tsx', 'utf8');
-    const version = async (number, label) => {
-      await cp('sample/typography/template', source, { recursive: true });
-      await writeFile(join(source, 'index.tsx'), code.replace(/version: '[^']+',/, `version: '${number}',`).replace("id: 'imageflow-typography',", `id: 'mapped', network: ['${site}'],`).replace("label: 'Typography',", `label: '${label}',`));
-    };
     await version('7.0.0', 'Mapped');
     await studio.imports(source);
     await studio.templates({ allow: true, template: 'mapped' });
@@ -255,6 +255,9 @@ try {
     await studio.template('mapped', '7.1.0');
     assert.ok(!(await studio.templates()).trusted.includes('mapped'), 'what was allowed was allowed the other version');
     assert.equal((await readdir(join(studio.userData, 'Trash'))).length, 1, 'the version before is in the Trash');
+    assert.match((await readdir(join(studio.userData, 'Trash')))[0], /^Mapped 7\.0\.0/);
+    assert.ok((await studio.templates()).sync.some(text => text.includes('was changed on another Mac')));
+    await studio.templates({ answer: 'OK' });
   });
   await check('the templates wait when the storage is another one, until the user has them synced there', async () => {
     await rename(remote, remote + ' before');
@@ -263,9 +266,20 @@ try {
     for (const mac of [studio, laptop]) await paused(mac);
     assert.deepEqual(await readdir(remote), [], 'nothing was written there');
     if (pictures) { await studio.templates({ path: join(pictures, 'templates-paused.png') }); await studio.settings({ path: join(pictures, 'settings-paused.png') }); }
+    // The other Mac has another version by now, and nothing in common with this storage.
     await laptop.templates({ answer: 'Sync Templates Here' });
     await until('it is sent', async () => (await readdir(join(remote, 'templates/archives')).catch(() => [])).length === 1, 30);
+    await version('7.2.0', 'Mapped otherwise');
+    await studio.imports(source);
     await studio.settings({ choose: 'Sync Templates Here' });
+    await until('the user is asked', async () => (await studio.templates()).sync.some(text => text.includes('differs from the one on your other Macs')), 30);
+    assert.ok((await studio.settings()).texts.some(text => text.includes('Choose in Window → Templates')));
+    assert.equal((await readdir(join(remote, 'templates/archives'))).length, 1);
+    if (pictures) await studio.settings({ path: join(pictures, 'settings-asked.png') });
+    await studio.templates({ answer: 'Use the Other' });
+    await until('the other one', async () => (await studio.templates()).templates.find(one => one.id === 'mapped').label === 'Mapped anew', 30);
+    assert.ok((await studio.templates()).sync.some(text => text.includes('was changed on another Mac')));
+    await studio.templates({ answer: 'OK' });
     for (const mac of [studio, laptop]) await until('it goes on', async () => !(await mac.templates()).sync.length && (await mac.settings()).texts.includes('Templates: Up to date'), 30);
     // Removed on one Mac, it goes to the Trash on the other.
     await studio.templates({ action: 'Move to Trash', template: 'mapped' });
