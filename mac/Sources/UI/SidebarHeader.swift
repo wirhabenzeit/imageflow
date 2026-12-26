@@ -34,6 +34,8 @@ public final class SidebarHeaderModel {
     public var isCompact = false
     /// What the selected sheet allows.
     public var actions = SidebarActionAvailability.none
+    /// The book is open for reading only, whatever a sheet would allow.
+    public var isReadOnly = false
     @ObservationIgnored public var perform: (Action) -> Void = { _ in }
     @ObservationIgnored public var rename: (String) -> Void = { _ in }
 
@@ -70,7 +72,8 @@ public final class SidebarHeaderModel {
         }
     }
     public func allows(_ action: Action) -> Bool {
-        switch action { case .add: actions.add; case .duplicate: actions.duplicate; case .up: actions.up; case .down: actions.down; case .delete: actions.delete }
+        guard !isReadOnly else { return false }
+        return switch action { case .add: actions.add; case .duplicate: actions.duplicate; case .up: actions.up; case .down: actions.down; case .delete: actions.delete }
     }
 }
 

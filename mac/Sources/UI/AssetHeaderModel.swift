@@ -176,6 +176,8 @@ public final class AssetHeaderState {
     public var viewOptions = AssetViewOptions.standard
     public var multipleSources = false
     public var compact = false
+    /// Nothing can be added to a book that is open for reading only.
+    public var isReadOnly = false
 
     public var emptyMessage = ""
     public var showsClearButton = false

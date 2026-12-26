@@ -1506,7 +1506,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     self?.canvas.document.whenScrollEnds {
                         guard let self, live() else { return }
                         // One that is only read is shown as its preview has it: the page would take edits.
-                        guard !self.isReadOnly else { return self.refreshInspector() }
+                        guard !self.isReadOnly else {
+                            self.report("This book is open for reading only.")
+                            return self.refreshInspector()
+                        }
                         if let browser = self.browser { self.setEditorVisible(browser, true) }
                         LaunchClock.note("live sheet")
                         self.startEditBar()

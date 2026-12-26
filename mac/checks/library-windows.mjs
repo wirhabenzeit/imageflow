@@ -155,6 +155,7 @@ try {
   assert.deepEqual((await app.ask({ cmd: 'validate', book: 'Moved', actions: ['saveDocument:', 'duplicateBook:', 'revertToOpened:'] })).offers,
     { 'saveDocument:': { enabled: false, title: '' }, 'duplicateBook:': { enabled: true, title: '' }, 'revertToOpened:': { enabled: false, title: '' } });
   await assert.rejects(app.ask({ cmd: 'edit', book: 'Moved', append: 'x' }));
+  await app.until('nothing is said to be on its way', async () => (await app.ask({ cmd: 'editing', book: 'Moved' })).status === 'This book is open for reading only.', 30);
   await picture('read-only', ({ path }) => app.ask({ cmd: 'picture', book: 'Moved', path }));
   await app.ask({ cmd: 'close', book: 'Moved' });
   await app.until('it closes', async () => !(await documents()).length);
