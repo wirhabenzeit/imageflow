@@ -32,8 +32,10 @@ final class FindingsViewController: NSViewController {
 
     override func loadView() {
         let host = NSHostingView(rootView: FindingsContentView(state: state))
-        host.sizingOptions = [.preferredContentSize]
+        // The popover asks this controller for its size, which a hosting view does not set.
+        host.sizingOptions = [.intrinsicContentSize]
         view = host
+        preferredContentSize = host.fittingSize
     }
 
     /// The first place in the list, for checks.
