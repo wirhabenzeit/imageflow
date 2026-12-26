@@ -38,6 +38,10 @@ final class SidePane {
     private(set) var mode = PanelMode.expanded
     private var lastVisibleMode = PanelMode.expanded
     private(set) var savedWidth: CGFloat
+    /// True while a programmatic mode/visibility change (including its animation) is in flight,
+    /// so intermediate split-view resize notifications never undo the target mode.
+    private(set) var isSetting = false
+    private var settleWork: DispatchWorkItem?
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
@@ -68,7 +72,9 @@ final class SidePane {
     }
 
     func set(_ next: PanelMode, animated: Bool = false) {
+        settleWork?.cancel()
         willChange?(next)
+        isSetting = true
         let isOther = mode != next
         if next != .hidden { lastVisibleMode = next }
         mode = next
@@ -80,20 +86,41 @@ final class SidePane {
 
         if isOther { onMode?(next) }
         onSettled?()
-        DispatchQueue.main.async { [weak self] in self?.onSettled?() }
+
+        // Hold `isSetting` until SwiftUI/AppKit finishes collapsing or expanding so intermediate frames
+        // don't see a still-visible subview against `.hidden` and flip `mode` back.
+        let delay: TimeInterval = allowAnimation ? 0.35 : 0
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.isSetting = false
+            self.onSettled?()
+        }
+        settleWork = work
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
     }
 
-    /// Called when SwiftUI reports a user-driven divider resize or edge-collapse.
-    func handleLiveWidth(_ liveWidth: CGFloat) {
-        guard mode == .expanded, widths.contains(liveWidth.rounded()), abs(liveWidth - savedWidth) > 0.5 else { return }
-        savedWidth = liveWidth
-        if isLeading { chrome.sidebarSavedWidth = liveWidth } else { chrome.inspectorSavedWidth = liveWidth }
+    /// Follows a user-driven edge-collapse or reopen of the underlying split-view item.
+    func followSystemCollapse(collapsed: Bool) {
+        guard !isSetting, collapsed != (mode == .hidden) else { return }
+        let next = collapsed ? PanelMode.hidden : lastVisibleMode
+        willChange?(next)
+        if next != .hidden { lastVisibleMode = next }
+        mode = next
+        PanelPreferences.save(name, mode: next, size: savedWidth)
+        pushToChrome(animated: false)
+        onMode?(next)
+        onSettled?()
     }
 
-    /// Persists the current expanded width after a divider drag finishes.
+    /// Persists the current expanded width after an explicit divider drag (never on window resize).
     func noteWidth() {
+        guard !isSetting, mode == .expanded else { return }
         let current = width
-        guard mode == .expanded, widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
+        guard widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
         savedWidth = current
         if isLeading { chrome.sidebarSavedWidth = current } else { chrome.inspectorSavedWidth = current }
         PanelPreferences.save(name, mode: mode, size: current)
@@ -134,6 +161,10 @@ final class WorkspaceShell: NSObject {
     var view: NSView { hostingController.view }
     var onDrag: (() -> Void)?
     private var openMenu: NSMenu?
+    /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
+    /// overwrite the user's saved pane widths in `PanelPreferences`.
+    private var lastWindowSize: NSSize = .zero
+    private var isResizingWindow = false
 
     init(book: BookWindowController, sidebar list: NSView, content: NSView, statusBar: NSView, inspector pane: NSView) {
         self.book = book
@@ -158,12 +189,6 @@ final class WorkspaceShell: NSObject {
             onCanvasSizeChanged: { [weak self] _ in
                 self?.onDrag?()
             },
-            onSidebarWidthChanged: { [weak self] width in
-                self?.sidebar.handleLiveWidth(width)
-            },
-            onInspectorWidthChanged: { [weak self] width in
-                self?.inspector.handleLiveWidth(width)
-            },
             sidebar: { HostedAppKitPane(view: list, onSetupDrop: setupDrop) },
             canvasColumn: { HostedAppKitPane(view: content, onSetupDrop: setupDrop) },
             inspector: { HostedAppKitPane(view: pane, onSetupDrop: setupDrop) },
@@ -171,8 +196,9 @@ final class WorkspaceShell: NSObject {
         )
         hostingController = NSHostingController(rootView: root)
 
-        NotificationCenter.default.addObserver(self, selector: #selector(splitViewDidResize(_:)),
-                                               name: NSSplitView.didResizeSubviewsNotification, object: nil)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(splitViewDidResize(_:)),
+                           name: NSSplitView.didResizeSubviewsNotification, object: nil)
     }
 
     deinit {
@@ -183,12 +209,28 @@ final class WorkspaceShell: NSObject {
         sidebar.widths.lowerBound + Self.minimumCanvasWidth + inspector.widths.lowerBound + 2
     }
 
-    /// Attaches the SwiftUI workspace shell and toolbar to `window`.
+    /// Attaches the SwiftUI workspace shell and toolbar to `window`, preserving `window`'s initial content size.
     func attach(to window: NSWindow) {
         wireChromeActions()
+        let preservedSize = window.contentRect(forFrameRect: window.frame).size
         window.toolbarStyle = .unifiedCompact
         window.titleVisibility = .hidden
         window.contentViewController = hostingController
+        // Assigning `contentViewController` makes AppKit resize the window to the hosting view's fitting size;
+        // restore the requested book window size before centering and showing.
+        if preservedSize.width > 0 && preservedSize.height > 0 {
+            window.setContentSize(preservedSize)
+        }
+        lastWindowSize = window.frame.size
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowWillStartLiveResize(_:)),
+                           name: NSWindow.willStartLiveResizeNotification, object: window)
+        center.addObserver(self, selector: #selector(windowDidEndLiveResize(_:)),
+                           name: NSWindow.didEndLiveResizeNotification, object: window)
+        center.addObserver(self, selector: #selector(windowDidResize(_:)),
+                           name: NSWindow.didResizeNotification, object: window)
+
         #if IMAGEFLOW_WEBKIT
         // Keep WebKit's 0.01-alpha preview views from showing through dark window backgrounds.
         hostingController.view.wantsLayer = true
@@ -251,16 +293,44 @@ final class WorkspaceShell: NSObject {
         return walk(hostingController.view)
     }
 
+    @objc private func windowWillStartLiveResize(_ notification: Notification) {
+        isResizingWindow = true
+    }
+
+    @objc private func windowDidEndLiveResize(_ notification: Notification) {
+        isResizingWindow = false
+        if let window = notification.object as? NSWindow { lastWindowSize = window.frame.size }
+    }
+
+    @objc private func windowDidResize(_ notification: Notification) {
+        if let window = notification.object as? NSWindow { lastWindowSize = window.frame.size }
+    }
+
     @objc private func splitViewDidResize(_ notification: Notification) {
         guard let split = notification.object as? NSSplitView,
               split.isDescendant(of: hostingController.view) else { return }
-        if split === sidebarSplit, let collapsed = split.arrangedSubviews.first?.isHidden, collapsed != (sidebar.mode == .hidden) {
-            sidebar.set(collapsed ? .hidden : book.chrome.sidebarLastVisibleMode, animated: false)
-        } else if split === inspectorSplit, let collapsed = split.arrangedSubviews.last?.isHidden, collapsed != (inspector.mode == .hidden) {
-            inspector.set(collapsed ? .hidden : book.chrome.inspectorLastVisibleMode, animated: false)
-        } else {
-            sidebar.noteWidth()
-            inspector.noteWidth()
+
+        let windowSize = split.window?.frame.size ?? .zero
+        let windowResized = isResizingWindow
+            || split.window?.inLiveResize == true
+            || abs(windowSize.width - lastWindowSize.width) > 0.5
+            || abs(windowSize.height - lastWindowSize.height) > 0.5
+        if windowResized {
+            lastWindowSize = windowSize
+            onDrag?()
+            return
+        }
+
+        if split === sidebarSplit {
+            if let collapsed = split.arrangedSubviews.first?.isHidden {
+                sidebar.followSystemCollapse(collapsed: collapsed)
+            }
+            if !sidebar.isSetting { sidebar.noteWidth() }
+        } else if split === inspectorSplit {
+            if let collapsed = split.arrangedSubviews.last?.isHidden {
+                inspector.followSystemCollapse(collapsed: collapsed)
+            }
+            if !inspector.isSetting { inspector.noteWidth() }
         }
         onDrag?()
     }
@@ -377,6 +447,9 @@ final class WorkspaceShell: NSObject {
     }
 
     func menuTitles(_ id: String) -> [String]? {
+        if let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem, !item.menu.items.isEmpty {
+            return item.menu.items.map(\.title)
+        }
         switch id {
         case "sidebar", "inspector": return PanelMode.allCases.map(\.title)
         case "export": return ["Export Content PDF…", "Export Cover PDF…"]
@@ -387,24 +460,29 @@ final class WorkspaceShell: NSObject {
     func popUpMenu(_ id: String) -> NSRect? {
         let menu: NSMenu
         let anchor: NSView?
-        switch id {
-        case "sidebar":
-            menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
-            anchor = toolbarView(id: "imageflow.sidebar") ?? toolbarView(tipPrefix: "Sidebar")
-        case "inspector":
-            menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
-            anchor = toolbarView(id: "imageflow.inspector") ?? toolbarView(tipPrefix: "Inspector")
-        case "export":
-            menu = NSMenu()
-            menu.autoenablesItems = false
-            for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover))].enumerated() {
-                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-                item.target = self
-                item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
+        if let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem, !item.menu.items.isEmpty {
+            menu = item.menu
+            anchor = item.view ?? toolbarView(tipPrefix: id.capitalized)
+        } else {
+            switch id {
+            case "sidebar":
+                menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
+                anchor = toolbarView(id: "imageflow.sidebar") ?? toolbarView(tipPrefix: "Sidebar")
+            case "inspector":
+                menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
+                anchor = toolbarView(id: "imageflow.inspector") ?? toolbarView(tipPrefix: "Inspector")
+            case "export":
+                menu = NSMenu()
+                menu.autoenablesItems = false
+                for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover))].enumerated() {
+                    let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                    item.target = self
+                    item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
+                }
+                anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
+            default:
+                return nil
             }
-            anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
-        default:
-            return nil
         }
         guard let anchor else { return nil }
         openMenu = menu
@@ -422,8 +500,12 @@ final class WorkspaceShell: NSObject {
         openMenu = nil
     }
 
+    private func toolbarItem(id: String) -> NSToolbarItem? {
+        book.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == id })
+    }
+
     private func toolbarView(id: String) -> NSView? {
-        book.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == id })?.view
+        toolbarItem(id: id)?.view
     }
 
     private func toolbarView(tipPrefix: String) -> NSView? {

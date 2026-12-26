@@ -20,7 +20,7 @@ final class EditBarView: NSView {
         set {
             guard settings.availableWidth != newValue else { return }
             settings.availableWidth = newValue
-            invalidateIntrinsicContentSize()
+            settleLayout()
         }
     }
 
@@ -94,6 +94,15 @@ final class EditBarView: NSView {
     func apply(_ newState: EditBarState) {
         settings.apply(newState.uiSnapshot)
         isHidden = newState.kind == .none
+        if !isHidden { settleLayout() } else { invalidateIntrinsicContentSize() }
+    }
+
+    private func settleLayout() {
+        for _ in 0...settings.inRowFields.count {
+            let before = settings.inRowFields.count
+            host.layoutSubtreeIfNeeded()
+            if settings.inRowFields.count == before { break }
+        }
         invalidateIntrinsicContentSize()
     }
 

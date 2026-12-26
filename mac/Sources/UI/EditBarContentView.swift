@@ -172,7 +172,11 @@ public final class EditBarController {
     public var maxLogZoom: Double { max(log(max(snapshot.maxZoom, 0.01)), minLogZoom + 0.001) }
 
     public func apply(_ next: EditBarSnapshot) {
+        let previous = snapshot
         snapshot = next
+        if next.kind != .crop || previous.kind != .crop || previous.label != next.label {
+            isTrackingZoom = false
+        }
         switch next.kind {
         case .none:
             applySettings(nil)
@@ -304,6 +308,26 @@ public final class EditBarController {
             rebuildSettings(next, rowFields: rowItems.compactMap(\.row), moreItems: moreItems.flatMap(\.settings), plan: wanted)
         }
         updateSettings(next)
+    }
+
+    /// If SwiftUI's real measured bar width exceeds `availableWidth`, drops one inline field from the end
+    /// into `More` until the actual rendered bar fits.
+    public func shrinkRowIfOverflowing(measuredWidth: CGFloat) {
+        guard availableWidth > 0, measuredWidth > availableWidth + 0.5,
+              let bar = activeBar, !inRowFields.isEmpty else { return }
+        let nextInside = inRowFields.count - 1
+        let rowCandidates = bar.items.filter { $0.row != nil }
+        let nonRowSettings = bar.items.filter { $0.row == nil && !$0.settings.isEmpty }
+        let rowItems = Array(rowCandidates.prefix(nextInside))
+        let moreItems = Array(rowCandidates.dropFirst(nextInside)) + nonRowSettings
+        let wanted = SettingsPlan(owner: bar.owner, kinds: bar.items.compactMap(Self.kindKey),
+                                  fields: rowItems.flatMap(\.settings).map(SettingsModel.Plan.init),
+                                  more: moreItems.flatMap(\.settings).map(SettingsModel.Plan.init))
+        if wanted != currentPlan {
+            rebuildSettings(bar, rowFields: rowItems.compactMap(\.row), moreItems: moreItems.flatMap(\.settings), plan: wanted)
+            updateSettings(bar)
+            onLayoutChange?()
+        }
     }
 
     /// Computes how many inline-eligible fields fit inside `rowBudget` points, dropping fields from the end
@@ -494,6 +518,9 @@ public struct EditBarContentView: View {
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 1)
         )
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            controller.shrinkRowIfOverflowing(measuredWidth: width)
+        }
         .help(controller.snapshot.bar?.hint ?? "")
     }
 

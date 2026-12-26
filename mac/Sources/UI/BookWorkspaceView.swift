@@ -154,15 +154,14 @@ public struct BookWorkspaceToolbar: ToolbarContent {
 
     public var body: some ToolbarContent {
         ToolbarItem(id: "imageflow.sidebar", placement: .navigation) {
-            Button {
-                chrome.onToggleSidebar()
+            Menu {
+                panelModeMenu(current: chrome.sidebarMode, choose: chrome.onChooseSidebarMode)
             } label: {
                 Label("Sidebar", systemImage: "sidebar.leading")
+            } primaryAction: {
+                chrome.onToggleSidebar()
             }
             .help(chrome.sidebarTooltip)
-            .contextMenu {
-                panelModeMenu(current: chrome.sidebarMode, choose: chrome.onChooseSidebarMode)
-            }
         }
 
         ToolbarItem(id: "imageflow.undo", placement: .primaryAction) {
@@ -261,15 +260,14 @@ public struct BookWorkspaceToolbar: ToolbarContent {
         }
 
         ToolbarItem(id: "imageflow.inspector", placement: .primaryAction) {
-            Button {
-                chrome.onToggleInspector()
+            Menu {
+                panelModeMenu(current: chrome.inspectorMode, choose: chrome.onChooseInspectorMode)
             } label: {
                 Label("Inspector", systemImage: "sidebar.trailing")
+            } primaryAction: {
+                chrome.onToggleInspector()
             }
             .help(chrome.inspectorTooltip)
-            .contextMenu {
-                panelModeMenu(current: chrome.inspectorMode, choose: chrome.onChooseInspectorMode)
-            }
         }
     }
 

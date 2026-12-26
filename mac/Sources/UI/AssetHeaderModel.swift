@@ -46,10 +46,50 @@ public struct AssetViewOptions: Codable, Equatable, Sendable {
     public init() {}
 }
 
+// MARK: - Shared View menu model
+
+/// One action in the Asset panel's View menu, shared between SwiftUI `AssetHeaderContentView`
+/// and AppKit `TestControl` menu inspection so both exercise the exact same items and handlers.
+public enum AssetViewMenuAction: Equatable, Sendable {
+    case photoSort(AssetViewOptions.PhotoSort)
+    case textSort(AssetViewOptions.TextSort)
+    case grouping(AssetViewOptions.Grouping)
+    case gapMinutes(Int)
+    case customGap
+    case toggleCaptureTime
+    case toggleSourceIndicators
+}
+
+public struct AssetViewMenuItem: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let isChecked: Bool
+    public let action: AssetViewMenuAction
+
+    public init(id: String, title: String, isChecked: Bool, action: AssetViewMenuAction) {
+        self.id = id
+        self.title = title
+        self.isChecked = isChecked
+        self.action = action
+    }
+}
+
+public struct AssetViewMenuSection: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let heading: String?
+    public let items: [AssetViewMenuItem]
+
+    public init(id: String, heading: String?, items: [AssetViewMenuItem]) {
+        self.id = id
+        self.heading = heading
+        self.items = items
+    }
+}
+
 // MARK: - Header state and responsive fitting
 
 /// Measured geometry of the asset header controls in the header's own coordinate space (top-left origin),
-/// used by the macOS host for popover anchoring and check assertions.
+/// used by the macOS host for popover anchoring, measured responsive fitting, and `isCut` checks.
 public struct AssetHeaderGeometry: Equatable {
     public var tabs: CGRect = .zero
     public var search: CGRect = .zero
@@ -58,6 +98,9 @@ public struct AssetHeaderGeometry: Equatable {
     public var newText: CGRect = .zero
     public var importButton: CGRect = .zero
     public var chips: [String: CGRect] = [:]
+    /// Unconstrained natural width of each control (keyed by control name or `"Chip:<id>"`), so `controls()`
+    /// can honestly report `isCut` whenever a control is squeezed below its natural width.
+    public var idealWidths: [String: CGFloat] = [:]
     public var leadingWidth: CGFloat = 0
     public var trailingWidth: CGFloat = 0
 
@@ -146,6 +189,8 @@ public final class AssetHeaderState {
     public var focusSearchTick = 0
 
     @ObservationIgnored public var geometry = AssetHeaderGeometry()
+    /// True once SwiftUI has reported at least one real layout measurement for this bar.
+    @ObservationIgnored private var hasLiveMeasurements = false
 
     @ObservationIgnored public var onSelectTab: ((AssetKind) -> Void)?
     @ObservationIgnored public var onSearchChanged: ((String) -> Void)?
@@ -232,10 +277,71 @@ public final class AssetHeaderState {
         return true
     }
 
+    // MARK: - Shared View menu
+
+    public func viewMenuSections() -> [AssetViewMenuSection] {
+        let options = viewOptions
+        var sections: [AssetViewMenuSection] = []
+        switch activeTab {
+        case .photo:
+            sections.append(AssetViewMenuSection(id: "sort", heading: "Sort Photos By", items: [
+                AssetViewMenuItem(id: "sort.capture", title: "Capture Time", isChecked: options.photoSort == .capture, action: .photoSort(.capture)),
+                AssetViewMenuItem(id: "sort.name", title: "Name", isChecked: options.photoSort == .name, action: .photoSort(.name)),
+                AssetViewMenuItem(id: "sort.import", title: "Import Order", isChecked: options.photoSort == .importOrder, action: .photoSort(.importOrder)),
+            ]))
+            sections.append(AssetViewMenuSection(id: "group", heading: "Group Photos", items: [
+                AssetViewMenuItem(id: "group.none", title: "None", isChecked: options.grouping == .none, action: .grouping(.none)),
+                AssetViewMenuItem(id: "group.day", title: "By Day", isChecked: options.grouping == .day, action: .grouping(.day)),
+                AssetViewMenuItem(id: "group.30", title: "30 Minutes", isChecked: options.grouping == .gap && options.gapMinutes == 30, action: .gapMinutes(30)),
+                AssetViewMenuItem(id: "group.120", title: "2 Hours", isChecked: options.grouping == .gap && options.gapMinutes == 120, action: .gapMinutes(120)),
+                AssetViewMenuItem(id: "group.360", title: "6 Hours", isChecked: options.grouping == .gap && options.gapMinutes == 360, action: .gapMinutes(360)),
+                AssetViewMenuItem(id: "group.custom", title: "Custom…", isChecked: options.grouping == .gap && ![30, 120, 360].contains(options.gapMinutes), action: .customGap),
+            ]))
+            var toggles = [
+                AssetViewMenuItem(id: "show.captureTime", title: "Show Capture Time", isChecked: options.showCaptureTime, action: .toggleCaptureTime),
+            ]
+            if multipleSources {
+                toggles.append(AssetViewMenuItem(id: "show.sources", title: "Show Source Indicators", isChecked: options.showSourceIndicators, action: .toggleSourceIndicators))
+            }
+            sections.append(AssetViewMenuSection(id: "toggles", heading: nil, items: toggles))
+        case .text:
+            sections.append(AssetViewMenuSection(id: "sort", heading: "Sort Texts By", items: [
+                AssetViewMenuItem(id: "sort.name", title: "Name", isChecked: options.textSort == .name, action: .textSort(.name)),
+                AssetViewMenuItem(id: "sort.import", title: "Import Order", isChecked: options.textSort == .importOrder, action: .textSort(.importOrder)),
+            ]))
+            if multipleSources {
+                sections.append(AssetViewMenuSection(id: "toggles", heading: nil, items: [
+                    AssetViewMenuItem(id: "show.sources", title: "Show Source Indicators", isChecked: options.showSourceIndicators, action: .toggleSourceIndicators),
+                ]))
+            }
+        case .file:
+            break
+        }
+        return sections
+    }
+
+    public func performViewMenuAction(_ action: AssetViewMenuAction) {
+        switch action {
+        case .photoSort(let sort): onUpdateView? { $0.photoSort = sort }
+        case .textSort(let sort): onUpdateView? { $0.textSort = sort }
+        case .grouping(let grouping): onUpdateView? { $0.grouping = grouping }
+        case .gapMinutes(let minutes): onUpdateView? { $0.grouping = .gap; $0.gapMinutes = minutes }
+        case .customGap: onCustomGap?()
+        case .toggleCaptureTime: onUpdateView? { $0.showCaptureTime.toggle() }
+        case .toggleSourceIndicators: onUpdateView? { $0.showSourceIndicators.toggle() }
+        }
+    }
+
     // MARK: - Responsive fit
 
     public func recomputeFit() {
         guard !compact, barWidth > 0 else {
+            if barFit != .full { barFit = .full }
+            return
+        }
+        if hasLiveMeasurements {
+            // In a live window, start from `.full` so real measured SwiftUI widths (via `refineFitIfOverflowing`)
+            // decide whether any step-down is actually needed rather than relying on character-count guesses.
             if barFit != .full { barFit = .full }
             return
         }
@@ -253,11 +359,12 @@ public final class AssetHeaderState {
         if barFit != next { barFit = next }
     }
 
-    /// If SwiftUI's measured leading + trailing widths still overflow `barWidth`, step `barFit` down one notch.
+    /// Steps `barFit` down whenever SwiftUI's real measured leading + trailing widths exceed `barWidth`.
     public func refineFitIfOverflowing(leadingWidth: CGFloat, trailingWidth: CGFloat) {
+        hasLiveMeasurements = true
         geometry.leadingWidth = leadingWidth
         geometry.trailingWidth = trailingWidth
-        guard !compact, barWidth > 0 else { return }
+        guard !compact, barWidth > 0, leadingWidth > 0, trailingWidth > 0 else { return }
         let needed = 2 * Self.barInset + leadingWidth + controlSpacing + trailingWidth
         if needed > barWidth + 0.5, let next = BarFit(rawValue: barFit.rawValue + 1) {
             barFit = next
@@ -304,24 +411,32 @@ public final class AssetHeaderState {
         return 2 * barInset + leading + spacing + trailing
     }
 
-    /// Control descriptors in bar coordinates (top-left origin), for host conversion & checks.
+    /// Control descriptors in bar coordinates (top-left origin), reporting honest `isCut` from real measured
+    /// widths vs. natural unconstrained widths and bar bounds.
     public func controls() -> [ControlDescriptor] {
+        func cut(_ frame: CGRect, key: String) -> Bool {
+            guard frame.width > 0 else { return false }
+            if let ideal = geometry.idealWidths[key], ideal > 0, frame.width < ideal - 1 { return true }
+            if barWidth > 0 && (frame.minX < -0.5 || frame.maxX > barWidth + 0.5) { return true }
+            return false
+        }
+
         var result: [ControlDescriptor] = []
         let tabsTitle = tabTitles.joined(separator: " ")
-        result.append(ControlDescriptor(name: "Tabs", title: tabsTitle, toolTip: nil, frame: geometry.tabs, isCut: false))
+        result.append(ControlDescriptor(name: "Tabs", title: tabsTitle, toolTip: nil, frame: geometry.tabs, isCut: cut(geometry.tabs, key: "Tabs")))
         result.append(ControlDescriptor(
             name: "Search",
             title: searchPlaceholder,
             toolTip: "Search by title, file name, text, keywords or caption",
             frame: geometry.search,
-            isCut: false
+            isCut: barWidth > 0 && geometry.search.width > 0 && (geometry.search.minX < -0.5 || geometry.search.maxX > barWidth + 0.5)
         ))
         result.append(ControlDescriptor(
             name: "Filter",
             title: showsTitles ? "Filter" : "",
             toolTip: filterTooltip,
             frame: geometry.filter,
-            isCut: false
+            isCut: cut(geometry.filter, key: "Filter")
         ))
         if showsViewMenu {
             result.append(ControlDescriptor(
@@ -329,7 +444,7 @@ public final class AssetHeaderState {
                 title: showsTitles ? "View" : "",
                 toolTip: "Sort, group, source indicators and capture times",
                 frame: geometry.view,
-                isCut: false
+                isCut: cut(geometry.view, key: "View")
             ))
         }
         if showsNewText {
@@ -338,7 +453,7 @@ public final class AssetHeaderState {
                 title: showsTitles ? "New Text" : "",
                 toolTip: "New Text",
                 frame: geometry.newText,
-                isCut: false
+                isCut: cut(geometry.newText, key: "New Text")
             ))
         }
         result.append(ControlDescriptor(
@@ -346,17 +461,18 @@ public final class AssetHeaderState {
             title: showsTitles ? "Import…" : "",
             toolTip: "Import photos, Markdown texts and other files into this book",
             frame: geometry.importButton,
-            isCut: false
+            isCut: cut(geometry.importButton, key: "Import")
         ))
         if showsChips {
             for chip in chips {
                 let title = chip.label + "  ×"
+                let frame = geometry.chips[chip.id] ?? .zero
                 result.append(ControlDescriptor(
                     name: "Chip",
                     title: title,
                     toolTip: chip.title,
-                    frame: geometry.chips[chip.id] ?? .zero,
-                    isCut: false
+                    frame: frame,
+                    isCut: cut(frame, key: "Chip:" + chip.id)
                 ))
             }
         }

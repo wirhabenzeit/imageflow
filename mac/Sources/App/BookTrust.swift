@@ -19,6 +19,7 @@ final class BookTrustQuestion {
         let state: BookTrustState
         let sheet: NSWindow
         weak var parent: NSWindow?
+        var didEndSheet = false
         var continuation: CheckedContinuation<Bool, Never>?
 
         init(state: BookTrustState, sheet: NSWindow, parent: NSWindow) {
@@ -85,8 +86,16 @@ final class BookTrustQuestion {
     private func complete(_ question: Pending, trusted: Bool) {
         Self.active[ObjectIdentifier(question.sheet)] = nil
         if pending === question { pending = nil }
-        if let parent = question.parent, question.sheet.sheetParent === parent {
-            parent.endSheet(question.sheet)
+        if !question.didEndSheet {
+            question.didEndSheet = true
+            // Call `endSheet` unconditionally on `parent` (not only when `sheetParent === parent`)
+            // so a trust sheet still queued behind another sheet is dequeued rather than appearing later with dead buttons.
+            if let parent = question.parent {
+                parent.endSheet(question.sheet)
+            }
+            if question.sheet.isVisible && question.sheet.sheetParent == nil {
+                question.sheet.orderOut(nil)
+            }
         }
         question.finish(trusted)
     }

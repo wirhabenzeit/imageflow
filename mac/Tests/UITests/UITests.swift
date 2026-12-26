@@ -192,6 +192,11 @@ final class UITests: XCTestCase {
         controller.zoomChanged(log(3.0))
         controller.apply(EditBarSnapshot(kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0))
         XCTAssertEqual(controller.sliderLogZoom, log(3.0), accuracy: 0.001, "incoming echo must not overwrite active drag")
+        // Leaving crop mode while slider is held must clear `isTrackingZoom` so later crops follow editor zoom.
+        controller.apply(.none)
+        XCTAssertFalse(controller.isTrackingZoom)
+        controller.apply(EditBarSnapshot(kind: .crop, label: "Second photo", zoom: 1.5, minZoom: 1.0, maxZoom: 4.0))
+        XCTAssertEqual(controller.sliderLogZoom, log(1.5), accuracy: 0.001, "later crop must follow editor zoom")
         controller.zoomEditingChanged(false)
         controller.rotate(reverse: true)
         controller.resetCrop()
@@ -256,6 +261,12 @@ final class UITests: XCTestCase {
         XCTAssertNil(controller.moreSettings)
         XCTAssertEqual(controller.titles, ["Style  Topo", "Show Track", "Zoom Level", "Recenter"])
 
+        // Measured overflow drops inline fields into More even when estimates thought they fit.
+        controller.shrinkRowIfOverflowing(measuredWidth: 960)
+        XCTAssertEqual(controller.inRowFields.count, 1)
+        XCTAssertNotNil(controller.moreSettings)
+        XCTAssertEqual(controller.states.count, 2)
+
         controller.availableWidth = 360
         XCTAssertLessThan(controller.inRowFields.count, 2)
         XCTAssertNotNil(controller.moreSettings)
@@ -308,6 +319,28 @@ final class UITests: XCTestCase {
         state.activeTab = .file
         XCTAssertFalse(state.showsViewMenu)
         XCTAssertFalse(state.showsNewText)
+        XCTAssertEqual(state.viewMenuSections(), [])
+
+        // Honest `isCut` reporting when a control's frame is narrower than its natural width or past `barWidth`.
+        state.activeTab = .photo
+        state.barWidth = 400
+        state.geometry.filter = CGRect(x: 350, y: 6, width: 60, height: 22)
+        state.geometry.idealWidths["Filter"] = 70
+        let filterControl = try! XCTUnwrap(state.controls().first { $0.name == "Filter" })
+        XCTAssertTrue(filterControl.isCut, "squeezed and overflowing control must report isCut == true")
+
+        // Single shared View menu model drives options and actions.
+        state.multipleSources = true
+        state.onUpdateView = { change in change(&state.viewOptions) }
+        let sections = state.viewMenuSections()
+        XCTAssertEqual(sections.map(\.heading), ["Sort Photos By", "Group Photos", nil])
+        state.performViewMenuAction(.photoSort(.name))
+        state.performViewMenuAction(.gapMinutes(360))
+        state.performViewMenuAction(.toggleCaptureTime)
+        XCTAssertEqual(state.viewOptions.photoSort, .name)
+        XCTAssertEqual(state.viewOptions.grouping, .gap)
+        XCTAssertEqual(state.viewOptions.gapMinutes, 360)
+        XCTAssertTrue(state.viewOptions.showCaptureTime)
     }
 
     func testBookTrustStateWordingAndActions() {

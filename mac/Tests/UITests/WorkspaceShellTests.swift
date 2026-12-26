@@ -156,5 +156,44 @@ final class WorkspaceShellTests: XCTestCase {
         pumpRunLoop(0.35)
         XCTAssertEqual(rect(sidebarView).width, 300, accuracy: 1.5)
     }
+
+    func testNarrowingWindowDoesNotOverwriteSavedPaneWidths() {
+        let chrome = BookChromeState()
+        chrome.sidebarMode = .expanded
+        chrome.inspectorMode = .expanded
+        chrome.sidebarSavedWidth = 300
+        chrome.inspectorSavedWidth = 320
+        chrome.animatePanelTransitions = false
+
+        let sidebarView = ProbeBox()
+        let canvasView = ProbeBox()
+        let inspectorView = ProbeBox()
+        let root = BookWorkspaceView(
+            chrome: chrome,
+            sidebar: { ProbeRepresentable(view: sidebarView) },
+            canvasColumn: { ProbeRepresentable(view: canvasView) },
+            inspector: { ProbeRepresentable(view: inspectorView) }
+        )
+
+        let controller = NSHostingController(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 892),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 1100, height: 892))
+        window.orderBack(nil)
+        pumpRunLoop(0.3)
+        defer { window.close() }
+
+        window.setContentSize(NSSize(width: 822, height: 700))
+        window.layoutIfNeeded()
+        pumpRunLoop(0.25)
+        XCTAssertEqual(chrome.sidebarSavedWidth, 300, accuracy: 0.5)
+        XCTAssertEqual(chrome.inspectorSavedWidth, 320, accuracy: 0.5)
+    }
 }
 #endif

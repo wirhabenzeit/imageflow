@@ -49,7 +49,7 @@ public struct AssetHeaderContentView: View {
             .labelsHidden()
             .controlSize(.small)
             .fixedSize()
-            .measureBar(in: spaceName) { state.geometry.tabs = $0 }
+            .measureBarControl("Tabs", in: spaceName, geometry: { state.geometry.tabs = $0 }, ideal: { state.geometry.idealWidths["Tabs"] = $0 })
 
             searchControl
                 .measureBar(in: spaceName) { state.geometry.search = $0 }
@@ -61,6 +61,8 @@ public struct AssetHeaderContentView: View {
                             state.onRemoveChip?(chip.remove)
                         }, onMeasure: { rect in
                             state.geometry.chips[chip.id] = rect
+                        }, onMeasureIdeal: { width in
+                            state.geometry.idealWidths["Chip:" + chip.id] = width
                         })
                     }
                 }
@@ -69,23 +71,25 @@ public struct AssetHeaderContentView: View {
     }
 
     private var searchControl: some View {
-        HStack(spacing: 4) {
+        let tight = state.isPast(.tight)
+        return HStack(spacing: tight ? 2 : 4) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            if !state.isPast(.tight) || !state.searchText.isEmpty {
-                TextField(
-                    state.searchPlaceholder,
-                    text: Binding(
-                        get: { state.searchText },
-                        set: { state.onSearchChanged?($0) }
-                    )
+            // Keep the TextField mounted at every fit tier (including `.tight`) so ⌘F and click-to-type always focus it.
+            TextField(
+                state.searchPlaceholder,
+                text: Binding(
+                    get: { state.searchText },
+                    set: { state.onSearchChanged?($0) }
                 )
-                .textFieldStyle(.plain)
-                .font(.system(size: 11))
-                .focused($searchFocused)
-                .accessibilityLabel("Search assets")
-            }
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 11))
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .focused($searchFocused)
+            .accessibilityLabel("Search assets")
+
             if !state.searchText.isEmpty {
                 Button {
                     state.onSearchChanged?("")
@@ -98,7 +102,7 @@ public struct AssetHeaderContentView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, tight ? 4 : 6)
         .frame(width: state.searchFieldWidth, height: 22)
         .background(searchBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
@@ -149,7 +153,7 @@ public struct AssetHeaderContentView: View {
             .help(state.filterTooltip)
             .accessibilityLabel("Filter")
             .accessibilityValue(state.filterAccessibilityValue)
-            .measureBar(in: spaceName) { state.geometry.filter = $0 }
+            .measureBarControl("Filter", in: spaceName, geometry: { state.geometry.filter = $0 }, ideal: { state.geometry.idealWidths["Filter"] = $0 })
 
             if state.showsViewMenu {
                 Menu {
@@ -167,7 +171,7 @@ public struct AssetHeaderContentView: View {
                 .fixedSize()
                 .help("Sort, group, source indicators and capture times")
                 .accessibilityLabel("View")
-                .measureBar(in: spaceName) { state.geometry.view = $0 }
+                .measureBarControl("View", in: spaceName, geometry: { state.geometry.view = $0 }, ideal: { state.geometry.idealWidths["View"] = $0 })
             }
 
             if state.showsNewText {
@@ -185,7 +189,7 @@ public struct AssetHeaderContentView: View {
                 .fixedSize()
                 .help("New Text")
                 .accessibilityLabel("New Text")
-                .measureBar(in: spaceName) { state.geometry.newText = $0 }
+                .measureBarControl("New Text", in: spaceName, geometry: { state.geometry.newText = $0 }, ideal: { state.geometry.idealWidths["New Text"] = $0 })
             }
 
             Button {
@@ -202,81 +206,38 @@ public struct AssetHeaderContentView: View {
             .fixedSize()
             .help("Import photos, Markdown texts and other files into this book")
             .accessibilityLabel("Import")
-            .measureBar(in: spaceName) { state.geometry.importButton = $0 }
+            .measureBarControl("Import", in: spaceName, geometry: { state.geometry.importButton = $0 }, ideal: { state.geometry.idealWidths["Import"] = $0 })
         }
     }
 
     @ViewBuilder
     private var viewMenuItems: some View {
-        let options = state.viewOptions
-        switch state.activeTab {
-        case .photo:
-            Section("Sort Photos By") {
-                viewMenuItem("Capture Time", checked: options.photoSort == .capture) {
-                    state.onUpdateView? { $0.photoSort = .capture }
-                }
-                viewMenuItem("Name", checked: options.photoSort == .name) {
-                    state.onUpdateView? { $0.photoSort = .name }
-                }
-                viewMenuItem("Import Order", checked: options.photoSort == .importOrder) {
-                    state.onUpdateView? { $0.photoSort = .importOrder }
-                }
-            }
-            Section("Group Photos") {
-                viewMenuItem("None", checked: options.grouping == .none) {
-                    state.onUpdateView? { $0.grouping = .none }
-                }
-                viewMenuItem("By Day", checked: options.grouping == .day) {
-                    state.onUpdateView? { $0.grouping = .day }
-                }
-                viewMenuItem("30 Minutes", checked: options.grouping == .gap && options.gapMinutes == 30) {
-                    state.onUpdateView? { $0.grouping = .gap; $0.gapMinutes = 30 }
-                }
-                viewMenuItem("2 Hours", checked: options.grouping == .gap && options.gapMinutes == 120) {
-                    state.onUpdateView? { $0.grouping = .gap; $0.gapMinutes = 120 }
-                }
-                viewMenuItem("6 Hours", checked: options.grouping == .gap && options.gapMinutes == 360) {
-                    state.onUpdateView? { $0.grouping = .gap; $0.gapMinutes = 360 }
-                }
-                viewMenuItem("Custom…", checked: options.grouping == .gap && ![30, 120, 360].contains(options.gapMinutes)) {
-                    state.onCustomGap?()
-                }
-            }
-            Divider()
-            viewMenuItem("Show Capture Time", checked: options.showCaptureTime) {
-                state.onUpdateView? { $0.showCaptureTime.toggle() }
-            }
-            if state.multipleSources {
-                viewMenuItem("Show Source Indicators", checked: options.showSourceIndicators) {
-                    state.onUpdateView? { $0.showSourceIndicators.toggle() }
-                }
-            }
-        case .text:
-            Section("Sort Texts By") {
-                viewMenuItem("Name", checked: options.textSort == .name) {
-                    state.onUpdateView? { $0.textSort = .name }
-                }
-                viewMenuItem("Import Order", checked: options.textSort == .importOrder) {
-                    state.onUpdateView? { $0.textSort = .importOrder }
-                }
-            }
-            if state.multipleSources {
+        let sections = state.viewMenuSections()
+        ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+            if index > 0 && section.heading == nil {
                 Divider()
-                viewMenuItem("Show Source Indicators", checked: options.showSourceIndicators) {
-                    state.onUpdateView? { $0.showSourceIndicators.toggle() }
-                }
             }
-        case .file:
-            EmptyView()
+            if let heading = section.heading {
+                Section(heading) {
+                    sectionButtons(section.items)
+                }
+            } else {
+                sectionButtons(section.items)
+            }
         }
     }
 
-    private func viewMenuItem(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if checked {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
+    @ViewBuilder
+    private func sectionButtons(_ items: [AssetViewMenuItem]) -> some View {
+        ForEach(items) { item in
+            Button {
+                state.performViewMenuAction(item.action)
+            } label: {
+                if item.isChecked {
+                    Label(item.title, systemImage: "checkmark")
+                } else {
+                    Text(item.title)
+                }
             }
         }
     }
@@ -317,6 +278,7 @@ private struct AssetChipButton: View {
     let spaceName: String
     let onRemove: () -> Void
     let onMeasure: (CGRect) -> Void
+    let onMeasureIdeal: (CGFloat) -> Void
 
     var body: some View {
         Button(action: onRemove) {
@@ -331,12 +293,23 @@ private struct AssetChipButton: View {
         .fixedSize()
         .help(chip.title)
         .accessibilityLabel("Remove filter: " + chip.title)
-        .measureBar(in: spaceName, onMeasure)
+        .measureBarControl("Chip:" + chip.id, in: spaceName, geometry: onMeasure, ideal: onMeasureIdeal)
     }
 }
 
 private extension View {
     func measureBar(in space: String, _ report: @escaping (CGRect) -> Void) -> some View {
         onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { report($0) }
+    }
+
+    func measureBarControl(_ key: String, in space: String, geometry: @escaping (CGRect) -> Void, ideal: @escaping (CGFloat) -> Void) -> some View {
+        self
+            .measureBar(in: space, geometry)
+            .background(
+                self.fixedSize()
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ideal($0) }
+            )
     }
 }

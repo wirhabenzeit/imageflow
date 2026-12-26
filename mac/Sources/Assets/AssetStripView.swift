@@ -568,7 +568,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     var barControls: [BarControl] {
-        for _ in 0..<3 {
+        for _ in 0..<AssetHeaderState.BarFit.allCases.count {
             let before = headerState.barFit
             layoutSubtreeIfNeeded()
             if headerState.barFit == before { break }
@@ -1350,61 +1350,19 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         filterPopover.choose(titled: title)
     }
 
-    /// The View pull-down: the tab's sort, grouping (by day, or by a time gap C-9), capture times, source
-    /// indicators while the book's assets come from several sources (C-2).
+    /// The View menu items for `TestControl` and `menuShot`, built directly from `headerState.viewMenuSections()`
+    /// so checks exercise the exact same item list and action dispatch as `AssetHeaderContentView`.
     func viewMenuItems() -> [NSMenuItem] {
-        let options = viewOptions
+        let sections = headerState.viewMenuSections()
         var items: [NSMenuItem] = []
-        switch activeTab {
-        case .photo:
-            items.append(assetMenuHeader("Sort Photos By"))
-            let sorts: [(String, AssetViewOptions.PhotoSort)] = [("Capture Time", .capture), ("Name", .name), ("Import Order", .importOrder)]
-            for (title, sort) in sorts {
-                items.append(AssetMenuItem(title, state: options.photoSort == sort) { [weak self] in
-                    self?.updateView { $0.photoSort = sort }
+        for (index, section) in sections.enumerated() {
+            if index > 0 { items.append(.separator()) }
+            if let heading = section.heading { items.append(assetMenuHeader(heading)) }
+            for item in section.items {
+                items.append(AssetMenuItem(item.title, state: item.isChecked) { [weak self] in
+                    self?.headerState.performViewMenuAction(item.action)
                 })
             }
-            items.append(.separator())
-            items.append(assetMenuHeader("Group Photos"))
-            items.append(AssetMenuItem("None", state: options.grouping == .none) { [weak self] in
-                self?.updateView { $0.grouping = .none }
-            })
-            items.append(AssetMenuItem("By Day", state: options.grouping == .day) { [weak self] in
-                self?.updateView { $0.grouping = .day }
-            })
-            for (minutes, title) in [(30, "30 Minutes"), (120, "2 Hours"), (360, "6 Hours")] {
-                items.append(AssetMenuItem(title, state: options.grouping == .gap && options.gapMinutes == minutes) { [weak self] in
-                    self?.updateView {
-                        $0.grouping = .gap
-                        $0.gapMinutes = minutes
-                    }
-                })
-            }
-            items.append(AssetMenuItem("Custom…", state: options.grouping == .gap
-                && ![30, 120, 360].contains(options.gapMinutes)) { [weak self] in
-                self?.promptForGapMinutes()
-            })
-            items.append(.separator())
-            items.append(AssetMenuItem("Show Capture Time", state: options.showCaptureTime) { [weak self] in
-                self?.updateView { $0.showCaptureTime.toggle() }
-            })
-        case .text:
-            items.append(assetMenuHeader("Sort Texts By"))
-            let sorts: [(String, AssetViewOptions.TextSort)] = [("Name", .name), ("Import Order", .importOrder)]
-            for (title, sort) in sorts {
-                items.append(AssetMenuItem(title, state: options.textSort == sort) { [weak self] in
-                    self?.updateView { $0.textSort = sort }
-                })
-            }
-        case .file: break
-        }
-        // The badge for where an asset comes from shows only while the tab's assets come from several sources, so the
-        // toggle is offered only then (C-2, C-9).
-        if multipleSources, activeTab != .file {
-            if activeTab == .text { items.append(.separator()) }
-            items.append(AssetMenuItem("Show Source Indicators", state: options.showSourceIndicators) { [weak self] in
-                self?.updateView { $0.showSourceIndicators.toggle() }
-            })
         }
         return items
     }
