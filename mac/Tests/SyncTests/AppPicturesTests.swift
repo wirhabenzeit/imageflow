@@ -122,6 +122,45 @@ final class AppPicturesTests: EngineTestCase {
         XCTAssertEqual(result, .closed)
     }
 
+    /// The copy of a linked text that another Mac has read later is taken only where this Mac has looked for the original and cannot read it. What it reads itself after that would count
+    /// as the latest.
+    func testACopyIsTakenOnlyWhereTheOriginalWasLookedFor() async throws {
+        let one = try await first(), original = try XCTUnwrap(work.realPath).appendingPathComponent("far.md"), key = "markdown:far"
+        try Data("Mine.\n".utf8).write(to: original)
+        try await one.edit(#"{"project": {"texts.far": {"path": "\#(original.path)", "linked": true}}}"#)
+        func read(_ mac: Mac, _ text: String) async {
+            try? await Task.sleep(for: .milliseconds(5))
+            await mac.session.record(mirror: [MirrorReading(key: key, path: original.path, contents: Data(text.utf8))], linked: [key])
+        }
+        await read(one, "Mine.\n")
+        try await inSync(one.engine.start())
+        let other = try await second("Laptop", of: one), session = other.session!
+        await read(one, "Theirs.\n")
+        try await inSync(one.engine.sync())
+        func copy(_ mac: Mac) -> String? { BookMirror.copy(of: key, in: mac.folder).map { String(decoding: $0.contents, as: UTF8.self) } }
+        XCTAssertEqual(copy(other), "Mine.\n")
+
+        let open = try libraries(other).open(facts: nil, mirror: { readings, linked in
+            await session.record(mirror: readings.map { MirrorReading(key: $0.key, path: $0.path, contents: $0.contents) }, linked: linked)
+        }) { await session.record(pictureFacts: $0) }
+        let engine = SyncEngine(session, other.remote, pictures: AppPictures(open))
+        // The book has just been opened.
+        try await inSync(engine.sync())
+        XCTAssertEqual(copy(other), "Mine.\n", "nobody has looked for the original yet")
+        let photos = try Data(contentsOf: other.folder.appendingPathComponent("photos.json")), project = try Data(contentsOf: other.folder.appendingPathComponent("project.json"))
+        let allowed = try JSONSerialization.data(withJSONObject: [key: ["path": original.path]]), state = await session.stateFolder
+        await open.follow(photos: photos, project: project, at: PicturesPlace(folder: other.folder, approvals: allowed, state: state))
+        let quiet = try await inSync(engine.sync())
+        XCTAssertEqual(copy(other), "Mine.\n", "it is here")
+        XCTAssertEqual(quiet.pushed, [])
+
+        try FileManager.default.removeItem(at: original)
+        await eventually("it is gone") { await open.linked()[key]?.state == .missing }
+        try await inSync(engine.sync())
+        XCTAssertEqual(copy(other), "Theirs.\n")
+        await open.close()
+    }
+
     func testTheSchedulerIsFreeOfTheMac() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SyncSchedule").standardizedFileURL
         let allowed = ["Foundation", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowSync"].map { "import " + $0 }

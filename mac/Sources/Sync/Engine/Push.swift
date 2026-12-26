@@ -145,18 +145,20 @@ extension SyncEngine {
         let observed = local.observed, marksChanged = observed.changedMarks(since: synced?.synced)
         let marks = Dictionary(local.pictures.marks.map { (ExactString($0.key), $0.value) }) { one, _ in one }
         let facts = PushedFacts.merged(photos: state.photos, here: local.facts, before: before?.facts ?? JObject(), changed: local.changedOriginals(since: synced), marks: marks, changedMarks: marksChanged)
-        let (originals, named) = names(local, facts, before)
+        let (originals, named) = names(local, facts, before, before == nil ? try await copiedOriginals(local.id) : nil)
         let snapshot = try state.snapshot(following: parents, assetsMeta: JObject([("version", .number(1)), ("assets", .object(facts))]), originals: originals, named: named.isEmpty ? nil : named,
                                           previews: try await sendPreviews(local, facts, before), mirror: MirrorReadings.merged(local.mirror, before: before?.mirror, keys: keys, mine: mine))
         return MadeSnapshot(blob: snapshot.blob, bytes: Data(snapshot.bytes), digest: snapshot.digest, marksSent: Set(facts.keys.map(ExactString.init)))
     }
 
     /// The originals that sync with the book. They are named, not sent: they follow the commit, and until one has arrived another Mac shows its preview.
-    private func names(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?) -> (OrderedMap<OriginalBlob>, OrderedMap<NamedOriginal>) {
+    /// The first version of a copy also names those that are only on the remote, in the book it is a copy of (`copied`): `moveOriginals` gets them from there.
+    private func names(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?, _ copied: CopiedOriginals?) -> (OrderedMap<OriginalBlob>, OrderedMap<NamedOriginal>) {
         var originals = OrderedMap<OriginalBlob>(), named = OrderedMap<NamedOriginal>()
         for (id, ext) in PushedFacts.ownOriginals(local.state.photos) {
             let id = id.text, digest = facts.object(id)?.string("digest"), isHere = digest != nil && local.pictures.files[id]?.digest == digest
-            guard let original = isHere ? digest.map({ OriginalBlob(digest: $0, ext: ext) }) : before?.originals[id] else { continue }
+            let elsewhere = copied?.photos[id].flatMap { $0.digest == digest ? $0 : nil }
+            guard let original = isHere ? digest.map({ OriginalBlob(digest: $0, ext: ext) }) : before?.originals[id] ?? elsewhere else { continue }
             originals[id] = original
             // The version that was named before keeps when and where it was first.
             if let earlier = before?.named?[id], earlier.digest == original.digest { named[id] = earlier }
@@ -224,8 +226,32 @@ extension SyncEngine {
     func finished(_ local: LocalBook, _ blob: StateBlob, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async -> Step {
         syncedState = local.saved.revision
         await fetchPreviews(local, blob, &outcome)
+        await takeCopies(local, blob, &outcome)
         originalsDue = (local, blob, tip)
         return .done(.inSync)
+    }
+
+    /// Copies of linked texts and files that another Mac has read later than this one come down (`adoptMirror`), but for those whose original is here. They are put in place once the
+    /// book has synced, and with each sync anew it is seen whether one lacks: so one that did not arrive, or that a crash kept from its place, comes with the next.
+    private func takeCopies(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
+        guard let mirror = blob.mirror else { return }
+        var wanted: [(key: String, entry: JObject, digest: String, mine: String?)] = []
+        for key in MirrorReadings.keys(of: local.state.project) {
+            guard let entry = mirror.object(key), let digest = entry.string("digest") else { continue }
+            // As its bytes are, not as the index says.
+            let here = BookMirror.copy(of: key, in: local.saved.folder), mine = here.map { SyncDigest.of($0.contents) }
+            if mine == digest || here != nil && MirrorReadings.isAhead(local.mirror.object(key), of: entry) { continue }
+            wanted.append((key, entry, digest, mine))
+        }
+        guard !wanted.isEmpty, let pictures else { return }
+        let paths = MirrorReadings.paths(of: (try? JSONParser.parse(Array(local.saved.project)))?.object ?? JObject()), keys = Set(wanted.map(\.key))
+        let unreadable = await pictures.unreadable(paths.filter { keys.contains($0.key) })
+        for (key, entry, digest, mine) in wanted where unreadable.contains(key) {
+            do {
+                guard let contents = try await MirrorReadings.contents(of: digest, local.id, remote) else { outcome.copiesLeft += 1; continue }
+                _ = try await session.take(mirror: [MirrorCopy(key: key, entry: Data(JSONText.compact(Value(.object(entry)))), contents: contents, replacing: mine)])
+            } catch { outcome.copiesLeft += 1 }
+        }
     }
 
     private func fetchPreviews(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
@@ -254,5 +280,21 @@ extension SyncEngine {
         rightPreviews.insert(key)
         await pictures.keep(SyncPreview(bytes: bytes, type: preview.type), of: digest)
         return true
+    }
+}
+
+extension MirrorReadings {
+    /// nil while it has not arrived.
+    static func contents(of digest: String, _ bookID: String, _ remote: SyncRemote) async throws -> Data? {
+        do { return try await remote.blob(.content(bookID, digest: digest)) } catch SyncRemoteError.damaged { return nil }
+    }
+    /// All of a version that have arrived, for a book that is made of it.
+    static func copies(of blob: StateBlob, _ bookID: String, _ remote: SyncRemote) async throws -> [MirrorCopy] {
+        var copies: [MirrorCopy] = []
+        for key in keys(of: blob.project) {
+            guard let entry = blob.mirror?.object(key), let digest = entry.string("digest"), let contents = try await contents(of: digest, bookID, remote) else { continue }
+            copies.append(MirrorCopy(key: key, entry: Data(JSONText.compact(Value(.object(entry)))), contents: contents))
+        }
+        return copies
     }
 }

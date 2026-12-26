@@ -17,6 +17,8 @@ import Foundation
 /// It is stored and compared in: `digest` in assets-meta.json; the preview store's file names; a sync snapshot's facts and
 /// `proxies` (keyed by the digest, with a separate SHA-256 of the bytes that a pull checks); and the sync record's
 /// `photoDigests`. None of them hashes a stored preview to compare it with its digest.
+///
+/// Two Macs that each made a preview of the same edit have different digests of the same content: sync tells by the content revision (`PushedFacts.haveSameContent`).
 enum PictureDigest {
     /// The name of a preview stored for new content.
     static func minted(for preview: Data) -> String { PictureHash.sha256(preview) }
@@ -25,13 +27,6 @@ enum PictureDigest {
     static func kept(from recorded: PictureFact?, at revisions: PictureRevisions) -> String? {
         guard let recorded, let own = recorded.revisions, own.contentKey == revisions.contentKey else { return nil }
         return recorded.digest
-    }
-
-    /// For sync: whether two Macs' facts are of the same content, though their digests differ because each made its own
-    /// preview of it with its own encoder. The snapshot's is then taken and nothing is pushed.
-    static func sameContent(_ mine: PictureFact, _ theirs: PictureFact) -> Bool {
-        guard let a = mine.revisions?.contentRevision, let b = theirs.revisions?.contentRevision else { return mine.digest == theirs.digest }
-        return a == b
     }
 }
 

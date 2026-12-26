@@ -194,6 +194,8 @@ public final class OpenBookPictures: Sendable {
         }
         return all
     }
+    /// Those of these linked texts and parameter files, by key with their path, that were looked for there and cannot be read. A new one is waited for a moment.
+    public func unreadable(_ linked: [String: String]) async -> Set<String> { await files.unreadable(linked) }
     public var previews: PicturePreviews { PicturePreviews(store: store) }
 
     /// For one consumer. Ends with `close`.

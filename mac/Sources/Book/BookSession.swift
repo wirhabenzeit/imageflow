@@ -20,6 +20,8 @@ public enum BookEvent: Equatable, Sendable {
     case conflict(OutsideChange)
     /// A synced version has put other facts of its pictures into `assets-meta.json`.
     case pictureFacts
+    /// Other Macs' copies of these linked texts and parameter files are in `mirror/` now: by key, as `markdown:<id>`.
+    case mirror(Set<String>)
     /// A reported conflict is gone: the files came back as they were, or can be read again.
     case conflictEnded
     /// The book folder was renamed or moved, and the session with it.
@@ -1132,17 +1134,34 @@ public actor BookSession {
     }
 
     /// Keeps copies of the linked texts and parameter files as they were just read (`BookMirror`), and drops those of sources that are not among `linked`.
-    /// No edit either. What cannot be written now is with the next reading of that source.
+    /// No edit either. What cannot be written now is with the next reading of that source. What the book links now keeps its copy, also when whoever calls this had not heard of it yet.
     public func record(mirror readings: [MirrorReading], linked: Set<String>) async {
         guard access == .edit, !closed else { return }
         await files.enter(self)
         defer { files.leave() }
         guard !closed, let folder = try? await locate() else { return }
-        let coordination = self.coordination
+        let coordination = self.coordination, linked = linked.union(BookMirror.linked(in: snapshot.project))
         let written = try? await offMain {
             try coordination.write(folder) { url in (try BookMirror.write(readings, linked: linked, in: url.path), try? BookFiles.modified(url.path)) }
         }
         noteOwnWrite(written)
+    }
+    /// Takes in copies that other Macs made of linked texts and parameter files, as far as the book links them still, and says so with `BookEvent.mirror`. No edit either. Answers with the
+    /// keys of those that are here now. One that is refused, as the copy here is another one by now, is not among them.
+    @discardableResult
+    public func take(mirror copies: [MirrorCopy]) async throws -> Set<String> {
+        guard access == .edit, !closed, !copies.isEmpty else { return [] }
+        await files.enter(self)
+        defer { files.leave() }
+        guard !closed else { return [] }
+        let folder = try await locate(), coordination = self.coordination, linked = BookMirror.linked(in: snapshot.project)
+        let wanted = copies.filter { linked.contains($0.key) }, probe = BookMirror.probe
+        let written = try await offMain {
+            try BookMirror.$probe.withValue(probe) { try coordination.write(folder) { url in (try BookMirror.take(wanted, in: url.path), try? BookFiles.modified(url.path)) } }
+        }
+        noteOwnWrite((!written.0.isEmpty, written.1))
+        if !written.0.isEmpty { say(.mirror(written.0)) }
+        return written.0
     }
     /// Puts files into `template/`, `photos/` or `files/`, which are no edit and have no undo. The session looks at the folder only when `write` is done, so whoever
     /// follows the book hears of one change. `write` is given the book's folder; it should only rename what was prepared before, since a save waits for it.
@@ -1342,6 +1361,7 @@ public actor BookSession {
 
     /// Writes a copy of the book, with its unsaved edits, to a place where nothing is yet: Duplicate and Save As. The copy
     /// is a book of its own, with a new `bookId`. It keeps what the user allowed this one, and does not sync.
+    /// Its record says where the originals are that this one has synced (`SyncRecord.CopySource`).
     public func copy(to url: URL) async throws {
         await editsAskedFor()
         try await withFiles { try await writeCopy(to: url) }
@@ -1358,10 +1378,11 @@ public actor BookSession {
         let (folder, documents, coordination, locations, state) = (try await locate(), snapshot.documents, self.coordination, self.locations, self.state)
         let approvals = try await currentApprovals()
         try await offMain {
+            let sync = state.flatMap { SyncRecord.ofCopy(of: documents, in: $0) }
             try coordination.read(folder) { source in
                 // A reader does not take part in the pull of the session that edits the book.
                 try PullSign.check(source.path, state: state, locations)
-                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, locations)
+                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, sync: sync, locations)
             }
         }
     }

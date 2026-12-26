@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImageFlowBook
 @testable import ImageFlowBookCore
+@testable import ImageFlowBookRules
 @testable import ImageFlowSync
 
 /// The store does not answer, or the app ends, at each step that lasts. `Mac.open` begins again as after a crash: with what is on the disk and on the remote.
@@ -291,6 +292,29 @@ final class SyncEngineCrashTests: EngineTestCase {
             let again = try await SyncEngine.fetchLostFiles(of: one.folder, locations: one.locations, from: SyncRemote(store))
             XCTAssertFalse(again)
         }
+    }
+    /// Earlier builds wrote the manifests of a version sorted, and one may have been cut off just then.
+    func testAPullOfAnEarlierBuildIsFinished() async throws {
+        let (one, other) = try await pair()
+        try await other.title("Theirs")
+        // The photos are not in the order of their IDs here.
+        try await other.caption("shore", "Theirs")
+        try await inSync(other.engine.sync())
+        let tip = try await tips()[0], blob = try await one.engine.snapshot(tip).blob, last = try await XCTUnwrapped(one.record.lastSynced)
+        let synced = SyncedRecord(commitId: tip.commitID, bookId: tip.bookID, bookStateRevision: tip.bookStateRevision, stateDigest: tip.stateDigest)
+        let version = StagedVersion(try SyncedSnapshot(blob.book, keepsOrder: false), basedOn: last.bookStateRevision, record: synced)
+        await one.session.setProbe { if $0 == .pullMarked { throw Cut() } }
+        _ = try? await one.session.takeIn(version)
+        let staging = try await stagingOf(one), staged = try files(in: staging)
+        XCTAssertFalse(staged.isEmpty)
+        await one.session.abandon()
+        for name in staged { try FileManager.default.removeItem(at: staging.appendingPathComponent(name)) }
+        let isWhole = try await SyncEngine.fetchLostFiles(of: one.folder, locations: one.locations, from: SyncRemote(store))
+        XCTAssertTrue(isWhole)
+        try await one.open()
+        XCTAssertEqual([try one.title(), try one.caption("shore")], ["Theirs", "Theirs"])
+        try await inSync(one.engine.sync())
+        try await assertSame(one, other)
     }
     /// Also while a pull is under way, when the session gives out no staging folder.
     private func stagingOf(_ mac: Mac) async throws -> URL {

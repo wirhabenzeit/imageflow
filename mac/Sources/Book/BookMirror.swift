@@ -10,6 +10,17 @@ public struct MirrorReading: Sendable {
     public init(key: String, path: String, contents: Data) { (self.key, self.path, self.contents) = (key, path, contents) }
 }
 
+/// A copy that another Mac has sent.
+public struct MirrorCopy: Sendable {
+    public let key: String
+    /// Its entry in the index, as that Mac wrote it: what a newer version adds to it stays.
+    public let entry: Data
+    public let contents: Data
+    /// What the copy here holds in whose place it is to come, as SHA-256; nil when there is none.
+    public let replacing: String?
+    public init(key: String, entry: Data, contents: Data, replacing: String? = nil) { (self.key, self.entry, self.contents, self.replacing) = (key, entry, contents, replacing) }
+}
+
 /// The copies a book keeps of its linked texts and parameter files, for a Mac without the originals (docs/decisions/0015): `mirror/texts/<id>.md`,
 /// `mirror/files/<id><ext>` and the index `mirror.json`. The rules and the bytes are those of src/mirror.ts and desktop/mirror.ts. Like
 /// `assets-meta.json` they are derived: no document of the book, no edit and no step of Undo.
@@ -17,7 +28,16 @@ public enum BookMirror {
     static let index = "mirror.json", folder = "mirror", version = 1
     private static let maximumIndexSize = 4 << 20, maximumSize = 20 << 20
 
-    private struct Entry { let digest: String, ext: String, observed: String, json: Data }
+    private struct Entry {
+        let digest: String, ext: String, observed: String, json: Data
+        init(digest: String, ext: String, observed: String, json: Data) { (self.digest, self.ext, self.observed, self.json) = (digest, ext, observed, json) }
+        /// nil for one that is not valid.
+        init?(_ json: Data) {
+            guard let entry = JSONObject(json), let digest = entry.string("digest"), matches(digest, "^[a-f0-9]{64}$"), let ext = entry.string("ext"), isExtension(ext),
+                  let observed = entry.string("observed") else { return nil }
+            self.init(digest: digest, ext: ext, observed: observed, json: json)
+        }
+    }
     private struct Index {
         var members: [String: Data] = [:], entries: [String: Entry] = [:]
         /// Another version wrote it. It is never written over.
@@ -30,9 +50,8 @@ public enum BookMirror {
             guard let sources = root.object("sources") else { return }
             var found: [String: Entry] = [:]
             for (key, json) in sources.values {
-                guard let entry = JSONObject(json), let digest = entry.string("digest"), matches(digest, "^[a-f0-9]{64}$"), let ext = entry.string("ext"), isExtension(ext),
-                      let observed = entry.string("observed") else { return }
-                found[key] = Entry(digest: digest, ext: ext, observed: observed, json: json)
+                guard let entry = Entry(json) else { return }
+                found[key] = entry
             }
             (members, entries) = (root.values, found)
         }
@@ -83,6 +102,46 @@ public enum BookMirror {
 
     /// What the copies hold, as SHA-256 by key, which is what each original held when it was last read on any Mac.
     public static func digests(in book: URL) -> [String: String] { ((try? readIndex(book.path))?.entries ?? [:]).mapValues(\.digest) }
+
+    /// The keys of the texts and parameter files that a `project.json` links.
+    static func linked(in project: Data) -> Set<String> {
+        guard let root = JSONObject(project) else { return [] }
+        return Set([("texts", "markdown:"), ("files", "file:")].flatMap { section, kind -> [String] in
+            guard let all = root.object(section) else { return [] }
+            return all.members.compactMap { member in all.object(member.key)?.isTrue("linked") == true ? kind + member.key : nil }
+        })
+    }
+
+    enum Moment: CaseIterable, Sendable { case replaced, indexed }
+    /// For tests, which cut `take` off there.
+    @TaskLocal static var probe: @Sendable (Moment) throws -> Void = { _ in }
+
+    /// Puts copies of another Mac in the place of those here, and answers with the keys of those that are others now. Whether one is to be taken was decided before: here only one stays
+    /// that has become another since.
+    ///
+    /// Each file goes before its entry in the index, as in `write`: cut off in between, the index names other bytes than there are, and `copy` finds none. No reader ever gets one for the
+    /// other. The next sync finds that there is none, and takes it again.
+    static func take(_ copies: [MirrorCopy], in book: String) throws -> Set<String> {
+        guard !(try readIndex(book).isForeign) else { return [] }
+        var taken: Set<String> = []
+        for copy in copies {
+            guard let entry = Entry(copy.entry), let path = path(copy.key, entry.ext), copy.contents.count <= maximumSize, BookFiles.digest(copy.contents) == entry.digest else { continue }
+            var index = try readIndex(book)
+            let before = index.entries[copy.key], target = book + "/" + path
+            guard Self.copy(of: copy.key, in: URL(fileURLWithPath: book)).map({ BookFiles.digest($0.contents) }) == copy.replacing, hasOwnFolder(book, path, making: true) else { continue }
+            try BookFiles.replace(target, with: copy.contents, staged: (target as NSString).deletingLastPathComponent + "/" + BookPath.staging(), mode: 0o644)
+            try probe(.replaced)
+            index.entries[copy.key] = entry
+            try BookFiles.replace(book + "/" + Self.index, with: index.file, staged: book + "/" + BookPath.staging(), mode: 0o644)
+            try probe(.indexed)
+            if let before, before.ext != entry.ext, let old = Self.path(copy.key, before.ext), hasOwnFolder(book, old) { BookFiles.remove(book + "/" + old) }
+            taken.insert(copy.key)
+        }
+        return taken
+    }
+
+    /// The same for a folder that is to become a book, and that nothing else has yet.
+    public static func put(_ copies: [MirrorCopy], in folder: URL) throws { _ = try take(copies, in: folder.path) }
 
     /// Brings the copies up to date with what was read, and drops those of sources that are not among `linked`. One that is linked and was not read keeps
     /// its copy, which stands in for it. False when all was as it should be.

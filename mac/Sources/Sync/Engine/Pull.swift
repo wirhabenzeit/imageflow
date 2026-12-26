@@ -7,7 +7,7 @@ extension SyncEngine {
     /// Makes the book the version of `tip`; false when it is another one by now, and this has to be decided again. This Mac's version is that one, or the one last synced, or lies beside the book as a copy.
     func pull(_ tip: CommitHeader, _ local: LocalBook, _ synced: SyncedRecord?, _ outcome: inout SyncOutcome) async throws -> Bool {
         let (blob, revision) = try await snapshot(tip)
-        let changedHere = changedHere(local, synced, photos: blob.photos)
+        let changedHere = changedHere(local, synced, blob, photos: blob.photos)
         var version = StagedVersion(try SyncedSnapshot(blob.book), basedOn: local.revision,
                                     record: SyncedRecord(tip, revision: revision, facts: blob.facts, local: local, before: synced, photos: blob.photos, ahead: changedHere))
         try addFacts(blob.facts, photos: blob.photos, local, changedHere.originals, to: &version)
@@ -18,10 +18,23 @@ extension SyncEngine {
         return true
     }
 
-    /// The photos of which this Mac's own view goes before the version's, until it was sent.
-    func changedHere(_ local: LocalBook, _ synced: SyncedRecord?, photos: JObject) -> (originals: Set<ExactString>, marks: Set<ExactString>) {
-        let observed = local.observed
-        return (local.changedOriginals(since: synced).filter { photos.has($0.text) }, observed.changedMarks(since: synced?.synced).filter { photos.has($0.text) })
+    /// The photos of which this Mac's own view goes before the version's, until it was sent. Not those of a library whose content is just what the version has: that fact is taken, with the
+    /// preview it names, and this Mac's own preview is not sent. `photos`: those the book has then.
+    func changedHere(_ local: LocalBook, _ synced: SyncedRecord?, _ blob: StateBlob, photos: JObject) -> (originals: Set<ExactString>, marks: Set<ExactString>) {
+        let observed = local.observed, changed = local.changedOriginals(since: synced)
+        return (changed.subtracting(local.sameContent(changed, as: blob)).filter { photos.has($0.text) }, observed.changedMarks(since: synced?.synced).filter { photos.has($0.text) })
+    }
+    /// This Mac's library was behind when the version last synced was taken, and shows by now what that has, of which this Mac has made a preview of its own. Then nothing is new: the record
+    /// with that in it, or nil when there is nothing to record.
+    func caughtUp(_ local: LocalBook, _ synced: SyncedRecord) async -> SyncedRecord? {
+        let changed = local.changedOriginals(since: synced).filter { local.observed.keys[$0] != nil && local.observed.digests[$0] != synced.photoDigests[$0.text] }
+        // Without its snapshot nothing can be sent either.
+        guard !changed.isEmpty, let blob = try? await snapshot(synced.stateDigest, of: local.id) else { return nil }
+        let same = local.sameContent(changed, as: blob)
+        guard !same.isEmpty else { return nil }
+        var record = synced
+        for id in same { record.localKeys[id.text] = local.pictures.keys[id.text] }
+        return record
     }
     func addFacts(_ facts: JObject, photos: JObject, _ local: LocalBook, _ changedHere: Set<ExactString>, to version: inout StagedVersion) throws {
         version.keepLocal = changedHere.map(\.text).sorted()

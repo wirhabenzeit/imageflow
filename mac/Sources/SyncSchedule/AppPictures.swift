@@ -51,6 +51,7 @@ public struct AppPictures: SyncPictures {
         let files = Set(await pictures.forSync().files.values.map(\.digest))
         return digests.filter { !files.contains($0) && !pictures.previews.has($0) }
     }
+    public func unreadable(_ linked: [String: String]) async -> Set<String> { await pictures.unreadable(linked) }
 }
 
 /// The previews alone, for a book that is downloaded and not open yet (`SyncScheduler.download`).
@@ -61,6 +62,8 @@ public struct AppPreviews: SyncPictures {
     public func preview(of digest: String) async -> SyncPreview? { previews.preview(of: digest) }
     public func keep(_ preview: SyncPreview, of digest: String) async { try? previews.put(preview.bytes, of: digest) }
     public func withoutPreview(_ digests: Set<String>) async -> Set<String> { digests.filter { !previews.has($0) } }
+    /// Nobody looks for them.
+    public func unreadable(_ linked: [String: String]) async -> Set<String> { [] }
 }
 private extension PicturePreviews {
     func preview(of digest: String) -> SyncPreview? { bytes(digest).map { SyncPreview(bytes: $0, type: $0.starts(with: [0xFF, 0xD8]) ? .jpeg : .png) } }

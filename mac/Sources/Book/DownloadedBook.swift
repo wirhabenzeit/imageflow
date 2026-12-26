@@ -9,6 +9,8 @@ public struct DownloadedBook: Sendable {
     /// The digest of each text, file and template file, by its path in the book. `staged` has each under its digest.
     public let files: [String: String], staged: URL
     public let remoteID: String, account: String?, record: SyncedRecord
+    /// The copies of linked texts and files that had arrived. The first sync gets the others.
+    public var mirror: [MirrorCopy] = []
     public init(id: String, project: Data, photos: Data, facts: Data?, files: [String: String], staged: URL, remoteID: String, account: String? = nil, record: SyncedRecord) {
         (self.id, self.project, self.photos, self.facts, self.files, self.staged, self.remoteID, self.account, self.record) = (id, project, photos, facts, files, staged, remoteID, account, record)
     }
@@ -81,6 +83,7 @@ public struct DownloadedBook: Sendable {
         for (path, digest) in files.sorted(by: { $0.key < $1.key }) { try PlacedOriginal.copy(staged.path + "/" + digest, digest, to: try place(path)) }
         let manifests = [(BookPath.project, BookFormat.with(id: id, project)), (BookPath.photos, photos)] + (facts.map { [(PictureFactsFile.name, $0)] } ?? [])
         for (name, bytes) in manifests { try BookFiles.writeDurably(bytes, to: folder + "/" + name, mode: 0o644) }
+        _ = try BookMirror.take(mirror, in: folder)
     }
 }
 

@@ -7,7 +7,7 @@ struct StagedSnapshot: StagedState, @unchecked Sendable {
     // Unchecked, since the core's records are objects. Nobody else has this one, and it is only read.
     private let blob: StateBlob
     private let book: SyncedSnapshot
-    init(_ blob: StateBlob) throws { (self.blob, book) = (blob, try SyncedSnapshot(blob.book)) }
+    init(_ blob: StateBlob) throws { (self.blob, book) = (blob, try SyncedSnapshot(blob.book, keepsOrder: false)) }
 
     var content: [String: String] { book.content }
     func manifests(project: Data, photos: Data) throws -> (project: Data, photos: Data) { try book.manifests(project: project, photos: photos) }

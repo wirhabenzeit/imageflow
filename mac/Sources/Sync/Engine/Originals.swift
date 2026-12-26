@@ -26,23 +26,51 @@ public struct SyncProgress: Equatable, Sendable {
 /// What `localDigests` is to say of a photo, if it still says `before`; `now` is nil for a file that was never synced.
 struct OriginalNote: Equatable, Sendable { let before: String?, now: String? }
 
+/// The originals of a copy that the book it was made from has on the same remote.
+struct CopiedOriginals: Sendable {
+    let photos: [String: OriginalBlob]
+    private let keys: [String: BlobKey]
+    /// Leaves out what no key can be made of. nil when nothing is left.
+    init?(_ source: SyncRecord.CopySource, for bookID: String) {
+        guard source.bookId.lowercased() != bookID.lowercased() else { return nil }
+        var photos: [String: OriginalBlob] = [:], keys: [String: BlobKey] = [:]
+        for (id, original) in source.originals {
+            guard let key = try? BlobKey.original(source.bookId.lowercased(), digest: original.digest, ext: original.ext) else { continue }
+            photos[id] = OriginalBlob(digest: original.digest, ext: original.ext)
+            keys[original.digest + original.ext] = key
+        }
+        guard !photos.isEmpty else { return nil }
+        (self.photos, self.keys) = (photos, keys)
+    }
+    /// Where the other book has it.
+    func key(of original: OriginalBlob) -> BlobKey? { keys[original.digest + original.ext] }
+}
+
 /// The originals follow the book: a commit names them, and they are sent once it is there. What is still to be sent or fetched is never written down, but seen each time from the
 /// version last synced, a listing of the remote, and the files of `photos/`. So whatever cuts it off, the next time goes on.
 extension SyncEngine {
-    private struct ToSend: Sendable { let key: BlobKey, file: URL, digest: String }
+    /// `file`: nil when this Mac has only a preview. `from`: where the book that this one is a copy of has it.
+    private struct ToSend: Sendable { let key: BlobKey, file: URL?, original: OriginalBlob; var from: BlobKey? }
+
+    func copiedOriginals(_ bookID: String) async throws -> CopiedOriginals? { try await session.syncRecord().copySource.flatMap { CopiedOriginals($0, for: bookID) } }
 
     /// After the book itself has synced, and without holding up the next sync: this Mac's originals go up, then what a clean-up took from under a push, and versions of
     /// originals that other Macs have replaced are replaced here. An error is in the outcome, and what is left is for the next sync.
     func moveOriginals(_ local: LocalBook, _ blob: StateBlob, _ tip: CommitHeader, _ outcome: inout SyncOutcome) async {
         var wanted: [String: ToSend] = [:]
+        // Without it what is here is uploaded, and the rest comes with a later sync.
+        let copied = try? await copiedOriginals(local.id)
         for (id, original) in blob.originals.entries {
             // An older version than the one that is named is not sent, nor is one that was replaced since.
-            guard let file = local.pictures.files[id], file.digest == original.digest, let key = try? BlobKey.original(local.id, digest: original.digest, ext: original.ext) else { continue }
-            wanted[key.key] = ToSend(key: key, file: file.url, digest: original.digest)
+            let file = local.pictures.files[id].flatMap { $0.digest == original.digest ? $0.url : nil }, from = copied?.key(of: original)
+            guard file != nil || from != nil, let key = try? BlobKey.original(local.id, digest: original.digest, ext: original.ext) else { continue }
+            wanted[key.key] = ToSend(key: key, file: file ?? wanted[key.key]?.file, original: original, from: from)
         }
         // One sync at a time does this. Another says what it leaves.
         guard !isMovingOriginals else {
-            for item in wanted.values where await !remote.lists(item.key) { outcome.originalsLeft += 1 }
+            for item in wanted.values where item.file != nil {
+                if await !remote.lists(item.key) { outcome.originalsLeft += 1 }
+            }
             return
         }
         isMovingOriginals = true
@@ -50,7 +78,9 @@ extension SyncEngine {
             isMovingOriginals = false
             status.originals = nil
         }
-        await send(wanted.values.sorted { $0.key.key < $1.key.key }, of: local.id, &outcome)
+        let areAllThere = await send(wanted.values.sorted { $0.key.key < $1.key.key }, of: local.id, &outcome)
+        // From here on the copy is a book like any other. If that is not written down, the next sync finds everything there.
+        if areAllThere, copied != nil { try? await session.change(syncRecord: .tookOriginals) }
         guard !Task.isCancelled else { return }
         await sendLostPreviews(local, blob, tip, &outcome)
         await sendLostCover(local, tip, &outcome)
@@ -74,27 +104,45 @@ extension SyncEngine {
         return known
     }
 
-    private func send(_ all: [ToSend], of bookID: String, _ outcome: inout SyncOutcome) async {
-        guard !all.isEmpty else { return }
-        let missing: [ToSend]
+    /// False when one is still to be sent or copied.
+    private func send(_ all: [ToSend], of bookID: String, _ outcome: inout SyncOutcome) async -> Bool {
+        guard !all.isEmpty else { return true }
+        var missing: [ToSend] = [], waits = false
         do {
             let there = try await there(all.map(\.key), bookID, .originals)
             missing = all.filter { !there.contains($0.key.key) }
+            if let source = missing.lazy.compactMap(\.from).first?.bookID {
+                // Its own Mac may not have sent it yet, or it was deleted there. What is here is uploaded then, and what is not waits for a later sync: this Mac has nothing to send.
+                let has = try await self.there(missing.compactMap(\.from), source, .originals)
+                for index in missing.indices { if let from = missing[index].from, !has.contains(from.key) { missing[index].from = nil } }
+                waits = missing.contains { $0.file == nil && $0.from == nil }
+                missing.removeAll { $0.file == nil && $0.from == nil }
+            }
         } catch {
-            (outcome.originalsLeft, outcome.leftError) = (all.count, error)
-            return
+            (outcome.originalsLeft, outcome.leftError) = (all.count { $0.file != nil }, error)
+            return false
         }
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return !waits }
         let remoteID = await remote.knownIdentity
         let (left, because) = await each(missing, progress: { [weak self] in await self?.tell(originals: $0) }, before: { [remote] in
             // It can take hours. A book that was deleted meanwhile, or another remote in its place, gets nothing more.
             guard try await remote.identity() == remoteID, try await remote.tombstone(bookID, .fresh) == nil else { throw SyncRemoteError.bookDeleted }
-        }) { [remote] item in
+        }) { [session, remote, originalTurns] item in
+            if let from = item.from, try await remote.copy(from, toBook: bookID) { return }
             // The store compares the digest: a file that was replaced since is one for the next sync.
-            try await remote.put(item.key, .file(item.file), sha256: item.digest)
+            if let file = item.file { try await remote.put(item.key, .file(file), sha256: item.original.digest); return }
+            guard let from = item.from else { return }
+            // The store cannot copy, and this Mac keeps only previews: down from the one book, up into the other.
+            let digest = item.original.digest, staged = try await session.originalsFolder().appendingPathComponent(digest)
+            try await originalTurns.wait(for: digest)
+            defer { originalTurns.end(digest) }
+            try await Self.stage(item.original, from.bookID, at: staged, nil, remote)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try await remote.put(item.key, .file(staged), sha256: digest)
         }
         outcome.originalsLeft = left.count
         if let because { outcome.leftError = because }
+        return left.isEmpty && because == nil && !waits
     }
 
     /// Does the same with many, the first alone, then a few at once. Goes on after an error that is about one of them, and stops at one that the others would meet as well.
@@ -354,6 +402,10 @@ extension SyncEngine {
         guard let synced else { return }
         var noted = synced
         for (id, file) in local.pictures.files where synced.photoDigests[id] == file.digest && synced.localDigests[id] != nil { noted.localDigests[id] = file.digest }
+        // A photo of a library is compared from here on with what this Mac sees of it now, where it sees it for the first time, or as the version has it: without that the first edit in
+        // the library here would not count as one.
+        let observed = local.observed
+        for (id, key) in observed.keys where synced.localKeys[id.text] == nil || synced.photoDigests[id.text] == observed.digests[id] { noted.localKeys[id.text] = key }
         if noted != synced { try await session.change(syncRecord: .synced(noted)) }
     }
 }

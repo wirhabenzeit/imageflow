@@ -56,6 +56,6 @@ final class WatchedStore: SyncStore, @unchecked Sendable {
     func listPrefixes(_ prefix: String) async throws -> [String] { try await run("prefixes " + prefix) { try await store.listPrefixes(prefix) } }
     func delete(_ keys: [String]) async throws { try await run("delete \(keys.count) \(keys.first ?? "")") { try await store.delete(keys) } }
     func putAllIfAbsent(_ objects: [StoreBatchObject]) async throws -> StoreBatchPut { try await run("batch \(objects.count)") { try await store.putAllIfAbsent(objects) } }
-    func copy(_ source: String, to target: String) async throws -> Bool { try await run("copy " + source) { try await store.copy(source, to: target) } }
+    func copy(_ source: String, to target: String, sha256: String?) async throws -> Bool { try await run("copy " + source) { try await store.copy(source, to: target, sha256: sha256) } }
     func changes(book: String, since token: Data?) async throws -> StoreChanges? { try await run(token == nil ? "all" : "changes") { try await store.changes(book: book, since: token) } }
 }

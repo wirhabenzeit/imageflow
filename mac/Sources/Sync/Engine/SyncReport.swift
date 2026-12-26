@@ -37,6 +37,8 @@ public struct SyncOutcome: Sendable {
     public internal(set) var missingInCopies: [URL: [String]] = [:]
     /// Originals of this book that are not on the remote yet though this Mac has them, and previews of the version that this Mac could not get. The next sync tries again.
     public internal(set) var originalsLeft = 0, previewsLeft = 0
+    /// Copies of linked texts and files that other Macs have read last, and that this Mac could not get. The next sync tries again.
+    public internal(set) var copiesLeft = 0
     /// The photos whose original another Mac has replaced, and that have the new one in `photos/` now.
     public internal(set) var replacedOriginals: [String] = []
     /// Why, for the last of these.
@@ -124,6 +126,9 @@ public protocol SyncPictures: Sendable {
     func keep(_ preview: SyncPreview, of digest: String) async
     /// Those of these originals that this Mac has no preview of, nor the original itself.
     func withoutPreview(_ digests: Set<String>) async -> Set<String>
+    /// Those of these linked texts and files (`markdown:<id>`, with the path the book has) whose original this Mac has looked for and cannot read: it needs another Mac's copy of them.
+    /// Never one that was not looked for yet: what is then read of it here would count as later than the copy that was taken.
+    func unreadable(_ linked: [String: String]) async -> Set<String>
 }
 public struct SyncPreview: Equatable, Sendable {
     public let bytes: Data, type: PreviewType

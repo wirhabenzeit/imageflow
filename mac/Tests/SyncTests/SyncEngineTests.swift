@@ -84,6 +84,31 @@ final class SyncEngineTests: EngineTestCase {
         XCTAssertEqual(record.remoteID, identity)
     }
 
+    /// A snapshot is sorted by its keys. The files of a Mac are not, and "Import Order" is the order of the photos in them (#617).
+    func testAVersionLeavesTheOrderOfTheFiles() async throws {
+        func order(_ mac: Mac) throws -> [String] { try XCTUnwrap(JSONParser.parse(Data(contentsOf: mac.folder.appendingPathComponent("photos.json"))).object).keys }
+        let (one, other) = try await pair(), before = try order(other)
+        XCTAssertNotEqual(before, before.sorted(), "or this shows nothing")
+        try await one.edit(#"{"photos": {"a-new-one": {"path": "photos/new.jpg"}, "shore.caption": "Theirs"}, "project": {"params.zebra": 1}}"#)
+        try await inSync(one.engine.sync())
+        // Taken in.
+        let lines = Set(try other.text("project.json").components(separatedBy: "\n"))
+        try await inSync(other.engine.sync())
+        XCTAssertEqual(try order(other), before + ["a-new-one"])
+        XCTAssertLessThan(try other.text("project.json").components(separatedBy: "\n").filter { !lines.contains($0) }.count, 4)
+        try await assertSame(one, other)
+        // Merged.
+        clock.wait(60)
+        try await one.title("Mine")
+        try await inSync(one.engine.sync())
+        try await other.caption("segla", "Theirs")
+        clock.wait(60)
+        try await inSync(other.engine.sync())
+        try await inSync(one.engine.sync())
+        for mac in [one, other] { XCTAssertEqual(try order(mac), before + ["a-new-one"], mac.name) }
+        try await assertSame(one, other)
+    }
+
     // MARK: - Joining
 
     func testDifferentEditsOfThreeMacsAreJoined() async throws {

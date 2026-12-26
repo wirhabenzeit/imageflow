@@ -50,6 +50,8 @@ actor BookFileSources {
     private var sources: [String: FileSource] = [:]
     private(set) var states: [String: PictureState] = [:]
     private(set) var documents: [String: LinkedDocument] = [:]
+    /// Of which place `documents` says it. None while a file is changing.
+    private var lookedFor: [String: FileSource] = [:]
     private var modified: [String: Date] = [:]
     /// Where the photos are that were found, by ID.
     private(set) var originals: [String: URL] = [:]
@@ -87,6 +89,13 @@ actor BookFileSources {
         wasAsked = true
         return documents
     }
+    /// Those of these, by key with their path, that were looked for at just that place and cannot be read. What a sync has just brought is looked for within a moment, which is waited
+    /// for; one that was not looked for by then is not among them.
+    func unreadable(_ linked: [String: String], within limit: Duration = .seconds(1)) async -> Set<String> {
+        let end = ContinuousClock.now + limit
+        while linked.contains(where: { lookedFor[$0.key]?.path != $0.value }), !isClosed, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        return Set(linked.filter { key, path in lookedFor[key]?.path == path && documents[key].map { $0.state != .available } ?? false }.keys)
+    }
     func report(_ id: String) -> PictureReport? {
         states[id].map { state in
             var report = PictureReport(state)
@@ -122,6 +131,7 @@ actor BookFileSources {
         modified = modified.filter { photos.contains($0.key) }
         originals = originals.filter { photos.contains($0.key) }
         documents = documents.filter { sources[$0.key] != nil }
+        lookedFor = lookedFor.filter { sources[$0.key] == $0.value }
         failed = failed.filter { sources[$0.key] != nil }
         queued = queued.filter { sources[$0.key] != nil }
         isAway = isAway.filter { sources[$0] != nil }
@@ -355,17 +365,21 @@ actor BookFileSources {
             switch own.found {
             case .failure(let problem): next = LinkedDocument(problem: problem.text, state: .init(rawValue: problem.state.rawValue)!)
             case .success(let found):
-                if before?.state == .available, before?.stamp == found.stamp { continue }
+                if before?.state == .available, before?.stamp == found.stamp {
+                    if sources[key] == own.source { lookedFor[key] = own.source }
+                    continue
+                }
                 guard let (contents, stamp) = await contents(of: own.source, found) else {
                     // It is changing: the next look finds it.
                     isAway.insert(key)
+                    lookedFor[key] = nil
                     continue
                 }
                 next = LinkedDocument(state: .available, contents: contents, digest: PictureHash.sha256(contents), stamp: stamp)
                 if before?.digest != next.digest { readings.append(LinkedReading(key: key, path: own.source.path, contents: contents)) }
             }
             guard sources[key] == own.source else { continue }
-            documents[key] = next
+            (documents[key], lookedFor[key]) = (next, own.source)
             if tell || wasAsked, before?.state != next.state || before?.digest != next.digest || before?.problem != next.problem { linkedChanges.insert(key) }
         }
         let linked = Set(sources.values.filter { $0.kind != .photo }.map(\.key))

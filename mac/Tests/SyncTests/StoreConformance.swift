@@ -181,6 +181,11 @@ class StoreConformance: XCTestCase {
         try await store.putIfAbsent("books/a/originals/other.jpg", bytes("other"))
         let isReplaced = try await store.copy("books/a/originals/other.jpg", to: "books/b/originals/one.jpg")
         XCTAssertTrue(isReplaced)
+        // Of bytes that are not the right ones there is no copy.
+        let isDamaged = try await store.copy("books/a/originals/other.jpg", to: "books/b/originals/two.jpg", sha256: SyncDigest.of(Data("original".utf8)))
+        let isRight = try await store.copy("books/a/originals/other.jpg", to: "books/b/originals/one.jpg", sha256: SyncDigest.of(Data("other".utf8)))
+        XCTAssertEqual([isDamaged, isRight], [false, true])
+        try await assertText(store, "books/b/originals/two.jpg", nil)
         // The copy is an object of its own.
         try await store.delete(["books/a/originals/other.jpg"])
         try await assertText(store, "books/b/originals/one.jpg", "other")

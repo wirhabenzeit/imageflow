@@ -69,6 +69,16 @@ public enum PushedFacts {
         }
         return facts
     }
+    /// Whether two versions have the same content of a photo in a library (#587). Each Mac makes its own preview of an edit, and names it by its own bytes, so the digests say nothing: the
+    /// content revision of the library does. That is only comparable for one picture, as with Apple Photos it holds little more than the time of the last edit. A fact without a revision is
+    /// known by its digest. `a` and `b`: what `photos.json` has of the photo, and its fact.
+    public static func haveSameContent(_ a: (photo: JObject?, fact: JObject?), _ b: (photo: JObject?, fact: JObject?)) -> Bool {
+        guard let mine = a.fact, let theirs = b.fact, let one = a.photo.flatMap(SourceLocator.init), let other = b.photo.flatMap(SourceLocator.init), one.isSamePicture(as: other) else { return false }
+        func revision(_ fact: JObject) -> String? { fact.object("revisions")?.string("contentRevision") }
+        if let one = revision(mine), let other = revision(theirs) { return sameBytes(one, other) }
+        guard let one = mine.string("digest"), let other = theirs.string("digest") else { return false }
+        return sameBytes(one, other)
+    }
     public static func digests(_ facts: JObject) -> [ExactString: String] {
         Dictionary(facts.entries.compactMap { id, fact in fact.object?.string("digest").map { (ExactString(id), $0) } }) { one, _ in one }
     }
@@ -134,8 +144,15 @@ public enum MirrorReadings {
             (project.object(section)?.entries ?? []).filter { $0.value.object?["linked"]?.bool == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
         }
     }
+    /// The same, each with where the book has its original.
+    public static func paths(of project: JObject) -> [String: String] {
+        let sections = [("markdown:", project.object("texts")), ("file:", project.object("files"))]
+        let paths = sections.flatMap { kind, section in (section?.entries ?? []).compactMap { id, reference in reference.object?.string("path").map { (kind + id, $0) } } }
+        let linked = Set(keys(of: project))
+        return Dictionary(paths.filter { linked.contains($0.0) }) { one, _ in one }
+    }
     /// `mirrorWinner`: whether a reading is to replace the other. One of the same bytes is not, and neither is one made at the same time.
-    static func isAhead(_ entry: JObject?, of other: JObject?) -> Bool {
+    public static func isAhead(_ entry: JObject?, of other: JObject?) -> Bool {
         guard let entry, let digest = entry.string("digest") else { return false }
         guard let other, let theirs = other.string("digest") else { return true }
         return !sameBytes(digest, theirs) && (CaptureTime.instant(entry.string("observed") ?? "") ?? .min) > (CaptureTime.instant(other.string("observed") ?? "") ?? .min)

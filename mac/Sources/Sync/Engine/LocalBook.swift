@@ -57,6 +57,12 @@ struct LocalBook {
             observed.keys[id] != nil || synced == nil || observed.digests[id] != synced?.photoDigests[id.text]
         }
     }
+    /// Those of these photos, of a library that has answered, of which the snapshot has the same content.
+    func sameContent(_ ids: Set<ExactString>, as blob: StateBlob) -> Set<ExactString> {
+        ids.filter { id in
+            pictures.keys[id.text] != nil && PushedFacts.haveSameContent((state.photos.object(id.text), facts.object(id.text)), (blob.photos.object(id.text), blob.facts.object(id.text)))
+        }
+    }
     /// A file of the book with these contents.
     func place(of digest: String) -> URL? {
         state.content.entries.first { $0.value.string == digest }.map { saved.folder.appendingPathComponent($0.key) }

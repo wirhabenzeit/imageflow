@@ -17,6 +17,15 @@ enum SourceLocator {
         } else { return nil }
     }
 
+    /// Whether both name one picture of a library. Its name there, and what this Mac calls it, may differ.
+    func isSamePicture(as other: SourceLocator) -> Bool {
+        switch (self, other) {
+        case (.lightroom(let catalog, let uuid, _), .lightroom(let otherCatalog, let otherUUID, _)): return sameBytes(catalog, otherCatalog) && sameBytes(uuid, otherUUID)
+        case (.photos(let cloud, _, _), .photos(let otherCloud, _, _)): return sameBytes(cloud, otherCloud)
+        default: return false
+        }
+    }
+
     /// The keys of an entry that record a source of this kind.
     var fields: Set<ExactString> {
         switch self {

@@ -42,6 +42,22 @@ final class BookMirrorTests: BookTestCase {
         XCTAssertNil(BookMirror.copy(of: "file:data", in: folder))
     }
 
+    /// A copy of another Mac was chosen for the one there was. Meanwhile this Mac has read its original.
+    func testACopyThatHasChangedSinceIsNotReplaced() throws {
+        let folder = try makeBook(), theirs = Data("Theirs".utf8)
+        func copy(replacing text: String?) -> MirrorCopy {
+            let entry = "{\"digest\":\"\(BookFiles.digest(theirs))\",\"ext\":\".md\",\"observed\":\"2026-12-01T10:00:00.000Z\"}"
+            return MirrorCopy(key: "markdown:a", entry: Data(entry.utf8), contents: theirs, replacing: text.map { BookFiles.digest(Data($0.utf8)) })
+        }
+        XCTAssertTrue(try BookMirror.write([reading("markdown:a", "/x/a.md", "Two")], linked: ["markdown:a"], in: folder.path))
+        for before in ["One", nil] {
+            XCTAssertEqual(try BookMirror.take([copy(replacing: before)], in: folder.path), [])
+            XCTAssertEqual(BookMirror.copy(of: "markdown:a", in: folder)?.contents, Data("Two".utf8))
+        }
+        XCTAssertEqual(try BookMirror.take([copy(replacing: "Two")], in: folder.path), ["markdown:a"])
+        XCTAssertEqual(BookMirror.copy(of: "markdown:a", in: folder)?.contents, theirs)
+    }
+
     func testANewerIndexAndAFolderElsewhereAreLeftAlone() throws {
         let folder = try makeBook()
         try write("{\"version\":2,\"sources\":{}}", folder, "mirror.json")

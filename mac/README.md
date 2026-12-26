@@ -601,7 +601,7 @@ Without `--document-service` files come into a book by the app (`BookEditing+Sou
 - **Nothing is read twice.** `pictures.json` in the book's [state folder](#state-of-this-mac) holds the stamp each file had and its digest. A file with the same stamp, whose fact and preview are there, is not opened.
   A lost `pictures.json` costs reading the files again, no more.
 - **Watching** is by folder, with FSEvents. A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
-- **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts.
+- **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts. `take(mirror:)` puts copies there that other Macs sent (see [the sync engine](#what-is-written-in-which-order)).
 - A linked text or parameter file that changed is an event of its own (`linked`): the service loads the book again. A photo is not: its new report goes over in `showPictures`, and only its sheets are drawn again.
 
 ### The asset strip
@@ -650,8 +650,8 @@ from a stored file. Whether a picture changed is told by its library's content r
 So the first time an updated Mac opens a book whose previews Electron made, nothing is fetched, recorded or uploaded for
 them; only edits from then on make previews with ImageIO. When two updated Macs sync that book, both hold the same
 digests and there is nothing to send. An edit in a shared library reaches both, each makes its own preview, and their
-digests may differ. **Sync must call `PictureDigest.sameContent` before the native app syncs**, to see that both facts are
-of the same content and take the other Mac's. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
+digests may differ. Sync compares the content revisions (`PushedFacts.haveSameContent`): if both facts are of the same content of the same
+picture, the version that is on the remote keeps its fact and its preview, this Mac takes them, and nothing goes up. Without a content revision on both sides the digests are compared. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
 
 Two costs. A preview remade under rule 2 does not have the bytes a snapshot recorded: should the remote lose that
 preview, this Mac cannot put it back as it was, and its next push uploads its own. And an edit that moves the content
@@ -1297,7 +1297,8 @@ disk is not connected, it cannot be known and does not count.
 
 Limits: a clone of a whole disk has the same volume UUID, inodes and birth times, so its books count as the same folders. Only a
 clone or restore with an *older* version is noticed, and reported (`olderBook`); it uses the state all the same. A copy that was cut short by a crash is removed when the next
-book is opened. A copy made by `copy(to:)` does not yet note where its originals are in the sync store (1.0's `copiedFrom`).
+book is opened. A copy made by `copy(to:)` of a book that syncs begins with a `sync.json` that says where its originals
+are in the sync store (1.0's `copiedFrom`, `SyncRecord.CopySource`), and nothing else: it does not sync by itself.
 
 ### Changes from outside, and Undo
 
@@ -1318,7 +1319,7 @@ Only a step that itself exchanged the places, as taking the version on disk does
 
 ### Taking in a synced version
 
-`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
+`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. `SyncEngine` calls it. The caller
 puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/BookRules`), the state revision of the book
 it was made from (`basedOn`), and what is then "last synced". The answers:
 
@@ -1566,9 +1567,21 @@ was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book
 
 ### Known differences from TypeScript
 
-Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them.
+Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them, `FrontMatterMergeTests` those of the front matter, and `SyncEngineTests` the order of the files.
 
 **What both Macs set aside in one spread** a merge puts into one order, whichever Mac merges: what both had, then the rest. TypeScript has the other Mac's first.
+
+**A front matter that both Macs changed keeps its lines.** TypeScript writes it anew: comments go, `1.10` becomes `1.1`, and numbers beyond 2^53 are rounded, also in fields nobody touched (#617). Swift merges the same fields with the same
+conflicts, but puts the result together of the lines of both sides (`mergeWritten`), each field with the comments above it, also inside a field that both changed. It then reads what it made, and uses it only if that says what the merge by value says. Else, as with references
+between fields, the header is written anew as before; of a field in braces that both changed, only that field is.
+
+- *A change that YAML reads the same is a change* (#626): a comment, another spelling, a placeholder that was repaired by hand. TypeScript lets the other side's header win without a word. If both changed one field and only one of them its value, that one counts. If one Mac removed the
+  front matter and the other only added a comment, that is a conflict here.
+- *An unquoted `{{placeholder}}`* does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next to each other are different ones.
+- *A header that ends its file with a lone carriage return* is closed properly when the other side adds a body.
+
+**The files keep this Mac's order.** A snapshot has every record sorted by its keys, and Electron writes them so. Swift puts what a version or a merge brings into the order that the files here have, new entries last (`PortableManifests.ordered`), so "Import Order" stays, and no
+line moves that nobody touched (#617). The format of a snapshot does not change, so photos that come from another Mac are among themselves in the order of their IDs.
 
 **Books Electron opens and Swift refuses**, with this error:
 
@@ -1591,7 +1604,7 @@ stack; Electron's own limit is between 3,000 and 4,000 levels.
 do so without damage: directives, `!!pairs` and `!!merge`, a field with an object of another type (`!!timestamp`, `!!binary`) as its
 key, a field named `__proto__`, a value with half a character, nesting beyond about 62 levels, and lists or maps as keys that
 hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
-`yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
+`yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these.
 
 ### Snapshots for sync
 
@@ -1855,6 +1868,10 @@ the outcome names the photos (`missingInCopies`). The Mac that sent the version 
 *Sending* (after each sync): the first original alone, then six at a time, each compared with its digest by the store. An error about one goes on with the others; a full store, a lost network or a deleted book ends it, and the outcome counts what is left.
 An older version than the one named is not sent. The listing is made anew each time, so what a clean-up removed goes up again; so do the previews and the cover that the latest version names, if this Mac has the very same. If it has others in their place, as pictures drawn again have other bytes, it notes that in memory, and the next sync sends a version that names its own. While one sync sends, another only counts what is left: whoever sees `originalsLeft` syncs again.
 
+*A duplicate.* The originals of a copy have keys of their own, but the remote has them already, under the book it was made from. The copy's `copiedFrom` names that book, its remote, and the originals that were last synced there. While the copy syncs with
+that same remote, its first version also names those that are not on this Mac, if they are the ones its facts are of, and `moveOriginals` has the store copy them. The store compares the copy with its digest. If that is wrong, or the store cannot copy (iCloud), a file that is here is uploaded, and one that is not is downloaded from the
+one book and uploaded to the other. One that the other book does not have (yet) waits for a later sync; it does not count as left, as this Mac has nothing to send. When all are there, `copiedFrom` goes; if that is cut off, the next sync finds them there.
+
 *If that sync is cut off* after it has stored its preview and before its commit, the latest version names other bytes than there are. A Mac that needs this preview goes without, counts it in `previewsLeft` and syncs on; *keep both* makes its copy without it.
 A Mac that has the picture finds it: it reads the previews that were stored after the version it had when it looked last, and its next version names what is there. **What remains:** until such a Mac syncs, the others lack the preview. One that gets the original only later, or that ends in the moment
 between taking in a version and looking, does not look back; if no other does, it stays so. The original is not affected, and `fetchOriginals` gets it.
@@ -1886,6 +1903,17 @@ If both Macs exported one, the later sync goes on with its own, and the other's 
 | 6 | `home.json` without `creating`; the staging goes | The next opening does the first. |
 
 Refused are a name that is taken, a book deleted from sync, and one this Mac has (`BookError.stillThere` says where, also after a move; `mayReturn` when its disk is not connected). State of a book whose folder is gone is set aside, not removed.
+
+**Copies of linked texts and files** (`mirror/`) go up with the snapshot that names them. They come down once the book has synced, and with every sync that finds nothing else to do: each that another Mac read later than this one, if this Mac has looked for the original and cannot read it.
+One that was not looked for yet, as when the book has just been opened, waits for the next sync: what is then read here would else count as later than the copy that was taken.
+They change no revision and are nothing to undo.
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | The copy, whole, in place of the old one (`mirror/texts/<id>.md`, `mirror/files/<id><ext>`) | The index names other bytes than the file has, so there is no copy, and never a wrong one. The next sync sees that, and gets it again. An old one with another ending is still there and still counts. |
+| 2 | `mirror.json`, with the entry as the other Mac wrote it | The new copy counts. An old file with another ending may stay. |
+
+One that has not arrived is counted in `copiesLeft`, keeps no book from syncing or being downloaded, and comes with the next sync. A downloaded book has those that had arrived before it has its name; a conflict copy of another Mac's version, which does not sync, gets them before it is a book.
 
 **A cover** is stored before the commit that names it. If it cannot be, the version goes without: the one before is named on. A cover that was made after its version was sent follows in a commit of its own, with the same snapshot. Whether one is due is seen from the commits
 alone (the cover named was first named for another state of the book), so after one Mac has sent it no other does, and nothing is written down.
@@ -1928,18 +1956,20 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - An older original is replaced only once it is on the remote. Electron removes it without looking. It also compares the file again after moving it aside.
 - The sync record of a downloaded book is there before the book has its name. Electron writes it after; a crash in between leaves a book that does not sync.
 - A cover that is out of date is not sent, also when the remote has none. Electron notes which covers it has offered; here nothing is noted.
+- Two Macs that each made a preview of the same edit in a library send one (#587). Electron compares the digests, and sends both, one after the other.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
-**Not here:** when to sync ([the scheduler](#when-books-sync)); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
-A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in, also not for a downloaded book. Previews of one picture made by the two apps
-differ, and are not matched.
+**Not here:** when to sync ([the scheduler](#when-books-sync)); how much a clean-up could free later; the template library.
+An edit in a photo library that is made after a book was downloaded and before the library was first asked is not sent; the next one is. What the library shows then is the first this Mac knows of it, and nothing tells an edit from a library that is
+still behind: a Lightroom revision is a hash, without an order. Electron does the same.
+A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals.
 
 One engine per book and session: two would send the same edits twice.
 
 For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last
 returns it without reading or merging anything again; the ID names all it was made of. `leftError` says why originals were left, as an error and not only as text.
 
-`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
+`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `SyncCopiedBookTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
 (`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
 
 ## When books sync

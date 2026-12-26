@@ -142,7 +142,7 @@ public struct FolderStore: SyncStore {
         }.map { $0 + "/" }.sorted(by: StoreKey.precedes)
     }
 
-    public func copy(_ source: String, to target: String) async throws -> Bool {
+    public func copy(_ source: String, to target: String, sha256: String?) async throws -> Bool {
         let from = try path(source), to = try path(target)
         try Task.checkCancellation()
         return try await again {
@@ -151,6 +151,8 @@ public struct FolderStore: SyncStore {
             let staging = Self.temporary(beside: to)
             defer { unlink(staging) }
             try Self.clone(from, to: staging)
+            // The copy taken now is what becomes the object, as in `putIfAbsent`.
+            if let sha256, try await SyncDigest.of(file: URL(fileURLWithPath: staging)) != sha256 { return false }
             if rename(staging, to) != 0 { throw Self.failure(to) }
             return true
         }
