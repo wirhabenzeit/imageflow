@@ -28,7 +28,7 @@ group needs beyond them goes into a file of its own.
 | `duplicate_spread` | yes | spreads | own | |
 | `clear_page` | yes | spreads | own | |
 | `swap_pages` | yes | spreads | own | |
-| `move_spreads` (new) | no | spreads | own | A whole order checked at once, before the `moveSpread`s that make it: single moves can pass through an order the format forbids |
+| `move_spreads` (not in TypeScript) | yes | spreads | own | |
 
 ## Values: `ValueCommands.swift`
 
