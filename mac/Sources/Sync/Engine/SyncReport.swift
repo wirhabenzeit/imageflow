@@ -37,6 +37,8 @@ public struct SyncOutcome: Sendable {
     public internal(set) var missingInCopies: [URL: [String]] = [:]
     /// Originals of this book that are not on the remote yet though this Mac has them, and previews of the version that this Mac could not get. The next sync tries again.
     public internal(set) var originalsLeft = 0, previewsLeft = 0
+    /// Copies of linked texts and files that other Macs have read last, and that this Mac could not get. The next sync tries again.
+    public internal(set) var copiesLeft = 0
     /// The photos whose original another Mac has replaced, and that have the new one in `photos/` now.
     public internal(set) var replacedOriginals: [String] = []
     /// Why, for the last of these.
@@ -138,6 +140,8 @@ public struct SyncPicturesHere: Sendable {
     public var files: [String: File] = [:]
     /// Of photos in a library that has answered, and whose fact in the book is of what it shows: the SHA-256 of the key of their content (`PictureRevisions.contentKey`).
     public var keys: [String: String] = [:]
+    /// The linked texts and files whose original this Mac can read, as `markdown:<id>`: it needs no other Mac's copy of these.
+    public var linked: Set<String> = []
     /// Of photos in a library that has answered.
     public var marks: [String: PhotoMarks] = [:]
     /// The cover of the book as it is, as a JPEG of at most `SyncRemote.maximumCoverSize`; nil when there is none, or it was edited since. It is never waited for: a sync after it

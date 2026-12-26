@@ -38,6 +38,7 @@ public struct AppPictures: SyncPictures {
         var here = SyncPicturesHere()
         here.files = known.files.mapValues { .init(digest: $0.digest, url: $0.url) }
         here.keys = known.keys
+        here.linked = known.linked
         here.marks = known.marks.compactMapValues { marks in
             guard let values = try? JSONParser.parse(marks.values).object else { return nil }
             return PhotoMarks(digest: marks.digest, keys: PicturesForSync.Marks.keys, values: values)

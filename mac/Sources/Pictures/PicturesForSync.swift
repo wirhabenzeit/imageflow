@@ -18,6 +18,8 @@ public struct PicturesForSync: Equatable, Sendable {
     public internal(set) var keys: [String: String] = [:]
     /// Of the photos in a library that has answered, and that have a fact.
     public internal(set) var marks: [String: Marks] = [:]
+    /// The linked texts and parameter files that can be read now, by key.
+    public internal(set) var linked: Set<String> = []
 }
 
 /// The previews on this Mac, by the digest of the picture.

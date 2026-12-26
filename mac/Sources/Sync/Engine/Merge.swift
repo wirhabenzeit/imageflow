@@ -344,6 +344,8 @@ extension SyncEngine {
         for (name, bytes) in [("project.json", manifests.project), ("photos.json", manifests.photos), ("assets-meta.json", Data(JSONText.compact(Value(.object(blob.assetsMeta)))))] {
             try bytes.write(to: folder.appendingPathComponent(name))
         }
+        // It does not sync, so nothing brings them later.
+        try BookMirror.put(try await MirrorReadings.copies(of: blob, local.id, remote), in: folder)
         let copy = copyPlace(beside: local.saved.folder)
         try await session.makeBook(of: folder, at: copy)
         outcome.conflictCopies.append(copy)

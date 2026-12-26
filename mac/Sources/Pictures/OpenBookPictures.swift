@@ -184,6 +184,7 @@ public final class OpenBookPictures: Sendable {
         await flush()
         var all = PicturesForSync()
         all.files = await files.digests()
+        all.linked = await files.readable
         let states = await pictures.states
         for picture in references.lock.withLock({ references.all }) {
             // One whose newer preview is on its way has an older fact, which says nothing of what the library shows.

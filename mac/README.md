@@ -601,7 +601,7 @@ Without `--document-service` files come into a book by the app (`BookEditing+Sou
 - **Nothing is read twice.** `pictures.json` in the book's [state folder](#state-of-this-mac) holds the stamp each file had and its digest. A file with the same stamp, whose fact and preview are there, is not opened.
   A lost `pictures.json` costs reading the files again, no more.
 - **Watching** is by folder, with FSEvents. A folder on a volume that does not report changes is looked at every 10 s. A file is read once it was quiet, and not while the user edits in the page.
-- **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts.
+- **`mirror/`** holds copies of the linked texts and parameter files, for other Macs. `BookSession.record(mirror:linked:)` writes it as Electron does, outside the journal and Undo like the facts. `take(mirror:)` puts copies there that other Macs sent (see [the sync engine](#what-is-written-in-which-order)).
 - A linked text or parameter file that changed is an event of its own (`linked`): the service loads the book again. A photo is not: its new report goes over in `showPictures`, and only its sheets are drawn again.
 
 ### The asset strip
@@ -1886,6 +1886,16 @@ If both Macs exported one, the later sync goes on with its own, and the other's 
 | 6 | `home.json` without `creating`; the staging goes | The next opening does the first. |
 
 Refused are a name that is taken, a book deleted from sync, and one this Mac has (`BookError.stillThere` says where, also after a move; `mayReturn` when its disk is not connected). State of a book whose folder is gone is set aside, not removed.
+
+**Copies of linked texts and files** (`mirror/`) go up with the snapshot that names them. They come down once the book has synced, and with every sync that finds nothing else to do: each that another Mac read later than this one, unless this Mac can read the original.
+They change no revision and are nothing to undo.
+
+| | Written | If it ends here |
+| --- | --- | --- |
+| 1 | The copy, whole, in place of the old one (`mirror/texts/<id>.md`, `mirror/files/<id><ext>`) | The index names other bytes than the file has, so there is no copy, and never a wrong one. The next sync sees that, and gets it again. An old one with another ending is still there and still counts. |
+| 2 | `mirror.json`, with the entry as the other Mac wrote it | The new copy counts. An old file with another ending may stay. |
+
+One that has not arrived is counted in `copiesLeft`, keeps no book from syncing or being downloaded, and comes with the next sync. A downloaded book has those that had arrived before it has its name; a conflict copy of another Mac's version, which does not sync, gets them before it is a book.
 
 **A cover** is stored before the commit that names it. If it cannot be, the version goes without: the one before is named on. A cover that was made after its version was sent follows in a commit of its own, with the same snapshot. Whether one is due is seen from the commits
 alone (the cover named was first named for another state of the book), so after one Mac has sent it no other does, and nothing is written down.

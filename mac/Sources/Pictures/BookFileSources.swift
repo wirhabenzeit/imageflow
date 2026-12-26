@@ -87,6 +87,7 @@ actor BookFileSources {
         wasAsked = true
         return documents
     }
+    var readable: Set<String> { Set(documents.filter { $0.value.state == .available }.keys) }
     func report(_ id: String) -> PictureReport? {
         states[id].map { state in
             var report = PictureReport(state)

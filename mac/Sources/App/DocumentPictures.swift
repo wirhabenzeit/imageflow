@@ -92,6 +92,9 @@ final class DocumentPictures {
                     switch event {
                     case .moved, .found: await follow()
                     case .pictureFacts: await takeFacts()
+                    case .mirror(let keys):
+                        onLinkedChange?(keys)
+                        stripChanged()
                     default: break
                     }
                 }

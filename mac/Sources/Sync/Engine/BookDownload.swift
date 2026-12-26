@@ -75,9 +75,11 @@ public struct BookDownload: Sendable {
         let facts = JObject(PulledFacts.merged(photos: blob.photos, here: nil, remote: blob.facts, keepLocal: []).compactMap { id, fact in fact.map { (id, .object($0)) } })
         var record = SyncedRecord(commitId: tip.commitID, bookId: bookID, bookStateRevision: revision, stateDigest: tip.stateDigest)
         for (id, digest) in PushedFacts.digests(blob.facts) { record.photoDigests[id.text] = digest }
-        let book = DownloadedBook(id: bookID, project: Data(JSONText.file(manifests.project)), photos: Data(JSONText.file(manifests.photos)),
+        var book = DownloadedBook(id: bookID, project: Data(JSONText.file(manifests.project)), photos: Data(JSONText.file(manifests.photos)),
                                   facts: facts.isEmpty ? nil : Data(JSONText.file(JObject([("version", .number(1)), ("assets", .object(facts))]))),
                                   files: files, staged: own, remoteID: remoteID, account: account, record: record)
+        // Like the previews: a book whose linked texts have not arrived is whole.
+        book.mirror = try await MirrorReadings.copies(of: blob, bookID, remote)
         try Task.checkCancellation()
         try await book.make(at: folder, locations: locations, ownedFiles: LocalBook.ownedFiles) { saved in
             guard try LocalBook.state(saved).revision == revision else { throw Failure.differs }

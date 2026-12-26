@@ -29,6 +29,7 @@ struct JSONObject {
     func has(_ key: String) -> Bool { value(key) != nil }
     func isArray(_ key: String) -> Bool { value(key).map { bytes[$0.lowerBound] == UInt8(ascii: "[") } ?? false }
     func isFalse(_ key: String) -> Bool { value(key).map { bytes[$0].elementsEqual("false".utf8) } ?? false }
+    func isTrue(_ key: String) -> Bool { value(key).map { bytes[$0].elementsEqual("true".utf8) } ?? false }
     func string(_ key: String) -> String? {
         value(key).flatMap { bytes[$0.lowerBound] == UInt8(ascii: "\"") ? Self.text(bytes[$0]) : nil }
     }

@@ -135,7 +135,7 @@ public enum MirrorReadings {
         }
     }
     /// `mirrorWinner`: whether a reading is to replace the other. One of the same bytes is not, and neither is one made at the same time.
-    static func isAhead(_ entry: JObject?, of other: JObject?) -> Bool {
+    public static func isAhead(_ entry: JObject?, of other: JObject?) -> Bool {
         guard let entry, let digest = entry.string("digest") else { return false }
         guard let other, let theirs = other.string("digest") else { return true }
         return !sameBytes(digest, theirs) && (CaptureTime.instant(entry.string("observed") ?? "") ?? .min) > (CaptureTime.instant(other.string("observed") ?? "") ?? .min)
