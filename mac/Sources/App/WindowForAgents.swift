@@ -21,7 +21,7 @@ final class WindowForAgents: AgentWindow {
             return .editing(OpenEditor(label: label, spread: open.spread, page: open.page, field: open.field))
         }
         // A field of the window itself has no sheet to keep: like a focused field of the Electron app it holds back the whole book.
-        if let typed = book.inspector?.uncommittedLoss(in: book.window.firstResponder) {
+        if let typed = book.inspector?.uncommittedLoss {
             if case .parameter(_, _, let key, _, _, _, _, _, let label) = typed { return .editing(OpenEditor(label: "Inspector", field: label ?? key)) }
             return .editing(OpenEditor(label: "Inspector"))
         }

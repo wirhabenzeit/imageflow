@@ -9,7 +9,7 @@ import AppKit
 /// history state the sidebar's own buttons show, and the zoom group steps the canvas's magnification with
 /// the middle segment returning to fit (⌘9; ⌘0 is Actual Size). The zoom reads relative to print size: 100% is
 /// a sheet at its physical size on the current display. The panel buttons toggle on a click and open their
-/// Expanded / Compact / Hidden menu from the arrow; Export PDF and Focus Mode sit before the assets button.
+/// Expanded / Compact / Hidden menu on a long press; Export PDF and Focus Mode sit before the assets button.
 @MainActor
 final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
     /// The toolbar's items, by identifier.
@@ -29,15 +29,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     private unowned let book: BookWindowController
     private let toolbar = NSToolbar(identifier: "imageflow.book")
     /// The separators that follow the split view's dividers: the sidebar's (divider 0) and the inspector's (1).
-    /// Nil on macOS 27.0 to 27.2: there AppKit throws while it registers a tracking separator for a split view
-    /// that has a delegate of its own and no split view controller, and the app would not start. The toolbar
-    /// then has no separators above the dividers.
-    private let sidebarDivider: NSTrackingSeparatorToolbarItem?
-    private let inspectorDivider: NSTrackingSeparatorToolbarItem?
-    private static let tracksDividers: Bool = {
-        let system = ProcessInfo.processInfo.operatingSystemVersion
-        return system.majorVersion != 27 || system.minorVersion >= 3
-    }()
+    private let sidebarDivider, inspectorDivider: NSTrackingSeparatorToolbarItem
     private var sidebarItem: NSToolbarItem!
     private var undoItem: NSToolbarItem!
     private var redoItem: NSToolbarItem!
@@ -56,12 +48,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
 
     init(book: BookWindowController) {
         self.book = book
-        sidebarDivider = Self.tracksDividers
-            ? NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider, splitView: book.sidebar.split, dividerIndex: 0)
-            : nil
-        inspectorDivider = Self.tracksDividers
-            ? NSTrackingSeparatorToolbarItem(identifier: IDs.inspectorDivider, splitView: book.sidebar.split, dividerIndex: 1)
-            : nil
+        let split = book.sidebar.split.splitView
+        sidebarDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider, splitView: split, dividerIndex: 0)
+        inspectorDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.inspectorDivider, splitView: split, dividerIndex: 1)
         super.init()
         sidebarItem = panelItem(IDs.sidebar, label: "Sidebar", symbol: "sidebar.leading", fallback: "sidebar.left",
                                 action: #selector(toggleSidebar),
@@ -89,9 +78,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         refreshState()
     }
 
-    /// Puts the toolbar on the window as a unified title bar. No centred title: the leading group reaches
-    /// past the window's centre, and the Electron app's own Mac build shows no toolbar title either — the
-    /// window keeps its name for the Window menu and the Dock instead.
+    /// Puts the toolbar on the window as a unified title bar. Only a document's window shows its title there (`BookDocument`).
     func attach(to window: NSWindow) {
         window.toolbar = toolbar
         window.toolbarStyle = .unified
@@ -112,7 +99,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         return item
     }
 
-    /// A panel's button: a click toggles the panel, the arrow beside it opens its modes.
+    /// A panel's button: a click toggles the panel, a long press opens its modes.
     private func panelItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, fallback: String,
                            action: Selector, menu: NSMenu) -> NSToolbarItem {
         let item = NSMenuToolbarItem(itemIdentifier: identifier)
@@ -123,8 +110,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
             ?? NSImage(systemSymbolName: fallback, accessibilityDescription: label)!
         item.target = self
         item.action = action
+        // On a long press, as the system's own; the View menu has the same one. An arrow would not fit over a narrow sidebar.
         item.menu = menu
-        item.showsIndicator = true
+        item.showsIndicator = false
         return item
     }
 
@@ -200,15 +188,15 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     // MARK: - NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        guard Self.tracksDividers else {
-            return [IDs.sidebar, IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace, IDs.export, IDs.focus, IDs.assets, IDs.inspector]
-        }
-        return [IDs.sidebar, IDs.sidebarDivider, IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace,
-                IDs.export, IDs.focus, IDs.assets, IDs.inspectorDivider, .flexibleSpace, IDs.inspector]
+        identifiers(isRail: false)
+    }
+    private func identifiers(isRail: Bool) -> [NSToolbarItem.Identifier] {
+        (isRail ? [IDs.sidebarDivider, IDs.sidebar, .space] : [IDs.sidebar, IDs.sidebarDivider]) + [IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace,
+            IDs.export, IDs.focus, IDs.assets, IDs.inspectorDivider, .flexibleSpace, IDs.inspector]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarDefaultItemIdentifiers(toolbar) + [.space]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
@@ -404,15 +392,29 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
                                   accessibilityDescription: "Focus Mode")
         focusItem.toolTip = focused ? "Leave Focus Mode (⌥⌘0)" : "Focus Mode (⌥⌘0)"
 
+        placeSidebarItem()
         sidebarItem.toolTip = "Sidebar: \(book.sidebar.mode.title) (⌃⌘S)"
         assetsItem.toolTip = "Assets: \(book.assetsMode.title) (⌃⌘A)"
         inspectorItem.toolTip = "Inspector: \(book.inspector.mode.title) (⌃⌘I)"
     }
+    /// The sidebar's button is above it, or beside it while it is a rail, which only the window's own buttons fit over.
+    /// It stays there when the rail is hidden: the toolbar keeps the width of a rail for what is above a hidden sidebar.
+    private func placeSidebarItem() {
+        let wanted = identifiers(isRail: book.sidebar.isRail)
+        guard toolbar.itemIdentifiers != wanted else { return }
+        // All at once and without an animation: a button that moves by itself leaves its neighbours where they were.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            toolbar.itemIdentifiers = wanted
+        }
+    }
+
     /// The toolbar's state for the test control: each item with its availability and tooltip, and the zoom
     /// group's middle label.
     var testState: [[String: Any]] {
         func entry(_ id: String, _ item: NSToolbarItem, extra: [String: Any] = [:]) -> [String: Any] {
-            var value: [String: Any] = ["id": id, "label": item.label, "enabled": item.isEnabled,
+            var value: [String: Any] = ["id": id, "label": item.label, "enabled": item.isEnabled, "visible": item.isVisible,
                                         "tip": item.toolTip ?? ""]
             for (key, any) in extra { value[key] = any }
             return value

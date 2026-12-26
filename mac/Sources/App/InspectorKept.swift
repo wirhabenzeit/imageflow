@@ -9,24 +9,22 @@ import ImageFlowEditing
 final class InspectorKept {
     private unowned let book: BookWindowController
     /// What no layout on show has a box for, and what other content replaced.
-    let aside = KeptContentView(frame: .zero), replaced = KeptContentView(frame: .zero)
+    let aside: KeptContents, replaced: KeptContents
     /// What the sections show, of which sheet and which book.
     private(set) var shown: (sheet: String, content: KeptContent, revision: BookRevision)?
     /// Counts the questions: an answer that a later one has overtaken is not shown.
     private var asked = 0
-    var suppressed = false { didSet { for view in [aside, replaced] { view.suppressed = suppressed } } }
 
-    init(_ book: BookWindowController) {
+    init(_ book: BookWindowController, _ sections: InspectorSections) {
         self.book = book
-        for (view, key) in [(aside, "inspector.keptCollapsed"), (replaced, "inspector.replacedCollapsed")] {
-            view.collapsed = PanelPreferences.flag(key)
-            view.onCollapsedChange = { PanelPreferences.setFlag(key, $0) }
+        (aside, replaced) = (sections.aside, sections.replaced)
+        for view in [aside, replaced] {
             view.thumbnailPath = { [weak book] photo in book?.assets?.photos.first { $0.id == photo }?.thumbnailPath }
             view.onPlace = { [weak self, weak view] row, target in if let self, let view { self.place(self.items(in: view)[row], target) } }
             view.onDiscard = { [weak self, weak view] row in if let self, let view { self.discard(self.items(in: view)[row]) } }
         }
     }
-    func items(in view: KeptContentView) -> [KeptContent.Item] { shown?.content.items.filter { ($0.displaced != nil) == (view === replaced) } ?? [] }
+    func items(in view: KeptContents) -> [KeptContent.Item] { shown?.content.items.filter { ($0.displaced != nil) == (view === replaced) } ?? [] }
 
     func show(_ sheet: String) {
         guard let editing = book.editing else { return }
@@ -52,7 +50,7 @@ final class InspectorKept {
             view.isEnabled = !isBusy
         }
     }
-    private func title(of view: KeptContentView) -> String {
+    private func title(of view: KeptContents) -> String {
         let items = items(in: view)
         if view === replaced { return "Replaced · \(items.count)" }
         let photos = items.filter(\.isPhoto).reduce(0) { $0 + ($1.photosInSet ?? 1) }, texts = items.filter { !$0.isPhoto }.count

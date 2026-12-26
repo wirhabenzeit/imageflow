@@ -23,7 +23,7 @@ extension BookWindowController {
     func serviceEnded(message: String) {
         // What the user was typing into an Inspector field is read before anything can move the focus, which would
         // commit it into a window that takes no edit.
-        if let typed = inspector.uncommittedLoss(in: window.firstResponder), !lostRequests.contains(typed) {
+        if let typed = inspector.uncommittedLoss, !lostRequests.contains(typed) {
             lostRequests.append(typed)
         }
         if !waitingNoted { noteWaitingEdits(whileSending: nil) }
@@ -82,7 +82,7 @@ extension BookWindowController {
                 if case .string(let typed) = set.value { text = typed }
                 return .parameter(spread: ids[set.sheet], page: set.page, key: set.key, scope: scope,
                                   old: inspector.currentValue(target).flatMap(ParameterValue.init), new: set.value, text: text,
-                                  sent: true, label: inspector.parameterInspector.state.field(target.editPath)?.label ?? set.key)
+                                  sent: true, label: inspector.sections.parameters.state.field(target.editPath)?.label ?? set.key)
             }
             return .other("your last change in the Inspector")
         case .importCommand:

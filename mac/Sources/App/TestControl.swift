@@ -176,10 +176,10 @@ final class TestControl {
             case "done": bar.pressDone()
             case "more": return reply(["shown": bar.settings.openMore()])
             case "set":
-                guard let raw = command["value"], let value = Self.value(raw), let control = bar.settings.controls.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
+                guard let raw = command["value"], let value = Self.value(raw), let control = bar.settings.states.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
                 return reply(["set": control.commit(value)])
             case "type":
-                guard let control = bar.settings.controls.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
+                guard let control = bar.settings.states.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
                 return reply(["typed": control.beginTyping(command["text"] as? String ?? "")])
             default: break
             }
@@ -187,7 +187,7 @@ final class TestControl {
             let frame = bar.convert(bar.bounds, to: nil), canvas = book.canvas.convert(book.canvas.bounds, to: nil)
             reply(["kind": book.editBarState.kind.rawValue, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
                    "canvas": [canvas.minX, canvas.minY, canvas.width, canvas.height], "titles": bar.settings.titles,
-                   "values": Dictionary(bar.settings.controls.map { ($0.field.label, Self.plain($0.field.value)) }, uniquingKeysWith: { first, _ in first })])
+                   "values": Dictionary(bar.settings.states.map { ($0.field.label, Self.plain($0.field.value)) }, uniquingKeysWith: { first, _ in first })])
         case "descriptions":
             // What the window says of itself in tooltips and to VoiceOver.
             var said: [String] = []
@@ -365,7 +365,7 @@ final class TestControl {
                 guard let key = command["key"] as? String, let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
                     return reply(["error": "setAndKill needs a key and a scalar value"])
                 }
-                let form = book.inspector.parameterInspector
+                let form = book.inspector.sections.parameters
                 form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value.value, form.basis)
             case "duplicateAndKill":
                 book.sidebar.list.onAction?("duplicate", command["sheet"] as? Int ?? book.requested)
@@ -697,9 +697,9 @@ final class TestControl {
     /// status bar at the bottom, and the zoom group within the toolbar.
     private func chrome(_ command: [String: Any], _ book: BookWindowController) {
         let content = book.window.contentView!.bounds
-        let toolbar = NSRect(x: 0, y: content.height, width: content.width,
-                             height: book.window.frame.height - content.height)
-        let bar = book.statusBar.frame
+        let below = book.window.contentLayoutRect
+        let toolbar = NSRect(x: 0, y: below.maxY, width: content.width, height: book.window.frame.height - below.maxY)
+        let bar = book.statusBar.convert(book.statusBar.bounds, to: nil)
         let zoom = book.windowToolbar.zoomRect
         func rect(_ value: NSRect) -> [Double] { [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)] }
         reply(["status": book.status.stringValue,
@@ -856,7 +856,7 @@ final class TestControl {
         case "settings":
             // The sidebar's Book settings section: fold or unfold it, read its fields, or set one.
             let section = list.bookSettings
-            if let collapsed = command["collapsed"] as? Bool { section.setOpen(!collapsed) }
+            if let collapsed = command["collapsed"] as? Bool { section.isOpen = !collapsed }
             if let key = command["set"] as? String, let raw = command["value"],
                let value = Self.value(raw) {
                 section.onChangeParameter?(ParameterAddress(sheet: nil, key: ExactString(key)), value, section.basis)
@@ -864,7 +864,7 @@ final class TestControl {
             if let format = command["format"] as? String { section.onChangeFormat?(format) }
         case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
         case "toggle": sidebar.toggle()
-        case "divider": if let width = command["width"] as? Double { sidebar.split.setPosition(width, ofDividerAt: 0) }
+        case "divider": if let width = command["width"] as? Double { sidebar.split.splitView.setPosition(width, ofDividerAt: 0); sidebar.split.sidebar.noteWidth() }
         case "key":
             sidebar.focus()
             if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
@@ -891,7 +891,9 @@ final class TestControl {
         let layouts: [[String: Any]] = (state.layouts ?? []).map {
             ["current": $0.current.map { $0 as Any } ?? NSNull(), "choices": $0.choices.map { ["id": $0.id, "label": $0.label] }]
         }
-        let format = list.bookSettings.formatSummary
+        let formats = list.bookSettings.formatChoices
+        let format: Any = formats.isEmpty ? NSNull() : ["ids": formats.map(\.id), "labels": formats.map(\.label),
+            "selected": list.bookSettings.format.map { $0 as Any } ?? NSNull()] as [String: Any]
         var bookInfo: [String: Any] = [:]
         if let known = state.book {
             bookInfo = ["title": known.title, "pages": known.pages, "spreads": known.spreads,
@@ -901,13 +903,13 @@ final class TestControl {
                "ready": ready && (!book.presentation.usesDocumentSurface || hasFrame),
                "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
                "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
-               "settingsFormat": format.map { ["ids": $0.ids, "labels": $0.labels, "selected": $0.selected.map { $0 as Any } ?? NSNull()] as [String: Any] } ?? NSNull(),
+               "settingsFormat": format,
                "undo": state.canUndo, "redo": state.canRedo, "selection": book.requested,
                "canvasSelection": document.selection,
                "revision": book.currentRevision ?? "", "canvasWidth": book.canvas.frame.width,
-               "width": list.frame.width, "hidden": list.isHidden, "focus": sidebar.hasFocus,
-               "settingsOpen": list.bookSettings.isOpen,
-               "settingsVisible": !list.compact && !list.isHidden,
+               "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden, "focus": sidebar.hasFocus,
+               "settingsOpen": list.bookSettings.isOpen, "panelLabels": PanelLabel.heights ?? [:],
+               "settingsVisible": sidebar.mode == .expanded,
                "settingsFields": list.bookSettings.visibleFields.map(\.target.key.text),
                "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
                "aligned": document.sheetFrames.indices.contains(book.requested)
@@ -1344,7 +1346,7 @@ final class TestControl {
         book.window.contentView?.layoutSubtreeIfNeeded()
         let state = picker.state
         var value: [String: Any] = [
-            "visible": !inspector.pane.isHidden,
+            "visible": inspector.isShown,
             "spreadId": state.spreadId,
             "current": state.current ?? NSNull(),
             "previewKey": state.previewKey,
@@ -1426,9 +1428,9 @@ final class TestControl {
     /// row's real click path, which asks the live editor to select that element on the canvas.
     private func inspector(_ command: [String: Any], _ book: BookWindowController) {
         let inspector = book.inspector!
-        let form = inspector.parameterInspector
-        let contents = inspector.contentsView
-        let selected = inspector.selectedPhotoView
+        let form = inspector.sections.parameters
+        let contents = inspector.sections.contents
+        let selected = inspector.sections.photo
         switch command["op"] as? String {
         case "type":
             // Types into the field of that key, or picks a colour (#rrggbb), without committing it, as a user in the middle of an edit.
@@ -1468,14 +1470,14 @@ final class TestControl {
             if let problem = submitMeanwhile(command, book) { return reply(["error": problem]) }
             if let target { view.onPlace?(row, target.index) } else { view.onDiscard?(row) }
         case "foldContents":
-            contents.collapsed = command["collapsed"] as? Bool ?? !contents.collapsed
+            contents.fold.isOpen = !(command["collapsed"] as? Bool ?? contents.fold.isOpen)
         case "foldParameters":
-            form.collapsed = command["collapsed"] as? Bool ?? !form.collapsed
+            form.fold.isOpen = !(command["collapsed"] as? Bool ?? form.fold.isOpen)
         case "selectContent":
             // The row's own click path: the id names a top-level item or a photo set's member.
             guard let id = command["id"] as? String else { return reply(["error": "selectContent needs an id"]) }
             var found: SpreadContentItem?
-            for item in contents.contentItems where found == nil {
+            for item in contents.items where found == nil {
                 if item.id == id { found = item }
                 for member in item.items ?? [] where found == nil {
                     if member.id == id { found = member }
@@ -1498,11 +1500,11 @@ final class TestControl {
         book.window.contentView?.layoutSubtreeIfNeeded()
         let state = form.state
         var value: [String: Any] = [
-            "visible": !inspector.pane.isHidden,
+            "visible": inspector.isShown,
             "spreadId": state.spreadId,
             "title": state.title,
             "readOnly": state.readOnly,
-            "familyChoiceCount": form.familyChoiceCount,
+            "familyChoiceCount": state.axes.count,
             "visibleFieldKeys": form.visibleFieldKeys,
             "values": Self.object(state.sheet.values),
             "documentValues": Self.object(state.book.values),
@@ -1512,20 +1514,20 @@ final class TestControl {
             "fields": Self.fields(form.visibleFields),
             "bookFields": Self.fields(book.sidebar.list.bookSettings.visibleFields),
             "busy": inspector.busy,
-            "pickerHeight": inspector.layoutPicker.frame.height,
-            "inspectorHeight": form.frame.height,
-            "contentsTitle": contents.titleLabelText,
-            "contentsCount": contents.contentItems.count,
-            "contents": contents.contentItems.map { item -> [String: Any] in
+            "pickerHeight": inspector.layoutPicker.window == nil ? 0 : inspector.layoutPicker.frame.height,
+            "inspectorHeight": inspector.sections.showsParameters ? form.fold.height : 0,
+            "contentsTitle": contents.title,
+            "contentsCount": contents.items.count,
+            "contents": contents.items.map { item -> [String: Any] in
                 ["id": item.id, "kind": item.kind, "label": item.label, "value": item.value,
                  "page": item.page ?? NSNull(), "edits": item.edits ?? []]
             },
-            "contentsHeight": contents.isHidden ? 0 : contents.frame.height,
-            "contentsFolded": contents.collapsed,
-            "contentsHidden": contents.isHidden,
-            "parametersFolded": form.collapsed,
+            "contentsHeight": inspector.sections.showsContents ? contents.fold.height : 0,
+            "contentsFolded": !contents.fold.isOpen,
+            "contentsHidden": !inspector.sections.showsContents,
+            "parametersFolded": !form.fold.isOpen,
             "kept": [inspector.kept.aside, inspector.kept.replaced].map { view -> [String: Any] in
-                ["title": view.title, "hidden": view.isHidden, "enabled": view.isEnabled, "height": view.isHidden ? 0 : view.frame.height, "rows": view.rows.map { row -> [String: Any] in
+                ["title": view.title, "hidden": !inspector.sections.shows(view), "enabled": view.isEnabled, "height": inspector.sections.shows(view) ? view.fold.height : 0, "rows": view.rows.map { row -> [String: Any] in
                     ["name": row.name, "place": row.place, "targets": row.targets.map(\.title), "photo": row.photo ?? NSNull()]
                 }]
             },
@@ -1535,11 +1537,11 @@ final class TestControl {
             "scrollHeight": inspector.pane.documentHeight,
             "scrollViewport": inspector.pane.viewportHeight,
             "contentHeight": inspector.pane.contentHeight,
-            "pickerContentHeight": inspector.layoutPicker.contentHeight(width: max(0, inspector.pane.bounds.width)),
+            "pickerContentHeight": inspector.layoutPicker.contentHeight(width: inspector.layoutPicker.frame.width),
         ]
         let picked = selected.state?.selectedPhoto
         var selectedPhoto: [String: Any] = [
-            "visible": !selected.isHidden && !inspector.pane.isHidden,
+            "visible": inspector.sections.showsPhoto && inspector.isShown,
             "active": inspector.selectionActive,
             "loaded": picked != nil,
             "label": picked?.label ?? NSNull(),
@@ -1550,17 +1552,16 @@ final class TestControl {
             "photoId": picked?.photo?.id ?? NSNull(),
             "caption": picked?.caption?.text ?? NSNull(),
             "captionPrinted": picked?.caption?.printed ?? NSNull(),
-            "replaceTitle": selected.replaceTitleText,
-            "photoChoices": selected.photoChoicesCount,
-            "visibleFieldKeys": selected.visibleFieldKeys,
-            "boxFieldKeys": selected.boxFieldKeys,
-            "attachedFieldKeys": selected.attachedFieldKeys,
+            "replaceTitle": selected.replaceTitle,
+            "photoChoices": selected.choices.count,
+            "visibleFieldKeys": selected.visibleFields.map(\.target.key.text),
+            "boxFieldKeys": selected.settings.first?.visibleFields.map(\.target.key.text) ?? [],
+            "attachedFieldKeys": selected.settings.dropFirst().flatMap(\.visibleFields).map(\.target.key.text),
             "values": picked.map { Self.object($0.own.values) } ?? [:],
-            "height": selected.isHidden ? 0 : selected.frame.height,
-            "normalSectionsHidden": inspector.layoutPicker.isHidden,
+            "height": inspector.sections.showsPhoto ? selected.height : 0,
+            "normalSectionsHidden": inspector.sections.showsPhoto,
         ]
-        if selected.captionButtonVisible, let title = selected.captionButtonTitle { selectedPhoto["captionButton"] = title }
-        else { selectedPhoto["captionButton"] = NSNull() }
+        selectedPhoto["captionButton"] = selected.captionTitle ?? NSNull()
         value["selectedPhoto"] = selectedPhoto
         if let sheet = inspector.inspectorSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
         reply(value)
@@ -1596,7 +1597,7 @@ final class TestControl {
                 }
                 break
             }
-            let split = sidebar.split
+            let split = sidebar.split.splitView
             let index = panel == "inspector" ? 1 : 0
             let thickness = split.dividerThickness
             let from = index == 0 ? sidebar.occupiedWidth + thickness / 2
@@ -1604,12 +1605,16 @@ final class TestControl {
             let to = index == 0 ? extent + thickness / 2 : split.bounds.width - extent - thickness / 2
             let y = split.bounds.midY
             let start = split.convert(NSPoint(x: from, y: y), to: nil)
-            // The split view tracks the drag in a loop inside mouseDown, taking the queued events from there.
-            for (type, x) in [(NSEvent.EventType.leftMouseDragged, (from + to) / 2), (.leftMouseDragged, to), (.leftMouseUp, to)] {
-                if let event = Self.mouse(type, at: split.convert(NSPoint(x: x, y: y), to: nil), in: book.window) {
-                    NSApp.postEvent(event, atStart: false)
+            // The split view tracks the drag in a loop inside mouseDown, taking the events from there as they come.
+            var events = (1 ... 6).compactMap { step in
+                Self.mouse(.leftMouseDragged, at: split.convert(NSPoint(x: from + (to - from) * Double(step) / 6, y: y), to: nil), in: book.window)
+            } + [Self.mouse(.leftMouseUp, at: split.convert(NSPoint(x: to, y: y), to: nil), in: book.window)].compactMap { $0 }
+            let hand = Timer(timeInterval: 0.02, repeats: true) { timer in
+                MainActor.assumeIsolated {
+                    if events.isEmpty { timer.invalidate() } else { NSApp.postEvent(events.removeFirst(), atStart: false) }
                 }
             }
+            RunLoop.main.add(hand, forMode: .common)
             guard let down = Self.mouse(.leftMouseDown, at: start, in: book.window) else { break }
             split.mouseDown(with: down)
         case "snapshot":
@@ -1644,7 +1649,7 @@ final class TestControl {
             do { try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
             catch { return reply(["error": error.localizedDescription]) }
         case "template":
-            inspector.layoutPicker.collapsed = command["collapsed"] as? Bool ?? !inspector.layoutPicker.collapsed
+            inspector.sections.layouts.isOpen = !(command["collapsed"] as? Bool ?? inspector.sections.layouts.isOpen)
         case "scroll":
             if let y = command["y"] as? Double { inspector.pane.scroll(to: CGFloat(y)) }
         case "state", nil:
@@ -1653,17 +1658,17 @@ final class TestControl {
             return reply(["error": "unknown panels op"])
         }
         book.window.contentView?.layoutSubtreeIfNeeded()
-        let picker = inspector.layoutPicker
+        let picker = inspector.layoutPicker, showsPicker = picker.window != nil
         reply([
-            "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.list.isHidden,
+            "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden,
                         "compact": sidebar.list.compact, "savedWidth": sidebar.savedWidth],
             "inspector": ["mode": inspector.mode.rawValue, "width": inspector.occupiedWidth,
-                          "hidden": inspector.pane.isHidden, "savedWidth": inspector.savedWidth,
+                          "hidden": !inspector.isShown, "savedWidth": inspector.savedWidth,
                           "pickerCompact": picker.compact, "pickerLabels": picker.showsLabels,
-                          "columns": picker.columnCount, "templateCollapsed": picker.collapsed,
-                          "pickerHeight": picker.frame.height, "parametersHidden": inspector.parameterInspector.isHidden,
-                          "parametersHeight": inspector.parameterInspector.isHidden ? 0 : inspector.parameterInspector.frame.height,
-                          "pickerContentHeight": picker.contentHeight(width: max(0, inspector.pane.bounds.width)),
+                          "columns": picker.columnCount, "templateCollapsed": !inspector.sections.layouts.isOpen,
+                          "pickerHeight": showsPicker ? picker.frame.height : 0, "parametersHidden": !inspector.sections.showsParameters,
+                          "parametersHeight": inspector.sections.showsParameters ? inspector.sections.parameters.fold.height : 0,
+                          "pickerContentHeight": picker.contentHeight(width: picker.frame.width),
                           "scrollHeight": inspector.pane.documentHeight, "scrollViewport": inspector.pane.viewportHeight,
                           "scrollY": inspector.pane.scrollOffset, "contentHeight": inspector.pane.contentHeight],
             "assets": ["mode": book.assetsMode.rawValue, "height": book.assetStrip.isHidden ? 0 : book.assetStrip.frame.height,

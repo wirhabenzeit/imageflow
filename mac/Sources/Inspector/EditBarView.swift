@@ -220,7 +220,6 @@ final class EditBarView: NSView {
         ])
 
         settings.onAction = { [weak self] in self?.onAction?($0, $1) }
-        settings.onResize = { [weak self] in self?.invalidateIntrinsicContentSize() }
         for view in [titleLabel, zoomSlider, zoomLabel, resolutionBadge, rotateButton, resetButton, removeButton, settings.row, separator, doneButton] {
             stack.addArrangedSubview(view)
         }
@@ -330,7 +329,7 @@ final class EditBarView: NSView {
     /// Escape in one of the bar's own fields.
     override func cancelOperation(_ sender: Any?) {
         guard state.bar != nil else { return }
-        for control in settings.controls { control.discard() }
+        for state in settings.states { state.discard() }
         onAction?("cancel", nil)
     }
 

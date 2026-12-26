@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBookCore
+import SwiftUI
 
 /// What the edit bar shows for an element's editor or a popover, from the page's description: its title, the menu of its content, the settings that fit in the row, the
 /// others behind a button, and its other actions. The controls are those of the Inspector. They are kept as long as the bar has the same ones.
@@ -7,24 +8,21 @@ import ImageFlowBookCore
 final class EditBarSettings: NSObject, NSPopoverDelegate {
     let row = NSStackView()
     var onAction: ((String, [String: ParameterValue]?) -> Void)?
-    var onChooseFile: SettingsBox.FileChooser?
+    var onChooseFile: SettingsModel.FileChooser?
     /// The files of the book, for a setting that names one.
     var files: () -> [InspectorForm.File] = { [] }
-    /// The row's content has another size.
-    var onResize: (() -> Void)?
-
     private var bar: EditBarDescription?
     private var plan: Plan?
     private var measured: (Plan, CGFloat)?
-    private var inRow: [(id: String, control: FieldControl, box: SettingsBox)] = []
-    private var more: SettingsBox?
+    private var inRow: [(id: String, state: SettingState, settings: SettingsModel)] = []
+    private var more: SettingsModel?
     private var moreButton: NSButton?
     private var labels: [NSTextField] = [], buttons: [(id: String, button: NSButton)] = [], menus: [(id: String, button: NSPopUpButton)] = []
     private var popover: NSPopover?
 
     /// Which controls there are.
     private struct Plan: Equatable {
-        let owner: String, kinds: [String], fields: [SettingsBox.Plan], more: [SettingsBox.Plan]
+        let owner: String, kinds: [String], fields: [SettingsModel.Plan], more: [SettingsModel.Plan]
     }
 
     override init() {
@@ -44,13 +42,13 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
         }
         if next.owner != bar?.owner { popover?.close() }
         // How many fit is found once for the same controls and the same room: what is typed in one must not be lost to a new count.
-        let all = Plan(owner: next.owner, kinds: next.items.compactMap(Self.kind), fields: next.items.flatMap(\.settings).map(SettingsBox.Plan.init), more: [])
+        let all = Plan(owner: next.owner, kinds: next.items.compactMap(Self.kind), fields: next.items.flatMap(\.settings).map(SettingsModel.Plan.init), more: [])
         let isMeasured = measured.map { $0 == (all, width) } ?? false
         measured = (all, width)
         var inside = isMeasured ? inRow.count : next.items.filter { $0.row != nil }.count
         while true {
             let rowItems = next.items.filter { $0.row != nil }.prefix(inside), moreItems = next.items.filter { $0.row != nil }.dropFirst(inside) + next.items.filter { $0.row == nil && !$0.settings.isEmpty }
-            let wanted = Plan(owner: next.owner, kinds: next.items.compactMap(Self.kind), fields: rowItems.flatMap(\.settings).map(SettingsBox.Plan.init), more: moreItems.flatMap(\.settings).map(SettingsBox.Plan.init))
+            let wanted = Plan(owner: next.owner, kinds: next.items.compactMap(Self.kind), fields: rowItems.flatMap(\.settings).map(SettingsModel.Plan.init), more: moreItems.flatMap(\.settings).map(SettingsModel.Plan.init))
             bar = next
             if wanted != plan { build(next, rowItems.compactMap(\.row), moreItems.flatMap(\.settings), wanted) }
             update(next)
@@ -81,7 +79,9 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
         for item in next.items {
             switch item {
             case .label(_, _, let tone, _):
-                let label = makeLabel("", font: .systemFont(ofSize: 12, weight: tone == "title" ? .semibold : .regular), color: tone == "error" ? .systemRed : tone == "title" ? .labelColor : .secondaryLabelColor)
+                let label = NSTextField(labelWithString: "")
+                label.font = .systemFont(ofSize: 12, weight: tone == "title" ? .semibold : .regular)
+                label.textColor = tone == "error" ? .systemRed : tone == "title" ? .labelColor : .secondaryLabelColor
                 label.lineBreakMode = .byTruncatingTail
                 label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
                 label.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
@@ -97,18 +97,16 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
             }
         }
         for field in fields {
-            let box = SettingsBox([.field(field.field)])
-            guard let control = box.controls.first else { continue }
-            control.layInRow()
-            wire(box)
-            inRow.append((field.id, control, box))
-            row.addArrangedSubview(box.stack)
+            let settings = SettingsModel([.field(field.field)])
+            guard let state = settings.states.first else { continue }
+            wire(settings)
+            inRow.append((field.id, state, settings))
+            row.addArrangedSubview(NSHostingView(rootView: EditBarSetting(state: state)))
         }
         if !others.isEmpty {
-            let box = SettingsBox(others)
-            wire(box)
-            box.onResize = { [weak self] in self?.fitPopover() }
-            more = box
+            let settings = SettingsModel(others)
+            wire(settings)
+            more = settings
             let button = NSButton(title: fields.isEmpty ? "Settings" : "More", target: self, action: #selector(showMore(_:)))
             button.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
             button.imagePosition = .imageLeading
@@ -128,10 +126,9 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
         }
         if wasOpen { if let moreButton { DispatchQueue.main.async { [weak self] in self?.showMore(moreButton) } } else { popover?.close() } }
     }
-    private func wire(_ box: SettingsBox) {
-        box.onCommit = { [weak self] control, value in self?.commit(control.field.target, value) }
-        box.onChooseFile = { [weak self] types in await self?.onChooseFile?(types) }
-        box.onResize = { [weak self] in self?.onResize?() }
+    private func wire(_ settings: SettingsModel) {
+        settings.onCommit = { [weak self] state, value in self?.commit(state.field.target, value) }
+        settings.onChooseFile = { [weak self] types in await self?.onChooseFile?(types) }
     }
 
     private func update(_ next: EditBarDescription) {
@@ -160,7 +157,7 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
             }
         }
         for (label, (text, hint)) in zip(labels, texts) { (label.stringValue, label.toolTip) = (text, hint) }
-        for (id, control, _) in inRow { if let field = fields.first(where: { $0.id == id }) { control.show(field.field, files: files, enabled: field.isEnabled, basis: nil) } }
+        for (id, state, _) in inRow { if let field = fields.first(where: { $0.id == id }) { state.show(field.field, files: files, enabled: field.isEnabled, basis: nil) } }
         if let more {
             let inside = Set(inRow.map(\.id)), items = next.items.filter { $0.row.map { !inside.contains($0.id) } ?? !$0.settings.isEmpty }
             // Those with one line first, as they were built.
@@ -200,7 +197,7 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
     }
     /// Sends what was typed and not entered.
     func commitPending() {
-        for one in inRow { one.box.commitPending() }
+        for one in inRow { one.settings.commitPending() }
         more?.commitPending()
     }
     @objc private func press(_ sender: NSButton) {
@@ -216,48 +213,38 @@ final class EditBarSettings: NSObject, NSPopoverDelegate {
     // MARK: The other settings
 
     @objc private func showMore(_ sender: NSButton) {
-        if let popover, popover.isShown, popover.contentViewController?.view === more?.stack.enclosingScrollView?.superview { return popover.close() }
+        if let popover, popover.isShown, let shown = popover.contentViewController as? NSHostingController<EditBarPopover>, shown.rootView.settings === more { return popover.close() }
         guard let more, sender.window != nil else { return }
         let popover = self.popover ?? NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        let scroll = NSScrollView(), document = TopView(), content = NSView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = document
-        for view in [scroll, document, more.stack] { view.translatesAutoresizingMaskIntoConstraints = false }
-        document.addSubview(more.stack)
-        content.addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor), document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            more.stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16), more.stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
-            more.stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 16), more.stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -16),
-        ])
-        let controller = NSViewController()
-        controller.view = content
+        let controller = NSHostingController(rootView: EditBarPopover(settings: more))
+        controller.sizingOptions = .preferredContentSize
         popover.contentViewController = controller
         self.popover = popover
-        fitPopover()
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
-    }
-    private static let popoverWidth: CGFloat = 280
-    private func fitPopover() {
-        guard let popover, let more, let content = popover.contentViewController?.view else { return }
-        content.setFrameSize(NSSize(width: Self.popoverWidth, height: content.frame.height))
-        content.layoutSubtreeIfNeeded()
-        popover.contentSize = NSSize(width: Self.popoverWidth, height: min(more.stack.fittingSize.height + 32, 440))
     }
     func popoverWillClose(_ notification: Notification) { more?.commitPending() }
 
     // MARK: For checks
 
-    var titles: [String] { menus.map { $0.button.itemTitle(at: 0) } + inRow.map { $0.control.field.label } + (moreButton.map { [$0.title] } ?? []) + buttons.map(\.button.title) }
-    var controls: [FieldControl] { inRow.map(\.control) + (more?.controls ?? []) }
+    var titles: [String] { menus.map { $0.button.itemTitle(at: 0) } + inRow.map(\.state.field.label) + (moreButton.map { [$0.title] } ?? []) + buttons.map(\.button.title) }
+    var states: [SettingState] { inRow.map(\.state) + (more?.states ?? []) }
     func openMore() -> Bool { moreButton.map { showMore($0); return popover?.isShown == true } ?? false }
 }
 
-private final class TopView: NSView { override var isFlipped: Bool { true } }
+private struct EditBarSetting: View {
+    let state: SettingState
+    var body: some View { SettingControl(state: state, isInRow: true).controlSize(.small).font(.callout).fixedSize().disabled(!state.isEnabled) }
+}
+
+private struct EditBarPopover: View {
+    let settings: SettingsModel
+    var body: some View {
+        ScrollView(.vertical) { SettingsView(settings: settings).padding(16) }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 280)
+    }
+}

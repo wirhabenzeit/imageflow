@@ -342,9 +342,10 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 | Path | What it is |
 | --- | --- |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
-| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
+| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. Above it are SwiftUI views: the book's name and the heading of the spreads (`SidebarHeader`), and the book's settings (`BookSettings`). |
+| `Sources/Inspector` | The Inspector in SwiftUI (`InspectorView`), each section over an observable model of its own: `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`. The grid of layouts (`LayoutPickerView`) is an `NSCollectionView`. `SettingModel` holds what the user enters in a setting, `SettingViews` are the controls, and `PanelSection` is a section that folds; the sidebar and the edit bar (`EditBarView`) use them too. |
 | `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. Likewise `PageChannel` and `src/page-protocol.ts` for the channel to the editor page. |
-| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowSplit` is the window's `NSSplitViewController`, with the system's sidebar and inspector items; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet), `page-host.ts` (the page's end of the channel to the app). |
@@ -965,7 +966,7 @@ not after a parameter that names no source, nor after a crop.
   rest, and drawn again where it shows. A linked text, which is outside the folder, is refused. **Nothing in the window sends it yet**: the app has no Markdown editor, so texts are still changed in another program.
 - **Spreads that come and go.** `EditQueue.newSpread(behind:)` works out what Add Spread adds, as the Electron editor does (`BookCore/Commands/NewSpread.swift`). The new spread or copy is selected, after a deletion the
   one that takes its place, and Undo and Redo select what they bring back (`SheetSelection`). What is still being typed in the Inspector is entered before the spread is duplicated, swapped or deleted.
-- **What a layout set aside** is listed in the Inspector (`InspectorKept`, `KeptContentView`), in the sections "Set aside" and "Replaced" as in Electron. The list comes from the book (`EditQueue.keptContent`), not from the
+- **What a layout set aside** is listed in the Inspector (`InspectorKept`, `KeptContents`), in the sections "Set aside" and "Replaced" as in Electron. The list comes from the book (`EditQueue.keptContent`), not from the
   service. *Place in…* sends `place_kept` and is refused if the box no longer holds what the menu said (`.applyIf`), so a box filled meanwhile is not overwritten; *Discard* sends `discard_kept`, which names the photo or text
   and is refused once that is gone (`.apply`). Not there: dragging an item of the list onto the page, and the line that names element settings kept for other layouts.
 - **A book without spreads.** The last spread can be deleted, as in the Electron editor. The window then shows `EmptyBookView`, in the middle or below the cover: the template's opening spreads as one step, or
@@ -997,7 +998,7 @@ Without `--document-service` the rows, their labels, what may be done to each, t
 
 Without `--document-service` both are worked out in the app (`Sources/App/SwiftPanels.swift`) from the newest book and the declarations of its template, with `LiveBook.layoutPicker` and
 `LiveBook.inspector` of [the document core](#the-document-core). They are made again when an edit is in the book and when another sheet or photo is selected.
-Windows with `--document-service` get both from the service (`service/inspector-parts.ts`). `InspectorForm` is what the views draw in either case; the settings are drawn by `SettingsBox` (`Sources/Inspector/SettingControls.swift`).
+Windows with `--document-service` get both from the service (`service/inspector-parts.ts`). `InspectorForm` is what the views draw in either case; the settings are held by `SettingsModel` and drawn by `SettingsView` (`Sources/Inspector/SettingModel.swift`, `SettingViews.swift`).
 
 - **The page says what is marked on it** (event `marks` of `src/page-protocol.ts`), since only a drawn layout knows. The Inspector leaves out the settings that are edited on the page, and lists the marked texts.
   `PageMarkMemory` keeps the answer for each layout. After a switch to a layout that the page has not drawn yet, the old settings stay, disabled, until it has, for 3 s at most.
@@ -2249,8 +2250,13 @@ placeholder; `checks/sidebar.mjs` counts placeholder draws to hold that.
 
 ## Interaction notes
 
-- The sidebar is limited to 150–340 pt and keeps at least 340 pt for the canvas; collapsing restores its width.
-  ⌃⌘S toggles it, ⌘1 focuses it.
+- The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
+  ⌃⌘S toggles the sidebar and ⌃⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
+  hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
+  long press of its button in the toolbar, never by dragging.
+- A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the
+  book gets meanwhile: a text is committed on Return or as its field loses the focus, a slider as it is let go of, a
+  colour and a date once the user pauses.
 - The toolbar over the window tracks the sidebar's and the inspector's dividers (Finder-style): ⌘− and ⌘+
   zoom the book, the middle segment returns to fit, ⌘0 does the same. The status bar reports the service's
   state, spins while previews render or an edit runs, and names the selected spread.

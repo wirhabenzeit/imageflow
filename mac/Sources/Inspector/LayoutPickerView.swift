@@ -8,10 +8,9 @@ import AppKit
 /// the default 260 pt pane, four when wider) under small one-line labels — and a spread layout spans two of
 /// them, twice a page layout's width, because it is semantically a whole spread (Electron's four-column grid,
 /// spreads `span 2`). Rows stay aligned: every tile in a row takes the row's tallest height, so the labels
-/// line up, and a page-shaped tile beside spread-shaped ones never leaves ragged gaps. The disclosure header
-/// folds the section away so the parameters get the room. In the compact rail (`compact`) it is a single
-/// label-less column without the header — page previews at their true half-height shape — and the tooltips
-/// name the layouts.
+/// line up, and a page-shaped tile beside spread-shaped ones never leaves ragged gaps. In the compact rail
+/// (`compact`) it is a single label-less column — page previews at their true half-height shape — and the
+/// tooltips name the layouts. The heading that folds it is the Inspector's (`InspectorView`).
 ///
 /// Tiles are reconfigured in place whenever the choice list keeps its IDs, so a state refresh never
 /// reloads or flashes; a tile that has painted a choice's preview keeps those pixels while the same
@@ -22,24 +21,16 @@ import AppKit
 final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     /// Called with the layout definition ID of an allowed tile the user clicked that is not the current one.
     var onChooseLayout: ((String) -> Void)?
-    /// Called when the disclosure header folds or unfolds the grid, for the host to remember.
-    var onCollapsedChange: ((Bool) -> Void)?
 
-    fileprivate enum Metrics {
-        /// The header: the disclosure triangle and the title on their line, with a hairline separator under it.
-        static let headerHeight: CGFloat = 28
-        static let headerInset: CGFloat = 8
-        static let titleHeight: CGFloat = 16
+    enum Metrics {
         /// The grid: side insets, the gutter between columns, and the gap between rows.
-        static let sectionInset: CGFloat = 8
-        static let compactInset: CGFloat = 6
-        static let columnSpacing: CGFloat = 6
-        static let rowSpacing: CGFloat = 6
-        /// The card: the preview's inset from the card's edges and the label row's share of the card. The compact
-        /// rail draws a thin selection ring only, with the preview nearly edge to edge, so more previews fit.
-        static let cardInset: CGFloat = 4
-        static let compactCardInset: CGFloat = 2
-        static let labelSpacing: CGFloat = 2
+        static let sectionInset: CGFloat = 0
+        static let compactInset: CGFloat = 13
+        static let columnSpacing: CGFloat = 4
+        static let rowSpacing: CGFloat = 4
+        /// The room for the ring around the current layout's preview.
+        static let tileInset: CGFloat = 4
+        static let labelSpacing: CGFloat = 4
         static let labelHeight: CGFloat = 13
         static let labelFontSize: CGFloat = 10
         /// Columns are as many as fit tiles at least this wide, at most `maximumColumns`.
@@ -79,9 +70,6 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     private let gridLayout = SpanGridLayout()
     private let collectionView = NSCollectionView(frame: .zero)
     private let scrollView = InspectorSectionScrollView(frame: .zero)
-    private let disclosure = NSButton(title: "", target: nil, action: nil)
-    private let titleLabel = NSTextField(labelWithString: "Layout")
-    private let separator = LayoutSeparatorLine(frame: .zero)
     private let emptyLabel = NSTextField(labelWithString: "No layouts for this page")
     private var layoutState = LayoutsState.empty
     /// The preview images painted on the tiles, keyed by layout choice ID.
@@ -94,42 +82,18 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     /// The width of one grid column at the current inspector width; recomputed in layout().
     private var tileWidth: CGFloat = 0
 
-    /// The compact rail: one label-less column, no header.
+    /// The compact rail: one label-less column.
     var compact = false {
         didSet {
             guard compact != oldValue else { return }
-            updateChrome()
+            updateEmptyState()
             reload(keepingScroll: true)
         }
     }
 
-    /// Whether the disclosure header has folded the grid away; the pane then gives the section its header
-    /// only (`inspectorHeight`). Never in the compact rail, which has no header.
-    var collapsed = false {
-        didSet {
-            guard collapsed != oldValue else { return }
-            updateChrome()
-            invalidateInspectorLayout()
-        }
-    }
-
-    private var showsGrid: Bool { compact || !collapsed }
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setAccessibilityLabel("Layouts")
-
-        titleLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        // The title folds the section too, like a Finder sidebar heading.
-        titleLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleCollapsed)))
-
-        disclosure.bezelStyle = .disclosure
-        disclosure.setButtonType(.pushOnPushOff)
-        disclosure.state = .on
-        disclosure.target = self
-        disclosure.action = #selector(toggleCollapsed)
-        disclosure.setAccessibilityLabel("Show Layouts")
 
         emptyLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         emptyLabel.textColor = .tertiaryLabelColor
@@ -159,9 +123,6 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.documentView = collectionView
 
-        addSubview(disclosure)
-        addSubview(titleLabel)
-        addSubview(separator)
         addSubview(scrollView)
         addSubview(emptyLabel)
     }
@@ -196,6 +157,7 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
             // the painted previews are left alone.
             reconfigureVisibleItems()
             updateEmptyState()
+            invalidateIntrinsicContentSize()
         } else {
             reload(keepingScroll: false)
         }
@@ -282,41 +244,12 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
                 "width": image.width, "height": image.height]
     }
 
-    @objc private func toggleCollapsed() {
-        guard !compact else { return }
-        collapsed.toggle()
-        onCollapsedChange?(collapsed)
-    }
-
-    private func updateChrome() {
-        disclosure.state = collapsed ? .off : .on
-        disclosure.isHidden = compact
-        titleLabel.isHidden = compact
-        separator.isHidden = compact
-        scrollView.isHidden = !showsGrid
-        updateEmptyState()
-        needsLayout = true
-    }
-
-    private var headerHeight: CGFloat { compact ? 0 : Metrics.headerHeight }
-
     // MARK: - Layout
 
     override func layout() {
         super.layout()
-        let width = bounds.width
-        let header = headerHeight
-
-        let disclosureSize: CGFloat = 16
-        disclosure.frame = NSRect(x: Metrics.headerInset, y: (Metrics.headerHeight - disclosureSize) / 2,
-                                  width: disclosureSize, height: disclosureSize)
-        let titleX = Metrics.headerInset + disclosureSize + 2
-        titleLabel.frame = NSRect(x: titleX, y: (Metrics.headerHeight - Metrics.titleHeight) / 2,
-                                  width: max(0, min(ceil(titleLabel.intrinsicContentSize.width) + 4, width - titleX - 8)),
-                                  height: Metrics.titleHeight)
-        separator.frame = NSRect(x: 0, y: Metrics.headerHeight - 1, width: width, height: 1)
-        scrollView.frame = NSRect(x: 0, y: header, width: width, height: max(0, bounds.height - header))
-        emptyLabel.frame = NSRect(x: 16, y: header + 22, width: max(0, width - 32), height: 32)
+        scrollView.frame = bounds
+        emptyLabel.frame = NSRect(x: 0, y: 12, width: bounds.width, height: 16)
 
         // The collection view's width follows the scroll view; its height follows the grid's content.
         // Both are settled in this very layout pass, the one about to be drawn, so an inspector resize
@@ -393,25 +326,21 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
     /// and the card adds its own padding and, outside the rail, the label row.
     private func tileHeight(for choice: LayoutChoice, tileWidth: CGFloat) -> CGFloat {
         let ratio = choice.aspectRatio.isFinite && choice.aspectRatio > 0 ? choice.aspectRatio : 1
-        let inset = compact ? Metrics.compactCardInset : Metrics.cardInset
-        let previewWidth = max(1, tileWidth - inset * 2)
+        let previewWidth = max(1, tileWidth - Metrics.tileInset * 2)
         let label = compact ? 0 : Metrics.labelSpacing + Metrics.labelHeight
-        return (inset * 2 + previewWidth / ratio + label).rounded(.up)
+        return (Metrics.tileInset * 2 + previewWidth / ratio + label).rounded(.up)
     }
 
-    /// The height the whole section needs at `width`: the header, and the grid's rows unless folded away.
-    /// The pane never gives the picker more than this, so a short choice list leaves the rest to the
-    /// parameters.
+    /// The height that all rows of the grid need at `width`.
     func contentHeight(width: CGFloat) -> CGFloat {
-        guard showsGrid else { return headerHeight }
-        guard !layoutState.choices.isEmpty else { return headerHeight + 80 }
+        guard !layoutState.choices.isEmpty else { return 40 }
         let plan = gridPlan(width: width)
         var height = plan.insets.top + plan.insets.bottom
         for (position, row) in plan.rows.enumerated() {
             height += row.height
             if position < plan.rows.count - 1 { height += plan.rowSpacing }
         }
-        return headerHeight + height
+        return max(0, height)
     }
 
     /// Every tile's place in the grid as the span layout lays it out, for checks: the choice's ID, its span,
@@ -476,12 +405,13 @@ final class LayoutPickerView: NSView, NSCollectionViewDataSource {
         clipView.scroll(to: NSPoint(x: 0, y: keepingScroll ? min(max(0, origin.y), maxY) : 0))
         scrollView.reflectScrolledClipView(clipView)
         updateEmptyState()
-        // The section's height follows its content: the pane lays out again with the new rows.
-        invalidateInspectorLayout()
+        // The Inspector asks for the height of the new rows.
+        invalidateIntrinsicContentSize()
+        needsLayout = true
     }
 
     private func updateEmptyState() {
-        emptyLabel.isHidden = compact || !showsGrid || !(layoutState.choices.isEmpty && !layoutState.spreadId.isEmpty)
+        emptyLabel.isHidden = compact || !(layoutState.choices.isEmpty && !layoutState.spreadId.isEmpty)
     }
 
     // MARK: - Collection data source
@@ -567,7 +497,7 @@ private final class SpanGridLayout: NSCollectionViewLayout {
 
 // MARK: - Tiles
 
-/// One layout choice: a rounded card holding the rendered preview and the choice's label. The card
+/// One layout choice: the rendered preview and the choice's label. The tile
 /// answers clicks itself — the collection view is never selectable — and reports the choice through
 /// `onChoose` when an allowed, non-current tile is clicked.
 @MainActor
@@ -578,10 +508,6 @@ private final class LayoutTileItem: NSCollectionViewItem {
     /// The preview ends above the label, or at the card's inset in the rail, which has no labels.
     private var previewAboveLabel: NSLayoutConstraint!
     private var previewToBottom: NSLayoutConstraint!
-    private var previewTop: NSLayoutConstraint!
-    private var previewLeading: NSLayoutConstraint!
-    private var previewTrailing: NSLayoutConstraint!
-    private var labelBottom: NSLayoutConstraint!
     /// The choice the tile's painted pixels show; `onChoose` reports it on a click.
     private(set) var choiceID: String?
     var onChoose: ((String) -> Void)?
@@ -603,14 +529,14 @@ private final class LayoutTileItem: NSCollectionViewItem {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         card.addSubview(label)
 
-        let inset = LayoutPickerView.Metrics.cardInset
-        previewTop = preview.topAnchor.constraint(equalTo: card.topAnchor, constant: inset)
-        previewLeading = preview.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: inset)
-        previewTrailing = preview.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -inset)
+        let inset = LayoutPickerView.Metrics.tileInset
+        let previewTop = preview.topAnchor.constraint(equalTo: card.topAnchor, constant: inset)
+        let previewLeading = preview.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: inset)
+        let previewTrailing = preview.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -inset)
         previewAboveLabel = preview.bottomAnchor.constraint(equalTo: label.topAnchor,
                                                             constant: -LayoutPickerView.Metrics.labelSpacing)
         previewToBottom = preview.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -inset)
-        labelBottom = label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -inset)
+        let labelBottom = label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -inset)
         NSLayoutConstraint.activate([
             previewTop,
             previewLeading,
@@ -618,8 +544,8 @@ private final class LayoutTileItem: NSCollectionViewItem {
             previewAboveLabel,
             label.heightAnchor.constraint(equalToConstant: LayoutPickerView.Metrics.labelHeight),
             labelBottom,
-            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
+            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 1),
+            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -1),
         ])
     }
 
@@ -629,17 +555,8 @@ private final class LayoutTileItem: NSCollectionViewItem {
             previewAboveLabel.isActive = !compact
             previewToBottom.isActive = compact
         }
-        let inset = compact ? LayoutPickerView.Metrics.compactCardInset : LayoutPickerView.Metrics.cardInset
-        previewTop.constant = inset
-        previewLeading.constant = inset
-        previewTrailing.constant = -inset
-        labelBottom.constant = -inset
-        previewToBottom.constant = -inset
-        preview.compact = compact
-        card.compact = compact
         choiceID = choice.id
         card.isSelected = isCurrent
-        card.isDimmed = !choice.allowed
         card.clickEnabled = choice.allowed && !isCurrent
 
         label.stringValue = choice.label
@@ -651,22 +568,17 @@ private final class LayoutTileItem: NSCollectionViewItem {
 
         preview.image = image
         preview.isEmpty = isEmpty
+        card.picture = { [weak preview] in preview.map { $0.convert($0.pictureRect, to: $0.superview) } ?? .zero }
         preview.imageFraction = choice.allowed ? 1 : 0.45
     }
 }
 
-/// The tile's rounded card, with the accent border on the current layout and a dimmed, unclickable state
-/// for choices this page cannot switch to.
+/// A tile, with the ring of the accent colour around the preview of the current layout.
 private final class LayoutCardView: NSView {
-    /// The compact rail's thin ring-only style: no card fill or shadow, just the preview and a hairline or accent ring.
-    var compact = false {
-        didSet { if oldValue != compact { needsDisplay = true } }
-    }
+    /// Where the preview is.
+    var picture: () -> NSRect = { .zero }
     var isSelected = false {
         didSet { if oldValue != isSelected { needsDisplay = true } }
-    }
-    var isDimmed = false {
-        didSet { if oldValue != isDimmed { needsDisplay = true } }
     }
     /// Whether a click reports a choice at all: allowed, and not the current layout.
     var clickEnabled = false {
@@ -696,52 +608,23 @@ private final class LayoutCardView: NSView {
         if NSMouseInRect(point, bounds, isFlipped) { click?() }
     }
 
+    override func layout() {
+        super.layout()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let cardRect = bounds.insetBy(dx: 1, dy: 1)
-        guard cardRect.width > 2, cardRect.height > 2 else { return }
-        if compact {
-            let ringRect = bounds.insetBy(dx: 1, dy: 1)
-            let ringPath = NSBezierPath(roundedRect: ringRect, xRadius: 4, yRadius: 4)
-            if isPressed {
-                NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
-                ringPath.fill()
-            }
-            // Only the current layout gets a ring; other previews stand on their own, so the rail reads as a
-            // column of pages rather than a column of framed cards.
-            if isSelected {
-                NSColor.controlAccentColor.setStroke()
-                ringPath.lineWidth = 2
-                ringPath.stroke()
-            }
-            return
-        }
-        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 5, yRadius: 5)
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.14)
-        shadow.shadowBlurRadius = 2
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.set()
-        NSColor.controlBackgroundColor.setFill()
-        cardPath.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
+        guard isSelected || isPressed else { return }
+        let ring = NSBezierPath(roundedRect: picture().insetBy(dx: -2.5, dy: -2.5), xRadius: 5, yRadius: 5)
         if isPressed {
-            NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
-            cardPath.fill()
-        } else if isSelected {
-            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
-            cardPath.fill()
+            NSColor.quaternaryLabelColor.setFill()
+            ring.fill()
         }
         if isSelected {
             NSColor.controlAccentColor.setStroke()
-            cardPath.lineWidth = 2
-        } else {
-            NSColor.labelColor.withAlphaComponent(isDimmed ? 0.08 : 0.14).setStroke()
-            cardPath.lineWidth = 1
+            ring.lineWidth = 2
+            ring.stroke()
         }
-        cardPath.stroke()
     }
 }
 
@@ -759,11 +642,6 @@ private final class LayoutPreviewView: NSView {
     var imageFraction: CGFloat = 1 {
         didSet { if oldValue != imageFraction { needsDisplay = true } }
     }
-    /// Draw the preview with rounded corners in the compact rail's ring-only frames.
-    var compact = false {
-        didSet { if oldValue != compact { needsDisplay = true } }
-    }
-
     override var isFlipped: Bool { true }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -771,33 +649,29 @@ private final class LayoutPreviewView: NSView {
         needsDisplay = true
     }
 
-    override func draw(_ rect: NSRect) {
-        if compact, bounds.width > 2, bounds.height > 2 {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).addClip()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            drawPicture()
-            return
-        }
-        drawPicture()
-    }
+    /// Where the layout is drawn in here.
+    var pictureRect: NSRect { image.map { aspectFitRect(for: NSSize(width: $0.width, height: $0.height), in: bounds) } ?? bounds }
 
-    private func drawPicture() {
-        guard let image else {
-            if isEmpty { return }
-            NSColor.quaternaryLabelColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
-            let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
-                ?? NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: nil)
-            if let symbol {
-                drawSymbol(symbol, color: .tertiaryLabelColor, in: NSRect(x: bounds.midX - 16, y: bounds.midY - 16, width: 32, height: 32))
+    override func draw(_ rect: NSRect) {
+        if image == nil, isEmpty { return }
+        let place = pictureRect, shape = NSBezierPath(roundedRect: place, xRadius: 3, yRadius: 3)
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        if let image {
+            NSImage(cgImage: image, size: place.size).draw(in: place, from: .zero, operation: .sourceOver, fraction: imageFraction, respectFlipped: true,
+                                                           hints: [.interpolation: NSImageInterpolation.high])
+        } else {
+            NSColor.quaternarySystemFill.setFill()
+            place.fill(using: .sourceOver)
+            if let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil) {
+                drawSymbol(symbol, color: .tertiaryLabelColor, in: NSRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20))
             }
-            return
         }
-        let imageSize = NSSize(width: image.width, height: image.height)
-        let picture = NSImage(cgImage: image, size: imageSize)
-        picture.draw(in: aspectFitRect(for: imageSize, in: bounds), from: .zero, operation: .sourceOver,
-                     fraction: imageFraction, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+        // Inside the clip half of the line shows: a hairline.
+        NSColor.separatorColor.setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawSymbol(_ symbol: NSImage, color: NSColor, in rect: NSRect) {
@@ -817,18 +691,5 @@ private final class LayoutPreviewView: NSView {
         let width = size.width * scale
         let height = size.height * scale
         return NSRect(x: (rect.width - width) / 2, y: (rect.height - height) / 2, width: width, height: height)
-    }
-}
-
-/// The hairline under the picker's header.
-private final class LayoutSeparatorLine: NSView {
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ rect: NSRect) {
-        NSColor.separatorColor.setFill()
-        bounds.fill()
     }
 }

@@ -11,7 +11,7 @@ import ImageFlowSyncSetup
 /// look at the book on its own, and the spinner follows those without each step having to be named.
 @MainActor
 final class StatusBarView: NSView {
-    /// The bar's height, and what the window is told its bottom content border is.
+    /// The bar's height.
     static let barHeight: CGFloat = 26
 
     /// The status text. The window controller's `report` writes it and the test control reads it back.
@@ -59,8 +59,6 @@ final class StatusBarView: NSView {
     }
 
     private func configure() {
-        translatesAutoresizingMaskIntoConstraints = false
-
         backgroundView.translatesAutoresizingMaskIntoConstraints = false
         backgroundView.material = .sidebar
         backgroundView.blendingMode = .behindWindow
@@ -161,14 +159,8 @@ final class StatusBarView: NSView {
     }
 
     /// Pins the bar across the window's bottom edge, below the split view's own bottom.
-    func pin(to content: NSView, of book: BookWindowController) {
+    func begin(of book: BookWindowController) {
         self.book = book
-        content.addSubview(self)
-        NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
         book.chromeChanged()
     }
 

@@ -10,15 +10,9 @@ final class PanelModeTests: XCTestCase {
             (110, .compact, 72), (40, .compact, 72), (35, .hidden, 0), (0, .hidden, 0),
         ]
         for (extent, mode, snapped) in cases {
-            let result = PanelMode.dragged(extent: extent, minimum: 150)
+            let result = PanelMode.dragged(extent: extent, minimum: 150, compact: 72)
             XCTAssertEqual(result.mode, mode, "extent \(extent)")
             XCTAssertEqual(result.extent, snapped, "extent \(extent)")
         }
-    }
-
-    func testMeasuredExtentNamesTheMode() {
-        XCTAssertEqual(PanelMode.measured(0), .hidden)
-        XCTAssertEqual(PanelMode.measured(72.4), .compact)
-        XCTAssertEqual(PanelMode.measured(210), .expanded)
     }
 }

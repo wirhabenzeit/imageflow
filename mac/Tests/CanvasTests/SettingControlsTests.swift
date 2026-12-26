@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBookCore
 @testable import ImageFlowCanvas
+import SwiftUI
 import XCTest
 
 /// The controls of settings as `InspectorModel` describes them: groups in groups, lists, dates, files, limits.
@@ -23,24 +24,28 @@ final class SettingControlsTests: XCTestCase {
         for (key, value) in values { record.set(key, value) }
         return .init(items: items, values: record)
     }
-    /// In a window, so that its fields can be typed into.
-    private func box(_ settings: InspectorForm.Settings, files: [InspectorForm.File]? = []) -> SettingsBox {
+    private func model(_ settings: InspectorForm.Settings, files: [InspectorForm.File]? = []) -> SettingsModel {
+        let model = SettingsModel(settings.items, showsFilesOnly: files == nil)
+        model.onCommit = { [weak self] _, value in self?.committed.append(value) }
+        model.show(settings, files: files, enabled: true, basis: nil)
+        return model
+    }
+    private func list(of model: SettingsModel) throws -> SettingList { try XCTUnwrap(model.states[0].list) }
+    /// The model on show in a window, so that its fields can be typed into.
+    private func show(_ model: SettingsModel) -> NSView {
         _ = NSApplication.shared
-        let box = SettingsBox(settings.items, showsFilesOnly: files == nil)
-        box.onCommit = { [weak self] _, value in self?.committed.append(value) }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(box.stack)
-        box.show(settings, files: files, enabled: true, basis: nil)
-        return box
+        let view = NSHostingView(rootView: SettingsView(settings: model))
+        window.contentView = view
+        settle()
+        return view
+    }
+    private func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.contentView?.layoutSubtreeIfNeeded()
     }
     private func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] { view.subviews.flatMap { sub in (sub as? V).map { [$0] } ?? [] + views(type, in: sub) } }
-    private func texts(_ view: NSView) -> [String] { views(NSTextField.self, in: view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue) }
-    private func press(_ words: String, in box: SettingsBox) throws {
-        let button = try XCTUnwrap(views(NSButton.self, in: box.stack).first { $0.accessibilityLabel() == words || $0.title == words }, words)
-        XCTAssertTrue(button.isEnabled, words)
-        button.sendAction(button.action, to: button.target)
-    }
 
     // MARK: Groups
 
@@ -49,68 +54,91 @@ final class SettingControlsTests: XCTestCase {
         let inner = Item.group(.init(label: "Inner", when: condition("deep", .bool(true)), items: [item("word", word, .text("a"))]))
         let outer = Item.group(.init(label: "Outer", description: "What it is for", when: condition("mode", .text("on")), items: [inner]))
         let all = [item("first", word, .text("b")), outer]
-        let shown = settings(all, [("mode", .text("on")), ("deep", .bool(true))]), box = box(shown)
-        XCTAssertEqual(box.visibleFields.map(\.target.editPath), ["first", "word"])
-        XCTAssertTrue(texts(box.stack).contains("Outer"))
-        XCTAssertTrue(texts(box.stack).contains("What it is for"))
+        let shown = settings(all, [("mode", .text("on")), ("deep", .bool(true))]), model = model(shown)
+        XCTAssertEqual(model.visibleFields.map(\.target.editPath), ["first", "word"])
+        guard case .group(let group) = model.nodes[1] else { return XCTFail("a group") }
+        XCTAssertTrue(group.isShown)
+        XCTAssertEqual([group.label, group.description], ["Outer", "What it is for"])
         // The outer group has nothing left to show, and goes with its heading.
-        box.show(settings(all, [("mode", .text("on")), ("deep", .bool(false))]), files: [], enabled: true, basis: nil)
-        XCTAssertEqual(box.visibleFields.map(\.target.editPath), ["first"])
-        XCTAssertFalse(texts(box.stack).contains("Outer"))
-    }
-
-    func testAParameterSaysWhatItIsForInATooltipAndAControlBelow() throws {
-        let word = Parameter(.string(maxLength: nil, isMarkdown: false), label: "Word", description: "Of the parameter")
-        let plain = box(settings([item("a", word, .text(""))]))
-        XCTAssertEqual(plain.controls[0].stack.toolTip, "Of the parameter")
-        XCTAssertFalse(texts(plain.stack).contains("Of the parameter"))
-        let described = box(settings([item("a", word, .text(""), description: "Of the control")]))
-        XCTAssertNil(described.controls[0].stack.toolTip)
-        XCTAssertTrue(texts(described.stack).contains("Of the control"))
+        model.show(settings(all, [("mode", .text("on")), ("deep", .bool(false))]), files: [], enabled: true, basis: nil)
+        XCTAssertEqual(model.visibleFields.map(\.target.editPath), ["first"])
+        XCTAssertFalse(group.isShown)
     }
 
     // MARK: Texts
 
     func testATextOverItsLimitIsNotCommittedAndStays() throws {
-        let word = Parameter(.string(maxLength: 5, isMarkdown: true), label: "Word"), shown = settings([item("word", word, .text("one"))]), box = box(shown)
-        let field = try XCTUnwrap(views(NSTextField.self, in: box.stack).first { $0.isEditable })
-        XCTAssertTrue(box.controls[0].beginTyping(" *two*"))
-        XCTAssertTrue(texts(box.stack).contains("7 / 5"), "marks of formatting do not count")
-        box.controls[0].commitPending()
+        let word = Parameter(.string(maxLength: 5, isMarkdown: true), label: "Word"), shown = settings([item("word", word, .text("one"))]), model = model(shown), state = model.states[0]
+        XCTAssertTrue(state.beginTyping(" *two*"))
+        XCTAssertEqual(state.length?.count, 7, "marks of formatting do not count")
+        XCTAssertEqual(state.length?.limit, 5)
+        model.commitPending()
         XCTAssertEqual(committed, [])
-        XCTAssertTrue(texts(box.stack).contains("Enter a value within the field’s limits."))
-        window.makeFirstResponder(nil)
-        box.show(shown, files: [], enabled: true, basis: nil)
-        XCTAssertEqual(field.stringValue, "one *two*", "the user can mend it")
-        field.stringValue = "*five*"
-        field.sendAction(field.action, to: field.target)
+        XCTAssertTrue(state.hasProblem)
+        model.show(shown, files: [], enabled: true, basis: nil)
+        XCTAssertEqual(state.text, "one *two*", "the user can mend it")
+        state.text = "*five*"
+        state.submit()
         XCTAssertEqual(committed, [.text("*five*")])
-        XCTAssertFalse(texts(box.stack).contains("Enter a value within the field’s limits."))
+        XCTAssertFalse(state.hasProblem)
+    }
+
+    func testWhatIsTypedStaysWithItsCaretWhenTheBookChanges() throws {
+        let word = Parameter(.string(maxLength: nil, isMarkdown: false), label: "Word"), size = Parameter(.number(min: 0, max: 20, isInteger: true), label: "Size")
+        func shown(_ text: String, _ number: Double) -> InspectorForm.Settings { settings([item("word", word, .text(ExactString(text))), item("size", size, .number(number))]) }
+        let model = model(shown("one", 3)), view = show(model)
+        let field = try XCTUnwrap(views(NSTextField.self, in: view).first { $0.isEditable && $0.stringValue == "one" })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("X", replacementRange: NSRange(location: 1, length: 0))
+        settle()
+        XCTAssertEqual(model.uncommitted?.value, .text("oXne"))
+        // Another setting was committed: the book comes back with it.
+        model.show(shown("one", 4), files: [], enabled: true, basis: nil)
+        settle()
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.string, "oXne")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+        window.makeFirstResponder(nil)
+        settle()
+        XCTAssertEqual(committed, [.text("oXne")], "as the field loses the focus")
+    }
+
+    func testTheSliderCommitsAsItIsLetGoOf() {
+        let size = Parameter(.number(min: 0, max: 20, isInteger: true), label: "Size"), model = model(settings([item("size", size, .number(3))])), state = model.states[0]
+        for position in [3.4, 5.2, 7.8] { state.hold(position) }
+        XCTAssertEqual(committed, [])
+        XCTAssertEqual(state.text, "8")
+        XCTAssertEqual(state.position, 7.8, "the thumb is under the pointer")
+        model.show(settings([item("size", size, .number(3))]), files: [], enabled: true, basis: nil)
+        XCTAssertEqual(state.position, 7.8)
+        state.submit()
+        XCTAssertEqual(committed, [.number(8)])
     }
 
     // MARK: Dates
 
-    private func date(_ precision: Parameter.Precision, _ value: String) throws -> (box: SettingsBox, picker: NSDatePicker) {
-        let day = Parameter(.date(min: "2020-02-01", max: "2030-12-31"), label: "Day", precision: precision), box = box(settings([item("day", day, .text(ExactString(value)))]))
-        return (box, try XCTUnwrap(views(NSDatePicker.self, in: box.stack).first))
+    private func date(_ precision: Parameter.Precision, _ value: String) throws -> (model: SettingsModel, picker: NSDatePicker) {
+        let day = Parameter(.date(min: "2020-02-01", max: "2030-12-31"), label: "Day", precision: precision), model = model(settings([item("day", day, .text(ExactString(value)))]))
+        return (model, try XCTUnwrap(views(NSDatePicker.self, in: show(model)).first))
     }
     func testADateIsCommittedOnceTheUserPauses() throws {
-        let (box, picker) = try date(.day, "2024-02-28")
+        let (model, picker) = try date(.day, "2024-02-28")
         XCTAssertEqual(picker.dateValue.timeIntervalSince1970, 1_709_078_400)
         picker.dateValue = Date(timeIntervalSince1970: 1_709_164_800)
         picker.sendAction(picker.action, to: picker.target)
         XCTAssertEqual(committed, [])
-        XCTAssertEqual(box.uncommitted(in: nil)?.value, .text("2024-02-29"))
-        box.commitPending()
+        XCTAssertEqual(model.uncommitted?.value, .text("2024-02-29"))
+        model.commitPending()
         XCTAssertEqual(committed, [.text("2024-02-29")])
-        XCTAssertNil(box.uncommitted(in: nil))
+        XCTAssertNil(model.uncommitted)
     }
     func testAMonthIsSavedByItsFirstDay() throws {
-        let (box, picker) = try date(.month, "2024-02-01")
+        let (model, picker) = try date(.month, "2024-02-01")
         XCTAssertEqual(picker.datePickerElements, .yearMonth)
         picker.dateValue = Date(timeIntervalSince1970: 1_713_139_200)   // 15 April 2024
         picker.sendAction(picker.action, to: picker.target)
-        box.commitPending()
+        model.commitPending()
         XCTAssertEqual(committed, [.text("2024-04-01")])
     }
 
@@ -119,19 +147,15 @@ final class SettingControlsTests: XCTestCase {
     private let files = [InspectorForm.File(id: "fl-1", name: "track.GPX", path: "files/track.GPX"), .init(id: "fl-2", name: "data.csv", path: "files/data.csv")]
 
     func testAFileIsChosenAmongThoseOfItsTypes() throws {
-        let track = Parameter(.file(accepts: [".gpx"]), label: "Track"), box = box(settings([item("track", track, .text(""))]), files: files)
-        let popUp = try XCTUnwrap(views(NSPopUpButton.self, in: box.stack).first)
-        XCTAssertEqual(popUp.itemArray.map(\.title), ["No file", "track.GPX", "", "Choose File…"])
-        popUp.selectItem(at: 1)
-        popUp.sendAction(popUp.action, to: popUp.target)
+        let track = Parameter(.file(accepts: [".gpx"]), label: "Track"), model = model(settings([item("track", track, .text(""))]), files: files), state = model.states[0]
+        XCTAssertEqual(state.fileChoices.map(\.name), ["No file", "track.GPX"])
+        state.choose("fl-1")
         XCTAssertEqual(committed, [.text("fl-1")])
-        box.show(settings([item("track", track, .text("fl-9"))]), files: files, enabled: true, basis: nil)
-        XCTAssertEqual(popUp.titleOfSelectedItem, "Missing file")
+        model.show(settings([item("track", track, .text("fl-9"))]), files: files, enabled: true, basis: nil)
+        XCTAssertEqual(state.fileChoices.first { $0.id == state.current.string }?.name, "Missing file")
     }
     func testAFileIsOnlyShownWhereNoneCanBeChosen() {
-        let box = box(settings([item("track", Parameter(.file(accepts: []), label: "Track"), .text("fl-1"))]), files: nil)
-        XCTAssertEqual(views(NSPopUpButton.self, in: box.stack).count, 0)
-        XCTAssertTrue(texts(box.stack).contains("fl-1"))
+        XCTAssertTrue(model(settings([item("track", Parameter(.file(accepts: []), label: "Track"), .text("fl-1"))]), files: nil).states[0].showsFilesOnly)
     }
 
     // MARK: Lists
@@ -152,61 +176,63 @@ final class SettingControlsTests: XCTestCase {
     private func list(_ items: [Value]) -> InspectorForm.Settings { settings([item("stops", stops, .list(items))]) }
 
     func testAListNamesItsItemsAndMovesThem() throws {
-        let box = box(list([stop("a", "*Bern*", 2), stop("b", "Basel")]))
-        XCTAssertTrue(views(NSButton.self, in: box.stack).contains { $0.title == "Bern · 2 d" })
-        try press("Move Stops 1 down", in: box)
+        let model = model(list([stop("a", "*Bern*", 2), stop("b", "Basel")])), stops = try list(of: model)
+        XCTAssertEqual(stops.summary(0).words, "Bern · 2 d")
+        stops.move(0, by: 1)
+        withExtendedLifetime(model) {}
         XCTAssertEqual(committed, [.list([stop("b", "Basel"), stop("a", "*Bern*", 2)])])
     }
     func testChangesInQuickSuccessionBuildOnEachOther() throws {
-        let first = [stop("a", "A"), stop("b", "B"), stop("c", "C")], box = box(list(first))
-        try press("Move Stops 1 down", in: box)
-        try press("Move Stops 2 down", in: box)
+        let first = [stop("a", "A"), stop("b", "B"), stop("c", "C")], model = model(list(first)), stops = try list(of: model)
+        stops.move(0, by: 1)
+        stops.move(1, by: 1)
         let once = [stop("b", "B"), stop("a", "A"), stop("c", "C")], twice = [stop("b", "B"), stop("c", "C"), stop("a", "A")]
         XCTAssertEqual(committed, [.list(once), .list(twice)])
         // The book gets there one after the other, and is asked in between more than once.
         for state in [first, once, once] {
-            box.show(list(state), files: [], enabled: true, basis: nil)
-            XCTAssertTrue(views(NSButton.self, in: box.stack).contains { $0.title == "A · 1 d" && $0.tag == 2 }, "the last change stays on show")
+            model.show(list(state), files: [], enabled: true, basis: nil)
+            XCTAssertEqual(stops.items, twice, "the last change stays on show")
         }
-        box.show(list(twice), files: [], enabled: true, basis: nil)
+        model.show(list(twice), files: [], enabled: true, basis: nil)
         // From here on what comes is news.
-        box.show(list([stop("z", "Z")]), files: [], enabled: true, basis: nil)
-        XCTAssertTrue(views(NSButton.self, in: box.stack).contains { $0.title == "Z · 1 d" && $0.tag == 0 })
+        model.show(list([stop("z", "Z")]), files: [], enabled: true, basis: nil)
+        XCTAssertEqual(stops.items, [stop("z", "Z")])
     }
     func testAnItemOpensToItsFieldsAndANewOneIsOpen() throws {
-        let box = box(list([stop("a", "Bern")]))
-        XCTAssertFalse(box.controls[0].beginTyping("x"))
-        try press("Bern · 1 d", in: box)
-        XCTAssertTrue(box.controls[0].beginTyping("e"))
-        XCTAssertEqual(box.uncommitted(in: window.firstResponder)?.value, .list([stop("a", "Berne")]))
+        let model = model(list([stop("a", "Bern")])), state = model.states[0], stops = try list(of: model)
+        XCTAssertFalse(state.beginTyping("x"))
+        stops.toggle(0)
+        XCTAssertTrue(state.beginTyping("e"))
+        XCTAssertEqual(model.uncommitted?.value, .list([stop("a", "Berne")]))
         // A button of the list takes along what is being typed.
-        try press("Add to Stops", in: box)
+        stops.add()
         guard committed.count == 2, let items = committed[1].list, items.count == 2 else { return XCTFail("\(committed)") }
         XCTAssertEqual(committed[0], .list([stop("a", "Berne")]))
         XCTAssertEqual(items[0], stop("a", "Berne"))
         XCTAssertEqual(items[1].record?["days"], .number(1))
         XCTAssertNotNil(items[1].record?["id"]?.text)
-        XCTAssertTrue(box.controls[0].beginTyping("Chur"), "the new item is open")
-        box.commitPending()
+        XCTAssertTrue(state.beginTyping("Chur"), "the new item is open")
+        model.commitPending()
         XCTAssertEqual(committed.last?.list?.last?.record?["name"], .text("Chur"))
     }
     func testWhatIsTypedInAnItemStaysWithItWhenTheListChanges() throws {
-        let box = box(list([stop("a", "Bern")]))
-        try press("Bern · 1 d", in: box)
-        XCTAssertTrue(box.controls[0].beginTyping("e"))
-        box.show(list([stop("b", "Basel"), stop("a", "Bern", 4)]), files: [], enabled: true, basis: nil)
+        let model = model(list([stop("a", "Bern")])), stops = try list(of: model)
+        stops.toggle(0)
+        XCTAssertTrue(model.states[0].beginTyping("e"))
+        model.show(list([stop("b", "Basel"), stop("a", "Bern", 4)]), files: [], enabled: true, basis: nil)
+        model.commitPending()
         XCTAssertEqual(committed, [.list([stop("b", "Basel"), stop("a", "Berne", 4)])])
     }
     func testAListKeepsItsLimits() throws {
-        let box = box(list([stop("a", "A"), stop("b", "B"), stop("c", "C")]))
-        XCTAssertTrue(texts(box.stack).contains("At most 3."))
-        let buttons = views(NSButton.self, in: box.stack)
-        XCTAssertFalse(try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Add to Stops" }).isEnabled)
-        XCTAssertFalse(try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Duplicate Stops 1" }).isEnabled)
-        try press("Remove Stops 1", in: box)
-        try press("Remove Stops 1", in: box)
-        XCTAssertFalse(try XCTUnwrap(views(NSButton.self, in: box.stack).first { $0.accessibilityLabel() == "Remove Stops 1" }).isEnabled, "it needs one")
-        XCTAssertEqual(committed.last, .list([stop("c", "C")]))
+        let model = model(list([stop("a", "A"), stop("b", "B"), stop("c", "C")])), stops = try list(of: model)
+        XCTAssertEqual(stops.declared.min, 1)
+        XCTAssertEqual(stops.declared.max, 3)
+        stops.add()
+        stops.duplicate(0)
+        XCTAssertEqual(committed, [])
+        for _ in 0 ..< 3 { stops.remove(0) }
+        withExtendedLifetime(model) {}
+        XCTAssertEqual(committed.last, .list([stop("c", "C")]), "it needs one")
     }
 
     // MARK: What the page has marked

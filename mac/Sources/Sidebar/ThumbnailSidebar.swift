@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 import ImageIO
 
@@ -196,27 +197,13 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private static let tileCellID = NSUserInterfaceItemIdentifier("ThumbnailSidebar.TileCell")
 
-    private let backgroundView = NSVisualEffectView()
-    /// Everything above the list: the header with the book's title and counts, the folding Book settings
-    /// section and the "Spreads" quick-action row. The compact rail shows none of it.
-    private let topView = NSView()
-    private let headerView = NSView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
-    private let busyIndicator = NSProgressIndicator()
-    private var busyIndicatorWidthConstraint: NSLayoutConstraint!
-    /// The book's document parameters, folded below the header (the controller wires its commits).
-    let bookSettings = BookSettingsSection(frame: .zero)
-    private let actionsView = NSView()
-    private let spreadsLabel = NSTextField(labelWithString: "Spreads")
+    private let header = SidebarHeaderModel()
+    /// The book's own settings (the controller wires its commits).
+    let bookSettings = BookSettings()
     /// The book has no spreads, and New Spread adds its first.
     var canStartBook = false { didSet { if canStartBook != oldValue { updateActions(selection: tableView.selectedRow) } } }
-    private let addButton = NSButton()
-    private let duplicateButton = NSButton()
-    private let upButton = NSButton()
-    private let downButton = NSButton()
-    private let deleteButton = NSButton()
-    private let headerSeparator = NSBox()
+    /// The sheets, with what is drawn over them.
+    private let listArea = SidebarListArea(frame: .zero)
     private let scrollView = SidebarScrollView(frame: .zero)
     private let tableView = SidebarTableView(frame: .zero)
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ThumbnailSidebar.Column"))
@@ -240,28 +227,19 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private var lastSyncedSelection = -1
     private var dragRevision = 0
     private var lastLayoutWidth: CGFloat = 0
-    /// The list below its header, or from the top edge when the header is out of the way in compact mode.
-    private var scrollBelowHeader: NSLayoutConstraint!
-    private var scrollAtTop: NSLayoutConstraint!
-
     /// The compact rail (`PanelMode.compact`): thumbnails only, fitted to the rail's width, without the header,
     /// the Book settings section, the action row and the labels. Selection, keyboard navigation, drag reorder
     /// and swaps work the same; the tooltip and the accessibility label still name each sheet.
     var compact = false {
         didSet {
             guard compact != oldValue else { return }
-            topView.isHidden = compact
-            scrollBelowHeader.isActive = !compact
-            scrollAtTop.isActive = compact
+            header.isCompact = compact
             layoutSubtreeIfNeeded()
             let selection = validSelection() ?? -1
             reloadTablePreservingScroll(desiredSelection: selection, previousSelection: selection)
             if selection >= 0 { tableView.scrollRowToVisible(selection) }
         }
     }
-
-    /// The artwork's inset from the row's sides: the rail keeps just enough for the selection ring.
-    private var tileInset: CGFloat { compact ? 8 : 14 }
 
     private struct DragContext {
         let source: Int
@@ -298,205 +276,39 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func configureView() {
-        backgroundView.translatesAutoresizingMaskIntoConstraints = false
-        backgroundView.material = .sidebar
-        backgroundView.blendingMode = .behindWindow
-        backgroundView.state = .followsWindowActiveState
-        addSubview(backgroundView)
-
-        // The top area holds everything above the list: the header (the book's title and its page and spread
-        // counts, like the Electron project-head), the folding Book settings section, and the "Spreads"
-        // quick-action row. Undo and redo live in the toolbar.
-        topView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topView)
-
-        headerView.translatesAutoresizingMaskIntoConstraints = false
-        topView.addSubview(headerView)
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.usesSingleLineMode = true
-        titleLabel.cell?.wraps = false
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        headerView.addSubview(titleLabel)
-
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        countLabel.textColor = .secondaryLabelColor
-        countLabel.lineBreakMode = .byTruncatingTail
-        countLabel.maximumNumberOfLines = 1
-        countLabel.usesSingleLineMode = true
-        countLabel.cell?.wraps = false
-        countLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        countLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        headerView.addSubview(countLabel)
-
-        busyIndicator.translatesAutoresizingMaskIntoConstraints = false
-        busyIndicator.style = .spinning
-        busyIndicator.controlSize = .small
-        busyIndicator.isDisplayedWhenStopped = false
-        busyIndicator.setAccessibilityLabel("Updating sheets")
-        headerView.addSubview(busyIndicator)
-
-        bookSettings.translatesAutoresizingMaskIntoConstraints = false
-        topView.addSubview(bookSettings)
-
-        actionsView.translatesAutoresizingMaskIntoConstraints = false
-        topView.addSubview(actionsView)
-
-        spreadsLabel.translatesAutoresizingMaskIntoConstraints = false
-        spreadsLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        spreadsLabel.textColor = .labelColor
-        actionsView.addSubview(spreadsLabel)
-
-        configureActionButton(addButton, symbolName: "plus", fallbackTitle: "New", label: "New Spread",
-                               help: "Add a spread after the selected one (⇧⌘N)", action: #selector(addButtonPressed))
-        configureActionButton(duplicateButton, symbolName: "square.on.square", fallbackTitle: "Duplicate", label: "Duplicate Spread",
-                               help: "Duplicate the selected spread (⌘D)", action: #selector(duplicateButtonPressed))
-        configureActionButton(upButton, symbolName: "chevron.up", fallbackTitle: "Up", label: "Move Spread Up",
-                               help: "Move the selected spread up (⌥⌘↑)", action: #selector(upButtonPressed))
-        configureActionButton(downButton, symbolName: "chevron.down", fallbackTitle: "Down", label: "Move Spread Down",
-                               help: "Move the selected spread down (⌥⌘↓)", action: #selector(downButtonPressed))
-        configureActionButton(deleteButton, symbolName: "trash", fallbackTitle: "Delete", label: "Delete Spread",
-                               help: "Delete the selected spread", action: #selector(deleteButtonPressed))
-        for button in [addButton, duplicateButton, upButton, downButton, deleteButton] {
-            actionsView.addSubview(button)
+        header.perform = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .add: self.runAction("add")
+            case .duplicate: self.runAction("duplicate")
+            case .delete: self.runAction("delete")
+            case .up: self.moveSelection(by: -1)
+            case .down: self.moveSelection(by: 1)
+            }
         }
 
-        headerSeparator.translatesAutoresizingMaskIntoConstraints = false
-        headerSeparator.boxType = .separator
-        topView.addSubview(headerSeparator)
-
         configureTable()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.sidebarOwner = self
-        addSubview(scrollView)
-
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        emptyLabel.font = .preferredFont(forTextStyle: .body)
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 2
-        emptyLabel.lineBreakMode = .byWordWrapping
         emptyLabel.isHidden = true
-        addSubview(emptyLabel)
-
-        insertionIndicator.translatesAutoresizingMaskIntoConstraints = true
         insertionIndicator.isHidden = true
-        addSubview(insertionIndicator, positioned: .above, relativeTo: scrollView)
+        for view in [scrollView, emptyLabel, insertionIndicator] { listArea.addSubview(view) }
+        listArea.onLayout = { [weak self] in self?.placeList() }
 
-        busyIndicatorWidthConstraint = busyIndicator.widthAnchor.constraint(equalToConstant: 0)
-        scrollBelowHeader = scrollView.topAnchor.constraint(equalTo: topView.bottomAnchor)
-        scrollAtTop = scrollView.topAnchor.constraint(equalTo: topAnchor)
-        let countTrailing = countLabel.trailingAnchor.constraint(lessThanOrEqualTo: busyIndicator.leadingAnchor, constant: -4)
-        countTrailing.priority = .defaultHigh
-        let titleTrailing = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: busyIndicator.leadingAnchor, constant: -4)
-        titleTrailing.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            backgroundView.topAnchor.constraint(equalTo: topAnchor),
-            backgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            backgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            backgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            topView.topAnchor.constraint(equalTo: topAnchor),
-            topView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topView.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            headerView.topAnchor.constraint(equalTo: topView.topAnchor),
-            headerView.leadingAnchor.constraint(equalTo: topView.leadingAnchor),
-            headerView.trailingAnchor.constraint(equalTo: topView.trailingAnchor),
-            headerView.heightAnchor.constraint(equalToConstant: 46),
-
-            titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
-            titleLabel.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 12),
-            titleTrailing,
-
-            countLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
-            countLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            countTrailing,
-
-            busyIndicator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
-            busyIndicator.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 12),
-            busyIndicatorWidthConstraint,
-            busyIndicator.heightAnchor.constraint(equalToConstant: 16),
-
-            bookSettings.topAnchor.constraint(equalTo: headerView.bottomAnchor),
-            bookSettings.leadingAnchor.constraint(equalTo: topView.leadingAnchor),
-            bookSettings.trailingAnchor.constraint(equalTo: topView.trailingAnchor),
-
-            actionsView.topAnchor.constraint(equalTo: bookSettings.bottomAnchor),
-            actionsView.leadingAnchor.constraint(equalTo: topView.leadingAnchor),
-            actionsView.trailingAnchor.constraint(equalTo: topView.trailingAnchor),
-            actionsView.heightAnchor.constraint(equalToConstant: 32),
-
-            spreadsLabel.leadingAnchor.constraint(equalTo: actionsView.leadingAnchor, constant: 14),
-            spreadsLabel.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-
-            deleteButton.trailingAnchor.constraint(equalTo: actionsView.trailingAnchor, constant: -8),
-            deleteButton.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-            downButton.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -2),
-            downButton.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-            upButton.trailingAnchor.constraint(equalTo: downButton.leadingAnchor, constant: -2),
-            upButton.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-            duplicateButton.trailingAnchor.constraint(equalTo: upButton.leadingAnchor, constant: -2),
-            duplicateButton.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-            addButton.trailingAnchor.constraint(equalTo: duplicateButton.leadingAnchor, constant: -2),
-            addButton.centerYAnchor.constraint(equalTo: actionsView.centerYAnchor),
-
-            headerSeparator.topAnchor.constraint(equalTo: actionsView.bottomAnchor),
-            headerSeparator.leadingAnchor.constraint(equalTo: topView.leadingAnchor),
-            headerSeparator.trailingAnchor.constraint(equalTo: topView.trailingAnchor),
-            headerSeparator.heightAnchor.constraint(equalToConstant: 1),
-            headerSeparator.bottomAnchor.constraint(equalTo: topView.bottomAnchor),
-
-            scrollBelowHeader,
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16)
-        ])
+        let content = NSHostingView(rootView: SidebarView(header: header, settings: bookSettings, list: listArea))
+        content.sizingOptions = []
+        // The pane has placed the sidebar below the toolbar already.
+        content.safeAreaRegions = []
+        content.frame = bounds
+        content.autoresizingMask = [.width, .height]
+        addSubview(content)
 
         updateHeader()
         updateActions(selection: -1)
         updateEmptyState()
-    }
-
-    /// A compact icon button of the "Spreads" row, sized like the Electron row's 26 pt buttons.
-    private func configureActionButton(_ button: NSButton, symbolName: String, fallbackTitle: String,
-                                       label: String, help: String, action: Selector) {
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
-        button.imageScaling = .scaleProportionallyDown
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: label) {
-            image.isTemplate = true
-            button.image = image
-            button.imagePosition = .imageOnly
-        } else {
-            button.title = fallbackTitle
-            button.imagePosition = .noImage
-            button.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        }
-        button.contentTintColor = .secondaryLabelColor
-        button.target = self
-        button.action = action
-        button.toolTip = help
-        button.setAccessibilityLabel(label)
-        button.setAccessibilityHelp(help)
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 26),
-            button.heightAnchor.constraint(equalToConstant: 24)
-        ])
     }
 
     private func configureTable() {
@@ -512,13 +324,12 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.allowsColumnResizing = false
         tableView.allowsColumnSelection = false
         tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        tableView.intercellSpacing = NSSize(width: 0, height: 2)
         tableView.gridStyleMask = []
         tableView.rowHeight = 154
         tableView.focusRingType = .none
         tableView.refusesFirstResponder = false
         tableView.autoresizingMask = [.width]
-        tableView.style = .plain
+        tableView.style = .inset
         // Not a drop destination: as one, NSTableView autoscrolls on every drag update (private
         // _autoscrollForDraggingInfo) and never reports drops over the dragged row, where page swaps happen.
         // SidebarScrollView receives the drags and forwards them to ThumbnailSidebar instead.
@@ -529,8 +340,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.setAccessibilityHelp("Use arrow keys to select a sheet. Option-Command-Up or Down moves it. Option-Command-Left, Right or S swaps its pages. Command-Z undoes; Shift-Command-Z redoes.")
 
         column.title = "Sheets"
-        column.width = 220
-        // The compact rail is 72 pt wide; a wider minimum would scroll the column sideways there.
+        // The rail is narrow; a wider minimum would scroll the column sideways there.
         column.minWidth = 40
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
@@ -538,15 +348,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         scrollView.documentView = tableView
     }
 
-    override func layout() {
-        super.layout()
-        let width = max(0, scrollView.contentSize.width)
-        if abs(column.width - width) > 0.5 {
-            column.width = width
-        }
-        if case .move(_, _, let gap)? = currentDropTarget {
-            positionInsertionIndicator(forGap: gap)
-        }
+    private func placeList() {
+        scrollView.frame = listArea.bounds
+        let words = emptyLabel.sizeThatFits(NSSize(width: max(0, listArea.bounds.width - 32), height: 100))
+        emptyLabel.frame = NSRect(x: 16, y: (listArea.bounds.height - words.height) / 2, width: max(0, listArea.bounds.width - 32), height: words.height)
+        if case .move(_, _, let gap)? = currentDropTarget { positionInsertionIndicator(forGap: gap) }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -666,35 +472,19 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         return items.indices.contains(row) ? row : nil
     }
 
-    /// The header shows the book's title and its page and spread counts, like the Electron project-head; the
-    /// toolbar owns undo and redo, so no history buttons live here.
     private func updateHeader() {
-        if let book = modelBook {
-            titleLabel.stringValue = book.title
-            countLabel.stringValue = "\(book.pages) pages · \(book.spreads) spreads"
-        } else {
-            titleLabel.stringValue = ""
-            countLabel.stringValue = items.isEmpty ? "" : "· \(items.count)"
-        }
-        busyIndicator.isHidden = !isBusy
-        busyIndicatorWidthConstraint.constant = isBusy ? 16 : 0
-        if isBusy {
-            busyIndicator.startAnimation(nil)
-        } else {
-            busyIndicator.stopAnimation(nil)
-        }
+        header.title = modelBook?.title ?? ""
+        header.counts = modelBook.map { "\($0.pages) pages · \($0.spreads) spreads" } ?? (items.isEmpty ? "" : "\(items.count) sheets")
+        header.isBusy = isBusy
     }
 
-    /// The quick-action row follows the selection and the busy state: each button matches what the selected
-    /// sheet's actions allow, as Electron's SpreadBar does.
+    /// What can be done with the selected sheet, while the book takes edits.
     private func updateActions(selection: Int) {
-        let acts = modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
-        let usable = !isBusy && modelActions.indices.contains(selection)
-        addButton.isEnabled = usable && acts.add || !isBusy && canStartBook
-        duplicateButton.isEnabled = usable && acts.duplicate
-        upButton.isEnabled = usable && acts.up
-        downButton.isEnabled = usable && acts.down
-        deleteButton.isEnabled = usable && acts.delete
+        var actions = !isBusy && modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
+        if !isBusy && canStartBook {
+            actions = SidebarSheetActions(add: true, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
+        }
+        header.actions = actions
     }
 
     private func updateEmptyState() {
@@ -809,28 +599,19 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Geometry
 
-    private func artworkHeight(for index: Int) -> CGFloat {
-        let ratio: CGFloat
-        if items.indices.contains(index) {
-            let candidate = items[index].aspectRatio
-            ratio = candidate.isFinite && candidate > 0 ? min(max(candidate, 0.45), 3.2) : 4.0 / 3.0
-        } else {
-            ratio = 4.0 / 3.0
-        }
-        let available = tableView.bounds.width > 0 ? tableView.bounds.width : max(bounds.width, compact ? 72 : 220)
-        if compact {
-            // The rail fits the artwork to its width: a spread is a short strip, the cover a taller page.
-            let width = max(24, available - tileInset * 2)
-            return min(max((width / ratio).rounded(), 24), 160)
-        }
-        let width = max(48, available - 28)
-        return min(max((width / ratio).rounded(), 78), 192)
+    /// The picture of a sheet at the width of the column, or less for one that is taller than wide.
+    private func artworkSize(for index: Int) -> NSSize {
+        let candidate = items.indices.contains(index) ? items[index].aspectRatio : 4 / 3
+        let ratio = candidate.isFinite && candidate > 0 ? min(max(candidate, 0.45), 3.2) : 4 / 3
+        let width = max(24, cellWidth)
+        let height = min((width / ratio).rounded(), width)
+        return NSSize(width: ratio < 1 ? (height * ratio).rounded() : width, height: height)
     }
+    /// The selection is as wide as the column, and the list keeps 6 points in it at each side of a cell. (`frameOfCell` cannot be asked while the rows get their heights.)
+    private var cellWidth: CGFloat { tableView.rect(ofColumn: 0).width - 12 }
 
-    /// The artwork plus its top inset and, expanded, the label row; the rail has no labels.
-    private func rowHeight(for index: Int) -> CGFloat {
-        artworkHeight(for: index) + (compact ? 12 : 35)
-    }
+    /// The picture with what is around it and, expanded, the line of words below.
+    private func rowHeight(for index: Int) -> CGFloat { artworkSize(for: index).height + (compact ? 12 : 34) }
 
     /// A row's artwork in global top-left screen points, scrolled into view first (UI tests post real drags at it).
     func artworkScreenRect(row: Int) -> [Double]? {
@@ -844,13 +625,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func artworkRect(forRow row: Int) -> NSRect {
         guard items.indices.contains(row) else { return .zero }
-        let rowRect = tableView.rect(ofRow: row)
-        return NSRect(
-            x: rowRect.minX + tileInset,
-            y: rowRect.minY + 6,
-            width: max(0, rowRect.width - tileInset * 2),
-            height: artworkHeight(for: row)
-        )
+        let cell = tableView.frameOfCell(atColumn: 0, row: row), size = artworkSize(for: row)
+        return NSRect(x: cell.midX - size.width / 2, y: cell.minY + SidebarTileCell.top, width: size.width, height: size.height)
     }
 
     private func cellForRow(_ row: Int) -> SidebarTileCell? {
@@ -889,8 +665,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             lineY = (above.maxY + below.minY) / 2
         }
 
-        let pointInSelf = convert(NSPoint(x: 0, y: lineY), from: tableView)
-        let scrollRectInSelf = convert(scrollView.bounds, from: scrollView)
+        let pointInSelf = listArea.convert(NSPoint(x: 0, y: lineY), from: tableView)
+        let scrollRectInSelf = scrollView.frame
         let width = max(0, scrollRectInSelf.width - (compact ? 12 : 24))
         let visible = pointInSelf.y >= scrollRectInSelf.minY - 1 && pointInSelf.y <= scrollRectInSelf.maxY + 1
         insertionIndicator.isHidden = !visible
@@ -974,9 +750,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         let rows = tableView.rows(in: tableView.visibleRect)
         if rows.length > 0 {
             for row in rows.location..<(rows.location + rows.length) {
-                cellForRow(row)?.setArtworkHeight(artworkHeight(for: row))
+                cellForRow(row)?.setArtworkSize(artworkSize(for: row))
             }
         }
+        // A highlight keeps its old shape until it is drawn again, which a new height alone does not cause.
+        tableView.enumerateAvailableRowViews { row, _ in row.subviews.forEach { $0.needsDisplay = true } }
         tableView.layoutSubtreeIfNeeded()
         restore(scrollAnchor: anchor)
         if case .move(_, _, let gap)? = currentDropTarget {
@@ -1005,12 +783,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         rowHeight(for: row)
-    }
-
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let row = SidebarRowView(frame: .zero)
-        row.compact = compact
-        return row
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -1049,9 +821,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             item: item,
             title: title,
             subtitle: subtitle,
-            isCover: cover,
             showsPageDivider: isSwappable(at: row) && !cover,
-            artworkHeight: artworkHeight(for: row),
+            artworkSize: artworkSize(for: row),
             compact: compact,
             accessibilityLabel: accessibilityLabel,
             accessibilityHelp: accessibilityHelp,
@@ -1215,6 +986,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     @objc private func addButtonPressed() { runAction("add") }
     @objc private func duplicateButtonPressed() { runAction("duplicate") }
     @objc private func deleteButtonPressed() { runAction("delete") }
+    @objc private func upButtonPressed() { moveSelection(by: -1) }
+    @objc private func downButtonPressed() { moveSelection(by: 1) }
 
     @objc private func startMenuPressed() { runAction("start") }
     @objc private func endMenuPressed() { runAction("end") }
@@ -1225,8 +998,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         onChangeLayout?(row, definition)
     }
 
-    @objc private func upButtonPressed() { moveSelection(by: -1) }
-    @objc private func downButtonPressed() { moveSelection(by: 1) }
 
     // MARK: - Context menu
 
@@ -1687,26 +1458,6 @@ private final class SidebarTableView: NSTableView {
         }
     }
 
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted { refreshVisibleRowViews() }
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        if resigned { refreshVisibleRowViews() }
-        return resigned
-    }
-
-    private func refreshVisibleRowViews() {
-        let rows = rows(in: visibleRect)
-        guard rows.length > 0 else { return }
-        for row in rows.location..<(rows.location + rows.length) {
-            rowView(atRow: row, makeIfNecessary: false)?.needsDisplay = true
-        }
-    }
-
     override func draggingExited(_ sender: NSDraggingInfo?) {
         sidebarOwner?.destinationDraggingExited()
         super.draggingExited(sender)
@@ -1817,222 +1568,100 @@ private final class SidebarInsertionIndicator: NSView {
     }
 }
 
-// MARK: - Row, cell and thumbnail drawing
-
-@MainActor
-private final class SidebarRowView: NSTableRowView {
-    private var hovered = false
-    private var hoverTrackingArea: NSTrackingArea?
-    /// The rail's rows are 72 pt wide: the selection ring hugs the artwork more closely there.
-    var compact = false
-
-    /// The selection is a light wash of the accent colour, so the tile's text stays dark on it instead of turning
-    /// white as a table row's text does on a solid selection; the cell marks the selected row's page number with
-    /// the accent colour instead (`SidebarTileCell.rowSelectionChanged`).
-    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-
-    override var isSelected: Bool {
-        didSet {
-            guard oldValue != isSelected else { return }
-            for case let cell as SidebarTileCell in subviews { cell.rowSelectionChanged(isSelected) }
-        }
-    }
-
-    override func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        (subview as? SidebarTileCell)?.rowSelectionChanged(isSelected)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        needsDisplay = true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    private var selectionRect: NSRect {
-        bounds.insetBy(dx: compact ? 3 : 6, dy: 1)
-    }
-
-    override func drawBackground(in dirtyRect: NSRect) {
-        guard hovered, !isSelected else { return }
-        NSColor.labelColor.withAlphaComponent(0.055).setFill()
-        NSBezierPath(roundedRect: selectionRect, xRadius: 7, yRadius: 7).fill()
-    }
-
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        let rowViewPath = NSBezierPath(roundedRect: selectionRect, xRadius: 7, yRadius: 7)
-        let emphatic = isEmphasized && (window?.isKeyWindow ?? false)
-        NSColor.controlAccentColor.withAlphaComponent(emphatic ? 0.20 : 0.12).setFill()
-        rowViewPath.fill()
-
-        let table = hostTableView
-        let focused = (table?.window?.firstResponder as? NSView) === table
-        NSColor.controlAccentColor.withAlphaComponent(focused ? 0.85 : 0.38).setStroke()
-        rowViewPath.lineWidth = focused ? 1.5 : 1.0
-        rowViewPath.stroke()
-    }
-
-    private var hostTableView: NSTableView? {
-        var view = superview
-        while let current = view {
-            if let table = current as? NSTableView { return table }
-            view = current.superview
-        }
-        return nil
+/// Holds the list; what is over it is placed again whenever it has another size.
+private final class SidebarListArea: NSView {
+    var onLayout: (() -> Void)?
+    override func layout() {
+        super.layout()
+        onLayout?()
     }
 }
 
+// MARK: - Cell and thumbnail drawing
+
 @MainActor
 private final class SidebarTileCell: NSTableCellView {
+    /// What is above the picture.
+    static let top: CGFloat = 6
+
     private let thumbnailView = SidebarThumbnailView(frame: .zero)
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let labelStack = NSStackView()
-    private var thumbnailHeightConstraint: NSLayoutConstraint!
-    private var thumbnailLeading: NSLayoutConstraint!
-    private var thumbnailTrailing: NSLayoutConstraint!
-    /// The label row below the artwork; a hidden label stack still constrains, so the rail drops these.
-    private var labelConstraints: [NSLayoutConstraint] = []
+    private var artworkSize: NSSize = .zero
     private var itemID: UUID?
     private var onActivate: (() -> Void)?
-    private var rowSelected = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configureCell()
     }
 
-    /// The selected row, like Electron's: the page number in the accent colour and the name in the normal dark text,
-    /// on the light selection. Unselected, the number is the primary text and the name the secondary.
-    func rowSelectionChanged(_ selected: Bool) {
-        rowSelected = selected
-        applyTextColors()
-    }
-
-    private func applyTextColors() {
-        titleLabel.textColor = rowSelected ? .controlAccentColor : .labelColor
-        subtitleLabel.textColor = rowSelected ? .labelColor : .secondaryLabelColor
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyTextColors()
-    }
-
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func configureCell() {
-        thumbnailView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(thumbnailView)
+    /// The system turns the words light on the selection of the list that has the keys.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { for label in [titleLabel, subtitleLabel] { label.cell?.backgroundStyle = backgroundStyle } }
+    }
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+    private func configureCell() {
+        addSubview(thumbnailView)
+        titleLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
         titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byClipping
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.usesSingleLineMode = true
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        subtitleLabel.font = .preferredFont(forTextStyle: .subheadline)
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.usesSingleLineMode = true
         subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        labelStack.translatesAutoresizingMaskIntoConstraints = false
+        for label in [titleLabel, subtitleLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 1
+            label.usesSingleLineMode = true
+            labelStack.addArrangedSubview(label)
+        }
         labelStack.orientation = .horizontal
-        labelStack.alignment = .centerY
+        labelStack.alignment = .firstBaseline
         labelStack.spacing = 5
-        labelStack.addArrangedSubview(titleLabel)
-        labelStack.addArrangedSubview(subtitleLabel)
         addSubview(labelStack)
-
-        thumbnailHeightConstraint = thumbnailView.heightAnchor.constraint(equalToConstant: 120)
-        thumbnailLeading = thumbnailView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14)
-        thumbnailTrailing = thumbnailView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
-        NSLayoutConstraint.activate([
-            thumbnailView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            thumbnailLeading,
-            thumbnailTrailing,
-            thumbnailHeightConstraint,
-        ])
-        labelConstraints = [
-            labelStack.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: 4),
-            labelStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            labelStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            labelStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -7)
-        ]
-        NSLayoutConstraint.activate(labelConstraints)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
 
-    func configure(index: Int, item: SheetItem, title: String, subtitle: String?, isCover: Bool,
-                   showsPageDivider: Bool, artworkHeight: CGFloat, compact: Bool, accessibilityLabel: String,
+    override func layout() {
+        super.layout()
+        thumbnailView.frame = NSRect(x: ((bounds.width - artworkSize.width) / 2).rounded(), y: bounds.height - Self.top - artworkSize.height,
+                                     width: artworkSize.width, height: artworkSize.height)
+        labelStack.frame = NSRect(x: 0, y: thumbnailView.frame.minY - 20, width: bounds.width, height: 15)
+    }
+
+    func configure(index: Int, item: SheetItem, title: String, subtitle: String?,
+                   showsPageDivider: Bool, artworkSize: NSSize, compact: Bool, accessibilityLabel: String,
                    accessibilityHelp: String, onActivate: @escaping () -> Void) {
         itemID = item.id
         self.onActivate = onActivate
-        setArtworkHeight(artworkHeight)
-        let inset: CGFloat = compact ? 8 : 14
-        if thumbnailLeading.constant != inset {
-            thumbnailLeading.constant = inset
-            thumbnailTrailing.constant = -inset
-        }
+        setArtworkSize(artworkSize)
         labelStack.isHidden = compact
-        if labelConstraints.first?.isActive == compact {
-            if compact { NSLayoutConstraint.deactivate(labelConstraints) } else { NSLayoutConstraint.activate(labelConstraints) }
-        }
-        thumbnailView.cornerRadius = compact ? 3 : 7
 
         thumbnailView.image = nil
         thumbnailView.loadState = .loading
-        thumbnailView.isCover = isCover
         thumbnailView.showsPageDivider = showsPageDivider
         thumbnailView.swapSide = nil
         thumbnailView.isDraggingSource = false
 
         titleLabel.stringValue = title
+        titleLabel.isHidden = title.isEmpty
         subtitleLabel.stringValue = subtitle ?? ""
         subtitleLabel.isHidden = (subtitle ?? "").isEmpty
-        applyTextColors()
 
         setAccessibilityLabel(accessibilityLabel)
         setAccessibilityHelp(accessibilityHelp)
         setAccessibilityIdentifier("sidebar.sheet.\(index)")
         // The rail has no labels: there the tooltip names the sheet.
-        toolTip = compact ? title : nil
+        toolTip = compact ? accessibilityLabel : nil
 
         let failureState: SidebarThumbnailView.LoadState = item.isReadable ? .failed : .loading
         if let cached = SidebarThumbnailStore.shared.cachedImage(for: item.id) {
@@ -2050,10 +1679,10 @@ private final class SidebarTileCell: NSTableCellView {
         }
     }
 
-    func setArtworkHeight(_ height: CGFloat) {
-        if abs(thumbnailHeightConstraint.constant - height) > 0.01 {
-            thumbnailHeightConstraint.constant = height
-        }
+    func setArtworkSize(_ size: NSSize) {
+        guard artworkSize != size else { return }
+        artworkSize = size
+        needsLayout = true
     }
 
     func setSwapSide(_ side: SidebarPageSide?) {
@@ -2084,9 +1713,6 @@ private final class SidebarThumbnailView: NSView {
     var loadState: LoadState = .loading {
         didSet { if oldValue != loadState { needsDisplay = true } }
     }
-    var isCover = false {
-        didSet { if oldValue != isCover { needsDisplay = true } }
-    }
     var showsPageDivider = false {
         didSet { if oldValue != showsPageDivider { needsDisplay = true } }
     }
@@ -2096,122 +1722,82 @@ private final class SidebarThumbnailView: NSView {
     var isDraggingSource = false {
         didSet { if oldValue != isDraggingSource { needsDisplay = true } }
     }
-    /// The card's corner radius: the rail's small thumbnails use a tighter one, like a page's corner.
-    var cornerRadius: CGFloat = 7 {
-        didSet { if oldValue != cornerRadius { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = false
+        shadow = NSShadow()
+        layer?.shadowOpacity = 0.22
+        layer?.shadowRadius = 1.5
+        layer?.shadowOffset = CGSize(width: 0, height: -0.5)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 
     override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        layer?.shadowPath = CGPath(rect: bounds, transform: nil)
+        needsDisplay = true
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
+    /// The sheet itself, edge to edge, in a hairline.
     override func draw(_ dirtyRect: NSRect) {
-        let cardRect = bounds.insetBy(dx: 1, dy: 1)
-        guard cardRect.width > 2, cardRect.height > 2 else { return }
-        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: cornerRadius, yRadius: cornerRadius)
-
+        guard bounds.width > 2, bounds.height > 2 else { return }
         NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.16)
-        shadow.shadowBlurRadius = 3
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.set()
-        NSColor.controlBackgroundColor.setFill()
-        cardPath.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        NSGraphicsContext.saveGraphicsState()
-        cardPath.addClip()
+        NSBezierPath(rect: bounds).addClip()
 
         if let image {
-            let imageSize = NSSize(width: image.width, height: image.height)
-            let target = aspectFitRect(for: imageSize, in: cardRect)
-            let nsImage = NSImage(cgImage: image, size: imageSize)
-            nsImage.draw(in: target, from: .zero, operation: .sourceOver,
-                         fraction: isDraggingSource ? 0.5 : 1.0,
-                         respectFlipped: true,
-                         hints: [.interpolation: NSImageInterpolation.high])
+            NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+                .draw(in: bounds, from: .zero, operation: .sourceOver, fraction: isDraggingSource ? 0.5 : 1.0,
+                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
         } else {
-            NSColor.quaternaryLabelColor.withAlphaComponent(0.10).setFill()
-            cardRect.fill()
-            let symbolName: String
-            if loadState == .failed {
-                symbolName = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil) != nil
-                    ? "exclamationmark.triangle" : "exclamationmark.circle"
-            } else {
-                symbolName = "photo.on.rectangle.angled"
-            }
-            let icon = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-                ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-            if let icon {
-                drawSymbol(icon, pointSize: 24, weight: .regular, color: .tertiaryLabelColor,
-                           in: NSRect(x: cardRect.midX - 22, y: cardRect.midY - 22, width: 44, height: 44))
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+            NSColor.quaternarySystemFill.setFill()
+            bounds.fill(using: .sourceOver)
+            if let icon = NSImage(systemSymbolName: loadState == .failed ? "exclamationmark.triangle" : "photo.on.rectangle.angled", accessibilityDescription: nil) {
+                let size = min(24, bounds.height * 0.4)
+                drawSymbol(icon, pointSize: size, weight: .regular, color: .tertiaryLabelColor, in: bounds.insetBy(dx: (bounds.width - 2 * size) / 2, dy: (bounds.height - 2 * size) / 2))
             }
         }
 
         if showsPageDivider {
-            let seam = NSBezierPath()
-            seam.move(to: NSPoint(x: cardRect.midX, y: cardRect.minY))
-            seam.line(to: NSPoint(x: cardRect.midX, y: cardRect.maxY))
-            seam.lineWidth = 1
-            NSColor.black.withAlphaComponent(0.14).setStroke()
-            seam.stroke()
-            let highlight = NSBezierPath()
-            highlight.move(to: NSPoint(x: cardRect.midX + 1, y: cardRect.minY))
-            highlight.line(to: NSPoint(x: cardRect.midX + 1, y: cardRect.maxY))
-            highlight.lineWidth = 1
-            NSColor.white.withAlphaComponent(0.18).setStroke()
-            highlight.stroke()
+            NSColor.black.withAlphaComponent(0.12).setFill()
+            NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
         }
 
         if let swapSide {
-            let half = NSRect(x: swapSide == .left ? cardRect.minX : cardRect.midX,
-                              y: cardRect.minY,
-                              width: cardRect.width / 2,
-                              height: cardRect.height)
+            let half = NSRect(x: swapSide == .left ? 0 : bounds.midX, y: 0, width: bounds.width / 2, height: bounds.height)
             NSColor.controlAccentColor.withAlphaComponent(0.20).setFill()
-            half.fill()
-            let border = NSBezierPath(roundedRect: half.insetBy(dx: 2.5, dy: 2.5), xRadius: 5, yRadius: 5)
+            half.fill(using: .sourceOver)
+            let border = NSBezierPath(rect: half.insetBy(dx: 1.25, dy: 1.25))
             border.lineWidth = 2.5
             NSColor.controlAccentColor.setStroke()
             border.stroke()
 
-            let diameter: CGFloat = 24
-            let circleRect = NSRect(x: half.midX - diameter / 2, y: half.midY - diameter / 2,
-                                    width: diameter, height: diameter)
+            let diameter = min(24, half.height * 0.7)
+            let circle = NSRect(x: half.midX - diameter / 2, y: half.midY - diameter / 2, width: diameter, height: diameter)
             NSColor.controlBackgroundColor.withAlphaComponent(0.95).setFill()
-            NSBezierPath(ovalIn: circleRect).fill()
+            NSBezierPath(ovalIn: circle).fill()
             if let icon = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil) {
-                drawSymbol(icon, pointSize: 11, weight: .semibold, color: .controlAccentColor,
-                           in: circleRect.insetBy(dx: 4, dy: 4))
+                drawSymbol(icon, pointSize: 11, weight: .semibold, color: .controlAccentColor, in: circle.insetBy(dx: 4, dy: 4))
             }
         }
 
+        // A page may be as light, or as dark, as what is behind it.
+        NSColor.separatorColor.setStroke()
+        NSBezierPath(rect: bounds.insetBy(dx: 0.25, dy: 0.25)).stroke(width: 0.5)
         NSGraphicsContext.restoreGraphicsState()
-
-        if isCover {
-            NSGraphicsContext.saveGraphicsState()
-            cardPath.addClip()
-            let text = "COVER" as NSString
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
-                .foregroundColor: NSColor.white
-            ]
-            let textSize = text.size(withAttributes: attributes)
-            let badgeRect = NSRect(x: cardRect.minX + 5, y: cardRect.minY + 5,
-                                   width: ceil(textSize.width) + 10, height: ceil(textSize.height) + 4)
-            NSColor.black.withAlphaComponent(0.58).setFill()
-            NSBezierPath(roundedRect: badgeRect, xRadius: 4, yRadius: 4).fill()
-            text.draw(at: NSPoint(x: badgeRect.minX + 5, y: badgeRect.minY + 2), withAttributes: attributes)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-
-        NSColor.labelColor.withAlphaComponent(0.14).setStroke()
-        cardPath.lineWidth = 1
-        cardPath.stroke()
     }
 
     private func aspectFitRect(for size: NSSize, in rect: NSRect) -> NSRect {
@@ -2233,5 +1819,12 @@ private final class SidebarThumbnailView: NSView {
         let target = aspectFitRect(for: size, in: rect)
         image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
                    respectFlipped: true, hints: nil)
+    }
+}
+
+private extension NSBezierPath {
+    func stroke(width: CGFloat) {
+        lineWidth = width
+        stroke()
     }
 }

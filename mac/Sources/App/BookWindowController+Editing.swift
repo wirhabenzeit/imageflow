@@ -59,7 +59,7 @@ extension BookWindowController {
             if let problem = await inspector.enterPending() { return problem }
             // Leaving a field of another panel enters it. The page's own view is no text of the window.
             if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
-        } else if let loss = inspector.uncommittedLoss(in: window.firstResponder), !lostRequests.contains(loss) {
+        } else if let loss = inspector.uncommittedLoss, !lostRequests.contains(loss) {
             // The user is told once. From then on the window keeps the value as it does one that the end of the service cut off.
             lostRequests.append(loss)
             report(loss.notice)
