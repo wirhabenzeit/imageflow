@@ -231,28 +231,32 @@ public actor BookTemplate {
         if let rebuild { return try await rebuild.value }
         guard let packages, !isEnded else { throw TemplatePackagesFailure.unavailable("This app cannot install template packages.") }
         let task = Task { [session, sdk] in
-            // An editor's configuration that extends the one there is made from it. Whether it can be written is said when the packages are.
-            if let sdk, await session.takesEdits() { try? await sdk.write(into: session.current.snapshot.folder) }
-            let build = try await packages.build(for: session.current.snapshot.url(of: "template"))
+            // An editor's configuration that extends the one there is made from it. What cannot be written is said when the packages are there.
+            if let sdk, await session.takesEdits() { _ = await sdk.write(into: session.current.snapshot.folder) }
+            var build = try await packages.build(for: session.current.snapshot.url(of: "template"))
             // The book may have been moved meanwhile, or closed: then nothing is written.
             guard await session.takesEdits() else { throw BookError.closed }
-            let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template)
+            let template = await session.current.snapshot.url(of: "template"), staged = try build.stage(in: template), unwritten = Unwritten()
             do {
                 try await session.replaceResources { book in
                     try staged.install(in: book.appendingPathComponent("template"))
-                    // After the bundle, whose types it may name.
-                    try sdk?.write(into: book)
+                    // After the bundle, whose types it may name. The bundle is in place by now, whatever becomes of these.
+                    unwritten.sentences = sdk?.write(into: book) ?? []
                 }
             } catch {
                 staged.discard(in: template)
                 throw error
             }
+            build.unwritten = unwritten.sentences
             return build
         }
         rebuild = task
         defer { rebuild = nil }
         return try await task.value
     }
+
+    /// Set by the write, and read after it.
+    private final class Unwritten: @unchecked Sendable { var sentences: [String] = [] }
 
     /// Whether the declarations that editors read in the template are this app's (`AuthoringSDK`). nil when that cannot be said.
     public func sdkState() async -> AuthoringSDK.State? {

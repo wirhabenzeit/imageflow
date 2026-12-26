@@ -26,7 +26,8 @@ extension AgentBook {
         let isLeft = FileManager.default.fileExists(atPath: await session.current.snapshot.url(of: "template/node_modules").path, isDirectory: &isFolder) && isFolder.boolValue
         return RebuildDependenciesResult(state: .ready, project: asked.project, packages: AgentMap(build.packages.sorted { $0.key.utf16.lexicographicallyPrecedes($1.key.utf16) }.map { ($0.key, $0.value) }),
                                          imports: build.imports, untyped: build.untyped, reused: build.isReused, lockfileUpdated: build.lockfile != nil, leftoverNodeModules: isLeft,
-                                         notice: "Saved the bundle in template/vendor/ and refreshed generated authoring types and agent references; the book renders it now. Run check_book."
+                                         notice: "Saved the bundle in template/vendor/" + (build.unwritten.isEmpty ? " and refreshed generated authoring types and agent references" : "")
+                                             + "; the book renders it now. Run check_book." + build.unwritten.map { " " + $0 }.joined()
                                              + (isLeft ? " template/node_modules is no longer used; ask the user before deleting it." : ""))
     }
 

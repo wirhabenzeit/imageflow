@@ -27,7 +27,7 @@ final class AuthoringSDKTests: XCTestCase {
         try write("Book/template/.imageflow-sdk/api.json", #"{"sdk":"older"}"#)
         XCTAssertEqual(sdk.state(of: template), .stale)
 
-        try sdk.write(into: book)
+        XCTAssertEqual(sdk.write(into: book), [])
         XCTAssertEqual(sdk.state(of: template), .current)
         let made = template.appendingPathComponent(".imageflow-sdk")
         XCTAssertEqual(String(decoding: try Data(contentsOf: made.appendingPathComponent("api.json")), as: UTF8.self),
@@ -40,6 +40,35 @@ final class AuthoringSDKTests: XCTestCase {
         XCTAssertEqual(try files.subpathsOfDirectory(atPath: book.path + "/.claude/skills").sorted(), ["imageflow-templates", "imageflow-templates/SKILL.md", "own", "own/SKILL.md"])
     }
 
+    func testNothingIsWrittenThroughALink() throws {
+        let files = FileManager.default, work = files.temporaryDirectory.appendingPathComponent("authoring-sdk-" + UUID().uuidString)
+        defer { try? files.removeItem(at: work) }
+        func write(_ path: String, _ text: String) throws {
+            let file = work.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        for path in ["types/imageflow/imageflow.d.ts", "types/react/index.d.ts", "types/csstype/index.d.ts", "skills/imageflow-templates/SKILL.md"] { try write(path, "New") }
+        let sdk = AuthoringSDK(types: work.appendingPathComponent("types"), skills: work.appendingPathComponent("skills")), skill = ".claude/skills/imageflow-templates"
+        // What is a link in the book, and where in the shared folder that leads to.
+        for (index, (link, shared)) in [(".claude", "skills/imageflow-templates"), (".claude/skills", "imageflow-templates"), (skill, "")].enumerated() {
+            let book = work.appendingPathComponent("Book \(index)"), place = work.appendingPathComponent("shared \(index)"), own = place.appendingPathComponent(shared).appendingPathComponent("SKILL.md")
+            try write("Book \(index)/template/index.tsx", "")
+            try write("shared \(index)/" + shared + "/SKILL.md", "Shared")
+            try files.createDirectory(at: book.appendingPathComponent(link).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.createSymbolicLink(at: book.appendingPathComponent(link), withDestinationURL: place)
+            XCTAssertEqual(sdk.write(into: book), [skill + " was left as it is, because " + (link == skill ? "it" : link) + " is a link to another place."])
+            XCTAssertEqual(try String(contentsOf: own, encoding: .utf8), "Shared")
+            XCTAssertNotNil(try? files.destinationOfSymbolicLink(atPath: book.appendingPathComponent(link).path))
+            XCTAssertEqual(sdk.state(of: book.appendingPathComponent("template")), .current, "the other one is written")
+        }
+        try write("Linked/project.json", "")
+        try write("shared template/index.tsx", "")
+        try files.createSymbolicLink(at: work.appendingPathComponent("Linked/template"), withDestinationURL: work.appendingPathComponent("shared template"))
+        XCTAssertEqual(sdk.write(into: work.appendingPathComponent("Linked")), ["template/.imageflow-sdk was left as it is, because template is a link to another place."])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: work.path + "/shared template"), ["index.tsx"])
+    }
+
     func testAnAppWithoutDeclarationsLeavesTheBookAsItIs() throws {
         let files = FileManager.default, work = files.temporaryDirectory.appendingPathComponent("authoring-sdk-" + UUID().uuidString), old = work.appendingPathComponent("template/.imageflow-sdk/api.json")
         defer { try? files.removeItem(at: work) }
@@ -47,7 +76,7 @@ final class AuthoringSDKTests: XCTestCase {
         try Data("{}".utf8).write(to: old)
         let sdk = AuthoringSDK(types: work.appendingPathComponent("none"), skills: work.appendingPathComponent("none"))
         XCTAssertNil(sdk.state(of: work.appendingPathComponent("template")))
-        XCTAssertThrowsError(try sdk.write(into: work))
+        XCTAssertEqual(sdk.write(into: work).map { $0.hasPrefix("template/.imageflow-sdk could not be written: ") }, [true])
         XCTAssertEqual(try files.subpathsOfDirectory(atPath: work.path).sorted(), ["template", "template/.imageflow-sdk", "template/.imageflow-sdk/api.json"])
     }
 }

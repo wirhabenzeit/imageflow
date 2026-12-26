@@ -798,6 +798,7 @@ the other two interfaces; a platform without packages passes none. `NpmTemplateP
 
 **For code editors and agents** the rebuild also writes this app's declarations into `template/.imageflow-sdk/` and the skill into `.claude/skills/imageflow-templates/` (`AuthoringSDK`), byte for byte as the Electron app does, so neither takes
 the other's for old. Both are no part of the book, and opening a book writes neither. The agent tool `rebuild_dependencies` is this same rebuild.
+Nothing is written through a symbolic link in the book, such as a `.claude/skills` that leads to a shared folder. What was not written, for that or another reason, the window and the tool's `notice` say; the bundle is saved all the same.
 
 `PackagesTests` compares with the Electron app's code (`service-packages.mjs`). The npm of all tests and checks is a script; none asks a registry.
 

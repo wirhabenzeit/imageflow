@@ -200,6 +200,15 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertEqual(done.state, .ready)
         XCTAssertEqual(done.packages, ["a": "1", "b": "2"])
         XCTAssertEqual([done.reused, done.lockfileUpdated, done.leftoverNodeModules], [false, true, false])
+        XCTAssertEqual(done.notice, "Saved the bundle in template/vendor/ and refreshed generated authoring types and agent references; the book renders it now. Run check_book.")
+        book.window.packages = {
+            var build = PackageBuild()
+            build.unwritten = ["The skill was left."]
+            return build
+        }
+        let partly = try await book.call { try await $0.rebuildPackages(asked) }.get()
+        XCTAssertEqual(partly.state, .ready)
+        XCTAssertEqual(partly.notice, "Saved the bundle in template/vendor/; the book renders it now. Run check_book. The skill was left.")
         for (failure, code) in [(TemplatePackagesFailure.unavailable("No npm"), "NPM_UNAVAILABLE"), (.failed("404"), "NPM_FAILED"), (.invalid("No package.json"), "PACKAGE_INVALID")] {
             book.window.packages = { throw failure }
             let refusal = try await book.call { try await $0.rebuildPackages(asked) }.refusal

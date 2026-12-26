@@ -74,8 +74,24 @@ public struct AuthoringSDK: Sendable {
         return saved.object?.string("sdk") == installed ? .current : .stale
     }
 
-    /// Replaces both in this book folder.
-    public func write(into book: URL) throws {
+    /// Replaces both in this book folder. The answer has a sentence for each that was not written, and why. One that lies behind a link stays: the folder a link leads to is not the book's,
+    /// and others may use it.
+    public func write(into book: URL) -> [String] {
+        [(["template", Self.folder], writeDeclarations), ([".claude", "skills", "imageflow-templates"], writeSkill)].compactMap { (path: [String], write: (URL) throws -> Void) in
+            let name = path.joined(separator: "/")
+            if let link = Self.link(on: path, in: book) { return name + " was left as it is, because " + (link == name ? "it" : link) + " is a link to another place." }
+            do { try write(book) } catch { return name + " could not be written: " + error.localizedDescription }
+            return nil
+        }
+    }
+    /// The first part of this path in the book that is a symbolic link.
+    private static func link(on path: [String], in book: URL) -> String? {
+        path.indices.map { path[...$0].joined(separator: "/") }.first {
+            var info = stat()
+            return lstat(book.appendingPathComponent($0).path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
+        }
+    }
+    private func writeDeclarations(into book: URL) throws {
         let template = book.appendingPathComponent("template")
         try Self.replace(template.appendingPathComponent(Self.folder)) { folder in
             for (path, contents) in try snapshot(for: template) {
@@ -84,6 +100,8 @@ public struct AuthoringSDK: Sendable {
                 try contents.write(to: file)
             }
         }
+    }
+    private func writeSkill(into book: URL) throws {
         let skill = skills.appendingPathComponent("imageflow-templates")
         guard FileManager.default.fileExists(atPath: skill.path) else { return }
         let place = book.appendingPathComponent(".claude/skills", isDirectory: true)
