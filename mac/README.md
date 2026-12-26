@@ -53,7 +53,7 @@ tests run with `swift test`, not from the project's scheme.
 
 The CEF build needs no browser outside the app: template code runs in the app's own (see [Template code](#template-code)).
 The WebKit build has none to offer, so it needs Playwright's Chromium (`npx playwright-core install chromium`) to read a
-book's template before it can show the book, and to check and export it. So do the headless checks and the unit tests.
+book's template before it can show the book, and to check and export it.
 
 ## Template code
 

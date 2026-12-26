@@ -22,6 +22,15 @@ final class PortabilityTests: XCTestCase {
         }
     }
 
+    func testTheCoreImportsFoundationOnly() throws {
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 40)
+        for file in files { XCTAssertEqual(Self.problems(in: try String(contentsOf: file, encoding: .utf8)), [], file.lastPathComponent) }
+        // Its target has no dependency either.
+        let package = try String(contentsOf: Self.sources.appendingPathComponent("../../Package.swift").standardizedFileURL, encoding: .utf8)
+        XCTAssertTrue(package.contains(#".target(name: "ImageFlowBookCore", path: "Sources/BookCore"),"#))
+    }
+
     /// The same sources for an iPad: compiled as far as their types, which takes seconds. Only in the full run, and left out where no iOS SDK is installed.
     func testTheCoreCompilesForIOS() throws {
         try XCTSkipUnless(isFullRun, "IMAGEFLOW_FULL_TESTS=1 compiles it")
