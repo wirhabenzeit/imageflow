@@ -40,7 +40,8 @@ struct TextConflict {
     let winner: MergeSide
 }
 
-/// `mergeMarkdown`. A front matter only one side changed is kept as it was written; one that both changed is written anew.
+/// `mergeMarkdown`. A front matter only one side changed is kept as it was written, also when the change is a comment or another spelling of the same (#626). Of one that both changed each
+/// entry is, with its comments (#617). Only where that cannot be done is it written anew, as the TypeScript merge does.
 /// `choose` gets a field (see `TextConflict`) and the side that wins otherwise.
 func mergeMarkdown(_ base: String, _ local: String, _ remote: String, prefer: MergeSide = .remote,
                    choose: (String?, MergeSide) -> MergeSide = { $1 }) -> (text: String, conflicts: [TextConflict]) {
@@ -70,13 +71,14 @@ func mergeMarkdown(_ base: String, _ local: String, _ remote: String, prefer: Me
 private func withBody(_ header: [UInt8], _ body: [UInt8]) -> String {
     var text = header
     if let last = header.last, last != lineByte, !body.isEmpty {
-        text += (zip(header, header.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n").utf8
+        // A lone carriage return is half of the line break.
+        text += last == returnByte ? "\n".utf8 : (zip(header, header.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n").utf8
     }
     return String(decoding: text + body, as: UTF8.self)
 }
 
 /// Whether a record anywhere in the value has one of these keys.
-private func hasKey(_ value: JSON, in names: [String]) -> Bool {
+func hasKey(_ value: JSON, in names: [String]) -> Bool {
     if let record = value.object { return names.contains(where: record.has) || record.allValues.contains { hasKey($0, in: names) } }
     return value.array?.items.contains { hasKey($0, in: names) } ?? false
 }
@@ -91,26 +93,39 @@ private func mergeHeaders(_ b: Markdown, _ l: Markdown, _ r: Markdown, prefer: M
     let isSame = l.header == nil && r.header == nil || !l.meta.isOpaque && !r.meta.isOpaque && same(lMeta, rMeta)
     if !isSame && (cannotCompare(l, b) || cannotCompare(r, b)) { return nil }
 
-    if isSame { return (Array((prefer == .local ? l.header : r.header) ?? l.header ?? r.header ?? []), []) }
-    if l.isSameHeader(as: b) { return (Array(r.header ?? []), []) }
-    if r.isSameHeader(as: b) { return (Array(l.header ?? []), []) }
+    let preferred = prefer == .local ? l : r, isWrittenSame = l.isWritten(as: r)
+    if isWrittenSame { return (Array(preferred.header ?? l.header ?? r.header ?? []), []) }
+    if l.isWritten(as: b) { return (Array(r.header ?? []), []) }
+    if r.isWritten(as: b) { return (Array(l.header ?? []), []) }
     if l.header == nil || r.header == nil {
         // One side removed the front matter that the other edited.
         let winner = choose("frontmatter", l.header != nil ? .local : .remote)
         func state(_ side: Markdown) -> JSON { .string(side.header != nil ? "Edited" : "Removed") }
         return (Array((winner == .local ? l.header : r.header) ?? []), [TextConflict(field: "frontmatter", local: state(l), remote: state(r), winner: winner)])
     }
+    var conflicts: [TextConflict] = [], winners: [[ExactString]: MergeSide] = [:]
+    let merged = mergeRecords(bMeta, lMeta, rMeta, choose: { choose($0.joined(separator: "."), prefer) }) { path, local, remote, winner in
+        conflicts.append(TextConflict(field: path.joined(separator: "."), local: local, remote: remote, winner: winner))
+        winners[path.map(ExactString.init)] = winner
+    }
+    let newLine = preferred.newLine
+    if let lines = mergeWritten(b, l, r, merged, prefer: prefer, winner: { winners[$0.map(ExactString.init)] }) {
+        // A mark of the byte order stays as well, and the end of the file where nothing is behind the header.
+        let isOpen = preferred.header?.last.map { $0 != lineByte && $0 != returnByte } ?? false
+        let text = ([preferred.opening] + lines).flatMap { $0 + newLine.utf8 } + "---".utf8 + (isOpen ? "" : newLine).utf8
+        // Whatever is lost sight of above, this is what is to come of it.
+        let made = Markdown(String(decoding: text, as: UTF8.self))
+        if made.body.isEmpty, same(made.meta.record, merged) { return (text, conflicts) }
+    }
+    if isSame { return (Array(preferred.header ?? []), []) }
+    if b.header != nil, same(lMeta, bMeta) { return (Array(r.header ?? []), []) }
+    if b.header != nil, same(rMeta, bMeta) { return (Array(l.header ?? []), []) }
     // A collection as a key cannot be written back. Whether the merged header has one is asked for both sides of every
     // conflict, so that a choice made in one never turns it into another conflict.
     let names = l.collectionKeys + r.collectionKeys
     if !names.isEmpty && [MergeSide.local, .remote].contains(where: { winner in
         hasKey(.object(mergeRecords(bMeta, lMeta, rMeta, choose: { _ in winner }, onConflict: { _, _, _, _ in })), in: names)
     }) { return nil }
-    var conflicts: [TextConflict] = []
-    let merged = mergeRecords(bMeta, lMeta, rMeta, choose: { choose($0.joined(separator: "."), prefer) }) { path, local, remote, winner in
-        conflicts.append(TextConflict(field: path.joined(separator: "."), local: local, remote: remote, winner: winner))
-    }
-    let newLine = prefer == .local ? l.newLine : r.newLine
     let yaml = merged.isEmpty ? "" : YAMLWriter.text(for: .object(merged))
     var text = Array(("---" + newLine).utf8)
     for byte in yaml.utf8 { if byte == lineByte { text += newLine.utf8 } else { text.append(byte) } }
@@ -138,6 +153,8 @@ struct Markdown {
     /// as its key. Written back, such a key would be a string.
     private(set) var collectionKeys: [String] = []
     private(set) var body: ArraySlice<UInt8>
+    /// The lines of the front matter between its fences, without what ends them, and the one before.
+    private(set) var lines: [[UInt8]] = [], opening: [UInt8] = []
     /// "\r\n" if any line ends so.
     let newLine: String
 
@@ -160,13 +177,13 @@ struct Markdown {
         }
         let end = source[lines[close].endIndex...].firstIndex(of: lineByte).map { $0 + 1 } ?? source.count
         header = source[..<end]
+        self.lines = lines[1..<close].map(Array.init)
+        opening = Array(first.prefix { $0 != UInt8(ascii: " ") && $0 != UInt8(ascii: "\t") })
         body = source[end...]
     }
 
-    func isSameHeader(as other: Markdown) -> Bool {
-        if header == nil || other.header == nil { return header == nil && other.header == nil }
-        return same(meta.record, other.meta.record)
-    }
+    /// Whether the front matter of both is written alike, whatever ends the lines and however it is fenced.
+    func isWritten(as other: Markdown) -> Bool { (header == nil) == (other.header == nil) && lines == other.lines }
 
     /// `/^(?:\uFEFF)?---[ \t]*$/` and `/^(?:---|\.\.\.)[ \t]*$/`
     private static func isFence(_ line: ArraySlice<UInt8>, closing: Bool) -> Bool {

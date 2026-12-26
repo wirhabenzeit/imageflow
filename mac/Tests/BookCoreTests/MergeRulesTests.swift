@@ -53,7 +53,7 @@ final class MergeRulesTests: XCTestCase {
             let item = try XCTUnwrap(item.object), merged = try mergeLines(item), expected = item.object("result")
             return merged.text == Array((expected?.string("text") ?? "").utf8) && merged.conflicted == expected?["conflicted"]?.bool ? nil : shown(.object(item))
         }
-        var byLine = 0, half = 0
+        var byLine = 0, half = 0, asWritten = 0, byField = 0
         for (golden, name) in [(golden, "Markdown merges"), (placeholders, "merges with placeholders")] { golden.replay(name, golden.items("cases")) { item in
             let item = try XCTUnwrap(item.object), choose = item.object("choose"), expected = try XCTUnwrap(item.object("result"))
             if expected.has("halfCharacter") { half += 1; return nil }
@@ -66,11 +66,18 @@ final class MergeRulesTests: XCTestCase {
             })
             if sameBytes(merged.text, expected.string("text") ?? "") && JSON.equal(conflicts, expected["conflicts"]) { return nil }
             if versions.contains(where: Self.hasUnsupportedHeader) { byLine += 1; return nil }
+            // The lines are kept as they were written (KnownDifferenceTests).
+            if JSON.equal(conflicts, expected["conflicts"]), sayTheSame(merged.text, expected.string("text") ?? "") { asWritten += 1; return nil }
+            let sides = versions.map(Markdown.init)
+            // A header with a placeholder is merged by field, where TypeScript has to do it by line; and one that was only respelled is an edit against its removal.
+            if sides.contains(where: { !$0.collectionKeys.isEmpty }) || (sides[1].header == nil) != (sides[2].header == nil) { byField += 1; return nil }
             return "\(shown(.string(merged.text))) with \(shown(conflicts)) for \(shown(.object(item)))"
         } }
-        print("GOLDEN \(golden.name) | Markdown texts merged by line, not by key: \(byLine); with half characters: \(half)")
+        print("GOLDEN \(golden.name) | Markdown texts merged by line, not by key: \(byLine); with the lines as they were: \(asWritten); by field where TypeScript does it by line, or conflicts it has not: \(byField); with half characters: \(half)")
         XCTAssertLessThanOrEqual(byLine, 6)
         XCTAssertLessThanOrEqual(half, 5)
+        XCTAssertLessThanOrEqual(asWritten, 7)
+        XCTAssertLessThanOrEqual(byField, 39)
     }
     private static func hasUnsupportedHeader(_ text: String) -> Bool {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -119,6 +126,12 @@ final class MergeRulesTests: XCTestCase {
 }
 
 /// The tests that came with the corrections of issue 617, from tests/sync-merge.test.ts.
+/// Whether two texts have the same front matter by value, whatever it is written like, and the same body.
+func sayTheSame(_ a: String, _ b: String) -> Bool {
+    let (a, b) = (Markdown(a), Markdown(b))
+    return a.meta.record != nil && same(a.meta.record, b.meta.record) && a.body.elementsEqual(b.body)
+}
+
 final class FrontMatterMergeTests: XCTestCase {
     private func check(_ base: String, _ local: String, _ remote: String, _ prefer: MergeSide = .remote, text: String, conflicts: Int = 0, file: StaticString = #filePath, line: UInt = #line) {
         let merged = mergeMarkdown(base, local, remote, prefer: prefer)
@@ -141,7 +154,7 @@ final class FrontMatterMergeTests: XCTestCase {
         let base = "---\ntitle: Harbour\nlow: -.inf\nodd: .nan\nlist: [.inf, 1]\n---\nOne.\nTwo.\n"
         func edit(_ from: String, _ to: String) -> String { base.replacingOccurrences(of: from, with: to) }
         check(base, edit("title: Harbour", "title: Dawn"), edit("Two", "Three"), text: edit("title: Harbour", "title: Dawn").replacingOccurrences(of: "Two", with: "Three"))
-        check(base, edit("title: Harbour", "title: Dawn"), edit("-.inf", ".inf"), text: "---\ntitle: Dawn\nlow: .inf\nodd: .nan\nlist:\n  - .inf\n  - 1\n---\nOne.\nTwo.\n")
+        check(base, edit("title: Harbour", "title: Dawn"), edit("-.inf", ".inf"), text: "---\ntitle: Dawn\nlow: .inf\nodd: .nan\nlist: [.inf, 1]\n---\nOne.\nTwo.\n")
         let conflicts = mergeMarkdown(base, edit("-.inf", ".inf"), edit("-.inf", ".nan")).conflicts
         XCTAssertEqual(conflicts.map(\.field), ["low"])
         XCTAssertEqual(conflicts.first?.local?.number, .infinity)
@@ -163,7 +176,8 @@ final class FrontMatterMergeTests: XCTestCase {
     func testABodyAfterAFrontMatterThatOneSideRemovedOrThatOnlyOneSideHas() {
         let base = "---\nt: 1\n---"
         check(base, "Body.\n", "---\nt: 2\n---", text: "---\nt: 2\n---\nBody.\n", conflicts: 1)
-        check(base, "Body.\n", "---\nt: 1 # one\n---", text: "Body.\n")
+        // A comment is an edit, too.
+        check(base, "Body.\n", "---\nt: 1 # one\n---", text: "---\nt: 1 # one\n---\nBody.\n", conflicts: 1)
         check("Body", "---\nt: 1\n---", "Body2\n", text: "---\nt: 1\n---\nBody2\n", conflicts: 1)
     }
     func testBlankLinesByteOrderMarksAndLineEndings() {
@@ -173,6 +187,83 @@ final class FrontMatterMergeTests: XCTestCase {
         check(crlf(base), "---\nt: 1\n---\nBody.\n", crlf(titled), text: "---\r\nt: 2\r\n---\r\nBody.\n")
         check(base, crlf("---\nt: 1\n---\nBody.\n"), titled, text: "---\nt: 2\n---\nBody.\r\n")
     }
+    /// #626: what was damaged by #624 and repaired by hand, or noted beside a value, is a change, though YAML reads the same.
+    func testAHeaderThatOnlyReadsTheSameIsAChange() {
+        let base = "---\ntitle: Harbour\ncreated:\n  \"{ date }\": null\nyear: 2026\n---\nOne.\n\nTwo.\n"
+        let repaired = base.replacingOccurrences(of: "created:\n  \"{ date }\": null", with: "created: {{date}}"), noted = base.replacingOccurrences(of: "2026", with: "2026 # shot on film")
+        for (mine, other) in [(repaired, "created: {{date}}\n"), (noted, "year: 2026 # shot on film\n")] {
+            XCTAssertTrue(mine.contains(other))
+            for (from, to) in [("Two", "Three"), ("title: Harbour", "title: Dawn")] {
+                let expected = mine.replacingOccurrences(of: from, with: to), theirs = base.replacingOccurrences(of: from, with: to)
+                for prefer in [MergeSide.local, .remote] {
+                    check(base, mine, theirs, prefer, text: expected)
+                    check(base, theirs, mine, prefer, text: expected)
+                }
+            }
+        }
+        for prefer in [MergeSide.local, .remote] { check(base, repaired, noted, prefer, text: repaired.replacingOccurrences(of: "2026", with: "2026 # shot on film")) }
+        // Both have changed one line, and only one of them its value.
+        let retitled = base.replacingOccurrences(of: "2026", with: "2027")
+        for prefer in [MergeSide.local, .remote] { check(base, noted, retitled, prefer, text: retitled) }
+        // Other ends of the lines are none.
+        check(base, crlf(base), repaired, text: repaired.replacingOccurrences(of: "One.\n\nTwo.\n", with: "One.\r\n\r\nTwo.\r\n"))
+    }
+
+    /// #617, part 2: with other fields changed on each side, a line that nobody or only one side touched stays as it is written.
+    func testAHeaderBothChangedKeepsItsLines() {
+        let base = """
+            ---
+            # For the printer
+            title: 'Harbour'   # working title
+            film: 1.10
+            frame: 12345678901234567890
+            taken: 2026-01-01
+
+            camera:   # borrowed
+                body: "M6"
+                # the lens
+                iso: 0400
+                stops: 1.10
+            tags:
+            - sea
+            - 1.10
+            note: |
+              # no comment
+              Two lines.
+
+              And one.
+            # The end
+            ---
+            Body.
+
+            """
+        func edit(_ pairs: (String, String)...) -> String { pairs.reduce(base) { text, pair in XCTAssertTrue(text.contains(pair.0)); return text.replacingOccurrences(of: pair.0, with: pair.1) } }
+        for prefer in [MergeSide.local, .remote] {
+            check(base, edit(("'Harbour'", "'Dawn'")), edit(("- sea", "- sky")), prefer, text: edit(("'Harbour'", "'Dawn'"), ("- sea", "- sky")))
+            check(base, edit(("body: \"M6\"", "body: \"M7\"")), edit(("0400", "0800 # pushed")), prefer, text: edit(("body: \"M6\"", "body: \"M7\""), ("0400", "0800 # pushed")))
+            // One line gone, one new.
+            check(base, edit(("film: 1.10\n", "")), edit(("Body.", "Body!"), ("# The end\n", "place: Senja # the island\n# The end\n")), prefer,
+                  text: edit(("Body.", "Body!"), ("film: 1.10\n", ""), ("# The end\n", "place: Senja # the island\n# The end\n")))
+            check(crlf(base), crlf(edit(("'Harbour'", "'Dawn'"))), crlf(edit(("- sea", "- sky"))), prefer, text: crlf(edit(("'Harbour'", "'Dawn'"), ("- sea", "- sky"))))
+        }
+        // A conflict takes the line of one side and leaves the others.
+        for (prefer, title) in [(MergeSide.local, "Dawn"), (.remote, "Dusk")] {
+            check(base, edit(("'Harbour'", "Dawn"), ("0400", "0800")), edit(("'Harbour'", "Dusk")), prefer, text: edit(("'Harbour'", title), ("0400", "0800")), conflicts: 1)
+        }
+        // An entry in braces that both changed is written anew, and nothing else is.
+        let braces = "---\nfilm: 1.10 # slide\ncamera: {iso: 400, stops: 1}\n---\n"
+        check(braces, braces.replacingOccurrences(of: "400", with: "800"), braces.replacingOccurrences(of: "stops: 1", with: "stops: 2"), text: "---\nfilm: 1.10 # slide\ncamera:\n  iso: 800\n  stops: 2\n---\n")
+        // What refers to another line is not to be put together by lines.
+        let shared = "---\na: &x {n: 1} # one\nb: *x\nt: 1\nu: 1\n---\n"
+        check(shared, shared.replacingOccurrences(of: "t: 1", with: "t: 2"), shared.replacingOccurrences(of: "u: 1", with: "u: 2"), text: "---\na: &a1\n  n: 1\nb: *a1\nt: 2\nu: 2\n---\n")
+    }
+
+    /// The last item left open in #617.
+    func testAHeaderThatEndsWithALoneCarriageReturn() {
+        let base = "---\r\nt: 1\r\n---\r"
+        for prefer in [MergeSide.local, .remote] { check(base, base.replacingOccurrences(of: "1", with: "2"), base + "\nBody.\r\n", prefer, text: "---\r\nt: 2\r\n---\r\nBody.\r\n") }
+    }
+
     func testAConflictOverALinkedSourceSaysSo() throws {
         func version(_ text: String, _ file: String, _ photo: String) throws -> BookVersion {
             func object(_ json: String) throws -> JObject { try XCTUnwrap(JSONParser.parse(json).object) }

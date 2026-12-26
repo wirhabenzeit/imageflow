@@ -109,16 +109,26 @@ final class MergeReplay {
             case .merged(let text): add("merged", text)
             }
         }
-        if files != (run.array("content")?.items ?? []).map({ texts($0) }) { return "the content is \(files)" }
+        let expectedFiles = (run.array("content")?.items ?? []).map { texts($0) }
+        // One with a placeholder is merged by field, where TypeScript has to do it by line. `FrontMatterMergeTests` and the merges of texts have what comes of that.
+        let isByField = texts(item).values.contains { text in [text.base ?? "", text.local, text.remote].contains { !Markdown($0).collectionKeys.isEmpty } }
+        // A front matter that both changed keeps its lines (KnownDifferenceTests).
+        let isSame = files.count == expectedFiles.count && zip(files, expectedFiles).allSatisfy { $0 == $1 || $0.count == 3 && $0.dropLast() == $1.dropLast() && $0[1] == "merged" && (isByField || sayTheSame($0[2].text, $1[2].text)) }
+        if !isSame { return "the content is \(files)" }
 
-        let expected = run.array("conflicts")?.items.compactMap(\.array?.items) ?? []
-        if merged.conflicts.count != expected.count { return "\(merged.conflicts.count) conflicts, not \(expected.count)" }
+        var expected = run.array("conflicts")?.items.compactMap(\.array?.items) ?? [], found = merged.conflicts
+        if isByField {
+            expected.removeAll { $0[0].string == MergeConflict.Kind.textContent.rawValue }
+            found.removeAll { $0.kind == .textContent }
+        }
+        if found.count != expected.count { return "\(found.count) conflicts, not \(expected.count)" }
         conflicts += expected.count
-        for (conflict, expected) in zip(merged.conflicts, expected) {
+        for (conflict, expected) in zip(found, expected) {
             let made: JSON = .list([.string(conflict.kind.rawValue), .list(conflict.path.map { .string($0) }), .string(conflict.winner.rawValue), .string(conflict.id),
                                     .string(conflict.location), .string(conflict.label), .string(conflict.localSummary), .string(conflict.remoteSummary)])
             if !JSON.equal(made, .list(expected)) { return "the conflict \(shown(made)), not \(shown(.list(expected)))" }
         }
+        if isByField { return nil }
         let line = summary(of: merged.conflicts)
         return sameBytes(line, run.string("summary") ?? "") ? nil : "the summary is \(line)"
     }

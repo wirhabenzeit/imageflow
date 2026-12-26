@@ -1566,9 +1566,21 @@ was repaired, or edited, the app calls `SwiftBookRules.use(template:)`; the book
 
 ### Known differences from TypeScript
 
-Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them.
+Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them, `FrontMatterMergeTests` those of the front matter, and `SyncEngineTests` the order of the files.
 
 **What both Macs set aside in one spread** a merge puts into one order, whichever Mac merges: what both had, then the rest. TypeScript has the other Mac's first.
+
+**A front matter that both Macs changed keeps its lines.** TypeScript writes it anew: comments go, `1.10` becomes `1.1`, and numbers beyond 2^53 are rounded, also in fields nobody touched (#617). Swift merges the same fields with the same
+conflicts, but puts the result together of the lines of both sides (`mergeWritten`), each field with the comments above it, also inside a field that both changed. It then reads what it made, and uses it only if that says what the merge by value says. Else, as with references
+between fields, the header is written anew as before; of a field in braces that both changed, only that field is.
+
+- *A change that YAML reads the same is a change* (#626): a comment, another spelling, a placeholder that was repaired by hand. TypeScript lets the other side's header win without a word. If both changed one field and only one of them its value, that one counts. If one Mac removed the
+  front matter and the other only added a comment, that is a conflict here.
+- *An unquoted `{{placeholder}}`* does not keep a header from being merged by field, as nothing has to be written back. TypeScript merges such headers by line, and reports overlapping edits where the fields next to each other are different ones.
+- *A header that ends its file with a lone carriage return* is closed properly when the other side adds a body.
+
+**The files keep this Mac's order.** A snapshot has every record sorted by its keys, and Electron writes them so. Swift puts what a version or a merge brings into the order that the files here have, new entries last (`PortableManifests.ordered`), so "Import Order" stays, and no
+line moves that nobody touched (#617). The format of a snapshot does not change, so photos that come from another Mac are among themselves in the order of their IDs.
 
 **Books Electron opens and Swift refuses**, with this error:
 
@@ -1591,7 +1603,7 @@ stack; Electron's own limit is between 3,000 and 4,000 levels.
 do so without damage: directives, `!!pairs` and `!!merge`, a field with an object of another type (`!!timestamp`, `!!binary`) as its
 key, a field named `__proto__`, a value with half a character, nesting beyond about 62 levels, and lists or maps as keys that
 hold themselves, a comment or a blank line (or have one behind them), a tag, or a number written with an exponent or beyond 2^53. Swift counts such a header as readable where the
-`yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these: it merges as in TypeScript.
+`yaml` package does; only beyond 62 levels it does not look for errors. An unquoted `{{placeholder}}` is none of these.
 
 ### Snapshots for sync
 
@@ -1942,7 +1954,8 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
 **Not here:** when to sync ([the scheduler](#when-books-sync)); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
-A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. 
+A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals.
+
 One engine per book and session: two would send the same edits twice.
 
 For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last
