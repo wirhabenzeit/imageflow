@@ -8,6 +8,8 @@ struct BookCopy {
     let documents: [String: Data]
     /// Also the files that a save or a pull has moved aside, of a folder in which one was cut off.
     var withAsides = false
+    /// Writes more into the folder, before the documents: what a new book begins with, or the originals that a copy takes in.
+    var fill: ((_ folder: String) throws -> Void)?
 
     /// A hidden folder beside its place, in which the copy is made. Electron names its own so, too.
     static let prefix = ".imageflow-create-"
@@ -29,6 +31,7 @@ struct BookCopy {
                 try copy(source, staged)
                 if withAsides { for name in try BookFiles.names(in: source) where BookPath.isKept(name) || BookPath.isAside(name) { try copyFile(source + "/" + name, staged + "/" + name) } }
             }
+            try fill?(staged)
             let copied = try BookDisk.read(URL(fileURLWithPath: staged, isDirectory: true)).documents
             var wanted = documents
             wanted[BookPath.project] = wanted[BookPath.project].map { BookFormat.with(id: id, $0) }
