@@ -86,6 +86,8 @@ const sourceStatus = {
   repairs: z.array(string).optional(),
   /** The source's preview is being fetched: a photo of another provider that has none yet shows as loading, not unreadable. */
   sourcePending: boolean.optional(),
+  /** Its library has a newer version than the preview. Only of a book the app edits itself. */
+  sourceOutOfDate: boolean.optional(),
 };
 const photoAsset = named('PhotoAsset', z.object({
   id: string, title: string, fileName: string,

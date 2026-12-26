@@ -144,7 +144,7 @@ final class SidePane {
 /// Replaces `WindowSplit` and `WindowToolbar` while preserving `BookWindowController` actions,
 /// `PanelPreferences` persistence, live divider drag notifications, and `TestControl` inspection.
 @MainActor
-final class WorkspaceShell: NSObject {
+final class WorkspaceShell: NSObject, NSMenuItemValidation {
     typealias RootView = BookWorkspaceView<HostedAppKitPane, HostedAppKitPane, HostedAppKitPane, HostedAppKitPane>
 
     static let minimumCanvasWidth: CGFloat = BookWorkspaceView<EmptyView, EmptyView, EmptyView, EmptyView>.minimumCanvasWidth
@@ -256,6 +256,7 @@ final class WorkspaceShell: NSObject {
         chrome.onExportClick = { [weak self] in self?.exportClicked() }
         chrome.onExportContent = { [weak self] in self?.exportContent() }
         chrome.onExportCover = { [weak self] in self?.exportCover() }
+        chrome.onPresent = { [weak book] in book?.togglePresentation() }
         chrome.onToggleFocusMode = { [weak self] in self?.toggleFocusMode() }
     }
 
@@ -362,6 +363,16 @@ final class WorkspaceShell: NSObject {
     @objc func zoomIn() { if !book.zoomsPresentation(.zoomIn) { zoomCanvas(by: 1.2) } }
     @objc func zoomOut() { if !book.zoomsPresentation(.zoomOut) { zoomCanvas(by: 1 / 1.2) } }
 
+    /// A presentation in front has limits of its own.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if book.bookPresentation?.window.isKeyWindow == true { return true }
+        return switch item.action {
+        case #selector(zoomIn): book.chrome.canZoomIn
+        case #selector(zoomOut): book.chrome.canZoomOut
+        default: true
+        }
+    }
+
     private func zoomCanvas(by factor: CGFloat) {
         let clip = book.canvas.contentView
         let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
@@ -401,6 +412,7 @@ final class WorkspaceShell: NSObject {
         chrome.isExporting = book.jobs.exporting
         chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
+        chrome.canPresent = book.offersPresentation
         chrome.isFocusMode = book.isFocusMode
         chrome.sidebarMode = book.sidebar.mode
         chrome.inspectorMode = book.inspector.mode
@@ -433,6 +445,7 @@ final class WorkspaceShell: NSObject {
                 "inEnabled": chrome.canZoomIn,
                 "fitEnabled": true,
             ]),
+            entry("presentation", label: "Presentation", enabled: chrome.canPresent == true, tip: chrome.presentationTooltip),
             entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
                 "exporting": chrome.isExporting,
                 "arrow": true,

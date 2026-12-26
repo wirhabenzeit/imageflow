@@ -207,6 +207,11 @@ final class TestControl {
             guard let editing = book.editing, let id = command["id"] as? String, let text = command["text"] as? String else { return reply(["error": "no text to write"]) }
             let revision = await editing.session.current.snapshot.revision
             reply(["written": await editing.write(text, to: id, basedOn: command["stale"] as? Bool == true ? BookRevision(id: "") : revision)])
+        case "place":
+            if let path = command["import"] as? String, let box = command["box"] as? String, let spread = book.selectedSpread {
+                book.importFile(path, isPhoto: command["photo"] as? Bool == true, spread: spread, sheet: book.requested, box: box, page: (command["page"] as? String).flatMap(PageSide.init))
+            }
+            reply(book.placeForChecks)
         case "hiddenPages":
             await hiddenPages(command, book)
         case "eval":

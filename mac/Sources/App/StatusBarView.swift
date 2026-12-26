@@ -54,7 +54,7 @@ final class StatusBarView: NSView {
         chrome.onClickSync = { [weak book] in book?.sync?.click() }
         chrome.onCancelTransfer = { [weak book] in book?.sync?.cancelOriginals() }
         chrome.onManageSyncedBooks = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncedBooks(_:)), to: nil, from: nil) }
-        chrome.onShowSyncSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSettings(_:)), to: nil, from: nil) }
+        chrome.onShowSyncSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         chrome.onStopSyncing = { NSApp.sendAction(#selector(BookDocument.stopSyncing(_:)), to: nil, from: nil) }
         book.chromeChanged()
     }
@@ -138,6 +138,12 @@ final class StatusBarView: NSView {
         if chrome.syncWords != book.sync?.words { chrome.syncWords = book.sync?.words }
         let sheets = book.canvas.document.sheets.count
         chrome.spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
+    }
+
+    /// The findings of the check that the user asked for, also when they were on show already: they may be others.
+    func presentFindings() {
+        closeFindings()
+        showFindings()
     }
 
     /// Opens (or closes) the findings popover above the badge.

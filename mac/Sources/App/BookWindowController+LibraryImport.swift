@@ -23,6 +23,26 @@ extension BookWindowController {
         }
     }
 
+    /// What the user sent from Lightroom Classic, which asked for it there.
+    func take(sent: LightroomSent) {
+        Task { [weak self] in
+            // A book that is just being opened takes them once it is there.
+            for _ in 0..<600 where self?.acceptsEdits == false { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, !coordinator.isClosing else { return }
+            guard acceptsEdits, editing?.pictures != nil else {
+                return alertSheet("The photos from Lightroom Classic were not added", detail: "This book cannot be changed now. Send them again once it can.")
+            }
+            report("Importing \(sent.photos.count) photo\(sent.photos.count == 1 ? "" : "s") from Lightroom Classic…")
+            add(sent.photos.map { .lightroom(catalog: sent.catalog, uuid: $0.uuid, name: $0.name) })
+        }
+    }
+    /// Refresh from Lightroom Classic. The previews show as they come.
+    func refreshFromLightroom(_ ids: [String]) {
+        guard let pictures = editing?.pictures, !ids.isEmpty else { return refuseUnsupported() }
+        report(ids.count == 1 ? "Refreshing the preview from its source…" : "Refreshing \(ids.count) previews from their source…")
+        pictures.refresh(Set(ids))
+    }
+
     /// Import from Photos…, once the user has picked: `locals` are the identifiers of this Mac's library.
     func importPicked(_ locals: [String]) {
         guard let editing, let libraries = editing.pictures?.libraries else { return refuseUnsupported() }

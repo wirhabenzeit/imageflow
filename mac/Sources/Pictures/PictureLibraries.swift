@@ -65,6 +65,10 @@ public final class PictureLibraries: @unchecked Sendable {
     public func watchPlugin(_ report: @escaping @Sendable () -> Void) -> PictureWatch {
         listener.subscribe { event in if case .connection = event { report() } }
     }
+    /// `take` is called on any thread with the photos that the user sends from Lightroom: File › Plug-in Extras › Send to ImageFlow.
+    public func watchSent(_ take: @escaping @Sendable (LightroomSent) -> Void) -> PictureWatch {
+        listener.subscribe { event in if case .sent(let sent) = event { take(sent) } }
+    }
     /// Has the plugin do a job, for a part of the app that has no Swift of its own yet. `payload` and the answer are JSON objects. Fails with `LightroomError`.
     public func askPlugin(_ job: String, _ payload: Data, timeout: TimeInterval) async throws -> Data {
         guard let fields = (try? PictureJSON(parsing: payload))?.object else { throw LightroomError.failed("The job for Lightroom Classic is no JSON object.") }

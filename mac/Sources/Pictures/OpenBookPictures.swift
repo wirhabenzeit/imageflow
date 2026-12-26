@@ -221,6 +221,8 @@ public final class OpenBookPictures: Sendable {
         async let small: Void = thumbnails.retry()
         _ = await (libraries, own, small)
     }
+    /// Has their libraries hand these photos over anew, whatever is stored.
+    public func refresh(_ ids: Set<String>) async { await pictures.refresh(ids) }
     /// While the user drags or types, the pages stay as they are.
     public func setEditing(_ editing: Bool) async {
         await pictures.setEditing(editing)

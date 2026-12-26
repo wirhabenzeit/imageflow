@@ -242,6 +242,16 @@ final class DocumentTestControl {
             guard let image = WindowPicture.of(window, .boundsIgnoreFraming),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }
             try png.write(to: URL(fileURLWithPath: text("path")))
+        case "menus": return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }, "outside": Outside.opened]
+        case "menu":
+            // As a click does: `path` is the titles from the menu bar down.
+            var items = Self.updated(NSApp.mainMenu), chosen: NSMenuItem?
+            for title in command["path"] as? [String] ?? [] {
+                guard let next = items.first(where: { $0.title == title && !$0.isSeparatorItem }) else { throw EditorError("No menu item " + title) }
+                (chosen, items) = (next, Self.updated(next.submenu))
+            }
+            guard let item = chosen, let action = item.action, let target = menuTarget(item), isOffered(item) else { return ["enabled": false] }
+            return ["enabled": true, "done": NSApp.sendAction(action, to: target, from: item)]
         case "quit": DocumentAppDelegate.requestQuit()
         default: throw EditorError("Unknown command")
         }
@@ -255,6 +265,44 @@ final class DocumentTestControl {
         while let one = next, !one.responds(to: item.action!) { next = one.nextResponder }
         let target: AnyObject? = next ?? window.windowController?.document as AnyObject?
         return target?.responds(to: item.action!) == true ? target : nil
+    }
+    private static func updated(_ menu: NSMenu?) -> [NSMenuItem] {
+        menu?.update()
+        return menu?.items ?? []
+    }
+    /// The window whose menu bar is shown, or the one that is in front of all.
+    private var menuWindow: NSWindow? {
+        NSApp.keyWindow ?? controller.books.lazy.compactMap { $0.book?.window as? BookDocumentWindow }.first { $0.menuBar === NSApp.mainMenu } ?? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain }
+    }
+    private func menuTarget(_ item: NSMenuItem) -> AnyObject? {
+        if let target = item.target { return target }
+        guard let action = item.action else { return nil }
+        let candidates: [AnyObject?] = [menuWindow.flatMap { target(item, $0) }, controller, NSApp, NSApp.delegate]
+        return candidates.compactMap(\.self).first { $0.responds(to: action) }
+    }
+    private func isOffered(_ item: NSMenuItem) -> Bool {
+        guard item.submenu == nil else { return true }
+        guard let target = menuTarget(item) else { return false }
+        // AppKit has asked them itself, whatever window has the keys.
+        if item.target == nil, target === controller || target === NSApp { return item.isEnabled }
+        if let target = target as? NSMenuItemValidation { return target.validateMenuItem(item) }
+        return (target as? NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? true
+    }
+    private func describe(_ item: NSMenuItem) -> [String: Any] {
+        if item.isSeparatorItem { return ["title": "-"] }
+        let keys: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let names = ["\u{F700}": "↑", "\u{F701}": "↓"]
+        // The validation sets the title.
+        let isEnabled = isOffered(item)
+        var words: [String: Any] = ["title": item.title, "enabled": isEnabled]
+        if !item.keyEquivalent.isEmpty {
+            let isShifted = item.keyEquivalent != item.keyEquivalent.lowercased()
+            words["key"] = keys.filter { item.keyEquivalentModifierMask.contains($0.0) || $0.0 == .shift && isShifted }.map(\.1).joined() + (names[item.keyEquivalent] ?? item.keyEquivalent.uppercased())
+        }
+        if item.state == .on { words["on"] = true }
+        if item.isHidden { words["hidden"] = true }
+        if item.submenu != nil { words["items"] = Self.updated(item.submenu).map { describe($0) } }
+        return words
     }
     /// As a menu asks.
     private func offer(_ item: NSMenuItem, _ window: NSWindow) -> Bool {

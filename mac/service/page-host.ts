@@ -7,7 +7,7 @@
 import { createPageChannel } from '../../src/page-channel';
 import type { PageAsks } from '../../src/page-protocol';
 import { createHostEdits } from '../../src/host-edits';
-import { createPageMenus } from './page-menus';
+import { createHostWindow, createPageMenus } from './page-menus';
 import { sheetPlaces } from '../../src/sheet-places';
 import type { SheetMetadata } from '../../src/desktop';
 
@@ -24,13 +24,15 @@ type Host = {
   __imageflowOpenEditor?: (request: unknown) => Promise<Result<'openEditor'>>;
   __imageflowSourceCommand?: (command: unknown) => boolean;
   __imageflowDrag?: Drag;
-  __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }> };
+  __imageflowEmbedded?: { finishEditing(): Promise<{ revision: string; spreadId: string | null }>; selectPage?(spread: string, page: 'left' | 'right'): boolean };
   /** Of a page the app itself serves (editor-bridge.js). */
-  __imageflowOpenSheet?: (spread: string) => Promise<Result<'openSheet'>>;
+  __imageflowOpenSheet?: (spread: string, page?: 'left' | 'right') => Promise<Result<'openSheet'>>;
   // For editor-bridge.js, where the app edits the book itself.
   __imageflowHostEdits?: (service: Parameters<typeof createHostEdits>[1]) => ReturnType<typeof createHostEdits>;
   /** For editor-bridge.js: the menus of the page, and the commands in them that the window carries out. */
   __imageflowMenus?: ReturnType<typeof createPageMenus>;
+  /** The same for what the window does of a page that the app itself serves. */
+  __imageflowWindow?: () => ReturnType<typeof createPageMenus> & ReturnType<typeof createHostWindow>;
 };
 const host = window as unknown as Host;
 
@@ -67,15 +69,17 @@ window.addEventListener('message', ({ data, source }: MessageEvent<{ type?: stri
 });
 
 host.__imageflowMenus = createPageMenus(channel);
+host.__imageflowWindow = () => ({ ...createPageMenus(channel, true), ...createHostWindow(channel) });
 host.__imageflowHostEdits = (service) => createHostEdits(channel, service);
 channel.answer('finishEditing', async () => {
   const finished = await host.__imageflowEmbedded?.finishEditing();
   return finished ? { revision: finished.revision, ...(finished.spreadId ? { spread: finished.spreadId } : {}) } : {};
 });
 
-channel.answer('openSheet', ({ spread }) => {
+channel.answer('selectPage', ({ spread, page }) => ({ ok: host.__imageflowEmbedded?.selectPage?.(spread, page) ?? false }));
+channel.answer('openSheet', ({ spread, page }) => {
   if (!host.__imageflowOpenSheet) throw new Error('The editor cannot open a sheet yet.');
-  return host.__imageflowOpenSheet(spread);
+  return host.__imageflowOpenSheet(spread, page);
 });
 
 // A frame other than the sheet's is one of the template's editors, whose fields are not seen from here.

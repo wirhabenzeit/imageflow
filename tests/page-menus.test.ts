@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandItems, createPageMenus } from '../mac/service/page-menus';
+import { commandItems, createHostWindow, createPageMenus } from '../mac/service/page-menus';
 
 /** A channel whose app answers a menu with the entry of that label. */
 function app(choose?: string) {
@@ -33,6 +33,20 @@ test('a context menu says what its commands do, and leaves out what the app cann
   const { asked, menus } = app();
   assert.equal(await menus.showContextMenu(['book-check', { type: 'separator' }]), null);
   assert.equal(asked.length, 0);
+});
+
+test('a window that edits the book itself also takes files for a box, and what is done with a text', async () => {
+  const labels = commandItems(['box-replace-photo', 'box-edit-text', 'box-replace-text', 'asset-preview', 'box-show-assets'], undefined, true).items.map(({ label }) => label);
+  assert.equal(labels.length, 4);
+  const asked: [string, any][] = [];
+  const window = createHostWindow({ request: async (kind: string, params: any) => { asked.push([kind, params]); return params.id === 'gone' ? { error: 'No such text.' } : { ok: true }; } } as any);
+  assert.deepEqual(await window.showMarkdown({ id: 't1' }), { value: undefined });
+  assert.deepEqual(await window.sourceAction({ action: 'reveal', key: 'markdown:gone' }), { error: 'No such text.' });
+  assert.ok('error' in await window.sourceAction({ action: 'remove', key: 'markdown:t1' }));
+  window.hostWindow.quickLook({ kind: 'text', id: 't1' });
+  window.hostWindow.chooseFiles('text', { spread: 's', box: 'b', page: 'right' });
+  assert.deepEqual(asked, [['sourceAction', { action: 'edit', kind: 'text', id: 't1' }], ['sourceAction', { action: 'reveal', kind: 'text', id: 'gone' }],
+    ['sourceAction', { action: 'quick-look', kind: 'text', id: 't1' }], ['chooseFiles', { kind: 'text', spread: 's', box: 'b', page: 'right' }]]);
 });
 
 test('a command for a spread goes to the window', async () => {

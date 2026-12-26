@@ -15,11 +15,15 @@ final class SheetDocumentView: NSView {
     }
 
     var selection = 0 {
-        didSet { if oldValue != selection { needsDisplay = true } }
+        didSet {
+            guard oldValue != selection else { return }
+            needsDisplay = true
+            showPageOutline()
+        }
     }
 
     /// A click on another sheet than the selected one.
-    var onSelect: ((Int) -> Void)?
+    var onSelect: ((Int, _ point: CGPoint) -> Void)?
     /// A plain click on the selected sheet, with its position as a fraction of the sheet's size.
     var onSelectedClick: ((Int, CGPoint) -> Void)?
     /// A smaller decoded image for jumps beyond the canvas cache. Match the exact
@@ -28,6 +32,17 @@ final class SheetDocumentView: NSView {
     /// What would get what is dragged over the canvas (CanvasDrops.swift).
     var drop: DropHighlight? { didSet { if oldValue != drop || drop != nil { showDrop() } } }
     var dropOutline: DropOutlineView?
+    /// The page of the selected sheet that is meant.
+    var pageOutline: PageOutline? {
+        didSet {
+            guard oldValue != pageOutline else { return }
+            needsDisplay = true
+            showPageOutline()
+        }
+    }
+    var pageOutlineView: PageOutlineView?
+    /// An arrow key while the canvas has the keys.
+    var onArrowKey: ((NSEvent.SpecialKey) -> Void)?
     private var clickStart: (index: Int, point: CGPoint)?
 
     private(set) var sheetFrames: [CGRect] = []
@@ -252,6 +267,7 @@ final class SheetDocumentView: NSView {
         needsDisplay = true
         guard !reorderOffsets.isEmpty else { return }
         reorderStarted = CACurrentMediaTime()
+        showPageOutline()
         let timer = Timer(timeInterval: 1.0 / 120.0, target: self, selector: #selector(reorderTick), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         reorderTimer = timer
@@ -262,6 +278,7 @@ final class SheetDocumentView: NSView {
             reorderTimer?.invalidate()
             reorderTimer = nil
             reorderOffsets = [:]
+            showPageOutline()
         }
         needsDisplay = true
     }
@@ -293,6 +310,7 @@ final class SheetDocumentView: NSView {
         let size = CGSize(width: width, height: max(y + verticalPadding, 1))
         guard frames != sheetFrames || bounds.size != size else { return false }
         sheetFrames = frames
+        showPageOutline()
         if bounds.size != size { setFrameSize(size) }
         needsDisplay = true
         return true
@@ -322,6 +340,18 @@ final class SheetDocumentView: NSView {
         scrollView.reflectScrolledClipView(clipView)
     }
 
+    // MARK: - Keys
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        let keys: [NSEvent.SpecialKey] = [.upArrow, .downArrow, .leftArrow, .rightArrow]
+        guard let key = event.specialKey, keys.contains(key), event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]), let onArrowKey else {
+            return super.keyDown(with: event)
+        }
+        onArrowKey(key)
+    }
+
     // MARK: - Mouse
 
     override func mouseDown(with event: NSEvent) {
@@ -329,7 +359,9 @@ final class SheetDocumentView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let index = sheetFrames.firstIndex(where: { $0.contains(point) }), index < sheets.count else { return }
         if index != selection {
-            onSelect?(index)
+            let rect = sheetFrames[index]
+            window?.makeFirstResponder(self)
+            onSelect?(index, CGPoint(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height))
         } else if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             clickStart = (index, point)
         }
@@ -415,7 +447,8 @@ final class SheetDocumentView: NSView {
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }
-            if index == selection {
+            // The outline of one of its pages lies over it.
+            if index == selection, pageOutline?.isSplit != true || pageOutlineView?.isHidden != false {
                 let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
                 path.lineWidth = 3
                 NSColor.controlAccentColor.setStroke()

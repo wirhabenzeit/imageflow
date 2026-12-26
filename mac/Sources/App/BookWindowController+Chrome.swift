@@ -55,7 +55,7 @@ extension BookWindowController {
         cover.target = self
         let item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         item.submenu = file
-        menu.insertItem(item, at: min(1, menu.items.count))
+        menu.insertItem(item, at: menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? 0)
     }
 
     @objc func exportContentPDF() { jobs.export(cover: false) }

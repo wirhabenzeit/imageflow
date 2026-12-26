@@ -227,6 +227,18 @@ public struct BookWorkspaceToolbar: ToolbarContent {
             .accessibilityLabel("Zoom")
         }
 
+        if let canPresent = chrome.canPresent {
+            ToolbarItem(id: "imageflow.presentation", placement: .primaryAction) {
+                Button {
+                    chrome.onPresent()
+                } label: {
+                    Label("Presentation", systemImage: "play.rectangle")
+                }
+                .disabled(!canPresent)
+                .help(chrome.presentationTooltip)
+            }
+        }
+
         ToolbarItem(id: "imageflow.export", placement: .primaryAction) {
             Menu {
                 Button("Export Content PDF…") { chrome.onExportContent() }

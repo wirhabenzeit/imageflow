@@ -17,6 +17,10 @@ final class BookDocumentController: NSDocumentController {
     private(set) var isQuitting = false
 
     var books: [BookDocument] { documents.compactMap { $0 as? BookDocument } }
+    /// The book that the user worked in last, also while another app is in front.
+    var frontBook: BookDocument? {
+        currentDocument as? BookDocument ?? NSApp.orderedWindows.lazy.compactMap { window in self.books.first { $0.book?.window === window } }.first ?? books.last
+    }
 
     /// The app is ready: opens what was asked for.
     func start(_ setup: DocumentSetup) {
@@ -114,7 +118,7 @@ final class BookDocumentController: NSDocumentController {
     override func removeDocument(_ document: NSDocument) {
         super.removeDocument(document)
         if NSApp.mainMenu === (document as? BookDocument)?.menuBar || documents.isEmpty {
-            NSApp.mainMenu = books.compactMap(\.menuBar).last ?? DocumentMenu.withoutBook()
+            MainMenu.show(books.compactMap(\.menuBar).last ?? DocumentMenu.withoutBook())
         }
     }
 

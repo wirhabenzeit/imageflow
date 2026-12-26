@@ -310,7 +310,22 @@ final class BookJobs {
         Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
+    /// Check Book: the findings show when it is done.
+    func checkByHand() {
+        showsFindings = true
+        runCheck()
+    }
+    private var showsFindings = false
+
     private func check(_ run: CheckRun) async {
+        await look(run)
+        guard showsFindings, !checking, report != nil, !book.coordinator.isClosing else { return }
+        showsFindings = false
+        book.refreshChrome()
+        book.statusBar.presentFindings()
+    }
+
+    private func look(_ run: CheckRun) async {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let editing = book.editing {

@@ -51,6 +51,8 @@ export class EmbeddedEditorError extends Error {
 export interface EmbeddedSpreadOptions {
   /** When supplied, the editor first syncs its document state to this revision before selecting the spread. */
   revision?: string;
+  /** The page of the spread to select, on one of two pages. */
+  page?: 'left' | 'right';
 }
 
 /** An editor the host opens by name, with no click on the page: a document editor, or an element's on the open sheet. */
@@ -62,6 +64,8 @@ export interface EmbeddedEditor {
   reload(revision: string): Promise<EmbeddedSpreadInfo>;
   /** False where there is nothing to open: no such editor, or a sheet with no layout. */
   openEditor(request: EmbeddedEditorRequest): Promise<boolean>;
+  /** Selects a page of the sheet that is open; false where another one is. */
+  selectPage(spread: string, page: 'left' | 'right'): boolean;
   dispose(): Promise<void>;
 }
 

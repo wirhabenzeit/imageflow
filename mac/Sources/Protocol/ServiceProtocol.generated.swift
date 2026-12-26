@@ -81,6 +81,7 @@ struct PhotoAsset: Codable, Equatable {
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
     var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
     var properties: [String]? = nil
     var keywords: [String]? = nil
     var caption: String? = nil
@@ -104,6 +105,7 @@ struct TextAsset: Codable, Equatable {
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
     var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
     var importIndex: Int? = nil
     var places: [AssetPlace]? = nil
 }
@@ -119,6 +121,7 @@ struct FileAsset: Codable, Equatable {
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
     var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
     var places: [AssetPlace]? = nil
 }
 

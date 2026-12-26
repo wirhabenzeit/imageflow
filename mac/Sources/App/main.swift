@@ -52,7 +52,7 @@ func makeMainMenu() -> NSMenu {
     edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
                  keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
     edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+    menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
     return menu
 }
 

@@ -309,12 +309,12 @@ final class BookDocument: NSDocument {
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
         book.window.isRestorable = false
-        let menu = makeMainMenu()
+        let menu = DocumentMenu.editBar()
         book.show(menu: menu)
-        DocumentMenu.addCommands(to: menu)
+        DocumentMenu.addCommands(to: menu, of: book)
         let window = book.window as! BookDocumentWindow
         window.menuBar = menu
-        NSApp.mainMenu = menu
+        MainMenu.show(menu)
         // The title has the document's menu, with Rename and Move To.
         window.titleVisibility = .visible
         addWindowController(BookDocumentWindowController(window: window))

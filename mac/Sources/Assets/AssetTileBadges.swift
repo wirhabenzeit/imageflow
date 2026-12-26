@@ -598,7 +598,7 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             : nil
         timeChip.configure(text: capture.map { photo.capturedEstimated == true ? "~" + $0 : $0 }, maxWidth: 96)
         configureMarks(for: photo)
-        let state = detail.showState ? assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem) : nil
+        let state = detail.showState ? assetStateLabel(photo.sourceState, isPending: photo.sourcePending == true, problem: photo.sourceProblem, isOutOfDate: photo.sourceOutOfDate == true) : nil
         stateChip.configure(text: state, maxWidth: 96)
         stateBottom.constant = capture == nil ? -4 : -21
 

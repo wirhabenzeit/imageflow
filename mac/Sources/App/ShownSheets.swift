@@ -8,6 +8,10 @@ struct ShownSheets {
     let revision: BookRevision
     let state: SidebarState
     let info: BookInfo
+    /// The pages of the sheets, for the arrow keys.
+    let pages: PageSteps
+    /// The sheets whose pages have a layout each.
+    let split: Set<String>
 }
 
 /// Where the pictures of a book's sheets are. It comes later than the sheets, so each is found by the id of its spread: the sheets on show may be others by then.

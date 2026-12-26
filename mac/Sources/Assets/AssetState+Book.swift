@@ -29,7 +29,7 @@ extension AssetState {
                 id: photo.id, title: named, fileName: photo.fileName, thumbnailPath: own.thumbnail?.path, originalPath: own.original?.path, rating: own.rating, flag: own.flag,
                 usage: photo.use.label, unused: photo.use.isUnused, aspectRatio: own.width.flatMap { width in own.height.flatMap { $0 > 0 && width > 0 ? Double(width) / Double($0) : nil } },
                 color: own.color, favorite: own.isFavorite, provider: photo.provider, sourceState: isPending ? "unreadable" : own.state.rawValue,
-                sourceProblem: isPending ? "The preview is still loading." : isElsewhere ? "Original on another Mac" : own.problem, repairs: repairs, sourcePending: isPending ? true : nil,
+                sourceProblem: isPending ? "The preview is still loading." : isElsewhere ? "Original on another Mac" : own.problem, repairs: repairs, sourcePending: isPending ? true : nil, sourceOutOfDate: own.isOutOfDate ? true : nil,
                 properties: photo.provider == "lightroom" ? ["stars", "flag", "color"] : photo.provider == "photos" ? ["heart"] : [], keywords: own.keywords,
                 caption: own.caption.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
                 captured: own.captured, capturedEstimated: own.isEstimated, importIndex: index, places: Self.places(photo.use))
@@ -62,8 +62,9 @@ extension AssetState {
 // MARK: - What a tile says of its state
 
 /// In a word or two, as the Electron strip's label; nil for a source that is as it should be.
-func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil) -> String? {
+func assetStateLabel(_ state: String?, isPending: Bool, problem: String? = nil, isOutOfDate: Bool = false) -> String? {
     if isPending { return "Loading" }
+    if isOutOfDate, state == nil || state == "available" { return "Out of date" }
     switch state {
     case nil, "available": return nil
     case "missing": return "Missing"

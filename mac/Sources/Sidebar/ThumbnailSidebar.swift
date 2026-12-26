@@ -887,8 +887,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         guard modifiers.isEmpty || modifiers == [.shift] else { return false }
-        // Delete, as the Electron list's Backspace does.
-        if modifiers.isEmpty, keyCode == 51 {
+        // Delete, as the Electron list's Backspace does, and forward Delete.
+        if modifiers.isEmpty, keyCode == 51 || keyCode == 117 {
             if let selected = validSelection(), canDelete(at: selected) {
                 onAction?("delete", selected)
                 return true
