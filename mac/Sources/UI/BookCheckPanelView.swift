@@ -65,7 +65,7 @@ public struct BookCheckPanelView: View {
         HStack(spacing: 8) {
             Text(state.heading).font(.headline).lineLimit(1)
             if state.scope != nil {
-                Button("Show All") { state.showAll() }.buttonStyle(.link)
+                Button("Show All") { state.showAll() }.buttonStyle(.borderless)
             }
             if state.checking { ProgressView().controlSize(.small).help("Checking…") }
             Spacer(minLength: 0)
@@ -169,7 +169,7 @@ public struct BookCheckPanelView: View {
             }
             if strip.rest > 0 {
                 Button("+\(strip.rest)") { state.toggle(row.key) }
-                    .buttonStyle(.link)
+                    .buttonStyle(.borderless)
                     .frame(height: Self.pictureSize.height)
                     .accessibilityLabel("Show all \(row.items.count)")
             }
