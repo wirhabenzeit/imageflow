@@ -54,9 +54,9 @@ struct PreviewCache {
 
     func url(index: Int, spread: String?, identity: Identity) -> URL {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        // v2: the CEF build's pictures are sRGB; v1's held the display's colour values.
+        // v2: the CEF build's pictures are sRGB; v1's held the display's colour values. v3: a preview has with it where a drop can land (`SheetPlaces`).
         let parts: [String: Any] = [
-            "format": "imageflow-preview-v2", "engine": engine, "build": build,
+            "format": "imageflow-preview-v3", "engine": engine, "build": build,
             "template": identity.templateHash ?? "none", "content": identity.contentKey,
             "index": index, "spread": spread ?? "", "width": Self.width,
         ]
