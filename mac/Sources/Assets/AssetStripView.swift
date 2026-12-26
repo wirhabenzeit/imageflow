@@ -381,6 +381,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.onClearEmptyState = { [weak self] in self?.clearEmptyState() }
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
 
+        // Its place is the bar's: with sizes of its own SwiftUI and Auto Layout change each other without end.
+        barHost.sizingOptions = []
         barHost.translatesAutoresizingMaskIntoConstraints = false
         barView.addSubview(barHost)
 
@@ -388,6 +390,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
 
+        emptyHost.sizingOptions = [.intrinsicContentSize]
         emptyHost.translatesAutoresizingMaskIntoConstraints = false
         emptyHost.isHidden = true
         addSubview(emptyHost)

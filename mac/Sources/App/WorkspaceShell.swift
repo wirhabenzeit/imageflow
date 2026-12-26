@@ -195,6 +195,8 @@ final class WorkspaceShell: NSObject {
             statusBar: { HostedAppKitPane(view: statusBar, onSetupDrop: setupDrop) }
         )
         hostingController = NSHostingController(rootView: root)
+        // The window has its size and its least size from AppKit (`show(menu:)`). Told by SwiftUI too, the two change each other until AppKit gives up with an exception.
+        hostingController.sizingOptions = []
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(splitViewDidResize(_:)),
