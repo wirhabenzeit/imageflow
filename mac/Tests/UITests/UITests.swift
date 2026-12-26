@@ -7,8 +7,6 @@ import XCTest
 @MainActor
 final class UITests: XCTestCase {
 
-    }
-
     func testEditBarControllerCropTextAndSchemaOverflow() {
         let controller = EditBarController()
         var commands: [EditBarCommand] = []
