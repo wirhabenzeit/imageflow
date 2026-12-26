@@ -99,7 +99,7 @@ struct LibraryPass {
         for id in Set(before.keys).union(stock.templates.keys).union(winners.keys).sorted() where !held.contains(id) {
             try Task.checkCancellation()
             let mine = stock.templates[id], common = before[id], winner = winners[id]
-            // The remote lacks what this Mac knows it had: put back from a backup, or still arriving. That is said again, and not that this Mac has something new: an older change that arrives late does not lose to it.
+            // The remote lacks what this Mac knows it had: put back from a backup, or still arriving. That is said again, and not that this Mac has something new, which would win over a change that was made after it and arrives late.
             let isBehind = common.map { $0.revision > winner?.revision ?? 0 } ?? false
             let revision: Int
             if let common, common.hash == mine {
