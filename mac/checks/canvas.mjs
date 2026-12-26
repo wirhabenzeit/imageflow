@@ -16,7 +16,7 @@ try {
   const picture = async (name) => { if (out) { await new Promise((done) => setTimeout(done, 700)); await app.inWindow({ cmd: 'screenshot', cache: true, path: join(out, name + '.png') }); } };
   await app.opened();
 
-  let state = await until('the sheets have their captions', (s) => s.captions.length === s.ids.length && s.captions.length > 2 && s.captions[1].symbol, 60);
+  let state = await until('the sheets have their captions', (s) => s.ids[0] === '.cover' && s.captions.length === s.ids.length && s.captions.length > 2 && s.captions[1].symbol, 60);
   const cover = state.ids.indexOf('.cover');
   assert.equal(cover, 0, 'the starter book has a cover');
   assert.match(state.captions[cover].title, /^Cover/);
