@@ -105,6 +105,7 @@ public final class RecentBooks {
     // MARK: Covers
 
     public func cover(_ id: String) -> URL { covers.appendingPathComponent(id + ".jpg") }
+    public func hasCover(_ folder: URL) -> Bool { index(of: folder).map { FileManager.default.fileExists(atPath: cover(books[$0].id).path) } ?? false }
     public func keep(cover: Data, of folder: URL) {
         guard let at = index(of: folder), (try? Data(contentsOf: self.cover(books[at].id))) != cover else { return }
         keep(cover, books[at].id)

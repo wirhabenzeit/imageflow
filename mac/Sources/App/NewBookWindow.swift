@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowUI
 import SwiftUI
@@ -98,7 +99,7 @@ extension BookDocumentController {
         // For an agent that is to change the template, as in the books of the Electron app.
         let files = start.files.merging(Self.skill()) { own, _ in own }
         // Under its own name, as a book is opened: its state is found by that.
-        let folder = place.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(place.lastPathComponent, isDirectory: true)
+        let folder = BookPlace.canonical(place.deletingLastPathComponent()).appendingPathComponent(place.lastPathComponent, isDirectory: true)
         try await NewBook(documents: start.documents, files: files, trusted: templates.trusted(start.template), templateHash: start.template.hash).write(to: folder, locations: setup.locations(folder))
         return folder
     }

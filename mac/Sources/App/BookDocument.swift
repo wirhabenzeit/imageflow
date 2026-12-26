@@ -166,7 +166,12 @@ final class BookDocument: NSDocument {
         Task { setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: isOpening) }
     }
     /// The picture that Welcome shows of the book.
-    func keepCover() async { if let cover = await book?.syncCover(), let folder = fileURL { setup.recents.keep(cover: cover, of: folder) } }
+    func keepCover() async {
+        guard let book, let folder = fileURL else { return }
+        var cover = await book.syncCover()
+        if cover == nil, !setup.recents.hasCover(folder) { cover = await book.latestCover() }
+        if let cover { setup.recents.keep(cover: cover, of: folder) }
+    }
 
     private func conflictEnded() {
         guard versionQuestion != nil, let window = book?.window, let sheet = window.attachedSheet else { return }

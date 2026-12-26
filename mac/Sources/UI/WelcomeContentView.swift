@@ -132,7 +132,9 @@ public struct WelcomeContentView: View {
         .frame(maxHeight: .infinity)
     }
     private func command(_ command: WelcomeState.Command, _ symbol: String, _ help: String) -> some View {
-        Button { state.onCommand?(command) } label: { Label(state.title(of: command), systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading) }.help(help)
+        Button { state.onCommand?(command) } label: {
+            Label { Text(state.title(of: command)) } icon: { Image(systemName: symbol).frame(width: 20) }.frame(maxWidth: .infinity, alignment: .leading)
+        }.help(help)
     }
 
     @ViewBuilder private var list: some View {

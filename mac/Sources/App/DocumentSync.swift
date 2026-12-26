@@ -381,11 +381,18 @@ extension BookWindowController {
 
     /// The cover for the next version that is sent; nil while its preview is not of the book as it is. It is never waited for.
     func syncCover() async -> Data? {
-        guard let file = coverPreview else { return nil }
-        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.labels?.first?.pages).map { !$0.contains("–") } ?? false
-        let picture = await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
+        guard let file = coverPreview, let picture = await cover(file) else { return nil }
         // Edited meanwhile.
         return coverPreview == file ? picture : nil
+    }
+    /// The one that was drawn last, which may be of the book before its last edits: for a list, where that is better than none.
+    func latestCover() async -> Data? {
+        guard canvas.document.sheets.first?.isReadable == true else { return nil }
+        return await cover(previewFile(0))
+    }
+    private func cover(_ file: URL) async -> Data? {
+        let isSpread = sidebar.state?.ids.first == ".cover" || (sidebar.state?.labels?.first?.pages).map { !$0.contains("–") } ?? false
+        return await Task.detached(priority: .utility) { CoverPicture.jpeg(of: file, rightHalf: isSpread) }.value
     }
     private var coverPreview: URL? {
         guard changesToShow.isEmpty, let first = sidebar.state?.ids.first, !sidebar.dirtyIDs.contains(first), canvas.document.sheets.first?.isReadable == true else { return nil }
