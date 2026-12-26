@@ -114,6 +114,20 @@ extension BookCheckRow.Level {
 }
 
 extension Array where Element == BookCheckRow {
+    /// These rows, of an export, with what it says nothing of from an `earlier` check of the same book: the places on the cover, and
+    /// the template's type errors, which have a line and no spread.
+    public func keeping(_ earlier: [BookCheckRow]) -> [BookCheckRow] {
+        var rows = self
+        for var row in earlier {
+            row.items = row.items.filter { $0.cover == true || ($0.path != nil && $0.spread == nil) }
+            if row.items.isEmpty { continue }
+            guard let at = rows.firstIndex(where: { $0.key == row.key }) else { rows.append(row); continue }
+            rows[at].items += row.items.filter { item in !rows[at].items.contains { $0.key == item.key } }
+        }
+        let rank = { (level: BookCheckRow.Level) in level == .error ? 0 : level == .warning ? 1 : 2 }
+        // Stable: rows of one level stay in their order.
+        return rows.enumerated().sorted { (rank($0.element.level), $0.offset) < (rank($1.element.level), $1.offset) }.map(\.element)
+    }
     /// Every place of the rows of one level: what the badge and the heading count.
     public func count(_ level: BookCheckRow.Level) -> Int { reduce(0) { $0 + ($1.level == level ? $1.items.count : 0) } }
     /// The sheets with an error or a warning, by their IDs, and the worse of the two: what their dots show.

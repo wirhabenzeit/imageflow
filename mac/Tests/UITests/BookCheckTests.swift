@@ -154,4 +154,17 @@ final class BookCheckTests: XCTestCase {
         XCTAssertEqual(rows[2].sentence, "2 photo boxes are empty.")
         XCTAssertEqual(Set(rows.flatMap { $0.items.map(\.key) }).count, 5)
     }
+
+    /// An export draws the content only: what an earlier check said of the cover and of the template's types stays.
+    func testAnExportKeepsWhatItSaysNothingOf() {
+        let earlier = [
+            BookCheckRow(key: "types", level: .error, title: "TypeScript error", items: [.init(key: "t", path: "template/index.tsx", line: 3)]),
+            BookCheckRow(key: "ppi", level: .warning, title: "Photo resolution too low", items: [.init(key: "c", cover: true), .init(key: "old", spread: "a")]),
+        ]
+        let exported = [BookCheckRow(key: "ppi", level: .warning, title: "Photo resolution too low", items: [.init(key: "new", spread: "b")]),
+                        BookCheckRow(key: "away", level: .error, title: "Original missing", items: [.init(key: "m", spread: "b")])]
+        let rows = exported.keeping(earlier)
+        XCTAssertEqual(rows.map(\.key), ["away", "types", "ppi"])
+        XCTAssertEqual(rows.last?.items.map(\.key), ["new", "c"])
+    }
 }

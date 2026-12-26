@@ -6,6 +6,7 @@
 import type { AuthoringDiagnostic } from '../../src/authoring';
 import type { AuthoringCheckResult, FixtureCellReport, FixtureReport } from '../../src/authoring-check';
 import { awayDiagnostics, takeAway, withoutReported } from '../../src/away-originals';
+import { checkPanel } from '../../src/check-panel';
 import { declarationDiagnostics, emptyBoxes, issueDiagnostic, layoutFailureDiagnostics, renderDiagnostics } from '../../src/check-report';
 import type { Issue, RenderStatus, TemplateInfo } from '../../src/desktop';
 import { exportErrorList, foundText } from '../../src/export-errors';
@@ -15,7 +16,7 @@ import type { InspectionRequest } from '../../src/inspection';
 import { inspectionPrints, mergeResolution } from '../../src/photo-resolution';
 import { PreviewError, spreadByPrefix } from '../../src/preview';
 import type { PreviewMetadata, PreviewRequest } from '../../src/preview';
-import type { FixtureMarking, PhotoIndex, Project } from '../../src/project';
+import type { FixtureMarking, PhotoIndex, Project, RenderProject } from '../../src/project';
 import type { SourceStatus } from '../../src/source-locations';
 import { compactDiagnostics, compactFixtures, compactRender } from '../../desktop/authoring-service';
 import { cellReport, fixtureDraft, fixtureFindings, fixtureNotEvaluated, mergeFormatFindings } from '../../desktop/fixtures';
@@ -333,10 +334,16 @@ const functions = {
   /** What the question before an export with errors lists, and what is said of one that was saved (src/export-errors.ts). */
   exportErrors: (errors: Issue[]) => exportErrorList(errors),
   exportFound: ({ kind, ...found }: { errors: Issue[]; warnings: Issue[]; kind: 'proof' | 'print' }) => foundText(found, kind),
-  /** The Book check that an export leaves: `renderDiagnostics` of src/check-report.ts, without the previews that are still loading. */
-  exportCheck: (given: { errors: Issue[]; warnings: Issue[] }) => {
+  /**
+   * The Book check that an export leaves: `renderDiagnostics` of src/check-report.ts, without the previews that are still loading,
+   * and the rows of the app's panel (src/check-panel.ts). `book`: what was drawn.
+   */
+  exportCheck: (given: { errors: Issue[]; warnings: Issue[]; book: RenderProject }) => {
     const { errors, warnings, notes } = takeAway(given);
-    return [...errors.map((issue) => issueDiagnostic(issue, 'error')), ...emptyBoxes(warnings.map((issue) => issueDiagnostic(issue, 'warning'))), ...awayDiagnostics(notes)];
+    return {
+      diagnostics: [...errors.map((issue) => issueDiagnostic(issue, 'error')), ...emptyBoxes(warnings.map((issue) => issueDiagnostic(issue, 'warning'))), ...awayDiagnostics(notes)],
+      panel: checkPanel(given.book, given),
+    };
   },
 };
 /** Both ways as JSON text. */

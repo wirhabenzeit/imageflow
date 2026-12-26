@@ -2,12 +2,10 @@ import { awayText, mirrorCopies } from './away-originals';
 import { loadingPreviews } from './check-report';
 import { issueText } from './desktop';
 import type { Issue, RenderStatus } from './desktop';
-import { textDialect } from './dialects';
 import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from './issue-groups';
 import type { CheckRow } from './issue-groups';
 import { coverInstance } from './project';
 import type { PageSide, RenderProject } from './project';
-import { excerpt } from './source-items';
 import { sourceFileName, sourcePath } from './source-locations';
 import type { SourceAway, SourceKind } from './source-locations';
 import type { TemplateLocation } from './template-location';
@@ -40,12 +38,17 @@ export type CheckPanelRow = {
 };
 
 type Book = Pick<RenderProject, 'project' | 'photos' | 'texts' | 'sources'>;
+/**
+ * The first heading of a text, which names it. It is handed in: reading Markdown takes parsers that the engine behind the
+ * app's export findings (mac/service/agent-checks.ts) does not have, which names a text after its file.
+ */
+export type TextHeading = (id: string, contents: string) => string | undefined;
 /** A finding that may name the line of the template at fault: a type error, or a layout that threw. */
 export type PanelIssue = Issue & Partial<TemplateLocation>;
 
 const target = (issue: Issue) => issue.cover ? coverInstance : issue.spread;
 
-function sourceOf(book: Book, { source, sourceKind }: Issue): (CheckPanelSource & { path?: string }) | undefined {
+function sourceOf(book: Book, { source, sourceKind }: Issue, textHeading?: TextHeading): (CheckPanelSource & { path?: string }) | undefined {
   if (!source) return undefined;
   const status = (kind: SourceKind) => book.sources?.[kind + ':' + source];
   const photo = Object.hasOwn(book.photos, source) ? book.photos[source] : undefined;
@@ -55,7 +58,7 @@ function sourceOf(book: Book, { source, sourceKind }: Issue): (CheckPanelSource 
   }
   if ((!sourceKind || sourceKind === 'markdown') && Object.hasOwn(book.project.texts, source)) {
     const text = Object.hasOwn(book.texts, source) ? book.texts[source] : undefined;
-    const heading = text === undefined ? undefined : excerpt(text, textDialect(book.project.texts, source)).heading;
+    const heading = text === undefined ? undefined : textHeading?.(source, text);
     const path = sourcePath(book.project.texts[source]);
     return { kind: 'text', id: source, name: heading ?? sourceFileName(path), path };
   }
@@ -66,18 +69,18 @@ function sourceOf(book: Book, { source, sourceKind }: Issue): (CheckPanelSource 
   return undefined;
 }
 
-function readable(book: Book, issue: Issue) {
-  const found = sourceOf(book, issue);
+function readable(book: Book, issue: Issue, textHeading?: TextHeading) {
+  const found = sourceOf(book, issue, textHeading);
   return issue.source && found ? namedMessage(issue.message, { id: issue.source, path: found.path, name: found.name }) : issue.message;
 }
 
-export function checkPanel(book: Book, found: { errors: readonly PanelIssue[]; warnings: readonly Issue[] }): CheckPanelRow[] {
+export function checkPanel(book: Book, found: { errors: readonly PanelIssue[]; warnings: readonly Issue[] }, textHeading?: TextHeading): CheckPanelRow[] {
   const rows = checkRows(found);
   const keys = issueKeys(rows);
-  const message = (issue: Issue) => readable(book, issue);
+  const message = (issue: Issue) => readable(book, issue, textHeading);
   return rows.map((row) => {
     const items = row.items.map((issue): CheckPanelItem => {
-      const source = sourceOf(book, issue);
+      const source = sourceOf(book, issue, textHeading);
       const text = occurrenceText(row, issue, message);
       const { path, line, column } = issue as PanelIssue;
       return {
@@ -107,13 +110,13 @@ export function checkPanel(book: Book, found: { errors: readonly PanelIssue[]; w
  * template's type errors.
  */
 export function statusPanel(book: Book, status: RenderStatus, locate: (stack: string | undefined) => TemplateLocation | undefined = () => undefined,
-  found: readonly PanelIssue[] = []): CheckPanelRow[] {
+  found: readonly PanelIssue[] = [], textHeading?: TextHeading): CheckPanelRow[] {
   if (status.state === 'ready') return checkPanel(book, { errors: [...found, ...status.errors],
-    warnings: [...status.warnings, ...loadingPreviews(book).map(({ message, code, suggestion }) => ({ message, code, suggestion }))] });
+    warnings: [...status.warnings, ...loadingPreviews(book).map(({ message, code, suggestion }) => ({ message, code, suggestion }))] }, textHeading);
   const failures: PanelIssue[] = status.layoutFailures
     ? status.layoutFailures.map(({ spread, page, message, stack }) => ({ message, code: 'layout-render-failed', spread, ...(page ? { page } : {}), ...locate(stack) }))
     : status.declarationIssues
       ? status.declarationIssues.map(({ path, message }) => ({ message: (path ? path + ': ' : '') + message, code: path === 'id' ? 'template-id-mismatch' : 'template-declaration-invalid' }))
       : [{ message: status.message, code: 'render-failed', ...locate(status.stack) }];
-  return checkPanel(book, { errors: [...found, ...failures], warnings: [] });
+  return checkPanel(book, { errors: [...found, ...failures], warnings: [] }, textHeading);
 }

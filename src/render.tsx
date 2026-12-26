@@ -27,6 +27,7 @@ import type { BookGeometry, BookView, Issue, Rect, RenderStatus, SheetMetadata, 
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { statusPanel } from './check-panel';
+import { excerpt } from './source-items';
 import { checkReport } from './check-report';
 import { templateLocator } from './template-location';
 import { printPlan, unavailableMark } from './print-plan';
@@ -2929,7 +2930,7 @@ export async function startRender(root: HTMLElement) {
         // Where a layout threw, from the bundle's source map: read only when there is something to find.
         const map = status.state === 'error' ? await fetch(book.template.script + '.map').then((answer) => answer.ok ? answer.text() : undefined, () => undefined) : undefined;
         const locate = map ? templateLocator(map) : undefined;
-        return { ...checkReport(status, book, locate), panel: statusPanel(book, status, locate, found) };
+        return { ...checkReport(status, book, locate), panel: statusPanel(book, status, locate, found, (id, contents) => excerpt(contents, textDialect(book.project.texts, id)).heading) };
       };
     }
     // Likewise for its export: called once before the page is printed.

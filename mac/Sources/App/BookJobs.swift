@@ -255,7 +255,7 @@ final class BookJobs {
                     try await copy.checkIsCurrent()
                 }
                 return (pdf, found)
-            }, { [weak self] found in if !cover { await self?.printed(found, of: state, editing) } })
+            }, { [weak self] found in if !cover { await self?.printed(found, of: state, copy.book.data, editing) } })
         }
     }
     /// A design proof. It saves whatever it finds: the notice says how much is missing or wrong in it.
@@ -306,12 +306,13 @@ final class BookJobs {
 
     /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
     /// types, which stay as the last check had them; where that was of another book, a check follows.
-    private func printed(_ found: PrintedBook.Finished, of state: String, _ editing: BookEditing) async {
-        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings)),
-              let issues = try? SwiftPages.findings(in: all) else { return }
-        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state)?.report.issues ?? nil : nil
-        let kept = (before ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
-        checks.printed(BookReport(CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" })), state: before == nil ? nil : state)
+    private func printed(_ found: PrintedBook.Finished, of state: String, _ book: Data, _ editing: BookEditing) async {
+        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), book: book),
+              let issues = try? SwiftPages.findings(in: all.diagnostics), let rows = try? JSONDecoder().decode([BookCheckRow].self, from: all.panel) else { return }
+        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state) : nil
+        let kept = (before?.report.issues ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
+        let report = CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" })
+        checks.printed(BookReport(report: report, rows: rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
     }
 
     private func discard(_ token: String) {

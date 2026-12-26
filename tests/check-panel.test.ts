@@ -16,7 +16,7 @@ const low = (source: string, extra: Partial<Issue> = {}): Issue => ({ message: s
 test('the panel has one row per problem, names instead of IDs, and what tells each place from the others', () => {
   const rows = checkPanel(book, { errors: [low('p1'), low('p2', { spread: 's2', page: 'right' })], warnings: [
     { message: 'Text story is longer than its boxes.', code: 'template:note', source: 'story', spread: 's3' },
-    { message: 'The file track cannot be drawn.', code: 'template:note', source: 'track', cover: true }] });
+    { message: 'The file track cannot be drawn.', code: 'template:note', source: 'track', cover: true }] }, (_, contents) => contents.split('\n')[0].slice(2));
   assert.deepEqual(rows.map(({ level, title, items }) => [level, title, items.length]), [['error', 'Low resolution', 2], ['warning', 'Note', 2]]);
   assert.deepEqual(rows[0].items.map(({ source, text, spread, page, box }) => [source?.name, text, spread, page, box]),
     [['Harbour', '170 ppi, needs 180', 's1', undefined, 'hero'], ['IMG_2.jpg', '170 ppi, needs 180', 's2', 'right', 'hero']]);
