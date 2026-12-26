@@ -960,6 +960,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.searchText = searchText
         headerState.viewOptions = viewOptions
         headerState.multipleSources = multipleSources
+        headerState.declaredMarks = Set(state.photos.flatMap { $0.properties ?? [] }.compactMap(AssetViewOptions.Mark.init))
         headerState.compact = compact
         headerState.barWidth = bounds.width
         headerState.recomputeFit()
@@ -1023,7 +1024,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var tileDetail: AssetTileDetail {
         AssetTileDetail(showSourceBadge: viewOptions.showSourceIndicators && multipleSources,
                         showCaptureTime: viewOptions.showCaptureTime,
-                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150)
+                        timeOnly: viewOptions.grouping == .day, showState: showsStates, isLarge: tileHeight > 150, hiddenMarks: viewOptions.hiddenMarks)
     }
 
     // MARK: - Reload and reconfigure

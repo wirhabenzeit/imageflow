@@ -2,6 +2,7 @@ import XCTest
 @testable import ImageFlowBookCore
 @testable import ImageFlowCanvas
 @testable import ImageFlowPictures
+import ImageFlowUI
 
 /// The strip of a book that the app edits itself, from what the book, the pictures and the texts' files say.
 final class BookStripTests: XCTestCase {
@@ -34,6 +35,16 @@ final class BookStripTests: XCTestCase {
         XCTAssertEqual(moved(.first, true, [2]), [2, 0])
         XCTAssertEqual(moved(.last, false, [2]), [4, 4])
         XCTAssertNil(AssetListing.moved(.last, extending: false, in: 0, selected: [], reach: nil))
+    }
+
+    @MainActor func testARejectedPhotoIsDimmedWhileItsFlagShows() {
+        let item = AssetPhotoItem()
+        _ = item.view
+        let photo = PhotoAsset(id: "a", title: "A", fileName: "a.jpg", thumbnailPath: nil, originalPath: nil, rating: 3, flag: "reject", usage: "", unused: true, aspectRatio: 1.5)
+        item.configure(photo: photo, at: 0, selected: false, detail: AssetTileDetail())
+        XCTAssertEqual(item.thumbnailView.alphaValue, 0.45, accuracy: 0.01)
+        item.configure(photo: photo, at: 0, selected: false, detail: AssetTileDetail(hiddenMarks: [.flag]))
+        XCTAssertEqual(item.thumbnailView.alphaValue, 1)
     }
 
     func testTheStateOfEveryTile() throws {

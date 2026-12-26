@@ -214,6 +214,17 @@ final class UITests: XCTestCase {
         XCTAssertEqual(state.viewOptions.grouping, .gap)
         XCTAssertEqual(state.viewOptions.gapMinutes, 360)
         XCTAssertTrue(state.viewOptions.showCaptureTime)
+
+        // Only the marks that the libraries of these photos have, each shown until it is taken away.
+        XCTAssertFalse(sections.flatMap(\.items).contains { $0.title == "Show Flags" })
+        state.declaredMarks = [.flag, .heart]
+        XCTAssertEqual(state.viewMenuSections().last?.items.suffix(2).map(\.title), ["Show Flags", "Show Favorites"])
+        state.performViewMenuAction(.toggleMark(.flag))
+        XCTAssertEqual(state.viewMenuSections().last?.items.suffix(2).map(\.isChecked), [false, true])
+        let stored = try! JSONDecoder().decode(AssetViewOptions.self, from: JSONEncoder().encode(state.viewOptions))
+        XCTAssertEqual(stored, state.viewOptions)
+        // One that a later build knows does no harm.
+        XCTAssertEqual(try! JSONDecoder().decode(AssetViewOptions.self, from: Data(#"{"hiddenMarks":["pin","color"]}"#.utf8)).hiddenMarks, [.color])
     }
 
     func testBookTrustStateWordingAndActions() {

@@ -990,6 +990,7 @@ final class TestControl {
             if let raw = command["grouping"] as? String, let grouping = AssetViewOptions.Grouping(rawValue: raw) { options.grouping = grouping }
             if let show = command["showCaptureTime"] as? Bool { options.showCaptureTime = show }
             if let show = command["showSourceIndicators"] as? Bool { options.showSourceIndicators = show }
+            if let marks = command["hiddenMarks"] as? [String] { options.hiddenMarks = Set(marks.compactMap(AssetViewOptions.Mark.init)) }
             if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
             strip.setViewOptions(options)
         case "select":

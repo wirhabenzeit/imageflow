@@ -85,7 +85,7 @@ export async function checkPopups(request) {
     const menu = await until('context menu', state, s => s.menu.open);
     const ids = menu.menu.items.map(item => item.id);
     assert.ok(ids.includes(MENU_ID_PASTE) && ids.includes(MENU_ID_SELECT_ALL), JSON.stringify(menu.menu.items));
-    assert.ok(menu.menu.items.every(item => item.title.length > 0), 'untitled menu item');
+    assert.ok(menu.menu.items.every(item => item.title.length > 0 && !item.title.includes('&')), 'a menu item without a title, or with the mark of a key');
     assert.ok(!ids.some(id => id >= 100 && id <= 104), 'navigation commands left in the menu');
     assert.equal(await evaluate(`window.__contextmenus`), 1);
     // Choosing a command runs it in the page.

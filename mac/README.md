@@ -640,7 +640,8 @@ No page is asked: the page that draws a sheet says where its boxes are (`SheetPl
 What would get the drop is outlined: the box, or the sheet if its empty boxes would be filled. Where nothing is outlined, tiles and the content of a box are refused. A preview that was drawn before the app kept the places has none: its sheet
 takes tiles as if they were dropped beside its boxes. With `--document-service` only tiles are placed, one at a time: by the page on the live sheet (`AssetDragBridge`), and on another once that is in the editor.
 
-**The Files tab** has a menu “…” with Locate Folder…, Copy All into Book… and Manage Assets…; the filter has *Needs Attention Only*. A double click is Quick Look, ⇧ with the arrows extends the selection, Home and End go to the ends.
+**The Files tab** has a menu “…” with Locate Folder…, Copy All into Book… and Manage Assets…; the filter has *Needs Attention Only*. A double click is Quick Look, ⇧ with the arrows extends the selection, Home and End go to the ends. The View menu of the strip has a switch for each mark that the photos' libraries know (stars, flags, colour
+labels, favorites); a rejected photo is dimmed while its flag shows.
 
 **Manage Assets** (Assets menu, `ManageAssetsWindow` around `ManageAssetsView`) lists all assets of a book in a table, with filters by kind and by what needs attention. Its commands are those of the strip, for all that is selected, and its questions appear in it. It never becomes the main
 window: menu bar and Undo stay those of the book.
