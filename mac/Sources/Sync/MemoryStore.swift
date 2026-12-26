@@ -83,12 +83,12 @@ public actor MemoryStore: SyncStore {
         for object in batch { store(object.bytes, under: object.key) }
         return .created
     }
-    public func copy(_ source: String, to target: String) async throws -> Bool {
+    public func copy(_ source: String, to target: String, sha256: String?) async throws -> Bool {
         guard features.contains(.copies) else { throw SyncStoreError(.unsupported) }
         try StoreKey.require(source)
         try StoreKey.require(target)
         try Task.checkCancellation()
-        guard let object = objects[ExactString(source)] else { return false }
+        guard let object = objects[ExactString(source)], sha256.map({ SyncDigest.of(object.bytes) == $0 }) ?? true else { return false }
         store(object.bytes, under: target)
         return true
     }

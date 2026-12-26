@@ -235,11 +235,18 @@ extension SyncEngine {
     /// book has synced, and with each sync anew it is seen whether one lacks: so one that did not arrive, or that a crash kept from its place, comes with the next.
     private func takeCopies(_ local: LocalBook, _ blob: StateBlob, _ outcome: inout SyncOutcome) async {
         guard let mirror = blob.mirror else { return }
-        for key in MirrorReadings.keys(of: local.state.project) where !local.pictures.linked.contains(key) {
+        var wanted: [(key: String, entry: JObject, digest: String, mine: String?)] = []
+        for key in MirrorReadings.keys(of: local.state.project) {
             guard let entry = mirror.object(key), let digest = entry.string("digest") else { continue }
             // As its bytes are, not as the index says.
             let here = BookMirror.copy(of: key, in: local.saved.folder), mine = here.map { SyncDigest.of($0.contents) }
             if mine == digest || here != nil && MirrorReadings.isAhead(local.mirror.object(key), of: entry) { continue }
+            wanted.append((key, entry, digest, mine))
+        }
+        guard !wanted.isEmpty, let pictures else { return }
+        let paths = MirrorReadings.paths(of: (try? JSONParser.parse(Array(local.saved.project)))?.object ?? JObject()), keys = Set(wanted.map(\.key))
+        let unreadable = await pictures.unreadable(paths.filter { keys.contains($0.key) })
+        for (key, entry, digest, mine) in wanted where unreadable.contains(key) {
             do {
                 guard let contents = try await MirrorReadings.contents(of: digest, local.id, remote) else { outcome.copiesLeft += 1; continue }
                 _ = try await session.take(mirror: [MirrorCopy(key: key, entry: Data(JSONText.compact(Value(.object(entry)))), contents: contents, replacing: mine)])

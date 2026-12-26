@@ -45,6 +45,9 @@ actor TestPictures: SyncPictures {
     func preview(of digest: String) -> SyncPreview? { previews[digest] }
     func keep(_ preview: SyncPreview, of digest: String) { previews[digest] = preview }
     func withoutPreview(_ digests: Set<String>) -> Set<String> { digests.filter { previews[$0] == nil } }
+    /// The linked texts and files whose original this Mac can read. It has looked for all.
+    var readable: Set<String> = []
+    func unreadable(_ linked: [String: String]) -> Set<String> { Set(linked.keys).subtracting(readable) }
     func set(_ id: String, _ file: SyncPicturesHere.File, preview: Data? = nil) {
         known.files[id] = file
         if let preview { previews[file.digest] = SyncPreview(bytes: preview, type: .jpeg) }

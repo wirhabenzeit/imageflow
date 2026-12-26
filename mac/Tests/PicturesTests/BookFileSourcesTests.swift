@@ -180,8 +180,11 @@ final class BookFileSourcesTests: PicturesTestCase {
         await eventually("the other is gone") { own.heard.linkedChanges == ["file:f"] }
         let problem = await own.files.documents["file:f"]?.problem
         XCTAssertEqual(problem, "Original missing: " + linked("f.csv"))
-        let readable = await own.files.readable
-        XCTAssertEqual(readable, ["markdown:t"])
+        let asked = ["markdown:t": linked("t.md"), "file:f": linked("f.csv")], unreadable = await own.files.unreadable(asked)
+        XCTAssertEqual(unreadable, ["file:f"])
+        // At another place, or in no book that is followed, nobody has looked.
+        let unknown = await own.files.unreadable(["file:f": linked("g.csv"), "file:g": linked("g.csv")], within: .milliseconds(50))
+        XCTAssertEqual(unknown, [])
         // Its copy stays, as long as it is linked.
         XCTAssertEqual(own.heard.linked, ["markdown:t", "file:f"])
         await own.files.open([sources[0]], at: place)

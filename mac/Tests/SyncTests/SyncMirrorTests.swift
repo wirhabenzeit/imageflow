@@ -3,7 +3,7 @@ import XCTest
 @testable import ImageFlowBookCore
 @testable import ImageFlowSync
 
-extension TestPictures { func set(linked: Set<String>) { known.linked = linked } }
+extension TestPictures { func set(linked: Set<String>) { readable = linked } }
 
 /// The copies of texts and files that a book links and only one Mac can read (`mirror/`).
 final class SyncMirrorTests: EngineTestCase {

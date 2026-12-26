@@ -1319,7 +1319,7 @@ Only a step that itself exchanged the places, as taking the version on disk does
 
 ### Taking in a synced version
 
-`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. **Nothing calls it yet but tests.** The caller
+`BookSession.takeIn(_:)` makes the open book a version that somebody has downloaded or merged and staged. It knows no network and no store. `SyncEngine` calls it. The caller
 puts every file that differs, named by its SHA-256, into `stagingFolder()` and hands over a `StagedVersion`: the version (`SyncedSnapshot` in `Sources/BookRules`), the state revision of the book
 it was made from (`basedOn`), and what is then "last synced". The answers:
 
@@ -1869,7 +1869,7 @@ the outcome names the photos (`missingInCopies`). The Mac that sent the version 
 An older version than the one named is not sent. The listing is made anew each time, so what a clean-up removed goes up again; so do the previews and the cover that the latest version names, if this Mac has the very same. If it has others in their place, as pictures drawn again have other bytes, it notes that in memory, and the next sync sends a version that names its own. While one sync sends, another only counts what is left: whoever sees `originalsLeft` syncs again.
 
 *A duplicate.* The originals of a copy have keys of their own, but the remote has them already, under the book it was made from. The copy's `copiedFrom` names that book, its remote, and the originals that were last synced there. While the copy syncs with
-that same remote, its first version also names those that are not on this Mac, if they are the ones its facts are of, and `moveOriginals` has the store copy them. If it cannot (iCloud), a file that is here is uploaded, and one that is not is downloaded from the
+that same remote, its first version also names those that are not on this Mac, if they are the ones its facts are of, and `moveOriginals` has the store copy them. The store compares the copy with its digest. If that is wrong, or the store cannot copy (iCloud), a file that is here is uploaded, and one that is not is downloaded from the
 one book and uploaded to the other. One that the other book does not have (yet) waits for a later sync; it does not count as left, as this Mac has nothing to send. When all are there, `copiedFrom` goes; if that is cut off, the next sync finds them there.
 
 *If that sync is cut off* after it has stored its preview and before its commit, the latest version names other bytes than there are. A Mac that needs this preview goes without, counts it in `previewsLeft` and syncs on; *keep both* makes its copy without it.
@@ -1904,7 +1904,8 @@ If both Macs exported one, the later sync goes on with its own, and the other's 
 
 Refused are a name that is taken, a book deleted from sync, and one this Mac has (`BookError.stillThere` says where, also after a move; `mayReturn` when its disk is not connected). State of a book whose folder is gone is set aside, not removed.
 
-**Copies of linked texts and files** (`mirror/`) go up with the snapshot that names them. They come down once the book has synced, and with every sync that finds nothing else to do: each that another Mac read later than this one, unless this Mac can read the original.
+**Copies of linked texts and files** (`mirror/`) go up with the snapshot that names them. They come down once the book has synced, and with every sync that finds nothing else to do: each that another Mac read later than this one, if this Mac has looked for the original and cannot read it.
+One that was not looked for yet, as when the book has just been opened, waits for the next sync: what is then read here would else count as later than the copy that was taken.
 They change no revision and are nothing to undo.
 
 | | Written | If it ends here |
@@ -1959,6 +1960,8 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
 **Not here:** when to sync ([the scheduler](#when-books-sync)); how much a clean-up could free later; the template library.
+An edit in a photo library that is made after a book was downloaded and before the library was first asked is not sent; the next one is. What the library shows then is the first this Mac knows of it, and nothing tells an edit from a library that is
+still behind: a Lightroom revision is a hash, without an order. Electron does the same.
 A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals.
 
 One engine per book and session: two would send the same edits twice.

@@ -37,8 +37,9 @@ public protocol SyncStore: Sendable {
 
     /// `.batches`: stores small objects in one request, all or none.
     func putAllIfAbsent(_ objects: [StoreBatchObject]) async throws -> StoreBatchPut
-    /// `.copies`: copies an object inside the store without transferring it, replacing `target`; false when `source` is not there.
-    func copy(_ source: String, to target: String) async throws -> Bool
+    /// `.copies`: copies an object inside the store without transferring it, replacing `target`; false when `source` is not there, or its bytes
+    /// are others than `sha256` says: the caller then stores the right ones.
+    func copy(_ source: String, to target: String, sha256: String?) async throws -> Bool
     /// `.changes`: what changed in a book since `token`, or without one everything it has. It leaves out the book's
     /// tombstone (`deleted.json`), which is asked for on its own. nil when the store holds nothing for the book. Throws
     /// `changeTokenExpired` when the token is no longer accepted; the caller then starts over without one.
@@ -56,7 +57,8 @@ public struct SyncStoreFeatures: OptionSet, Sendable {
 public extension SyncStore {
     var features: SyncStoreFeatures { [] }
     func putAllIfAbsent(_ objects: [StoreBatchObject]) async throws -> StoreBatchPut { throw SyncStoreError(.unsupported) }
-    func copy(_ source: String, to target: String) async throws -> Bool { throw SyncStoreError(.unsupported) }
+    func copy(_ source: String, to target: String, sha256: String?) async throws -> Bool { throw SyncStoreError(.unsupported) }
+    func copy(_ source: String, to target: String) async throws -> Bool { try await copy(source, to: target, sha256: nil) }
     func changes(book: String, since token: Data?) async throws -> StoreChanges? { throw SyncStoreError(.unsupported) }
     func subscribe() async throws { throw SyncStoreError(.unsupported) }
 

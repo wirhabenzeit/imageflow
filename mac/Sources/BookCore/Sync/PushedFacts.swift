@@ -144,6 +144,13 @@ public enum MirrorReadings {
             (project.object(section)?.entries ?? []).filter { $0.value.object?["linked"]?.bool == true }.map { kind + $0.key }.filter(SyncSchema.isMirrorKey)
         }
     }
+    /// The same, each with where the book has its original.
+    public static func paths(of project: JObject) -> [String: String] {
+        let sections = [("markdown:", project.object("texts")), ("file:", project.object("files"))]
+        let paths = sections.flatMap { kind, section in (section?.entries ?? []).compactMap { id, reference in reference.object?.string("path").map { (kind + id, $0) } } }
+        let linked = Set(keys(of: project))
+        return Dictionary(paths.filter { linked.contains($0.0) }) { one, _ in one }
+    }
     /// `mirrorWinner`: whether a reading is to replace the other. One of the same bytes is not, and neither is one made at the same time.
     public static func isAhead(_ entry: JObject?, of other: JObject?) -> Bool {
         guard let entry, let digest = entry.string("digest") else { return false }

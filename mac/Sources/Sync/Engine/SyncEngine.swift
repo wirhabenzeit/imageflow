@@ -432,10 +432,12 @@ public actor SyncEngine {
         guard !manifests.isEmpty else { return isWhole }
         // They are made again as the pull made them. Only what comes out the same is of use.
         guard let here = lost.here else { return false }
-        let made = try SyncedSnapshot(try await snapshot(lost.version.stateDigest, of: bookID, from: remote).book).manifests(project: here.project, photos: here.photos)
-        for (digest, bytes) in [(lost.project, made.project), (lost.photos, made.photos)] {
+        let version = try await snapshot(lost.version.stateDigest, of: bookID, from: remote).book
+        // Earlier builds did not keep the order of the files here, and the pull may be of one.
+        let made = try [true, false].map { try SyncedSnapshot(version, keepsOrder: $0).manifests(project: here.project, photos: here.photos) }
+        for (digest, bytes) in [(lost.project, made.map(\.project)), (lost.photos, made.map(\.photos))] {
             guard let digest else { continue }
-            if SyncDigest.of(bytes) == digest { try await BookSession.stage(bytes, as: digest, in: lost.staging) } else { isWhole = false }
+            if let same = bytes.first(where: { SyncDigest.of($0) == digest }) { try await BookSession.stage(same, as: digest, in: lost.staging) } else { isWhole = false }
         }
         return isWhole
     }

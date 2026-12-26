@@ -126,6 +126,9 @@ public protocol SyncPictures: Sendable {
     func keep(_ preview: SyncPreview, of digest: String) async
     /// Those of these originals that this Mac has no preview of, nor the original itself.
     func withoutPreview(_ digests: Set<String>) async -> Set<String>
+    /// Those of these linked texts and files (`markdown:<id>`, with the path the book has) whose original this Mac has looked for and cannot read: it needs another Mac's copy of them.
+    /// Never one that was not looked for yet: what is then read of it here would count as later than the copy that was taken.
+    func unreadable(_ linked: [String: String]) async -> Set<String>
 }
 public struct SyncPreview: Equatable, Sendable {
     public let bytes: Data, type: PreviewType
@@ -140,8 +143,6 @@ public struct SyncPicturesHere: Sendable {
     public var files: [String: File] = [:]
     /// Of photos in a library that has answered, and whose fact in the book is of what it shows: the SHA-256 of the key of their content (`PictureRevisions.contentKey`).
     public var keys: [String: String] = [:]
-    /// The linked texts and files whose original this Mac can read, as `markdown:<id>`: it needs no other Mac's copy of these.
-    public var linked: Set<String> = []
     /// Of photos in a library that has answered.
     public var marks: [String: PhotoMarks] = [:]
     /// The cover of the book as it is, as a JPEG of at most `SyncRemote.maximumCoverSize`; nil when there is none, or it was edited since. It is never waited for: a sync after it

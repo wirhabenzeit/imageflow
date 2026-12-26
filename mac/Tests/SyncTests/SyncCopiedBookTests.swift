@@ -7,6 +7,20 @@ import XCTest
 final class SyncCopiedBookTests: EngineTestCase {
     private let texts = ["segla": "original of segla", "shore": "original of shore"]
 
+    /// iCloud cannot copy.
+    private enum Kind: CaseIterable { case memory, folder, likeCloudKit }
+    private func begin(_ kind: Kind) async throws {
+        try await begin()
+        switch kind {
+        case .memory: store = MemoryStore()
+        case .likeCloudKit: store = MemoryStore(.likeCloudKit)
+        case .folder:
+            let root = work.appendingPathComponent("Shared", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            store = FolderStore(root: root)
+        }
+    }
+
     /// Two Macs with a book, of which only the first has the originals.
     private func book() async throws -> (Mac, Mac) {
         let (one, other) = try await pair()
@@ -63,9 +77,8 @@ final class SyncCopiedBookTests: EngineTestCase {
 
     /// Made on a Mac that keeps only previews: without the note, the copy would never name the originals, and nobody could fetch them.
     func testACopyMadeOfPreviewsHasItsOriginals() async throws {
-        for kind in [MemoryStore.Kind.plain, .likeCloudKit] {
-            try await begin()
-            store = MemoryStore(kind)
+        for kind in Kind.allCases {
+            try await begin(kind)
             let (_, other) = try await book(), copy = try await duplicate(other)
             let outcome = try await inSync(copy.engine.start())
             XCTAssertNil(outcome.leftError)
@@ -77,6 +90,27 @@ final class SyncCopiedBookTests: EngineTestCase {
             let fetched = try await copy.engine.fetchOriginals()
             XCTAssertEqual(fetched.placed, ["segla", "shore"], "\(kind)")
             for (id, text) in texts { XCTAssertEqual(try copy.originalText(id), text) }
+        }
+    }
+
+    /// The remote holds other bytes under its name, as after a fault of a disk or of whatever carries the folder. They do not get into the copy as well.
+    func testADamagedOriginalIsNotCopied() async throws {
+        for kind in Kind.allCases {
+            try await begin(kind)
+            let (one, other) = try await book(), text = "original of segla", damaged = try await key(text, one)
+            try await store.delete([damaged])
+            try await store.putIfAbsent(damaged, .bytes(Data("damaged".utf8)))
+            let copy = try await duplicate(one), previews = try await duplicate(other)
+            let outcome = try await inSync(copy.engine.start()), stored = try await store.get(key(text, copy)), after = try await copy.record
+            XCTAssertEqual(outcome.originalsLeft, 0)
+            XCTAssertEqual(stored, Data(text.utf8), "\(kind): the file here goes up")
+            XCTAssertNil(after.copiedFrom)
+            // Without a file here there is none to send. That is said, and tried again.
+            let without = try await inSync(previews.engine.start()), nothing = try await store.head(key(text, previews)), waiting = try await previews.record
+            XCTAssertEqual(without.originalsLeft, 1, "\(kind)")
+            XCTAssertNotNil(without.leftError)
+            XCTAssertNil(nothing)
+            XCTAssertNotNil(waiting.copiedFrom)
         }
     }
 
