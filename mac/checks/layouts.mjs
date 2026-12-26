@@ -114,7 +114,7 @@ try {
   const pageTile = first.tiles.find(tile => tile.span === 1);
   const spreadTile = first.tiles.find(tile => tile.span === 2);
   assert.ok(pageTile && spreadTile, 'the sheet shows page and spread layouts side by side: ' + JSON.stringify(first.spans));
-  assert.ok(Math.abs(spreadTile.width - (2 * pageTile.width + 6)) < 1.5,
+  assert.ok(Math.abs(spreadTile.width - (2 * pageTile.width + 4)) < 1.5,
     'a spread tile is twice a page tile plus the gutter: ' + JSON.stringify([pageTile.width, spreadTile.width]));
   const rows = new Map();
   for (const tile of first.tiles) {
@@ -128,7 +128,7 @@ try {
   }
   // A span never splits: a two-column tile starts at a whole column of the grid.
   const inset = Math.min(...first.tiles.map(tile => tile.x));
-  const stride = pageTile.width + 6;
+  const stride = pageTile.width + 4;
   for (const tile of first.tiles.filter(item => item.span === 2)) {
     const slot = (tile.x - inset) / stride;
     assert.ok(Math.abs(slot - Math.round(slot)) < 0.01,
@@ -166,10 +166,11 @@ try {
   const openState = await action('state');
   const collapsed = await layouts('toggle');
   assert.equal(collapsed.visible, false);
-  assert.ok((await action('state')).canvasWidth > openState.canvasWidth, 'collapsing the pane gives the canvas room');
+  // The pane moves away in an animation.
+  for (const end = Date.now() + 3000; (await action('state')).canvasWidth <= openState.canvasWidth; await sleep(50)) assert.ok(Date.now() < end, 'collapsing the pane gives the canvas room');
   const restored = await layouts('toggle');
   assert.equal(restored.visible, true);
-  assert.ok(Math.abs(restored.width - first.width) < 2, 'restoring brings the pane width back');
+  for (const end = Date.now() + 3000; Math.abs((await layouts('state')).width - first.width) >= 2; await sleep(50)) assert.ok(Date.now() < end, 'restoring brings the pane width back');
   await settled();
   assert.equal((await layoutsSettled()).current, original, 'the picker keeps the undone layout');
 
@@ -177,23 +178,25 @@ try {
   // as a spread at the same width, so a page layout is never mistaken for a spread's half.
   const rail = await request({ cmd: 'panels', op: 'mode', panel: 'inspector', mode: 'compact' });
   assert.equal(rail.inspector.columns, 1, 'the rail is one column');
+  // The animation that brought the pane back may still be ending.
+  for (const end = Date.now() + 3000; Math.abs((await request({ cmd: 'panels', op: 'state' })).inspector.width - 88) >= 2; await sleep(50)) assert.ok(Date.now() < end, 'the rail is 88 points wide');
   const railState = await layoutsSettled();
   assert.equal(railState.tiles.length, railState.choiceCount, 'the rail keeps every choice');
   const railPage = railState.tiles[railState.spans.indexOf('page')];
   const railSpread = railState.tiles[railState.spans.indexOf('spread')];
   assert.ok(railPage && railSpread, 'the rail keeps page and spread choices');
   assert.ok(Math.abs(railPage.width - railSpread.width) < 1, 'the rail gives every tile the column width');
-  const pageShape = (railPage.height - 4) / (railSpread.height - 4);
+  const pageShape = (railPage.height - 8) / (railSpread.height - 8);
   assert.ok(Math.abs(pageShape - 2) < 0.25,
     'a page preview keeps its true shape beside a spread\u2019s: ' + JSON.stringify([railPage.height, railSpread.height]));
-  // The compact rail's thin frames: 2 pt inset on each side (4 pt total) and no thick white card frame around them.
+  // The compact rail's room for the ring of the current one: 4 pt on each side (8 pt in all) and no thick white card frame around them.
   const railRatios = railState.aspectRatios;
   const pageIndex = railState.spans.indexOf('page');
   const spreadIndex = railState.spans.indexOf('spread');
-  assert.ok(Math.abs(railPage.height - (4 + (railPage.width - 4) / railRatios[pageIndex])) <= 1.5,
-    'a compact page tile is its preview plus the thin 4 pt frame: ' + JSON.stringify([railPage.height, railPage.width, railRatios[pageIndex]]));
-  assert.ok(Math.abs(railSpread.height - (4 + (railSpread.width - 4) / railRatios[spreadIndex])) <= 1.5,
-    'a compact spread tile is its preview plus the thin 4 pt frame: ' + JSON.stringify([railSpread.height, railSpread.width, railRatios[spreadIndex]]));
+  assert.ok(Math.abs(railPage.height - (8 + (railPage.width - 8) / railRatios[pageIndex])) <= 1.5,
+    'a compact page tile is its preview plus the room for its ring: ' + JSON.stringify([railPage.height, railPage.width, railRatios[pageIndex]]));
+  assert.ok(Math.abs(railSpread.height - (8 + (railSpread.width - 8) / railRatios[spreadIndex])) <= 1.5,
+    'a compact spread tile is its preview plus the room for its ring: ' + JSON.stringify([railSpread.height, railSpread.width, railRatios[spreadIndex]]));
   // The Map layout's preview shows the rendered map tiles, not the blank pink failed picture.
   // The tiles come without it first.
   for (const end = Date.now() + 90000; (await layouts('state')).owed;) {

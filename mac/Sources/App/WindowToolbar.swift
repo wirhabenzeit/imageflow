@@ -1,17 +1,15 @@
 import AppKit
 
-/// The book window's toolbar: a unified title bar carrying the panels' toggles, the book's history and its
-/// zoom — the row of buttons the content view used to hold above the split view, become a real `NSToolbar`.
+/// The book window's toolbar, across everything beside the sidebar, whose toggle is above it: the book's name at its leading end, and at its
+/// trailing end the book's history, the zoom, Export PDF, and what is about the window's layout, Focus Mode and the Inspector's toggle. The
+/// toggle of the asset panel is where that panel is, in the status bar.
 ///
-/// The leading group sits over the canvas, framed by tracking separators that follow the sidebar's and the
-/// inspector's dividers the way Finder and Mail align theirs: the sidebar's toggle leads over the sidebar
-/// itself, and the assets and inspector toggles trail over their panes. Undo and redo validate against the
-/// history state the sidebar's own buttons show, and the zoom group steps the canvas's magnification with
-/// the middle segment returning to fit (⌘9; ⌘0 is Actual Size). The zoom reads relative to print size: 100% is
-/// a sheet at its physical size on the current display. The panel buttons toggle on a click and open their
-/// Expanded / Compact / Hidden menu on a long press; Export PDF and Focus Mode sit before the assets button.
+/// Undo and redo validate against the history state the sidebar's own buttons show, and the zoom group steps the canvas's magnification
+/// with the middle segment returning to fit (⌘9; ⌘0 is Actual Size). The zoom reads relative to print size: 100% is a sheet at its
+/// physical size on the current display. A side pane's button toggles it on a click and opens its Expanded / Compact / Hidden menu on
+/// a long press.
 @MainActor
-final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
+final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSMenuDelegate {
     /// The toolbar's items, by identifier.
     private enum IDs {
         static let sidebar = NSToolbarItem.Identifier("imageflow.sidebar")
@@ -21,55 +19,38 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         static let zoom = NSToolbarItem.Identifier("imageflow.zoom")
         static let export = NSToolbarItem.Identifier("imageflow.export")
         static let focus = NSToolbarItem.Identifier("imageflow.focus")
-        static let assets = NSToolbarItem.Identifier("imageflow.assets")
-        static let inspectorDivider = NSToolbarItem.Identifier("imageflow.inspector-divider")
         static let inspector = NSToolbarItem.Identifier("imageflow.inspector")
     }
 
     private unowned let book: BookWindowController
     private let toolbar = NSToolbar(identifier: "imageflow.book")
-    /// The separators that follow the split view's dividers: the sidebar's (divider 0) and the inspector's (1).
-    private let sidebarDivider, inspectorDivider: NSTrackingSeparatorToolbarItem
+    /// Follows the sidebar's divider.
+    private let sidebarDivider: NSTrackingSeparatorToolbarItem
     private var sidebarItem: NSToolbarItem!
     private var undoItem: NSToolbarItem!
     private var redoItem: NSToolbarItem!
     private var zoomItem: NSToolbarItem!
-    private var assetsItem: NSToolbarItem!
     private var inspectorItem: NSToolbarItem!
-    private var exportItem: NSToolbarItem!
+    private var exportItem: NSMenuToolbarItem!
     private var focusItem: NSToolbarItem!
-    private let exportButton = NSButton()
-    private let exportArrow = NSButton()
-    private let exportSpinner = NSProgressIndicator()
-    private let exportView = NSStackView()
-    private var knownCover = false
     /// The zoom group as one segment control: zoom out, the fit-or-percentage middle, zoom in.
     private let zoomControl = NSSegmentedControl()
 
     init(book: BookWindowController) {
         self.book = book
-        let split = book.sidebar.split.splitView
-        sidebarDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider, splitView: split, dividerIndex: 0)
-        inspectorDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.inspectorDivider, splitView: split, dividerIndex: 1)
+        sidebarDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider, splitView: book.sidebar.split.sidebarSplit, dividerIndex: 0)
         super.init()
-        sidebarItem = panelItem(IDs.sidebar, label: "Sidebar", symbol: "sidebar.leading", fallback: "sidebar.left",
+        sidebarItem = panelItem(IDs.sidebar, label: "Sidebar", symbol: "sidebar.leading",
                                 action: #selector(toggleSidebar),
                                 menu: PanelPreferences.modeMenu("Sidebar", target: book.sidebar,
                                                                 action: #selector(SidebarController.chooseMode(_:)), compactKey: "s"))
-        undoItem = buttonItem(IDs.undo, label: "Undo", symbol: "arrow.uturn.backward",
-                              fallback: "arrow.uturn.left", action: #selector(undoEdit))
-        redoItem = buttonItem(IDs.redo, label: "Redo", symbol: "arrow.uturn.forward",
-                              fallback: "arrow.uturn.right", action: #selector(redoEdit))
-        assetsItem = panelItem(IDs.assets, label: "Assets", symbol: "rectangle.bottomthird.inset.filled", fallback: "rectangle.split.3x1",
-                               action: #selector(toggleAssets),
-                               menu: PanelPreferences.modeMenu("Assets", target: book,
-                                                               action: #selector(BookWindowController.chooseAssetsMode(_:)), compactKey: "a"))
-        inspectorItem = panelItem(IDs.inspector, label: "Inspector", symbol: "sidebar.trailing", fallback: "sidebar.right",
+        undoItem = buttonItem(IDs.undo, label: "Undo", symbol: "arrow.uturn.backward", action: #selector(undoEdit))
+        redoItem = buttonItem(IDs.redo, label: "Redo", symbol: "arrow.uturn.forward", action: #selector(redoEdit))
+        inspectorItem = panelItem(IDs.inspector, label: "Inspector", symbol: "sidebar.trailing",
                                   action: #selector(toggleInspector),
                                   menu: PanelPreferences.modeMenu("Inspector", target: book.inspector,
                                                                   action: #selector(InspectorController.chooseMode(_:)), compactKey: "i"))
-        focusItem = buttonItem(IDs.focus, label: "Focus Mode", symbol: "arrow.up.left.and.arrow.down.right",
-                               fallback: "viewfinder", action: #selector(toggleFocusMode))
+        focusItem = buttonItem(IDs.focus, label: "Focus Mode", symbol: "arrow.up.left.and.arrow.down.right", action: #selector(toggleFocusMode))
         exportItem = makeExportItem()
         zoomItem = makeZoomItem()
         toolbar.delegate = self
@@ -78,36 +59,33 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         refreshState()
     }
 
-    /// Puts the toolbar on the window as a unified title bar. Only a document's window shows its title there (`BookDocument`).
+    /// Puts the toolbar on the window, in its title bar and with the small controls of the compact style. Only a document's window shows its title there (`BookDocument`).
     func attach(to window: NSWindow) {
         window.toolbar = toolbar
-        window.toolbarStyle = .unified
+        window.toolbarStyle = .unifiedCompact
         window.titleVisibility = .hidden
     }
 
     /// A bordered toolbar button with an SF Symbol, in the unified toolbar's own style.
-    private func buttonItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String,
-                            fallback: String, action: Selector) -> NSToolbarItem {
+    private func buttonItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, action: Selector) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         item.paletteLabel = label
         item.isBordered = true
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: label)!
+        item.image = Self.symbol(symbol, label)
         item.target = self
         item.action = action
         return item
     }
 
     /// A panel's button: a click toggles the panel, a long press opens its modes.
-    private func panelItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, fallback: String,
+    private func panelItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String,
                            action: Selector, menu: NSMenu) -> NSToolbarItem {
         let item = NSMenuToolbarItem(itemIdentifier: identifier)
         item.label = label
         item.paletteLabel = label
         item.isBordered = true
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: label)!
+        item.image = Self.symbol(symbol, label)
         item.target = self
         item.action = action
         // On a long press, as the system's own; the View menu has the same one. An arrow would not fit over a narrow sidebar.
@@ -116,48 +94,34 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         return item
     }
 
-    /// Export PDF: one button that exports what the book view shows, cancels while exporting (the spinner
-    /// replaces the icon), and — for a book with a cover — an arrow with the content and cover PDFs.
-    private func makeExportItem() -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: IDs.export)
+    /// Export PDF: a click exports what the book view shows, or cancels the export in flight, whose progress the status bar has;
+    /// the arrow has the content and the cover PDF.
+    private func makeExportItem() -> NSMenuToolbarItem {
+        let item = NSMenuToolbarItem(itemIdentifier: IDs.export)
         item.label = "Export PDF"
         item.paletteLabel = "Export PDF"
         item.isBordered = true
-        exportButton.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Export PDF")
-        exportButton.imagePosition = .imageOnly
-        exportButton.isBordered = false
-        exportButton.target = self
-        exportButton.action = #selector(exportClicked)
-        exportButton.translatesAutoresizingMaskIntoConstraints = false
-        exportSpinner.style = .spinning
-        exportSpinner.controlSize = .small
-        exportSpinner.isDisplayedWhenStopped = false
-        exportSpinner.translatesAutoresizingMaskIntoConstraints = false
-        exportButton.addSubview(exportSpinner)
-        exportArrow.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Export options")?
-            .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
-        exportArrow.imagePosition = .imageOnly
-        exportArrow.isBordered = false
-        exportArrow.target = self
-        exportArrow.action = #selector(exportArrowClicked)
-        exportArrow.toolTip = "Export options"
-        exportArrow.translatesAutoresizingMaskIntoConstraints = false
-        exportArrow.isHidden = false
-        exportView.orientation = .horizontal
-        exportView.alignment = .centerY
-        exportView.spacing = 0
-        exportView.addArrangedSubview(exportButton)
-        exportView.addArrangedSubview(exportArrow)
-        NSLayoutConstraint.activate([
-            exportButton.widthAnchor.constraint(equalToConstant: 34),
-            exportButton.heightAnchor.constraint(equalToConstant: 28),
-            exportArrow.widthAnchor.constraint(equalToConstant: 16),
-            exportArrow.heightAnchor.constraint(equalToConstant: 22),
-            exportSpinner.centerXAnchor.constraint(equalTo: exportButton.centerXAnchor),
-            exportSpinner.centerYAnchor.constraint(equalTo: exportButton.centerYAnchor),
-        ])
-        item.view = exportView
+        item.image = Self.symbol("square.and.arrow.up", "Export PDF")
+        item.target = self
+        item.action = #selector(exportClicked)
+        item.showsIndicator = true
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        for (title, action) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        item.menu = menu
         return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for (index, item) in menu.items.enumerated() { item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1) }
+    }
+
+    /// The items' symbols: lighter than the toolbar makes them by itself, and all of one size.
+    private static func symbol(_ name: String, _ label: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular, scale: .medium))
     }
 
     /// The zoom group: zoom out, the fit-or-percentage middle, zoom in. The middle returns to fit and, while
@@ -171,9 +135,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         zoomControl.segmentStyle = .texturedRounded
         zoomControl.trackingMode = .momentary
         zoomControl.setImage(
-            NSImage(systemSymbolName: "minus", accessibilityDescription: "Zoom Out"), forSegment: 0)
+            Self.symbol("minus", "Zoom Out"), forSegment: 0)
         zoomControl.setImage(
-            NSImage(systemSymbolName: "plus", accessibilityDescription: "Zoom In"), forSegment: 2)
+            Self.symbol("plus", "Zoom In"), forSegment: 2)
         zoomControl.setImage(Self.zoomLabel("Fit", accent: false), forSegment: 1)
         zoomControl.setWidth(58, forSegment: 1)
         zoomControl.setToolTip("Zoom Out (⌘−)", forSegment: 0)
@@ -191,8 +155,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         identifiers(isRail: false)
     }
     private func identifiers(isRail: Bool) -> [NSToolbarItem.Identifier] {
-        (isRail ? [IDs.sidebarDivider, IDs.sidebar, .space] : [IDs.sidebar, IDs.sidebarDivider]) + [IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace,
-            IDs.export, IDs.focus, IDs.assets, IDs.inspectorDivider, .flexibleSpace, IDs.inspector]
+        (isRail ? [IDs.sidebarDivider, IDs.sidebar] : [IDs.sidebar, IDs.sidebarDivider])
+            + [.flexibleSpace, IDs.undo, IDs.redo, IDs.zoom, IDs.export, .space, IDs.focus, IDs.inspector]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -209,8 +173,6 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
         case IDs.zoom: return zoomItem
         case IDs.export: return exportItem
         case IDs.focus: return focusItem
-        case IDs.assets: return assetsItem
-        case IDs.inspectorDivider: return inspectorDivider
         case IDs.inspector: return inspectorItem
         default: return nil
         }
@@ -219,7 +181,6 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     // MARK: - Actions
 
     @objc func toggleSidebar() { book.sidebar.toggle() }
-    @objc func toggleAssets() { book.toggleAssetStrip() }
     @objc func toggleInspector() { book.inspector.toggle() }
     @objc func toggleFocusMode() { book.toggleFocusMode() }
     /// Exports the content PDF, or cancels the export in flight.
@@ -228,33 +189,16 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     }
     @objc func exportContent() { book.jobs.export(cover: false) }
     @objc func exportCover() { book.jobs.export(cover: true) }
-    @objc private func exportArrowClicked() {
-        let menu = makeExportMenu()
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: exportArrow.bounds.height + 2), in: exportArrow)
-    }
-
-    private func makeExportMenu() -> NSMenu {
-        let menu = NSMenu()
-        let content = menu.addItem(withTitle: "Export Content PDF…", action: #selector(exportContent), keyEquivalent: "")
-        let cover = menu.addItem(withTitle: "Export Cover PDF…", action: #selector(exportCover), keyEquivalent: "")
-        content.target = self
-        cover.target = self
-        content.isEnabled = book.jobs.canExport(cover: false)
-        cover.isEnabled = book.jobs.canExport(cover: true)
-        return menu
-    }
-
     private var openMenu: NSMenu?
 
-    /// For checks and captures: pops up a toolbar button's menu (`sidebar`, `assets`, `inspector`, `export`) and
+    /// For checks and captures: pops up a toolbar button's menu (`sidebar`, `inspector`, `export`) and
     /// returns the anchor's rect in window coordinates; nil when the item has no view to anchor on.
     func popUpMenu(_ id: String) -> NSRect? {
         let menu: NSMenu?, anchor: NSView?
         switch id {
         case "sidebar": menu = (sidebarItem as? NSMenuToolbarItem)?.menu; anchor = toolbarView(tipPrefix: "Sidebar")
-        case "assets": menu = (assetsItem as? NSMenuToolbarItem)?.menu; anchor = toolbarView(tipPrefix: "Assets")
         case "inspector": menu = (inspectorItem as? NSMenuToolbarItem)?.menu; anchor = toolbarView(tipPrefix: "Inspector")
-        case "export": menu = makeExportMenu(); anchor = exportArrow.isHidden ? exportButton : exportArrow
+        case "export": menu = exportItem.menu; anchor = toolbarView(tipPrefix: "Export")
         default: return nil
         }
         guard let menu, let anchor else { return nil }
@@ -273,9 +217,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     func menuTitles(_ id: String) -> [String]? {
         switch id {
         case "sidebar": return (sidebarItem as? NSMenuToolbarItem)?.menu.items.map(\.title)
-        case "assets": return (assetsItem as? NSMenuToolbarItem)?.menu.items.map(\.title)
         case "inspector": return (inspectorItem as? NSMenuToolbarItem)?.menu.items.map(\.title)
-        case "export": return makeExportMenu().items.map(\.title)
+        case "export": return exportItem.menu.items.map(\.title)
         default: return nil
         }
     }
@@ -331,10 +274,14 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     private var canUndo: Bool { !editInFlight && (book.editing?.canUndo ?? book.sidebar.state?.canUndo ?? false) }
     private var canRedo: Bool { !editInFlight && (book.editing?.canRedo ?? book.sidebar.state?.canRedo ?? false) }
 
+    /// The export button exports the content PDF, or cancels the export in flight.
+    private var canExport: Bool { book.jobs.exporting || book.jobs.canExport(cover: false) }
+
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
         case IDs.undo: return canUndo
         case IDs.redo: return canRedo
+        case IDs.export: return canExport
         default: return true
         }
     }
@@ -375,33 +322,29 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
 
         let jobs = book.jobs
         let exporting = jobs.exporting
-        exportButton.image = exporting ? nil : NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Export PDF")
-        if exporting { exportSpinner.startAnimation(nil) } else { exportSpinner.stopAnimation(nil) }
-        let hasCover = jobs.info?.hasCover == true
-        // The menu arrow is always visible, like Electron's export ▾ menu; its items disable while exporting or
-        // when the book cannot export. The button itself exports the content PDF, or cancels the export in flight.
-        exportArrow.isHidden = false
-        exportButton.isEnabled = exporting || jobs.canExport(cover: false)
-        exportArrow.isEnabled = !exporting && jobs.canExport(cover: false)
-        exportArrow.toolTip = hasCover ? "Export options: content or cover PDF" : "Export options"
-        exportButton.toolTip = exporting ? "Cancel export" : "Export PDF (⌘E)"
-        knownCover = hasCover
+        if exporting != showsExporting {
+            showsExporting = exporting
+            exportItem.image = exporting ? Self.symbol("xmark", "Cancel Export") : Self.symbol("square.and.arrow.up", "Export PDF")
+        }
+        exportItem.isEnabled = canExport
+        exportItem.toolTip = exporting ? "Export: cancel" : "Export PDF (⌘E)"
 
         let focused = book.isFocusMode
-        focusItem.image = NSImage(systemSymbolName: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                                  accessibilityDescription: "Focus Mode")
+        focusItem.image = Self.symbol(focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", "Focus Mode")
         focusItem.toolTip = focused ? "Leave Focus Mode (⌥⌘0)" : "Focus Mode (⌥⌘0)"
 
         placeSidebarItem()
         sidebarItem.toolTip = "Sidebar: \(book.sidebar.mode.title) (⌃⌘S)"
-        assetsItem.toolTip = "Assets: \(book.assetsMode.title) (⌃⌘A)"
         inspectorItem.toolTip = "Inspector: \(book.inspector.mode.title) (⌃⌘I)"
     }
+
     /// The sidebar's button is above it, or beside it while it is a rail, which only the window's own buttons fit over.
     /// It stays there when the rail is hidden: the toolbar keeps the width of a rail for what is above a hidden sidebar.
     private func placeSidebarItem() {
-        let wanted = identifiers(isRail: book.sidebar.isRail)
+        let isRail = book.sidebar.isRail, wanted = identifiers(isRail: isRail)
         guard toolbar.itemIdentifiers != wanted else { return }
+        // Beside the sidebar it comes before the book's name.
+        sidebarItem.isNavigational = isRail
         // All at once and without an animation: a button that moves by itself leaves its neighbours where they were.
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
@@ -429,15 +372,15 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
                                             "outEnabled": zoomControl.isEnabled(forSegment: 0),
                                             "inEnabled": zoomControl.isEnabled(forSegment: 2),
                                             "fitEnabled": zoomControl.isEnabled(forSegment: 1)]),
-            entry("export", exportItem, extra: ["exporting": book.jobs.exporting, "arrow": !exportArrow.isHidden,
-                                                "buttonEnabled": exportButton.isEnabled]),
+            entry("export", exportItem, extra: ["exporting": book.jobs.exporting, "arrow": exportItem.showsIndicator,
+                                                "buttonEnabled": exportItem.isEnabled]),
             entry("focus", focusItem, extra: ["on": book.isFocusMode]),
-            entry("assets", assetsItem),
             entry("inspector", inspectorItem),
         ]
     }
 
     private var zoomText = "Fit"
+    private var showsExporting = false
     private var zoomFitted = true
 
     /// The middle segment's label as an image, so the percentage can wear the accent colour: a segmented

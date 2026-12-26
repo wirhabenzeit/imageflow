@@ -705,7 +705,7 @@ final class TestControl {
         reply(["status": book.status.stringValue,
                "position": book.statusBar.positionText,
                "busy": StatusBarView.workInProgress(book),
-               "items": book.windowToolbar.testState,
+               "items": book.windowToolbar.testState, "assetsToggle": book.statusBar.assetsToggleState,
                "window": [Double(book.window.frame.width), Double(book.window.frame.height)],
                "toolbarRect": rect(toolbar), "statusBarRect": rect(bar), "zoomRect": rect(zoom),
                "statusFieldRect": rect(book.statusBar.fieldRect), "spinnerRect": rect(book.statusBar.spinnerRect),
@@ -864,7 +864,7 @@ final class TestControl {
             if let format = command["format"] as? String { section.onChangeFormat?(format) }
         case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
         case "toggle": sidebar.toggle()
-        case "divider": if let width = command["width"] as? Double { sidebar.split.splitView.setPosition(width, ofDividerAt: 0); sidebar.split.sidebar.noteWidth() }
+        case "divider": if let width = command["width"] as? Double { sidebar.split.sidebarSplit.setPosition(width, ofDividerAt: 0); sidebar.split.sidebar.noteWidth() }
         case "key":
             sidebar.focus()
             if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
@@ -1003,7 +1003,7 @@ final class TestControl {
                 return reply(["error": "no chip " + (command["label"] as? String ?? "")])
             }
         case "toggle":
-            book.toggleAssetStrip()
+            book.statusBar.clickAssetsToggle()
         case "drop":
             guard let browser = book.browser, browser.alphaValue >= 0.5, let id = command["id"] as? String else {
                 return reply(["error": "drop needs a live editor and an asset id"])
@@ -1597,8 +1597,8 @@ final class TestControl {
                 }
                 break
             }
-            let split = sidebar.split.splitView
             let index = panel == "inspector" ? 1 : 0
+            let split = index == 0 ? sidebar.split.sidebarSplit : sidebar.split.inspectorSplit
             let thickness = split.dividerThickness
             let from = index == 0 ? sidebar.occupiedWidth + thickness / 2
                 : split.bounds.width - inspector.occupiedWidth - thickness / 2
@@ -1674,6 +1674,7 @@ final class TestControl {
             "assets": ["mode": book.assetsMode.rawValue, "height": book.assetStrip.isHidden ? 0 : book.assetStrip.frame.height,
                        "compact": book.assetStrip.compact],
             "canvasWidth": book.canvas.frame.width, "canvasHeight": book.canvas.frame.height,
+            "assetsWidth": book.assetStrip.frame.width, "inspectorHeight": inspector.pane.frame.height, "sidebarHeight": sidebar.split.sidebar.item.viewController.view.frame.height,
             "windowNumber": book.window.windowNumber,
             "aligned": book.canvas.document.sheetFrames.indices.contains(book.requested)
                 && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),

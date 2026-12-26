@@ -322,7 +322,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private var shownTextCount = 0
     private var shownFileCount = 0
 
-    private let backgroundView = NSVisualEffectView()
+    private let backgroundView = NSBox()
     private let topBorder = NSBox()
     private let barView = NSView()
     private let segmentedControl = NSSegmentedControl()
@@ -378,9 +378,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     private func configureView() {
         backgroundView.translatesAutoresizingMaskIntoConstraints = false
-        backgroundView.material = .sidebar
-        backgroundView.blendingMode = .behindWindow
-        backgroundView.state = .followsWindowActiveState
+        // One surface with the status bar below it.
+        (backgroundView.boxType, backgroundView.borderWidth, backgroundView.cornerRadius, backgroundView.fillColor) = (.custom, 0, 0, .windowBackgroundColor)
         addSubview(backgroundView)
 
         topBorder.translatesAutoresizingMaskIntoConstraints = false
