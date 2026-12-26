@@ -57,11 +57,22 @@ public struct MarkdownPreview: Equatable, Sendable {
     }
 }
 
+extension MarkdownPreview {
+    /// Without what comes after so many blocks.
+    func beginning(_ count: Int) -> MarkdownPreview {
+        var start = self
+        start.blocks = Array(blocks.prefix(count))
+        return start
+    }
+}
+
 struct MarkdownPreviewView: View {
     let preview: MarkdownPreview
+    /// In a side panel, where it is no more than the look of the text and cannot be selected.
+    var isSmall = false
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: isSmall ? 6 : 10) {
             ForEach(preview.blocks) { block in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let marker = block.marker { Text(marker).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 16, alignment: .trailing) }
@@ -72,12 +83,17 @@ struct MarkdownPreviewView: View {
                 .overlay(alignment: .leading) { if block.quotes > 0 { Capsule().fill(.tertiary).frame(width: 3) } }
             }
         }
-        .textSelection(.enabled)
+        .modifier(Selectable(isOn: !isSmall))
     }
+    private struct Selectable: ViewModifier {
+        let isOn: Bool
+        func body(content: Content) -> some View { if isOn { content.textSelection(.enabled) } else { content } }
+    }
+    private func heading(_ level: Int) -> Font { isSmall ? (level == 1 ? .headline : .subheadline) : level == 1 ? .title : level == 2 ? .title2 : .title3 }
     @ViewBuilder private func content(_ block: MarkdownPreview.Block) -> some View {
         switch block.kind {
         case .heading(let level):
-            Text(block.text).font((level == 1 ? Font.title : level == 2 ? .title2 : .title3).weight(.semibold)).padding(.top, level < 3 ? 6 : 2).accessibilityAddTraits(.isHeader)
+            Text(block.text).font(heading(level).weight(.semibold)).padding(.top, level < 3 ? 6 : 2).accessibilityAddTraits(.isHeader)
         case .paragraph: Text(block.text).lineSpacing(3)
         case .code: Text(block.text).font(.callout.monospaced()).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
         case .rule: Divider()

@@ -17,6 +17,7 @@ extension BookWindowController {
                 ServiceProgress(text: $0.stage == .preparing ? "Preparing original \(min($0.done + 1, $0.total)) of \($0.total)…" : "Copying \($0.done) of \($0.total) into the book…", done: $0.done, total: $0.total,
                                 cancel: $0.stage != .importing)
             }
+            self?.assetManager?.show(progress: self?.jobs.importing?.text)
         }
         editing.pictures?.onRenamed = { [weak editing] found in Task { await editing?.follow(found) } }
         editing.pictures?.onFollowed = { [weak self, weak editing] in

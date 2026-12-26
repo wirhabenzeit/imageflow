@@ -980,7 +980,7 @@ final class TestControl {
             if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
             strip.setViewOptions(options)
         case "select":
-            strip.select(ids: command["ids"] as? [String] ?? [])
+            strip.select(ids: command["ids"] as? [String] ?? [], chooses: true)
         case "shot":
             // The strip as drawn, for the visual comparisons.
             guard let path = command["path"] as? String else { return reply(["error": "shot needs a path"]) }
@@ -1464,6 +1464,19 @@ final class TestControl {
                 return reply(["error": "set needs a key and a value"])
             }
             form.onChangeParameter?(Self.address(key, command["scope"], in: form.state), value, form.basis)
+        case "assetField":
+            // Types into a field of the selected asset; `commit` leaves the field, `revert` presses its button.
+            guard let field = inspector.sections.asset.fields.first(where: { $0.key == command["key"] as? String }) else { return reply(["error": "no such field of an asset"]) }
+            if let text = command["text"] as? String { field.text = text }
+            if command["commit"] as? Bool == true { field.commit() }
+            if command["revert"] as? Bool == true { field.revert() }
+        case "assetAct":
+            guard let title = command["title"] as? String, let action = inspector.sections.asset.actions.first(where: { $0.title == title }) else { return reply(["error": "no such button"]) }
+            inspector.sections.asset.act(action.action)
+        case "assetGoTo": inspector.sections.asset.onGoTo?(command["sheet"] as? Int ?? 0)
+        case "assetSyntax":
+            guard let id = inspector.sections.asset.item?.source else { return reply(["error": "no asset"]) }
+            inspector.sections.asset.onDialect?(id, command["value"] as? String)
         case "setSelected":
             // The selected-photo section's own commit path for a box or attached field, named by its key (or path).
             guard let raw = command["value"], let value = Self.value(raw) else {
@@ -1585,6 +1598,15 @@ final class TestControl {
         ]
         selectedPhoto["captionButton"] = selected.captionTitle ?? NSNull()
         value["selectedPhoto"] = selectedPhoto
+        let asset = inspector.sections.asset
+        var isCopy = false, dialect: String?
+        if case .text(let text, let own, _) = asset.details { (isCopy, dialect) = (text?.isCopy == true, own) }
+        value["asset"] = [
+            "visible": inspector.sections.showsAsset, "height": inspector.sections.showsAsset ? asset.height : 0, "id": asset.item?.id ?? NSNull(), "name": asset.item?.name ?? NSNull(), "problem": asset.item?.problem ?? NSNull(),
+            "facts": Dictionary(asset.facts.map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first }), "actions": asset.actions.map(\.title), "isCopy": isCopy, "syntax": TextDialect.label(dialect),
+            "places": asset.item?.places.map { [$0.label, $0.layout ?? "", $0.isAside ? "aside" : ""] } ?? [],
+            "fields": Dictionary(uniqueKeysWithValues: asset.fields.map { ($0.key, ["text": $0.text, "placeholder": $0.placeholder, "changed": $0.isChanged] as [String: Any]) }),
+        ] as [String: Any]
         if let sheet = inspector.inspectorSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
         reply(value)
     }

@@ -112,6 +112,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var filesOpened: [String] = []
     /// The windows in which its texts are edited.
     lazy var textEditors = TextEditors(self)
+    /// Manage Assets, once it was opened.
+    private(set) var assetManager: ManageAssetsWindow?
+    @objc func manageAssets() {
+        guard editing != nil else { return refuseUnsupported() }
+        if assetManager == nil { assetManager = ManageAssetsWindow(self) }
+        assetManager?.showWindow(nil)
+    }
+    /// The window that a command came from, which is to ask what it needs to know: Manage Assets or the book's own.
+    var askingWindow: NSWindow { assetManager.flatMap { $0.asks ? $0.window : nil } ?? window }
     /// Observable workspace chrome state shared between the status bar and toolbar.
     let chrome = BookChromeState()
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
@@ -534,6 +543,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if editing != nil {
             assetStrip.editsAwayTexts = true
             assetStrip.programOf = { [weak self] in self?.program(of: $0) }
+            assetStrip.onChoose = { [weak self] in
+                guard let self else { return }
+                inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.activeTab)
+            }
             assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
             assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map { Self.key($0.kind, $0.id) }) }
             assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }
@@ -565,27 +578,20 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then the service removes the entries
     /// and clears their placements as one undoable step, as the Electron asset menu's removal does.
     func removeAssets(kind: AssetKind, ids: [String]) {
-        guard !ids.isEmpty, let state = assets else { return }
-        let placed: [String] = ids.compactMap { id in
-            switch kind {
-            case .photo: state.photos.first { $0.id == id }.flatMap { $0.unused ? nil : $0.title }
-            case .text: state.texts.first { $0.id == id }.flatMap { $0.unused ? nil : $0.title.isEmpty ? $0.fileName : $0.title }
-            case .file: state.files?.first { $0.id == id }.flatMap { $0.unused ? nil : $0.fileName }
-            }
-        }
-        let run = { [weak self] in
-            self?.removeSources(ids.map { Self.key(kind, $0) })
-        }
-        guard !placed.isEmpty else { run(); return }
+        guard let items = assets?.items else { return }
+        removeAssets(ids.compactMap { id in items.first { $0.kind == kind && $0.source == id } })
+    }
+    func removeAssets(_ items: [AssetItem]) {
+        guard !items.isEmpty else { return }
+        let placed = items.filter { !$0.isUnused }, run = { [weak self] in self?.removeSources(items.map(\.id)) ?? () }
+        guard !placed.isEmpty else { return run() }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = ids.count == 1 ? "Remove “\(placed[0])” from the book?" : "Remove \(ids.count) assets from the book?"
-        alert.informativeText = "\(placed.count == 1 ? "It is" : "\(placed.count) of them are") placed in the book. Removing takes it out of those places. Undo brings it back."
+        alert.messageText = items.count == 1 ? "Remove “\(placed[0].name)” from the book?" : "Remove \(items.count) assets from the book?"
+        alert.informativeText = "\(items.count == 1 ? "It is" : placed.count == 1 ? "One of them is" : "\(placed.count) of them are") placed in the book. Removing takes \(placed.count == 1 ? "it" : "them") out of those places. Undo brings everything back."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { run() }
-        }
+        alert.beginSheetModal(for: askingWindow) { if $0 == .alertFirstButtonReturn { run() } }
     }
 
     /// Rename… for a text or file the book owns (C-13): its stored copy keeps its ID prefix and extension, the
@@ -631,7 +637,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { response in
+        alert.beginSheetModal(for: askingWindow) { response in
             let name = field.stringValue.trimmingCharacters(in: .whitespaces)
             if response == .alertFirstButtonReturn, !name.isEmpty { done(name) }
         }
@@ -877,7 +883,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             copyIntoBook.centerYAnchor.constraint(equalTo: accessory.centerYAnchor)
         ])
         panel.accessoryView = accessory
-        panel.beginSheetModal(for: window) { [weak self] response in
+        panel.beginSheetModal(for: askingWindow) { [weak self] response in
             guard let self, response == .OK, !panel.urls.isEmpty else { return }
             self.importFiles(paths: panel.urls.map(\.path), mode: copyIntoBook.state == .on ? "copy" : "link")
         }
@@ -1044,7 +1050,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         case .file:
             panel.allowedContentTypes = (assets?.fileTypes ?? []).compactMap { UTType(filenameExtension: String($0.dropFirst())) }
         }
-        panel.beginSheetModal(for: window) { [weak self] response in
+        panel.beginSheetModal(for: askingWindow) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.locateAsset(Self.key(kind, id), at: url.path)
         }
@@ -1059,7 +1065,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.treatsFilePackagesAsDirectories = true
-        panel.beginSheetModal(for: window) { [weak self] response in
+        panel.beginSheetModal(for: askingWindow) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.locateMissing(in: url.path)
         }
@@ -1148,6 +1154,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             assets.addItem(.separator())
             MainMenu.add("Copy into Book…", #selector(copyChosenIntoBook), to: assets).target = self
             MainMenu.add("Copy All into Book…", #selector(copyAllIntoBook), to: assets).target = self
+            assets.addItem(.separator())
+            MainMenu.add("Manage Assets…", #selector(manageAssets), to: assets).target = self
         }
         menu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu = assets
     }
@@ -1173,7 +1181,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let detail { alert.informativeText = detail }
         for (title, _) in buttons { alert.addButton(withTitle: title) }
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
+        alert.beginSheetModal(for: askingWindow) { response in
             let chosen = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             if buttons.indices.contains(chosen) { buttons[chosen].1() }
         }
@@ -1205,9 +1213,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         canvas.document.integralSheetFrames = !presentation.usesDocumentSurface
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
         canvas.document.onSelect = { [weak self] index, point in
+            self?.inspector?.asset.hide()
             self?.select(index, at: point)
         }
-        canvas.document.onArrowKey = { [weak self] in self?.step($0) }
+        canvas.document.onArrowKey = { [weak self] in
+            self?.inspector?.asset.hide()
+            self?.step($0)
+        }
         if engine.forwardsClicks {
             // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
             canvas.document.onSelectedClick = { [weak self] index, point in
@@ -1277,6 +1289,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     func report(_ message: String) {
         statusBar.report(message)
+        assetManager?.note(message)
         // The report may name a state the chrome shows: work in flight, a new spread, a new revision.
         refreshChrome()
         fputs(message + "\n", stderr)
@@ -1678,6 +1691,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func apply(assets next: AssetState) {
         assets = next
         assetStrip.apply(next)
+        assetManager?.refresh()
         showImported()
         askForPhotosAccessIfNeeded(next)
         inspector?.refreshPhotoChoices()
@@ -2430,6 +2444,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         opening?.cancel()
         bookPresentation?.end()
         textEditors.end()
+        assetManager?.close()
         jobs.end()
         editing?.end()
         previewsDue?.cancel()

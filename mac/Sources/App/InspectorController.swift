@@ -15,6 +15,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// What the split view holds.
     let pane: InspectorPane
     let kept: InspectorKept
+    let asset: InspectorAsset
     /// Its place in the window.
     private var side: SidePane!
     /// The sheet whose layouts the picker state describes — the sheet a clicked choice switches.
@@ -64,6 +65,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     init(_ book: BookWindowController) {
         self.book = book
         kept = InspectorKept(book, sections)
+        asset = InspectorAsset(book, sections)
         pane = InspectorPane(sections, picker: layoutPicker)
         super.init()
         for fold in [sections.layouts, sections.contents.fold] { fold.onChange = { [weak self] in self?.tilesMayBeDue() } }
@@ -217,6 +219,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         } else {
             next = nil
         }
+        // An editor on the sheet is open.
+        if state.kind != .none { asset.hide() }
         guard next != photoSelection else { return }
         if book.editing != nil { sections.photo.commitPending() }
         photoSelection = next
@@ -256,6 +260,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Rebuilds the photo picker when the asset strip's photos change.
     func refreshPhotoChoices() {
         sections.photo.reloadPhotoChoices()
+        asset.refresh()
         sections.contents.reloadPhotos()
         kept.refresh()
     }
@@ -479,6 +484,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.parameters.commitPending()
         book.sidebar.list.bookSettings.commitPending()
         sections.photo.commitPending()
+        sections.asset.commitPending()
     }
 
     /// The value the Inspector shows for the parameter, as the book last had it.
@@ -513,6 +519,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
         if let typed = sections.photo.uncommittedEdit { return Self.notSent(typed.value, label: typed.field.label) }
+        if let typed = sections.asset.uncommitted { return Self.notSent(.text(ExactString(typed.value)), label: typed.field.label) }
         return nil
     }
     private static func loss(of value: Value, for target: ParameterAddress, label: String, old: Value?, spread: String, page: String?) -> LostRequest<ParameterValue> {

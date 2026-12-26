@@ -38,6 +38,8 @@ public struct AssetFilter: Equatable, Codable, Sendable {
     public var favoritesOnly: Bool
     /// Providers whose assets show; empty shows all.
     public var sources: Set<String>
+    /// Only those that cannot be had, or are not as their library has them.
+    public var needsAttention = false
 
     public init(placement: Placement = .all, minRating: Int = 0, flag: Flag = .any,
                 colors: Set<AssetColorLabel> = [], favoritesOnly: Bool = false, sources: Set<String> = []) {
@@ -90,6 +92,7 @@ public struct AssetFilter: Equatable, Codable, Sendable {
         case .unused: parts.append("Unused")
         case .placed: parts.append("Used")
         }
+        if needsAttention { parts.append("Needs Attention") }
         if !sources.isEmpty { parts.append(Self.orderedSources(Array(sources)).map(Self.sourceTitle).joined(separator: ", ")) }
         if kind == .photo {
             if minRating > 0 { parts.append(String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : "")) }
@@ -124,51 +127,35 @@ public struct AssetFilter: Equatable, Codable, Sendable {
     /// The chips of this filter, in the popover's order (photo-filter.ts `filterChips`).
     public func chips(for kind: AssetKind) -> [Chip] {
         var chips: [Chip] = []
+        func add(_ key: String, _ label: String, _ title: String, origins: [String]? = nil, _ change: (inout AssetFilter) -> Void) {
+            var rest = self
+            change(&rest)
+            chips.append(Chip(key: key, label: label, title: title, origins: origins, remove: rest))
+        }
         switch placement {
         case .all: break
-        case .unused:
-            chips.append(Chip(key: "placement", label: "Unused", title: "Only \(kind.nounPlural) not placed in the book",
-                              origins: nil, remove: AssetFilter(placement: .all, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
-        case .placed:
-            chips.append(Chip(key: "placement", label: "Used", title: "Only \(kind.nounPlural) placed in the book",
-                              origins: nil, remove: AssetFilter(placement: .all, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
+        case .unused: add("placement", "Unused", "Only \(kind.nounPlural) not placed in the book") { $0.placement = .all }
+        case .placed: add("placement", "Used", "Only \(kind.nounPlural) placed in the book") { $0.placement = .all }
         }
+        if needsAttention { add("attention", "Needs Attention", "Only \(kind.nounPlural) that are missing, cannot be reached or are out of date") { $0.needsAttention = false } }
         if !sources.isEmpty {
-            let ordered = Self.orderedSources(Array(sources))
-            chips.append(Chip(key: "sources", label: ordered.map(Self.sourceTitle).joined(separator: ", "),
-                              title: "Only \(kind.nounPlural) from " + ordered.map(Self.sourceTitle).joined(separator: ", "),
-                              origins: ordered,
-                              remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                colors: colors, favoritesOnly: favoritesOnly, sources: [])))
+            let ordered = Self.orderedSources(Array(sources)), names = ordered.map(Self.sourceTitle).joined(separator: ", ")
+            add("sources", names, "Only \(kind.nounPlural) from " + names, origins: ordered) { $0.sources = [] }
         }
         if kind == .photo {
             if minRating > 0 {
-                chips.append(Chip(key: "rating", label: String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : ""),
-                                  title: "Photos with \(minRating) star\(minRating == 1 ? "" : "s")\(minRating < 5 ? " or more" : "")",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: 0, flag: flag,
-                                    colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
+                add("rating", String(repeating: "★", count: minRating) + (minRating < 5 ? "+" : ""),
+                    "Photos with \(minRating) star\(minRating == 1 ? "" : "s")\(minRating < 5 ? " or more" : "")") { $0.minRating = 0 }
             }
             if flag != .any {
                 let label = flag == .picked ? "Picked" : flag == .rejected ? "Rejected" : "Not Rejected"
-                chips.append(Chip(key: "flag", label: label,
-                                  title: "Only \(flag == .picked ? "picked" : flag == .rejected ? "rejected" : "not rejected") photos",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: .any,
-                                    colors: colors, favoritesOnly: favoritesOnly, sources: sources)))
+                add("flag", label, "Only \(label.lowercased()) photos") { $0.flag = .any }
             }
             if !colors.isEmpty {
-                let names = AssetColorLabel.allCases.filter(colors.contains)
-                chips.append(Chip(key: "colors", label: names.map(\.title).joined(separator: ", "),
-                                  title: "Photos with a \(names.map(\.title).joined(separator: " or ").lowercased()) label",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                    colors: [], favoritesOnly: favoritesOnly, sources: sources)))
+                let names = AssetColorLabel.allCases.filter(colors.contains).map(\.title)
+                add("colors", names.joined(separator: ", "), "Photos with a \(names.joined(separator: " or ").lowercased()) label") { $0.colors = [] }
             }
-            if favoritesOnly {
-                chips.append(Chip(key: "favorites", label: "Favorites", title: "Favorite photos only",
-                                  origins: nil, remove: AssetFilter(placement: placement, minRating: minRating, flag: flag,
-                                    colors: colors, favoritesOnly: false, sources: sources)))
-            }
+            if favoritesOnly { add("favorites", "Favorites", "Favorite photos only") { $0.favoritesOnly = false } }
         }
         return chips
     }

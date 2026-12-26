@@ -17,7 +17,7 @@ public struct FileToCopy: Equatable, Sendable {
 struct BookImport: Sendable {
     /// In the book's folder.
     private let staging: String
-    private let paths: [String]
+    let paths: [String]
     private let record: String
 
     private static let stagingName = "import-", stem = #"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"#

@@ -33,7 +33,7 @@ struct SourceSearch: Sendable {
         let found = FoundOriginal(kind: kind, id: id, path: actual, accept: kind == .file ? accept : nil)
         if kind == .file, accept?.contains(FileName.type(actual)) != true { throw SourceProblem("Choose a file with an extension accepted by the parameter.") }
         let file: FileSource.Found
-        do { file = try FileSource(kind, id, path: actual, isLinked: true).find(in: folder, approvals.adding(found)).get() } catch { throw SourceProblem((error as? PictureProblem)?.text ?? error.localizedDescription) }
+        do { file = try FileSource(kind, id, path: actual, isLinked: true).find(in: folder, approvals.adding(found)).get() } catch { throw SourceProblem(error.text) }
         if kind == .photo {
             do { _ = try PhotoFile.read(file.file, into: store) } catch { throw SourceProblem((error as? PictureProblem)?.text ?? error.localizedDescription) }
         } else if access(actual, R_OK) != 0 { throw SourceProblem("Access denied") }

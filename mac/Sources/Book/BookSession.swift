@@ -1215,6 +1215,42 @@ public actor BookSession {
         try? await replaceResources { own.takeBack(in: $0.path) }
     }
 
+    /// What keeps a file of the folder: the book as it is, on disk and when it was opened, what Undo and Redo can bring back, and copies that the book does not list yet.
+    /// nil while it is not settled what the book is.
+    private func filesInUse() -> (manifests: [Data], paths: Set<String>)? {
+        guard !closed, pull == nil, outside == nil, writing == nil, interrupted == nil else { return nil }
+        let steps = history.reachable, listed = [snapshot.documents, disk.documents, opened].flatMap { documents in BookPath.manifests.compactMap { documents[$0] } }
+        return (listed + steps.manifests, steps.paths.union(imports.flatMap(\.paths)).union(leaving))
+    }
+    /// The files that the book does not use any more, the largest first; none while that cannot be told.
+    public func unusedFiles() async -> [UnusedFile] {
+        guard access == .edit else { return [] }
+        await files.enter(self)
+        defer { files.leave() }
+        guard let used = filesInUse() else { return [] }
+        let folder = snapshot.folder.path
+        return (try? await offMain { try UnusedFile.find(in: folder, manifests: used.manifests, used: used.paths) }) ?? []
+    }
+    /// Gives those that are still unused, and as they were listed, to `trash`, which moves a file to the Trash. It is looked again while no edit is made and nothing is saved.
+    /// No step of Undo: they are in the Trash.
+    public func remove(unused listed: [UnusedFile], trash: @escaping @Sendable (URL) throws -> Void) async throws -> UnusedFile.Removed {
+        guard access == .edit else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
+        await files.enter(self)
+        defer { files.leave() }
+        guard !closed else { throw BookError.closed }
+        if let pull { throw pull.problem }
+        let folder = try await locate().path
+        await edits.enter(self)
+        let removed: UnusedFile.Removed
+        do {
+            defer { edits.leave() }
+            guard let used = filesInUse() else { throw BookError.invalidChange("The book is being changed. Try again in a moment.") }
+            removed = try await offMain { try UnusedFile.remove(listed, in: folder, manifests: used.manifests, used: used.paths, trash: trash) }
+        }
+        await look()
+        return removed
+    }
+
     /// A file in `files/` and the copy of it under another name, as both were when it was made.
     public struct SecondName: Sendable { let old: String, new: String, digest: String }
 

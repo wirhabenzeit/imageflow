@@ -17,6 +17,25 @@ final class BookStripTests: XCTestCase {
         return try LiveBook.withoutTemplate(project: Array(project.utf8), photos: Array(photos.utf8)).sources(knowsLayouts: false)
     }
 
+    func testTheKeysThatSelect() throws {
+        func moved(_ move: AssetListing.Move, _ extending: Bool, _ selected: [Int], _ reach: (Int, Int)? = nil) -> [Int]? {
+            AssetListing.moved(move, extending: extending, in: 5, selected: selected, reach: reach.map { (from: $0.0, to: $0.1) }).map { [$0.from, $0.to] }
+        }
+        XCTAssertEqual(moved(.by(1), false, []), [0, 0])
+        XCTAssertEqual(moved(.by(-1), false, []), [4, 4])
+        XCTAssertEqual(moved(.by(1), false, [1, 2]), [3, 3])
+        XCTAssertEqual(moved(.by(-1), false, [1, 2]), [0, 0])
+        XCTAssertEqual(moved(.by(1), false, [4]), [4, 4])
+        // Out and back again, past the tile it began with.
+        XCTAssertEqual(moved(.by(1), true, [2]), [2, 3])
+        XCTAssertEqual(moved(.by(-1), true, [2, 3], (2, 3)), [2, 2])
+        XCTAssertEqual(moved(.by(-1), true, [2], (2, 2)), [2, 1])
+        XCTAssertEqual(moved(.last, true, [1, 2], (2, 1)), [2, 4])
+        XCTAssertEqual(moved(.first, true, [2]), [2, 0])
+        XCTAssertEqual(moved(.last, false, [2]), [4, 4])
+        XCTAssertNil(AssetListing.moved(.last, extending: false, in: 0, selected: [], reach: nil))
+    }
+
     func testTheStateOfEveryTile() throws {
         var ready = PictureDetails(.available), gone = PictureDetails(.missing, problem: "Not there."), elsewhere = PictureDetails(.unapproved, problem: "No.")
         (ready.width, ready.height, ready.title, ready.captured) = (300, 200, "Its library's", "2026-01-01T00:00:00")

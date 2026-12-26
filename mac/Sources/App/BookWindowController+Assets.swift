@@ -24,8 +24,8 @@ extension BookWindowController {
             + assets.fileList.map { CopyQuestion.Asset(key: Self.key(.file, $0.id), name: $0.fileName, provider: $0.provider, isAvailable: isThere($0.sourceState)) }
         return CopyQuestion(all.filter { keys?.contains($0.key) != false })
     }
-    /// Copy into Book… of these assets, or Copy All into Book…, asked in `parent`: the book's window, or another that lists its assets. `then` when it is done, however it ended.
-    func copyIntoBook(_ keys: [String]?, in parent: NSWindow? = nil, then: (() -> Void)? = nil) {
+    /// Copy into Book… of these assets, or Copy All into Book…, asked in the window that the command came from.
+    func copyIntoBook(_ keys: [String]?) {
         guard editing != nil, acceptsEdits else { return refuseUnsupported() }
         let question = question(of: keys.map(Set.init))
         guard !question.keys.isEmpty else { return report("All assets are in the book already.") }
@@ -33,8 +33,7 @@ extension BookWindowController {
             guard let self else { return }
             report("Copying into the book…")
             changeSources { editing in
-                defer { then?() }
-                return try await editing.copyIntoBook(question.keys) ?? "Copying was cancelled. The book was not changed."
+                try await editing.copyIntoBook(question.keys) ?? "Copying was cancelled. The book was not changed."
             }
         }
         guard let words = question.words else { return run() }
@@ -42,7 +41,7 @@ extension BookWindowController {
         (alert.messageText, alert.informativeText) = (words.message, words.detail)
         alert.addButton(withTitle: "Copy into Book")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: parent ?? window) { if $0 == .alertFirstButtonReturn { run() } }
+        alert.beginSheetModal(for: askingWindow) { if $0 == .alertFirstButtonReturn { run() } }
     }
     @objc func copyChosenIntoBook() { copyIntoBook(assetStrip.selectedIDs.map { Self.key(assetStrip.activeTab, $0) }) }
     @objc func copyAllIntoBook() { copyIntoBook(nil) }

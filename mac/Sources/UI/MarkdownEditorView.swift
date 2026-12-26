@@ -147,5 +147,7 @@ struct TextHeaderList: View {
 /// What a text can be written in (src/dialects).
 public enum TextDialect {
     public static let known: [(id: String?, label: String)] = [(nil, "Markdown"), ("obsidian", "Obsidian Markdown")]
+    /// What a text can be changed to, with what it is now, which a later version may have set.
+    public static func choices(with current: String?) -> [(id: String?, label: String)] { known + (known.contains { $0.id == current } ? [] : [(current, label(current))]) }
     public static func label(_ id: String?) -> String { known.first { $0.id == id }?.label ?? (id ?? "") + " (not known to this version)" }
 }

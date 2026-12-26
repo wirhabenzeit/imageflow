@@ -140,6 +140,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onRetry: (() -> Void)?
     /// The photos' library is to hand them over anew.
     var onRefresh: (([String]) -> Void)?
+    /// The user chose tiles, or none any more, or pressed one that was chosen before.
+    var onChoose: (() -> Void)?
     /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
     var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
     /// Show in Photos, for chosen photos of the library of Apple Photos.
@@ -620,6 +622,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         activeTab = kind
         // IDs are per-kind, so a tab change cannot carry a selection over.
         relist(restoring: [])
+        onChoose?()
     }
 
     func setFilter(_ filter: AssetFilter) {
@@ -747,14 +750,19 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         sections.compactMap(\.label)
     }
 
-    /// Selects the shown assets with these IDs, as clicks would.
-    func select(ids: [String]) {
+    private func chose() {
+        reloadQuickLookIfOpen()
+        onChoose?()
+    }
+    /// Selects the shown assets with these IDs. `chooses`: as clicks would.
+    func select(ids: [String], chooses: Bool = false) {
         let wanted = Set(ids)
         collectionView.selectionIndexPaths = Set(allIndexPaths.filter { asset(at: $0).map { wanted.contains($0.id) } ?? false })
         refreshSelectionVisuals()
         if let first = collectionView.selectionIndexPaths.min() {
             collectionView.scrollToItems(at: [first], scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge])
         }
+        if chooses { chose() }
     }
 
     /// Selects one section's assets, as a click on its heading does (C-10).
@@ -763,7 +771,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let paths = sections[section].assets.indices.map { IndexPath(item: $0, section: section) }
         collectionView.selectionIndexPaths = Set(paths)
         refreshSelectionVisuals()
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     /// Where a menu opens, in the strip's coordinates: the Filter or View button, or the first selected
@@ -1104,14 +1112,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(true)
         }
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
         for indexPath in indexPaths {
             (collectionView.item(at: indexPath) as? AssetTile)?.setCardSelected(false)
         }
-        reloadQuickLookIfOpen()
+        chose()
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
@@ -1172,35 +1180,39 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             default: return false
             }
         }
-        guard modifiers.isEmpty else { return false }
+        guard modifiers.isEmpty || modifiers == .shift else { return false }
         if characters == " " {
             toggleQuickLook()
             return true
         }
+        let extends = modifiers == .shift
         switch event.keyCode {
-        case 123: // Left
-            moveSelection(-1)
-            return true
-        case 124: // Right
-            moveSelection(1)
-            return true
-        default:
-            return false
+        case 123: moveSelection(.by(-1), extending: extends) // Left
+        case 124: moveSelection(.by(1), extending: extends) // Right
+        case 115: moveSelection(.first, extending: extends) // Home
+        case 119: moveSelection(.last, extending: extends) // End
+        default: return false
         }
+        return true
     }
 
-    private func moveSelection(_ step: Int) {
-        let paths = allIndexPaths
-        guard !paths.isEmpty else { return }
-        let current = collectionView.selectionIndexPaths.sorted()
-        let anchor = step > 0 ? current.last : current.first
-        let position = anchor.flatMap { paths.firstIndex(of: $0) }
-        let next = position.map { min(paths.count - 1, max(0, $0 + step)) } ?? (step > 0 ? 0 : paths.count - 1)
-        guard current != [paths[next]] else { return }
-        collectionView.selectionIndexPaths = [paths[next]]
+    /// The tile that ⇧ keeps while the selection grows and shrinks from it, and the one it reaches to.
+    private var reach: (from: IndexPath, to: IndexPath)?
+
+    private func moveSelection(_ move: AssetListing.Move, extending: Bool) {
+        let paths = allIndexPaths, current = collectionView.selectionIndexPaths.sorted()
+        // Whatever else was chosen since begins anew.
+        let known = reach.flatMap { one in
+            paths.firstIndex(of: one.from).flatMap { from in paths.firstIndex(of: one.to).map { (from: from, to: $0) } }
+        }.flatMap { one in Set(paths[min(one.from, one.to)...max(one.from, one.to)]) == collectionView.selectionIndexPaths ? one : nil }
+        guard let next = AssetListing.moved(move, extending: extending, in: paths.count, selected: current.compactMap { paths.firstIndex(of: $0) }, reach: known) else { return }
+        let wanted = Set(paths[min(next.from, next.to)...max(next.from, next.to)])
+        reach = (paths[next.from], paths[next.to])
+        guard wanted != collectionView.selectionIndexPaths else { return }
+        collectionView.selectionIndexPaths = wanted
         refreshSelectionVisuals()
-        collectionView.scrollToItems(at: [paths[next]], scrollPosition: [.centeredHorizontally])
-        reloadQuickLookIfOpen()
+        collectionView.scrollToItems(at: [paths[next.to]], scrollPosition: [.centeredHorizontally])
+        chose()
     }
 
     // MARK: - Drag source
@@ -1544,7 +1556,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if !collectionView.selectionIndexPaths.contains(indexPath) {
             collectionView.selectionIndexPaths = [indexPath]
             refreshSelectionVisuals()
-            reloadQuickLookIfOpen()
+            chose()
         }
         return contextMenu()
     }
@@ -1562,6 +1574,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         } else {
             panel.makeKeyAndOrderFront(nil)
         }
+    }
+
+    /// A tile that is chosen was pressed, which the collection view tells of only when it was not chosen before.
+    fileprivate func pressed(twice: Bool) {
+        if twice { showQuickLook() } else { onChoose?() }
     }
 
     private func showQuickLook() {
@@ -1707,8 +1724,10 @@ private final class AssetCollectionView: NSCollectionView {
     override var acceptsFirstResponder: Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        press(indexPathForItem(at: convert(event.locationInWindow, from: nil)))
+        let tile = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        press(tile)
         super.mouseDown(with: event)
+        if let tile, selectionIndexPaths.contains(tile) { strip?.pressed(twice: event.clickCount == 2) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

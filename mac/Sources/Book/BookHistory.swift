@@ -60,6 +60,17 @@ struct BookHistory: Sendable {
 
     var state: BookHistoryState { BookHistoryState(undo: past.last?.label, redo: future.last?.label, shortened: shortened) }
 
+    /// Of every state that Undo and Redo can bring back: the manifests, and the other files.
+    var reachable: (manifests: [Data], paths: Set<String>) {
+        var manifests: [Data] = [], paths: Set<String> = []
+        for step in past + future {
+            for (path, edit) in Array(step.undo) + Array(step.redo) {
+                if !BookPath.manifests.contains(path) { paths.insert(path) } else if case .write(let bytes) = edit { manifests.append(bytes) }
+            }
+        }
+        return (manifests, paths)
+    }
+
     func next(_ direction: BookStep.Direction) -> BookStep? { direction == .undo ? past.last : future.last }
 
     mutating func record(_ step: BookStep) {
