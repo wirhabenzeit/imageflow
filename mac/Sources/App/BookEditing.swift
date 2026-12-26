@@ -74,6 +74,9 @@ final class BookEditing: DocumentHistory {
         declarations.begin(session, template, parts.rules)
         sites = BookSites(session, declarations)
         pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages)
+        pages.synced = { [session] in
+            (try? await session.syncRecord())?.lastSynced.map { PageContent.Synced(photos: $0.photoDigests, local: $0.localDigests) }
+        }
         drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
         let panels = SwiftPanels(queue, pictures, declarations, sites, drawings)
         panels.isReadOnly = session.isReadOnly

@@ -31,6 +31,13 @@ public struct PageContent: Sendable {
     public var isForCheck = false
     /// Marks a synthetic book for layout fixtures, as JSON (`FixtureMarking` of src/project.ts).
     public var fixture: Data?
+    /// What this Mac's sync record says of the photos' own files, by ID: the digests the book was last synced with,
+    /// and those of the files this Mac had then.
+    public struct Synced: Sendable {
+        public var photos: [String: String], local: [String: String]
+        public init(photos: [String: String], local: [String: String]) { (self.photos, self.local) = (photos, local) }
+    }
+    public var synced: Synced?
 
     public init(book: BookSnapshot, pictures: [String: PagePicture], linked: [String: LinkedDocument], template: PageTemplate, network: [String], sheets: [String], number: Int,
                 undo: String? = nil, redo: String? = nil) {
