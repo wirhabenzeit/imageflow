@@ -990,7 +990,29 @@ a `library.json` for each template, and `template-trust.json` for the sites that
 - **Removing** moves the folder to the Trash; in a check, to `Trash` beside its settings. A built-in template that an imported one had replaced is there again.
 - **Pictures.** A template without a `preview` of its own is drawn: its first opening spread, in a hidden page. One whose sites the user has not allowed is not drawn, and has no picture. Which sites it may reach is of its hash,
   so it is drawn from the very files with that hash, or not at all if the library has others by then.
-- **Not here:** sync of the library, and pickers that a template brings of itself.
+- **Not here:** pickers that a template brings of itself.
+
+### Sync of the template library
+
+The templates that were imported are the same on all Macs that sync their books through one storage (`Sources/Library/LibraryPass.swift`, `LibrarySync.swift`, without AppKit). The records are Electron's (`desktop/template-library-sync.ts`): `templates/operations/<id>/<revision>-<uuid>.json` says that a
+template is there, with its hash and its archive, or that it was removed, and `templates/archives/<sha256>` has the files. What this Mac and each storage last had in common is in `template-library-sync.json` beside the settings, which either app reads.
+
+- **A pass** (`LibraryPass`) first sends what has changed here since then, then takes in what holds in the storage. Of two changes the one with the higher revision holds, of two with the same the one stored later, then the greater ID: every Mac sees the same one win.
+- **What loses.** Its record and its archive stay in the storage, and this Mac's copy goes to the Trash, as in Electron. The Templates window names a template whose own change here lost, until the user clicks OK; Electron says nothing.
+- **Nothing is deleted.** A template that was replaced or removed elsewhere goes to the Trash. If the Trash does not take it, it stays and the pass says so; Electron deletes it then.
+- **What is only missing is no removal.** A library folder that is gone, files that cannot be read, an import that was cut off: none of these takes a template away from another Mac. Only a template that is gone from a library that is there does.
+- **Cut off anywhere**, the next pass goes on. An archive is stored before the record that names it; a template is in its place before it is noted; the notes are saved after each one. The ID of a record is made of what it says, so a record whose answer was lost is stored again as the same,
+  with the time it had. With a new one it would win over a change that another Mac made in between.
+- **A template of another Mac is not trusted here.** It is checked as an import is, without asking and without allowing its sites: a grant is for one hash on one Mac ([ADR 0006](../docs/decisions/0006-template-trust-boundary.md)). One that this app cannot load, or whose archive is damaged, is left out and named, and the others go on.
+- **Another storage or account.** Nothing is sent or changed until the user chooses **Sync Templates Here**, in the Templates window or in Settings → Sync. That merges both, and removes nothing that only one of them has. A storage that the user has just chosen in Settings is taken without that question.
+- **Records of a newer format** stop the sync of the library until the app is updated.
+
+`LibrarySync` decides when: when the app starts, comes to the front (not within 5 s), wakes or is online again, half a second after the library changed, when the storage says that it changed, with Sync Now of a book, and otherwise every minute (all numbers but the half second are of [`SyncTiming`](#when-books-sync)). After a failure it waits longer each time, up to 15 min.
+A full storage gets nothing more for a while, or until the library changes; what others have sent still arrives. A pass that finds nothing new reads one file and one list, and writes nothing. With **Sync automatically** off only Sync Now, Sync Templates Here and the button in Settings start one.
+
+Other differences from Electron: a record that the storage has lost is stored again at its revision, not one higher, so an older change that arrives late does not lose to it. IDs that differ only in upper and lower case are not taken for one another; the second is named as a problem. A template with the files of a built-in one is taken in like any other.
+
+`TemplateSync` in the app joins it to the storage of the books; the Templates window and Settings → Sync show `LibrarySyncStatus`. `LibraryPassTests` has two Macs over one storage, one that is cut off, and records as Electron 1.x wrote them; `LibrarySyncTests` has the times. Real iCloud was not tried.
 
 ### Duplicate, Revert and the title
 
@@ -2005,7 +2027,7 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - Two Macs that each made a preview of the same edit in a library send one (#587). Electron compares the digests, and sends both, one after the other.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
-**Not here:** when to sync ([the scheduler](#when-books-sync)); how much a clean-up could free later; the template library.
+**Not here:** when to sync ([the scheduler](#when-books-sync)); how much a clean-up could free later; [the template library](#sync-of-the-template-library).
 An edit in a photo library that is made after a book was downloaded and before the library was first asked is not sent; the next one is. What the library shows then is the first this Mac knows of it, and nothing tells an edit from a library that is
 still behind: a Lightroom revision is a hash, without an order. Electron does the same.
 A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals.
@@ -2094,6 +2116,7 @@ Without `--document-service`. `AppSync` is there once and owns the scheduler; ea
 
 - **Settings → Sync** has Off, iCloud and Folder. iCloud can be chosen only in a build with the entitlement. A folder inside a book is refused. A folder that is away is never made anew (`FolderStore(isExpected:)`): books say “Sync unavailable” until it is back.
 - **A book syncs once File → Sync → Start Syncing is chosen for it.** Before that the user is asked to trust it, as its template runs on the other Macs.
+  A new book starts by itself if the user has asked for that and its template is trusted; if the storage is not known yet or away, as soon as it is there, while the book stays open (`DocumentSync.startOnceItCan`). Electron also remembers that after the book was closed.
 - **The status** is at the end of the status bar; a click syncs, opens Settings, or asks what the book waits for. File → Sync has the same and Sync Now, Download Originals and Stop Syncing.
 - **The signals:** the window in front, wake, unlock, screens on, the network (only for iCloud), change notifications of iCloud, and the end of an agent's edits.
 - **Opening** goes through `AppSync.opening`: `willOpen`, the session, `opened` or `failedToOpen`, with `fetchLostFiles` in between when files of a pull are missing. **Closing** (`ClosingBooks.prepare`): what is being typed is entered, `willClose` sends, and what was typed meanwhile is entered, too, right before the session closes; from there until then the window takes no keys and no clicks. A book that does not sync has nothing to wait for: its text is entered once, and its window is not blocked. Then `closed`, or `closeWasCancelled`. Quitting does so with all books at once, then `shutDown`. A book that was closing already ends that first, and if it stays open the app does, too. While the user is asked about one book the other windows are usable, and what was typed there is entered before the next attempt.
@@ -2120,7 +2143,6 @@ Without `--document-service`. `AppSync` is there once and owns the scheduler; ea
 
 **Not there yet:**
 
-- sync of the template library;
 - in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
 
@@ -2199,7 +2221,7 @@ node mac/test.mjs AgentsTests
 ## Agent access
 
 Without `--document-service`, **Settings… → Agents** lets agents on this Mac use the open books. `list_books`, `get_authoring_context`, `inspect_book`, `check_book`, `rebuild_dependencies`, `apply_book_changes`,
-`import_sources`, `rename_source`, `list_book_checkpoints` and `resolve_sync_conflicts` are there; every other tool answers `TOOL_NOT_AVAILABLE`. With `--document-service` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
+`import_sources`, `rename_source`, `list_book_checkpoints`, `resolve_sync_conflicts` and the three of the template library are there, which is all of the contract. With `--document-service` the app does not listen, and the helper answers `CONNECTION_UNAVAILABLE`. Agents start a program of their own, which forwards their calls to the app:
 
 ```
 agent ── MCP over stdio ── Contents/Helpers/imageflow-mcp ── private Unix socket ── the app (AgentListener) ── AgentAccess
@@ -2310,6 +2332,14 @@ For the starter with one more sheet, 19 of 20 answers of the two apps were the s
 - `changed` is about the book on this Mac, and is false if that already was what was decided. Electron always says true after a merge.
 - *A write* of a book that has changes to fetch, or that differs on two Macs, answers with `sync` and its `notice`, in Electron's words (`AgentSync.told`).
 - *Not there:* a sync before an agent's write, and so `pulled`: the scheduler takes changes as soon as it hears of them. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
+
+**The template library** (`LibraryTools`). `list_library_templates`, `read_library_template` and `save_template_to_library` answer as Electron's do, about the library of the Templates window:
+
+- *No argument becomes a path.* A template's ID and a file's path are looked up among what the library has, and files are read into memory first. The template of a book is the folder `template/` in it, and not a link.
+- *Saving is an import* like the user's: loaded and checked, put in place in one step, and what it replaces goes to the Trash. Where the window would ask, the answer is a `conflict` with the entry that is there, and `replaceHash` has to name just that one. It is compared again right before the template is put in place.
+- *Saving allows no sites.* The user does that in the Templates window.
+- *A saved template syncs* to the user's other Macs, as an imported one does.
+- An ID that differs from another only in upper and lower case needs `replaceHash`, too. A long text is not cut in the middle of a character.
 
 **The history of saves** is Electron's `history/ledger.jsonl`, in the state folder of the book on this Mac and not in the book: one line per edit with who made it and the digests of the two manifests
 before and after, never their contents. The session writes a line for *every* edit that changes a manifest, also the user's and Undo, or `list_book_checkpoints` would call them changes from outside.
