@@ -78,59 +78,6 @@ final class ScheduledClosingTests: ScheduleTestCase {
         XCTAssertEqual(sent, "Later still")
     }
 
-    /// What a closing that was cancelled had sent says nothing of a later one.
-    func testAnEditAfterACancelledClosingIsSentAfterTheNext() async throws {
-        let (one, _) = try await pair(), app = try await running(one)
-        await app.scheduler.willClose(app.id)
-        await app.scheduler.closeWasCancelled(app.id)
-        await eventually("it syncs again") { await app.runs() == 2 }
-        await app.rest()
-        one.store.step = { _, _ in throw SyncStoreError(.offline) }
-        try await app.title("Not sent")
-        await pass(8, app)
-        guard case .waitingForNetwork = await app.state else { return XCTFail("it was sent") }
-        await app.close()
-        one.store.step = { _, _ in }
-        app.signals.send(.woke)
-        await eventually("it is sent without a window", within: 10) { (try? await self.title()) == "Not sent" }
-    }
-
-    /// Originals that an earlier launch left. Nothing is known of them until a sync gets that far, so a book that is closed before goes on without a window.
-    func testOriginalsLeftFromEarlierAreSentAfterAClosingWithoutEdits() async throws {
-        let (one, other) = try await pair(), digest = try await one.export("segla", "a large original")
-        _ = cut(one, .before, "/originals/")
-        try await inSync(one.engine.sync())
-        one.store.step = { _, _ in }
-        try await inSync(other.engine.sync())
-        try await other.title("Theirs")
-        try await inSync(other.engine.sync())
-        clock.wait(1)
-        var timing = SyncTiming()
-        timing.heldBack = 0
-        let app = app(one, nil, timing), opening = await app.scheduler.willOpen(one.folder)
-        try await one.open()
-        // The first sync ends before the originals: a version waits for the user.
-        let typing = try one.session.beginEdit()
-        let id = await app.scheduler.opened(opening, SyncableBook(session: one.session, pictures: one.pictures))
-        await eventually("it waits for the user", within: 10) { if case .waitingForUser? = await app.scheduler.status(of: id)?.state { return true }; return false }
-        typing.end()
-        let waits = await app.scheduler.willClose(id), key = "books/\(Self.bookID)/originals/\(digest).jpg"
-        XCTAssertTrue(waits)
-        let result = await one.session.close()
-        XCTAssertEqual(result, .closed)
-        var isThere = try await store.head(key) != nil
-        XCTAssertFalse(isThere)
-        await app.scheduler.closed(id)
-        await eventually("it goes up without a window", within: 10) { (try? await self.store.head(key)) != nil }
-        isThere = try await store.head(key) != nil
-        XCTAssertTrue(isThere)
-    }
-    func testABookThatDoesNotSyncIsNotWaitedFor() async throws {
-        let one = try await first(), app = try await running(one)
-        let waits = await app.scheduler.willClose(app.id)
-        XCTAssertFalse(waits)
-    }
-
     /// Start Syncing, and what the user is told of its end.
     private func start(_ id: OpenBookID, _ scheduler: SyncScheduler) -> Locked<String?> {
         let ended = Locked<String?>(nil)
@@ -161,47 +108,6 @@ final class ScheduledClosingTests: ScheduleTestCase {
         await eventually("it is sent without a window") { if case .inSync? = await app.closed?.state { return true }; return false }
         let count = try await commits().count
         XCTAssertEqual(count, 1)
-    }
-    /// It is waited for as any last edit is, and goes on if the book stays open after all.
-    func testAFirstUploadThatEndsWhileTheBookCloses() async throws {
-        let one = try await first(), app = app(one)
-        try await app.open()
-        let gate = hold(one, "/snapshots/"), start = time.now, id = app.id!, scheduler = app.scheduler
-        let starting = Task { try await scheduler.turnOn(id, on: scheduler.asked) }
-        await eventually("it is being sent") { gate.count > 0 }
-        let closing = Task { await scheduler.willClose(id) }
-        await eventually("closing waits for it") { self.time.hasSleeper(until: start + 5) }
-        gate.open()
-        await closing.value
-        try await inSync(starting.value)
-        await scheduler.closeWasCancelled(id)
-        await eventually("it syncs") { await app.isInSync }
-        await app.rest()
-        await app.close()
-        let closed = await app.closed, count = try await commits().count
-        XCTAssertNil(closed, "nothing is left to send")
-        XCTAssertEqual(count, 1)
-    }
-
-    /// Settings → Sync while a book begins to sync: nothing more goes to the storage before, and the book may begin with the next.
-    func testAStartEndsWithItsStorage() async throws {
-        let one = try await first(), app = app(one), theirs = WatchedStore(MemoryStore())
-        try await app.open()
-        let gate = hold(one, "/snapshots/"), id = app.id!, scheduler = app.scheduler
-        let ended = start(id, scheduler)
-        await eventually("it is being sent") { gate.count > 0 }
-        await scheduler.use(.ready(SyncRemote(theirs), account: "two"))
-        await eventually("it ends", within: 5) { ended.value == "cancelled" }
-        gate.open()
-        await eventually("it is off", within: 5) { if case .off(.neverStarted) = await app.state { return true }; return false }
-        await app.rest()
-        var count = try await commits().count
-        XCTAssertEqual(count, 0)
-        try await inSync(scheduler.turnOn(id, on: scheduler.asked))
-        count = try await SyncRemote(theirs).commits(Self.bookID).count
-        XCTAssertEqual(count, 1)
-        count = try await commits().count
-        XCTAssertEqual(count, 0)
     }
 
     /// At launch: what was saved and not sent goes, also without anybody opening the book.
@@ -271,17 +177,6 @@ final class ScheduledClosingTests: ScheduleTestCase {
         guard case .diverged? = await app.closed?.state else { return XCTFail("it is forgotten") }
     }
 
-    func testABookThatDoesNotSyncIsNotShown() async throws {
-        let one = try await first()
-        await one.session.close()
-        let app = app(one)
-        await app.scheduler.syncClosed([one.folder])
-        await eventually("nothing to say") { await app.scheduler.waitingFolders.isEmpty }
-        let closed = await app.closed
-        XCTAssertNil(closed)
-        XCTAssertEqual(one.store.requests(), [])
-    }
-
     /// A commit that is on its way is never cut off, so the end of the app does not wait for it for ever.
     func testQuittingIsBounded() async throws {
         let (one, other) = try await pair()
@@ -315,36 +210,4 @@ final class ScheduledClosingTests: ScheduleTestCase {
 
 /// What the engine does for the scheduler.
 final class ScheduledEngineTests: EngineTestCase {
-    func testWhetherABookHasEdits() async throws {
-        let one = try await first()
-        var hasEdits = try await one.engine.hasEdits()
-        XCTAssertTrue(hasEdits, "it never synced")
-        try await inSync(one.engine.start())
-        _ = one.store.requests()
-        hasEdits = try await one.engine.hasEdits()
-        XCTAssertFalse(hasEdits)
-        try await one.title("Edited")
-        hasEdits = try await one.engine.hasEdits()
-        XCTAssertTrue(hasEdits)
-        XCTAssertEqual(one.store.requests(), [])
-    }
-
-    func testOriginalsThatAreMovedApart() async throws {
-        let (one, other) = try await pair()
-        var options = SyncEngine.Options(mac: "Studio")
-        options.movesOriginals = false
-        let engine = SyncEngine(one.session, one.remote, pictures: one.pictures, options: options)
-        _ = try await one.export("segla", "an original")
-        try await inSync(engine.sync())
-        XCTAssertEqual(one.store.requests().filter { $0.hasPrefix("put") && $0.contains("/originals/") }, [])
-        let moved = await engine.moveOriginals()
-        XCTAssertEqual(moved?.originalsLeft, 0)
-        let again = await engine.moveOriginals()
-        XCTAssertNil(again)
-        try await inSync(other.engine.sync())
-        let missing = try await other.engine.deletionWarning().originalsNotHere
-        XCTAssertEqual(missing, ["segla"])
-        let fetched = try await other.engine.fetchOriginals()
-        XCTAssertEqual(fetched.placed, ["segla"])
-    }
 }

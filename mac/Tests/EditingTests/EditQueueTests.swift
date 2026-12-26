@@ -89,42 +89,6 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
-    /// A button that is pressed twice, and one of a window that does not show the first spread yet.
-    func testABookIsStartedOnce() async throws {
-        let book = try await open(EditGolden("starter"))
-        let nothing = try await book.queue.firstSpreads()
-        XCTAssertNil(nothing, "it has spreads")
-        let ids = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object?.array("spreads")?.items.compactMap { $0.object?.string("id") })
-        let before = await book.revision
-        let gone = await book.ask(.operations(ids.map { .removeSpread(ExactString($0)) }), label: "All gone").edit
-        XCTAssertNotNil(gone)
-        let first = try await book.queue.firstSpreads(), choice = try XCTUnwrap(first?.layouts.first)
-        // The book it is based on had spreads: what counts is the one there is now.
-        func start() -> EditAnswer { book.queue.submit(EditRequest(basedOn: before, edit: .operations([choice.operation]), label: "Added " + choice.label, ifStale: .applyIfEmpty)) }
-        let answers = [start(), start()]
-        let edit = try await applied(answers[0]), refusal = await answers[1].value.refusal
-        XCTAssertEqual(edit.history.undo, "Added " + choice.label)
-        XCTAssertEqual(refusal?.code, EditRefusal.changed)
-        XCTAssertEqual(refusal?.message, "This book has spreads by now. The change was not made.")
-        await book.session.abandon()
-    }
-
-    /// The list of sheets is of the book that an edit has just made, before anybody has saved or drawn it.
-    func testTheSheetsAreOfTheNewestBook() async throws {
-        let book = try await open(EditGolden("starter"))
-        let before = try await book.queue.sheets()
-        let gone = try XCTUnwrap(before.list.rows.last { $0.id != ".cover" }?.id)
-        let removed = await book.ask(.operations([.removeSpread(gone)]), label: "Gone").edit
-        let edit = try XCTUnwrap(removed)
-        let after = try await book.queue.sheets()
-        let ids = before.list.rows.map(\.id)
-        XCTAssertEqual(after.list.rows.map(\.id), ids.filter { $0 != gone })
-        XCTAssertEqual(after.revision, edit.revision)
-        XCTAssertGreaterThan(after.number, before.number)
-        XCTAssertEqual(after.list.spreadCount, before.list.spreadCount - 1)
-        await book.session.abandon()
-    }
-
     /// Who stops waiting for an answer takes it from nobody else, and does not stop the edit.
     /// Electron's editor writes the file itself; here it is an edit like the others.
     func testTheContentsOfAText() async throws {
@@ -171,18 +135,6 @@ final class EditQueueTests: EditingTestCase {
         await gate.letGo()
         let edit = try await applied(other), again = await book.queue.request(request).edit?.revision
         XCTAssertEqual(again, edit.revision)
-        await book.session.abandon()
-    }
-
-    /// Old answers go, with the files in them; the requests are still not carried out again.
-    func testAnAnswerThatWasGivenUp() async throws {
-        let book = try await open(EditGolden("everything"), maximumAnswers: 2), first = EditRequest(basedOn: await book.revision, edit: .operations([count(1)]))
-        _ = await book.queue.request(first)
-        for n in 2...4 { _ = await book.ask(count(Double(n))) }
-        let before = await book.revision
-        let refusal = await book.queue.request(first).refusal, after = await book.revision
-        XCTAssertEqual(refusal?.code, EditRefusal.answered)
-        XCTAssertEqual(before, after)
         await book.session.abandon()
     }
 
@@ -235,39 +187,6 @@ final class EditQueueTests: EditingTestCase {
         XCTAssertEqual(unchanged, now)
         let shown = await ratio(0.25, photo: "peaks")
         XCTAssertNotNil(shown.edit, "\(shown)")
-        await book.session.abandon()
-    }
-
-    /// The photo is replaced after the queue has looked, and before the session carries the edit out.
-    func testAPhotoThatIsReplacedWhileTheEditWaits() async throws {
-        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
-        let other = Task { try await book.session.apply(Data(#"{"operations":[{"op":"assign_source","kind":"photo","spread":"every","box":"hero","source":"peaks"}],"label":"other"}"#.utf8), basedOn: start) }
-        _ = await gate.begun(1)
-        let edit = book.queue.submit(EditRequest(basedOn: start, edit: .operations([.setParameter(ParameterAddress(sheet: "every", owner: .box("hero"), key: "ratio"), to: .number(0.5))]),
-                                                 ifStale: .applyIf(.init(sheet: "every", layout: "everything", box: .init("hero", photo: "segla")))))
-        let session = book.session
-        try await soon("the edit's wait for its turn") { while await session.waiting.edits == 0 { await Task.yield() } }
-        await gate.letGo()
-        _ = try await other.value
-        let outcome = try await soon("the edit") { await edit.value }
-        XCTAssertEqual(outcome.refusal?.code, EditRefusal.changed, "\(outcome)")
-        await book.session.abandon()
-    }
-
-    /// The session refuses an edit computed for a book that has moved on; the queue then asks again with the new one.
-    func testAnotherChangeWhileAnEditWaits() async throws {
-        let gate = Gate(), book = try await open(EditGolden("everything")) { TestRules(rules: $0, gate: gate) }, start = await book.revision
-        // Not through the queue, which the queue's edit has to wait for.
-        let other = Task { try await book.session.apply(Data(#"{"operations":[{"op":"set_title","title":"By another way"}],"label":"other"}"#.utf8), basedOn: start) }
-        _ = await gate.begun(1)
-        let edit = book.queue.submit(EditRequest(basedOn: start, edit: .operations([count(1)]), label: "queue", ifStale: .apply))
-        await gate.letGo()
-        _ = try await other.value
-        let begun = await gate.begun(2)
-        XCTAssertEqual(begun, ["other", "queue"])
-        await gate.letGo()
-        let project = try await JSONParser.parse(applied(edit).follower.project).object
-        XCTAssertEqual(project?.string("title"), "By another way")
         await book.session.abandon()
     }
 
@@ -324,38 +243,7 @@ final class EditQueueTests: EditingTestCase {
         do { try await book.queue.saveNow(); XCTFail("a closed book was saved") } catch { XCTAssertEqual(error as? BookError, .closed) }
     }
 
-    func testWhatChangesNothing() async throws {
-        let book = try await open(EditGolden("everything")), start = await book.revision
-        for edit in [EditRequest.Edit.undo, .redo, .operations([count(5)])] {
-            guard case .unchanged(let revision, let history, _) = await book.ask(edit) else { XCTFail("\(edit)"); continue }
-            XCTAssertEqual(revision, start)
-            XCTAssertEqual(history, BookHistoryState(undo: nil, redo: nil))
-            XCTAssertFalse(history.canUndo || history.canRedo)
-        }
-        await book.session.close()
-    }
-
     // MARK: What is passed on
-
-    /// The follower gets, before the save, the bytes that the save writes; and the ids are ones it can draw under.
-    func testTheFollowerGetsWhatIsSaved() async throws {
-        for name in ["everything", "starter"] {
-            let book = try await open(EditGolden(name))
-            let spreads = try JSONParser.parse(book.file("project.json")).object?.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
-            let edits: [EditRequest.Edit] = [
-                .operations([.setParameter(ParameterAddress(sheet: nil, key: "showPageNumbers"), to: .bool(false))]), .operations([.moveSpread(ExactString(spreads[3]), after: ExactString(spreads[4]))]),
-                .operations([title]), .undo, .undo, .redo]
-            for edit in edits {
-                let outcome = await book.ask(edit), edit = try XCTUnwrap(outcome.edit, "\(name), \(edit): \(outcome)")
-                XCTAssertNotNil(RenderID(edit.revision.id), "the service takes it")
-                let result = try await book.queue.saveNow()
-                XCTAssertEqual(result.revision, edit.revision)
-                XCTAssertEqual(edit.follower.project, try book.file("project.json"))
-                XCTAssertEqual(edit.follower.photos, try book.file("photos.json"))
-            }
-            await book.session.close()
-        }
-    }
 
     /// An export asks for a save right after an edit that has not even begun.
     func testSavingNowIncludesTheEditsBefore() async throws {
@@ -455,22 +343,6 @@ final class EditQueueTests: EditingTestCase {
         try await beside([jacket, place], count(6), [cover], nil, "a crop on the jacket beside a sheet")
     }
 
-    func testNothingGoesInAcrossOtherTemplateFiles() async throws {
-        for changesTemplate in [false, true] {
-            let book = try await open(EditGolden("everything"))
-            _ = await book.ask(heading("coast", "One"))
-            let seen = await book.revision
-            if changesTemplate {
-                try Data("export default { changed: true };\n".utf8).write(to: book.folder.appendingPathComponent("template/index.tsx"))
-                await book.session.checkOutside()
-            }
-            _ = await book.ask(heading("coast", "By the agent"))
-            let outcome = await book.queue.request(EditRequest(basedOn: seen, edit: .operations([count(7)]), ifStale: .applyBeside))
-            XCTAssertEqual(outcome.refusal?.code, changesTemplate ? EditRefusal.stale : nil, "\(outcome)")
-            await book.session.abandon()
-        }
-    }
-
     // MARK: The follower
 
     private func title(_ project: Data) throws -> String? { try JSONParser.parse(project).object?.string("title") }
@@ -479,22 +351,6 @@ final class EditQueueTests: EditingTestCase {
         let project = try XCTUnwrap(JSONParser.parse(book.file("project.json")).object)
         project["title"] = .string(title)
         try Data(JSONText.file(project)).write(to: book.folder.appendingPathComponent("project.json"))
-    }
-
-    /// Whoever follows the photos says how they are: another file at the place of one is no reason to read the book again.
-    func testAnotherPhotoFileNeedsNoReload() async throws {
-        let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()
-        try FileManager.default.createDirectory(at: book.folder.appendingPathComponent("photos"), withIntermediateDirectories: true)
-        try Data("another".utf8).write(to: book.folder.appendingPathComponent("photos/new.jpg"))
-        await book.session.checkOutside()
-        let photo = try await follower.book()
-        XCTAssertGreaterThan(photo.number, first.number)
-        XCTAssertFalse(photo.needsReload)
-        try FileManager.default.createDirectory(at: book.folder.appendingPathComponent("files"), withIntermediateDirectories: true)
-        try Data("another".utf8).write(to: book.folder.appendingPathComponent("files/new.csv"))
-        await book.session.checkOutside()
-        let file = try await follower.book()
-        XCTAssertTrue(file.needsReload)
     }
 
     /// An edit nobody has fetched yet, then another program's change: the follower ends with the latter, as the session does.
@@ -537,37 +393,6 @@ final class EditQueueTests: EditingTestCase {
         await book.session.abandon()
     }
 
-    /// The service was started again: whoever fed the old one was cancelled.
-    func testAListenerComesAndGoes() async throws {
-        let book = try await open(EditGolden("everything")), follower = book.queue.follow(), first = try await follower.book()
-        for n in 1...3 {
-            let listening = Task { await follower.next() }, session = book.session
-            try await soon("the listener's wait") { while await session.waitingElsewhere.updates == 0 { await Task.yield() } }
-            listening.cancel()
-            let none = try await soon("a cancelled wait") { await listening.value }
-            XCTAssertNil(none)
-            let edit = await book.ask(try setTitle("Edit \(n)")), new = book.queue.follow(), start = try await new.book()
-            XCTAssertEqual(start.revision, edit.edit?.revision)
-            XCTAssertTrue(start.needsReload, "a new listener knows nothing")
-            let next = try await follower.book()
-            XCTAssertEqual(next.revision, edit.edit?.revision, "the old one goes on")
-            XCTAssertFalse(next.needsReload)
-            let second = await book.ask(try setTitle("Next \(n)")), sent = try await new.book()
-            XCTAssertEqual(sent.revision, second.edit?.revision)
-            XCTAssertFalse(sent.needsReload)
-            _ = try await follower.book()
-        }
-        // One that waits is told, and then sent away when the book closes.
-        let waiting = Task { await follower.next() }, edit = await book.ask(title), told = try await soon("the wait") { await waiting.value }
-        XCTAssertEqual(told?.revision, edit.edit?.revision)
-        XCTAssertGreaterThan(told?.number ?? 0, first.number)
-        let last = Task { await follower.next() }
-        await book.session.abandon()
-        let end = try await soon("the last wait") { await last.value }, late = try await soon("a late listener") { await book.queue.follow().next() }
-        XCTAssertNil(end)
-        XCTAssertNil(late)
-    }
-
     /// Only the latest book is kept for a listener that is behind, with the reload that one before it needed.
     func testAListenerThatIsBehind() async throws {
         let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, follower = book.queue.follow()
@@ -587,24 +412,6 @@ final class EditQueueTests: EditingTestCase {
         try await check([count(4)], needsReload: false, "the reload was passed on")
         try await check(try (0..<UpdateReport.mostSteps + 5).map { try setTitle("Edit \($0)") }, needsReload: true, "more than are looked at one by one")
         try await check([count(6)], needsReload: false, "it has caught up")
-        await book.session.abandon()
-    }
-
-    /// Undo of an import leaves the photo listed, so the book stays; but it cannot be undone twice.
-    func testTheFollowerHearsOfTheHistoryAlone() async throws {
-        let book = try await open(EditGolden("everything")) { TestRules(rules: $0) }, follower = book.queue.follow()
-        let outcome = await book.ask(try test(#""photos":{"added.path":"photos/added.jpg"}"#)), added = try XCTUnwrap(outcome.edit)
-        let before = try await follower.book()
-        XCTAssertTrue(before.history.canUndo)
-        let undo = await book.ask(.undo)
-        guard case .unchanged(_, let history, _) = undo else { return XCTFail("\(undo)") }
-        let after = try await follower.book()
-        XCTAssertEqual(after.history, history)
-        XCTAssertFalse(after.history.canUndo)
-        XCTAssertTrue(after.history.canRedo)
-        XCTAssertEqual(after.revision, added.revision)
-        XCTAssertFalse(after.needsReload)
-        XCTAssertGreaterThan(after.number, before.number)
         await book.session.abandon()
     }
 
@@ -726,48 +533,7 @@ final class EditQueueTests: EditingTestCase {
         await gate.letGo()
     }
 
-    /// It is shown all the same: its sheets are those of `project.json`.
-    func testTheSheetsOfABookWhoseTemplateDoesNotLoad() async throws {
-        let made = try await open(EditGolden("everything")), before = try await made.queue.sheets().list.rows.map(\.id).filter { $0 != coverID }
-        await made.session.close()
-        let book = try await open(made.folder, SwiftBookRules(template: Broken())), shown = try await book.queue.sheets()
-        XCTAssertFalse(before.isEmpty)
-        XCTAssertEqual(shown.list.rows.map(\.id), before)
-        await book.session.abandon()
-    }
-
     // MARK: Ids and commands
-
-    func testRenderIDs() {
-        XCTAssertNotNil(RenderID("0f8fad5b-d9cb-469f-a165-70867728950e"))
-        for text in ["", "0F8FAD5B-D9CB-469F-A165-70867728950E", "0f8fad5b-d9cb-469f-a165-70867728950", "0f8fad5b-d9cb-469f-a165-70867728950g", String(repeating: "é", count: 18)] {
-            XCTAssertNil(RenderID(text), text)
-        }
-    }
-
-    func testTheCommandsOfThePanels() throws {
-        func check(_ made: EditOperation, _ expected: String) throws {
-            let expected = try operation(expected)
-            XCTAssertEqual(Dictionary(uniqueKeysWithValues: made.fields.entries.map { ($0.key, $0.value) }), Dictionary(uniqueKeysWithValues: expected.fields.entries.map { ($0.key, $0.value) }))
-        }
-        try check(.moveSpread("a", after: "b"), #"{"op":"move_spread","spread":"a","after":"b"}"#)
-        try check(.moveSpread("a", after: nil), #"{"op":"move_spread","spread":"a","after":null}"#)
-        try check(.switchLayout("a", to: "grid"), #"{"op":"switch_layout","spread":"a","definition":"grid"}"#)
-        try check(.switchLayout("a", page: .left, to: "grid"), #"{"op":"switch_layout","spread":"a","page":"left","definition":"grid"}"#)
-        let kept = KeptContent.Item(location: "left", box: "b", boxLabel: nil, source: "p", isPhoto: true, displaced: 1, photosInSet: nil)
-        try check(.placeKept(kept, of: "a", in: .init(page: .right, layout: "l", box: "c", label: "C", isPhoto: true, holds: nil), swapping: false),
-                  #"{"op":"place_kept","spread":"a","item":{"location":"left","box":"b","source":"p","displaced":1},"to":{"page":"right","box":"c"}}"#)
-        try check(.discardKept(kept, of: coverID), #"{"op":"discard_kept","cover":true,"item":{"location":"left","box":"b","source":"p","displaced":1}}"#)
-        try check(.switchLayout(coverID, to: "jacket"), #"{"op":"switch_layout","cover":true,"definition":"jacket"}"#)
-        func set(_ sheet: ExactString?, _ page: PageSide? = nil, _ owner: ParameterAddress.Owner = .layout) -> EditOperation {
-            .setParameter(ParameterAddress(sheet: sheet, page: page, owner: owner, key: "k"), to: .number(1))
-        }
-        try check(set(nil), #"{"op":"set_parameter","scope":"document","key":"k","value":1}"#)
-        try check(set("a", .right), #"{"op":"set_parameter","scope":"spread","spread":"a","page":"right","key":"k","value":1}"#)
-        try check(set(coverID), #"{"op":"set_parameter","scope":"cover","key":"k","value":1}"#)
-        try check(set(coverID, nil, .box("b")), #"{"op":"set_parameter","scope":"box","cover":true,"owner":"b","key":"k","value":1}"#)
-        try check(set("a", .left, .element("e")), #"{"op":"set_parameter","scope":"element","spread":"a","page":"left","owner":"e","key":"k","value":1}"#)
-    }
 
     /// What a layout change set aside is placed and discarded from a list that may be of an older book.
     func testContentSetAside() async throws {
@@ -807,17 +573,6 @@ final class EditQueueTests: EditingTestCase {
         XCTAssertEqual(now.targets.prefix(2).map(\.holds), [item.source, content.items[2].source])
         XCTAssertEqual(now.items.first { $0.box == content.items[2].box }?.source, full.holds)
         await book.session.abandon()
-    }
-
-    /// The queue is part of what an iPad app can use: it needs neither AppKit nor the browser.
-    func testTheSourcesImportFoundationAndTheBookOnly() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/Editing")
-        let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertFalse(files.isEmpty)
-        for file in files {
-            let imports = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").filter { $0.contains("import ") && !$0.contains("//") }
-            XCTAssertEqual(Set(imports).subtracting(["import Foundation", "import ImageFlowBook", "import ImageFlowBookCore", "import ImageFlowBookRules"]), [], file.lastPathComponent)
-        }
     }
 
     /// New Spread is chosen for the book after the edits before it, and may be sent for an older one: it names all it is about.

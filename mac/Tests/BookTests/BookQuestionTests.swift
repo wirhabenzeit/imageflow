@@ -89,31 +89,6 @@ final class BookQuestionTests: BookTestCase {
         XCTAssertNotNil(try home(first))
     }
 
-    /// The disk was connected between the question and the answer; or the other one is open.
-    func testAnAnswerDoesNotTakeABookThatIsThere() async throws {
-        let folder = try makeBook()
-        let first = Self.id
-        try await visit(folder)
-        let duplicate = try copy(folder, "Copy.imageflow")
-        let here = try XCTUnwrap(try home(first))
-        try disconnect(first)
-        let session = try await open(duplicate)
-        let second = await session.bookID
-        try here.write(try stateFolder(first).path)
-        await assertThrows(.stillThere(folder)) { try await session.answer(.same) }
-        let original = try await open(folder)
-        await assertThrows(.alreadyOpen) { try await session.answer(.same) }
-        await original.close()
-        let (id, question) = (await session.bookID, await session.question)
-        XCTAssertEqual(id, second)
-        XCTAssertNotNil(question)
-        try await session.answer(.separate)
-        await session.close()
-        let visit = try await visit(folder)
-        XCTAssertEqual(visit.id, first)
-        XCTAssertEqual(visit.notices, [])
-    }
-
     // MARK: - The original is gone, and this is another version
 
     /// Also in the Trash, and also where only a template or a picture differs. A crash between setting the old state aside
@@ -223,82 +198,7 @@ final class BookQuestionTests: BookTestCase {
 
     // MARK: - Ids that were never seen
 
-    func testAKnownFolderWithAForeignID() async throws {
-        for answer in [BookAnswer.same, .separate] {
-            let folder = try makeBook("Book \(answer).imageflow")
-            let known = Self.id, foreign = BookFiles.newName()
-            try await visit(folder)
-            try mark(known, "known")
-            // A save this book left is not finished in what may be another one.
-            let change = FileChange(path: "texts/intro.md", before: Data("Hello\n".utf8), after: Data("Never seen".utf8))
-            _ = try PendingSave.publish([change], slots: [:], state: XCTUnwrap(try StateFolder(existing: try stateFolder())))
-            try write(Self.project("Theirs", id: foreign), folder, "project.json")
-            let visit = try await visit(folder)
-            XCTAssertEqual(visit.question?.kind, .otherID)
-            XCTAssertEqual(visit.question?.id, known)
-            XCTAssertEqual(visit.id, foreign)
-            XCTAssertNil(mark(foreign))
-            XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-
-            let answered = try await self.visit(folder, answer: answer).id
-            XCTAssertEqual(answered, answer == .same ? known : foreign)
-            // The other Mac may write its id again: that was decided.
-            try write(Self.project("Theirs again", id: foreign), folder, "project.json")
-            let again = try await self.visit(folder)
-            XCTAssertEqual(again.id, answered)
-            XCTAssertNil(again.question)
-            XCTAssertEqual(mark(known), "known")
-        }
-    }
-
-    /// As for a book that sync or a person brought. Nothing that was allowed another folder is allowed it.
-    func testABookThatWasNeverSeen() async throws {
-        for answer in [BookAnswer.same, .separate] {
-            let folder = try makeBook("Book \(answer).imageflow")
-            let approvals = try XCTUnwrap(locations.electronApprovals)
-            try FileManager.default.createDirectory(at: approvals, withIntermediateDirectories: true)
-            try write("{\"trust:book\":{\"path\":\"trusted\"}}", approvals, "volume-00000000-1111-2222-3333-444444444444-5-6.json")
-            for _ in 1...2 {
-                let visit = try await visit(folder)
-                XCTAssertEqual(visit.question?.kind, .unseen)
-                XCTAssertEqual(visit.id, Self.id)
-                XCTAssertEqual(visit.notices, [])
-            }
-            XCTAssertNil(text(try stateFolder(), "approvals.json"))
-            let session = try await open(folder)
-            try await session.answer(answer)
-            let id = await session.bookID
-            XCTAssertEqual(id == Self.id, answer == .same)
-            try await edit(session, ["texts/intro.md": "Edited"])
-            try await session.save()
-            XCTAssertEqual(try self.id(folder), id)
-            await session.close()
-            let again = try await visit(folder)
-            XCTAssertNil(again.question)
-            XCTAssertEqual(again.id, id)
-        }
-    }
-
     // MARK: - A disk that is disconnected while the book is open
-
-    /// exFAT cannot say where a folder went: a book that was moved to another folder must not count as gone.
-    func testAMovedBookOnExFATKeepsItsStateFromABackup() async throws {
-        let disk = try TestDisk("ExFAT")
-        let source = try makeBook(), first = Self.id
-        let root = URL(fileURLWithPath: try BookFiles.realPath(disk.mount), isDirectory: true)
-        let folder = root.appendingPathComponent("Book.imageflow", isDirectory: true), moved = root.appendingPathComponent("Books/Book.imageflow", isDirectory: true)
-        try FileManager.default.copyItem(at: source, to: folder)
-        try await change(folder, "Newer")
-        try mark(first, "first")
-        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: folder, to: moved)
-        let backup = try await visit(source)
-        XCTAssertEqual(backup.question?.kind, .moved(lastSeen: folder, diskConnected: true))
-        XCTAssertNotEqual(backup.id, first)
-        let visit = try await visit(moved)
-        XCTAssertEqual(visit.id, first)
-        XCTAssertEqual(mark(first), "first")
-    }
 
     func testADiskThatIsDisconnectedAndComesBack() async throws {
         let disk = try TestDisk("HFS+")

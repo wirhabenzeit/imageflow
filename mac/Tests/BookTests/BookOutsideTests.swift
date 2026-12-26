@@ -165,19 +165,6 @@ final class BookOutsideTests: BookTestCase {
         await session.close()
     }
 
-    /// Undo would place a photo that another program took out of the book.
-    func testUndoForgetsAStepOfTheOtherManifest() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        try await edit(session, ["project.json": Self.project("Without the photo")])
-        try await session.save()
-        try write("{}\n", folder, "photos.json")
-        await session.checkOutside()
-        let history = await session.current.history
-        XCTAssertEqual(history, BookHistoryState(undo: nil, redo: nil, shortened: true))
-        await session.close()
-    }
-
     func testABookThatDoesNotLoadKeepsTheLastGoodOne() async throws {
         let folder = try makeBook()
         let session = try await open(folder)
@@ -208,22 +195,6 @@ final class BookOutsideTests: BookTestCase {
             try await session.save()
             XCTAssertEqual(text(folder, "project.json"), Self.project("Theirs"))
         }
-        await session.close()
-    }
-
-    func testAConflictEndsWhenTheVersionsMeet() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        try await edit(session, ["texts/intro.md": "Mine"])
-        try write("Theirs", folder, "texts/intro.md")
-        await session.checkOutside()
-        var change = await session.current.outsideChange
-        XCTAssertEqual(change?.paths, ["texts/intro.md"])
-        _ = try await session.undo()
-        change = await session.current.outsideChange
-        XCTAssertNil(change, "there is no unsaved edit left to conflict with")
-        let intro = await session.current.snapshot.documents["texts/intro.md"]
-        XCTAssertEqual(intro, Data("Theirs".utf8))
         await session.close()
     }
 

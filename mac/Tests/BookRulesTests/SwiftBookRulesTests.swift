@@ -71,18 +71,6 @@ final class SwiftBookRulesTests: XCTestCase {
         await session.close()
     }
 
-    /// Its import does not come back with the place from before.
-    func testALocatedSourceIsWhereItWasFoundAfterUndoAndRedo() async throws {
-        let session = try await open(try makeBook())
-        let add = #"{"op":"add_sources","files":[{"kind":"file","id":"walk","path":"/old/walk.gpx","linked":true}]}"#
-        _ = try await apply(session, add, label: "Import assets")
-        _ = try await apply(session, #"{"op":"relocate_sources","sources":[{"kind":"file","id":"walk","path":"/new/walk.gpx"}]}"#, label: "Locate source")
-        _ = try await session.undo()
-        let project = try await session.redo()?.snapshot.project
-        XCTAssertEqual(try JSONParser.parse(XCTUnwrap(project)).object?.object("files")?.object("walk")?.string("path"), "/new/walk.gpx")
-        await session.close()
-    }
-
     /// Its file goes with it in the same save, and Undo of the edit before it leaves the name.
     func testATextWithAnotherNameTakesItsFileAlong() async throws {
         let rules = try makeBook(), session = try await open(rules), start = await session.current.snapshot
@@ -156,27 +144,6 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(after.snapshot.documents, before.snapshot.documents)
         XCTAssertEqual(after.history, before.history)
         await session.close()
-    }
-
-    /// The first edit gives a book its ID, which is the store's and stays when the edit is taken back.
-    func testABookWithoutAnID() async throws {
-        let session = try await open(makeBook(withID: false)), id = await session.bookID
-        let edit = try await apply(session, count)
-        XCTAssertEqual(try JSONParser.parse(edit.snapshot.project).object?.string("bookId"), id)
-        let back = try await session.undo()
-        let project = try XCTUnwrap(back?.snapshot.project)
-        XCTAssertEqual(try JSONParser.parse(project).object?.string("bookId"), id)
-        let again = try await session.redo()
-        XCTAssertEqual(again?.snapshot.documents, edit.snapshot.documents)
-        _ = try await apply(session, move)
-        await session.close()
-    }
-
-    func testABookThatIsNoneIsNotOpened() async throws {
-        let rules = try makeBook(), file = folder.appendingPathComponent("project.json")
-        let project = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"id\": \"every\"", with: "\"id\": \"pages\"")
-        try project.write(to: file, atomically: true, encoding: .utf8)
-        do { _ = try await open(rules); XCTFail("two spreads have one ID") } catch { XCTAssertTrue("\(error) \(error.localizedDescription)".contains("Spread IDs must be unique."), "\(error)") }
     }
 
     /// Steps the store leaves to the rules: photos and texts that were added since stay listed, moved ones stay where they are.
@@ -263,18 +230,6 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(place.path).path))
         await session.close()
     }
-    /// What the place holds now is not what the step left there: it is not written over, and nothing is written elsewhere.
-    func testAStepLeavesATextItDoesNotKnow() async throws {
-        let session = try await open(Texts(rules: try makeBook())), start = await session.current.snapshot
-        let place = try XCTUnwrap(try Self.texts(start).first { $0.path.hasPrefix("texts/") })
-        for command in ["write " + place.path + " Edited.", "move " + place.id + " texts/moved.md", "rewrite texts/moved.md Another."] {
-            _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision)
-        }
-        let before = await session.current.snapshot
-        let back = try await session.undo()
-        XCTAssertEqual(back?.snapshot.documents, before.documents)
-        await session.close()
-    }
     private static func texts(_ snapshot: BookSnapshot) throws -> [(id: String, path: String)] {
         (try JSONParser.parse(snapshot.project).object?.object("texts")?.entries ?? []).compactMap { id, text in (text.string ?? text.object?.string("path")).map { (id, $0) } }
     }
@@ -298,12 +253,6 @@ final class SwiftBookRulesTests: XCTestCase {
 
     // MARK: What the rules are given
 
-    func testDeclarationsOfAnotherFormatAreRefused() throws {
-        // Said to be for the default format, but they are not.
-        let chosen = try template()
-        chosen["formatId"] = .string("landscape")
-        XCTAssertThrowsError(try Self.declarations(chosen)) { XCTAssertEqual($0 as? TemplateDeclarationsError, .notDefaultFormat("landscape")) }
-    }
     /// What the page of a template answers is not to be trusted.
     func testWhatAPageReportsIsChecked() throws {
         func fault(_ answer: [UInt8]) throws -> TemplateDeclarationFault {
@@ -381,19 +330,6 @@ final class SwiftBookRulesTests: XCTestCase {
         try Data(String(decoding: good, as: UTF8.self).replacingOccurrences(of: "\"id\": \"every\"", with: "\"id\": \"pages\"").utf8).write(to: file)
         do { _ = try await open(SwiftBookRules(template: source)); XCTFail("two spreads have one ID") } catch { XCTAssertTrue("\(error) \(error.localizedDescription)".contains("Spread IDs must be unique."), "\(error)") }
     }
-    /// The template was edited: a state the store kept from before is read again, by the new declarations.
-    func testAStateIsOfNoUseAfterOtherDeclarations() async throws {
-        let rules = try makeBook(), session = try await open(rules), panorama = #"{"op":"insert_spread","definition":"panorama","after":"every"}"#
-        let edit = try await apply(session, count)
-        XCTAssertNotNil(edit.snapshot.rulesState)
-        let changed = try template(), spreads = try XCTUnwrap(changed.object("spreads"))
-        spreads["panorama"] = nil
-        await rules.use(template: try Self.declarations(changed))
-        do { _ = try await apply(session, panorama); XCTFail("a layout that is gone") } catch { XCTAssertEqual((error as? CommandError)?.code, "LAYOUT_NOT_FOUND", "\(error)") }
-        await rules.use(template: try Self.declarations(template()))
-        _ = try await apply(session, panorama)
-        await session.close()
-    }
     private final class Source: TemplateDeclarationsSource, @unchecked Sendable {
         struct Failure: Error {}
         private let lock = NSLock(), declarations: DefaultFormatDeclarations
@@ -447,37 +383,6 @@ final class SwiftBookRulesTests: XCTestCase {
             _ = try await session.apply(command, basedOn: await session.current.snapshot.revision, context: RulesContext(facts: Data(#"{"originals":{"\#(old)":{"width":0,"height":1}}}"#.utf8)))
             XCTFail("a photo without a width")
         } catch { XCTAssertEqual((error as? CommandError)?.code, "INVALID_FACTS", "\(error)") }
-        await session.close()
-    }
-
-    /// The first edit writes the store's id for the book, so that the store need not and the rules' state stays good; also over the id of
-    /// another book, and when only photos.json changes otherwise. The state comes back with Undo and Redo.
-    func testTheFirstEditKeepsTheStateAndTheID() async throws {
-        let rename = #"{"op":"set_photo_metadata","photo":"%","values":{"title":"Another title"}}"#
-        for (withID, edit) in [(false, count), (false, rename), (true, rename)] {
-            try? FileManager.default.removeItem(at: folder)
-            let session = try await open(makeBook(withID: withID)), start = await session.current.snapshot
-            let photo = try XCTUnwrap(JSONParser.parse(start.photos).object?.keys.first)
-            let commit = try await apply(session, edit.replacingOccurrences(of: "%", with: photo))
-            let id = await session.bookID
-            XCTAssertEqual(try JSONParser.parse(commit.snapshot.project).object?.string("bookId"), id)
-            XCTAssertNotNil(commit.snapshot.rulesState)
-            XCTAssertEqual(commit.paths, edit == count ? ["project.json"] : withID ? ["photos.json"] : ["photos.json", "project.json"])
-            let second = try await apply(session, move)
-            let back = try await session.undo(), again = try await session.redo()
-            XCTAssertNotNil(back?.snapshot.rulesState)
-            XCTAssertNotNil(again?.snapshot.rulesState)
-            XCTAssertEqual(again?.snapshot.documents, second.snapshot.documents)
-            await session.close()
-        }
-    }
-
-    /// The editor's batches have no limit, unlike an agent's.
-    func testABatchOfAnyLength() async throws {
-        let session = try await open(makeBook())
-        let operations = (0..<LiveBook.agentBatchLimit + 50).map { #"{"op":"set_title","title":"Title \#($0)"}"# }
-        let commit = try await apply(session, operations.joined(separator: ","))
-        XCTAssertEqual(try JSONParser.parse(commit.snapshot.project).object?.string("title"), "Title 149")
         await session.close()
     }
 

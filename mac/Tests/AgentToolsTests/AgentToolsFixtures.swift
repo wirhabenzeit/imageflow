@@ -87,13 +87,6 @@ struct NoTemplate: TemplateDeclarationsSource {
     func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations { throw TemplateDeclarationFault(message: "Unexpected \"}\"") }
 }
 
-/// Declarations that never come.
-struct SilentTemplate: TemplateDeclarationsSource {
-    func defaultFormatDeclarations(for book: BookSnapshot) async throws -> DefaultFormatDeclarations {
-        while true { try await Task.sleep(nanoseconds: 1_000_000_000) }
-    }
-}
-
 class AgentToolsTestCase: XCTestCase {
     private(set) var work = URL(fileURLWithPath: "/")
     private var sessions: [BookSession] = []

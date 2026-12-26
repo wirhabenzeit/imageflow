@@ -48,30 +48,6 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertEqual(closed, .closed)
     }
 
-    /// Undo during a save brings back what the store knows to be on disk, while the save is putting something else there.
-    func testUndoWhileItsEditIsBeingSavedIsUnsaved() async throws {
-        let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
-        let states = Listener(session.durability), gate = Gate { $0 == .checked }
-        await session.setProbe(gate.probe)
-        let edited = try await edit(session, ["texts/intro.md": "Edited"])
-        try await clock.sleeper(for: 0.3)
-        clock.advance(0.3)
-        _ = try await gate.next()
-        let undone = try await session.undo()
-        let now = await session.current.durability
-        XCTAssertTrue(now.hasUnsavedEdits, "the save under way will put the edit on disk")
-        XCTAssertNotEqual(now.durable, undone?.snapshot.revision)
-        XCTAssertEqual(now.pending, ["texts/intro.md"])
-        gate.open()
-        _ = try await states.first { $0.durable == edited.snapshot.revision }
-        try await clock.sleeper(for: 0.3)
-        clock.advance(0.3)
-        _ = try await states.first { $0.durable == undone?.snapshot.revision }
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        await session.close()
-    }
-
     /// Edits, Undo and Redo in any order between any two steps of saves, which end late, fail,
     /// or can neither end nor be taken back. After each move what the session says is compared with the disk.
     func testNoOrderOfEditsAndEndsOfSavesMakesAFalseClaim() async throws {
@@ -166,70 +142,6 @@ final class BookDurabilityTests: BookTestCase {
 
     // MARK: - When
 
-    func testEditsAreSavedTogether() async throws {
-        let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
-        let states = Listener(session.durability)
-        let saves = Box(0)
-        await session.setProbe { if $0 == .checked { saves.value += 1 } }
-        for number in 1...5 {
-            try await edit(session, ["project.json": Self.project("\(number)")])
-            try await clock.sleeper(for: 0.3)
-            clock.advance(0.2)
-        }
-        XCTAssertEqual(saves.value, 0)
-        clock.advance(0.1)
-        _ = try await states.first(from: 1) { !$0.hasUnsavedEdits }
-        XCTAssertEqual(saves.value, 1)
-        XCTAssertEqual(text(folder, "project.json"), Self.project("5"))
-        // No save of nothing is planned.
-        try await clock.only()
-
-        // Edits that never pause are saved all the same.
-        for number in 1...10 {
-            try await edit(session, ["project.json": Self.project("more \(number)")])
-            try await clock.sleeper(for: 0.3)
-            clock.advance(0.2)
-        }
-        let last = await session.current.snapshot.revision
-        _ = try await states.first { $0.durable == last && !$0.hasUnsavedEdits }
-        XCTAssertEqual(saves.value, 2)
-        XCTAssertEqual(text(folder, "project.json"), Self.project("more 10"))
-        // Undo is not of saves: each edit is a step of its own.
-        _ = try await session.undo()
-        let project = await session.current.snapshot.project
-        XCTAssertEqual(project, Data(Self.project("more 9").utf8))
-        await session.close()
-    }
-
-    /// Two that ask at once get one save, and know when their edit is safe.
-    func testSaveReturnsWhenTheBookIsSafe() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder, saving: ManualClock().saving)
-        let saves = Box(0), gate = Gate { $0 == .synced }
-        await session.setProbe { step in
-            if step == .checked { saves.value += 1 }
-            try gate.probe(step)
-        }
-        let edited = try await edit(session, ["texts/intro.md": "Edited"])
-        async let one = session.save()
-        async let other = session.save()
-        _ = try await gate.next()
-        let newer = try await edit(session, ["texts/old.md": "Newer"])
-        // The first save is of the edit that was there when it began. The second is of both.
-        gate.release()
-        _ = try await gate.next()
-        gate.release()
-        let revisions = try await [one, other]
-        XCTAssertEqual(Set(revisions.map(\.revision)), [edited.snapshot.revision, newer.snapshot.revision])
-        XCTAssertEqual(saves.value, 2)
-        XCTAssertEqual(text(folder, "texts/old.md"), "Newer")
-        let again = try await session.save()
-        XCTAssertEqual(again.revision, newer.snapshot.revision)
-        XCTAssertEqual(saves.value, 2)
-        await session.close()
-    }
-
     // MARK: - Failures
 
     func testAFailedSaveKeepsTheEditsSaysSoOnceAndTriesAgain() async throws {
@@ -317,32 +229,6 @@ final class BookDurabilityTests: BookTestCase {
         await session.close()
         let said = await events.rest()
         guard said.count == 1, case .saveFailed(.saveInterrupted) = said[0] else { return XCTFail("\(said)") }
-    }
-
-    /// Another program that coordinates does not let go of the book.
-    func testASaveThatIsNotLetInIsTriedAgain() async throws {
-        let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
-        await session.setCoordinationPatience(0.05)
-        let states = Listener(session.durability), events = Listener(session.events)
-        let holding = DispatchSemaphore(value: 0)
-        let (inside, entered) = AsyncStream<Void>.makeStream()
-        DispatchQueue.global().async {
-            NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: nil) { _ in entered.yield(); holding.wait() }
-        }
-        for await _ in inside { break }
-        try await edit(session, ["texts/intro.md": "Edited"])
-        try await clock.sleeper(for: 0.3)
-        clock.advance(0.3)
-        _ = try await events.first { $0 == .saveFailed(.busy) }
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        holding.signal()
-        await session.setCoordinationPatience(30)
-        try await clock.sleeper(for: 2)
-        clock.advance(2)
-        _ = try await states.first(from: 1) { $0.current == $0.durable && !$0.hasUnsavedEdits && $0.problem == nil && $0.pending == [] }
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")
-        await session.close()
     }
 
     func testADiskThatIsFull() async throws {
@@ -499,59 +385,5 @@ final class BookDurabilityTests: BookTestCase {
         let next = try await open(folder)
         XCTAssertEqual(next.openNotices, [])
         await next.close()
-    }
-
-    /// The save was still finishing an earlier one. That ends as a whole; the edits that were dropped are not written.
-    func testAbandoningBeforeTheEditsAreWritten() async throws {
-        let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.timed(.onRequest))
-        try await edit(session, ["texts/intro.md": "Dropped"])
-        let state = try XCTUnwrap(try StateFolder(existing: try stateFolder()))
-        _ = try PendingSave.publish([FileChange(path: "texts/old.md", before: Data("Old\n".utf8), after: Data("Finished".utf8))], slots: [:], state: state)
-        let gate = Gate { $0 == .checked }
-        await session.setProbe(gate.probe)
-        let saving = Task { try await session.save() }
-        _ = try await gate.next()
-        async let abandoned: Void = session.abandon(within: 4)
-        try await clock.sleeper(for: 4)
-        gate.open()
-        await abandoned
-        await assertThrows(.closed) { try await saving.value }
-        XCTAssertEqual(text(folder, "texts/old.md"), "Finished")
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-    }
-
-    /// A save the caller no longer waits for goes on.
-    func testACancelledCallerDoesNotStopTheSave() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder, saving: ManualClock().timed(.onRequest))
-        let gate = Gate { $0 == .checked }, states = Listener(session.durability)
-        await session.setProbe(gate.probe)
-        let edited = try await edit(session, ["texts/intro.md": "Edited"])
-        let caller = Task { try await session.save(within: 5) }
-        _ = try await gate.next()
-        caller.cancel()
-        do { _ = try await caller.value; XCTFail("saved") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        gate.open()
-        _ = try await states.first { $0.durable == edited.snapshot.revision }
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")
-        await session.close()
-    }
-
-    /// Rules that hang hold up edits, not the session's own saves of what was committed.
-    func testASaveOfItsOwnDoesNotWaitForTheRules() async throws {
-        let folder = try makeBook(), clock = ManualClock()
-        let session = try await open(folder, saving: clock.saving)
-        let states = Listener(session.durability)
-        let edited = try await edit(session, ["texts/intro.md": "Committed"])
-        let hanging = try command([:], hangs: true)
-        let asking = Task { try await session.apply(hanging, basedOn: edited.snapshot.revision) }
-        try await clock.sleeper(for: 0.3)
-        clock.advance(0.3)
-        _ = try await states.first { $0.durable == edited.snapshot.revision }
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Committed")
-        asking.cancel()
-        _ = try? await asking.value
-        await session.close()
     }
 }

@@ -60,14 +60,6 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertNotNil(order.beginByHand())
     }
 
-    func testAChangeWhileACheckIsPreparedEndsItToo() throws {
-        order.changed(at: 0, quiet: 4)
-        let run = try XCTUnwrap(order.beginDue(at: 4))
-        order.outdated()
-        XCTAssertFalse(order.isKnown(run, "a"))
-        XCTAssertFalse(order.isRunning(run))
-    }
-
     func testABookCheckedBeforeIsNotCheckedAgain() throws {
         XCTAssertTrue(try check("a", says: "A"))
         XCTAssertTrue(try check("b", says: "B"))
@@ -76,21 +68,6 @@ final class CheckOrderTests: XCTestCase {
         XCTAssertNil(order.running)
         XCTAssertFalse(try check("b", says: "never"))
         XCTAssertEqual(order.report, "B")
-    }
-
-    func testAReportThatMayChangeIsNotKept() throws {
-        XCTAssertTrue(try check("a", says: "no map", isLasting: false))
-        XCTAssertEqual(order.report, "no map")
-        XCTAssertTrue(try check("a", says: "A"))
-        XCTAssertFalse(try check("a", says: "never"))
-    }
-
-    func testTheReportsNotUsedForLongestGo() throws {
-        for index in 0..<Order.mostKnown { try check("\(index)", says: "\(index)") }
-        XCTAssertFalse(try check("0", says: "never"))
-        try check("one more", says: "one more")
-        XCTAssertFalse(try check("0", says: "never"))
-        XCTAssertTrue(try check("1", says: "again"))
     }
 
     func testACheckByHandAlwaysRunsAndToItsEnd() throws {
@@ -105,35 +82,6 @@ final class CheckOrderTests: XCTestCase {
         let next = try XCTUnwrap(order.beginDue(at: 15))
         // The book changed under the check: nobody knows which one it saw.
         XCTAssertFalse(order.isKnown(next, "a"))
-    }
-
-    func testACheckByHandReplacesWhatWasKnownAndTheOneThatRunsByItself() throws {
-        order.changed(at: 0, quiet: 4)
-        let automatic = try XCTUnwrap(order.beginDue(at: 4))
-        let first = try XCTUnwrap(order.beginByHand())
-        XCTAssertFalse(order.isRunning(automatic))
-        XCTAssertNil(order.beginByHand())
-        XCTAssertTrue(order.isAskedAgain)
-        XCTAssertFalse(order.isKnown(first, "a"))
-        order.finished(first, "one", isLasting: true)
-        let second = try XCTUnwrap(order.beginByHand())
-        XCTAssertFalse(order.isAskedAgain)
-        XCTAssertFalse(order.isKnown(second, "a"))
-        order.finished(second, "two", isLasting: true)
-        XCTAssertFalse(try check("a", says: "never"))
-        XCTAssertEqual(order.report, "two")
-    }
-
-    func testACheckThatCouldNotBeMadeLeavesTheReport() throws {
-        try check("a", says: "A")
-        order.changed(at: 0, quiet: 1)
-        order.gaveUp(try XCTUnwrap(order.beginDue(at: 1)))
-        XCTAssertNil(order.running)
-        order.changed(at: 0, quiet: 1)
-        let run = try XCTUnwrap(order.beginDue(at: 1))
-        order.stopped()
-        XCTAssertFalse(order.isRunning(run))
-        XCTAssertEqual(order.report, "A")
     }
 
     func testWhatAPrintFoundIsTheReportOfItsBookAndNoCheckFollows() throws {

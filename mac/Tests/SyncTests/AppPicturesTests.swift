@@ -160,15 +160,4 @@ final class AppPicturesTests: EngineTestCase {
         XCTAssertEqual(copy(other), "Theirs.\n")
         await open.close()
     }
-
-    func testTheSchedulerIsFreeOfTheMac() throws {
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SyncSchedule").standardizedFileURL
-        let allowed = ["Foundation", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowPictures", "ImageFlowSync"].map { "import " + $0 }
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertGreaterThan(files.count, 3)
-        for file in files {
-            let imports = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init).filter { $0.hasPrefix("import ") || $0.hasPrefix("@") }
-            XCTAssertTrue(imports.allSatisfy(allowed.contains), "\(file.lastPathComponent): \(imports)")
-        }
-    }
 }

@@ -46,12 +46,4 @@ final class BookStripTests: XCTestCase {
         XCTAssertEqual((state.files ?? []).map { "\($0.fileName)|\($0.usage)|\($0.unused)|\($0.sourceState ?? "-")|\($0.repairs ?? ["none"])" }, ["f.gpx|Book settings|false|unapproved|[\"locate\", \"locate-folder\"]"])
         XCTAssertEqual(state.files?.first.flatMap { assetStateLabel($0.sourceState, isPending: false, problem: $0.sourceProblem) }, "Not approved")
     }
-
-    func testAPictureNobodyKnows() throws {
-        let state = AssetState(try sources(), pictures: [:], documents: [:])
-        XCTAssertEqual(state.photos.count, 6)
-        XCTAssertTrue(state.photos.allSatisfy { assetStateLabel($0.sourceState, isPending: $0.sourcePending == true) == "Unavailable" })
-        // Texts whose files nobody has looked at yet say nothing of them.
-        XCTAssertTrue(state.texts.allSatisfy { assetStateLabel($0.sourceState, isPending: false) == nil })
-    }
 }

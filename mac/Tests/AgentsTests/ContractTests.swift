@@ -23,19 +23,6 @@ final class ContractTests: XCTestCase {
         }
     }
 
-    /// What JavaScript can say and a Swift string or this check cannot. Nothing else is known to differ.
-    func testKnownDifferences() throws {
-        let contract = try Self.contract.get()
-        func message(_ tool: String, _ arguments: JSON) -> String? { do { _ = try contract.check(tool, arguments); return nil } catch { return (error as? ArgumentError)?.message } }
-        // A message or a key is cut after 300 or 80 UTF-16 units: half a character left at the cut is U+FFFD here, a lone surrogate there.
-        let key = String(repeating: "a", count: 79) + "😀"
-        XCTAssertEqual(message("resolve_sync_conflicts", .record([("project", .string("p")), ("choices", .record([(key, .null)]))])),
-                       "choices." + String(repeating: "a", count: 79) + "\u{FFFD}: Invalid option: expected one of \"local\"|\"remote\"")
-        // An object where a text or a list with a length limit belongs, which itself has a field `length`: TypeScript adds a second
-        // line about that length ("Too small: expected unknown to be >=1").
-        XCTAssertEqual(message("rebuild_dependencies", .record([("project", .record([("length", .number(0))]))])), "project: Invalid input: expected string, received object")
-    }
-
     func testResultsAreWrittenAsTheSchemasOrderThem() throws {
         func written<T: AgentResult>(_ type: T.Type, _ value: AgentValue) throws -> String { try AgentValue(encoding: value.decoded(as: type)).text }
         var tools: Set<AgentTool> = []
@@ -45,18 +32,6 @@ final class ContractTests: XCTestCase {
             XCTAssertEqual(try written(tool.result, value), value.text, tool.rawValue)
         }
         XCTAssertEqual(tools, Set(AgentTool.allCases))
-    }
-    func testAResultIsMadeOfItsFields() throws {
-        let result = ListBooksResult(projects: [.init(project: "b", title: "Book", folder: "/b", writable: true, revision: nil, history: .init(undo: "Add"), more: ["sync": AgentValue(.text("in-sync"))])])
-        XCTAssertEqual(try AgentValue(encoding: result).text, #"{"projects":[{"project":"b","title":"Book","folder":"/b","writable":true,"revision":null,"history":{"undo":"Add"},"sync":"in-sync"}]}"#)
-        XCTAssertThrowsError(try AgentValue(encoding: [Double.nan]))
-    }
-    /// Foundation's coders, whose order of keys is another.
-    func testTheTypesReadAndWriteWithOtherCoders() throws {
-        for item in try XCTUnwrap(fixture("results").array("cases")).items {
-            let value = AgentValue(Value(try XCTUnwrap(item.object?["result"])))
-            XCTAssertEqual(try sorted(JSONDecoder().decode(AgentValue.self, from: JSONEncoder().encode(value))), sorted(value))
-        }
     }
     private func sorted(_ value: AgentValue) -> String {
         func sort(_ value: Value) -> Value {

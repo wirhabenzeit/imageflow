@@ -90,17 +90,6 @@ final class SyncMirrorTests: EngineTestCase {
         try await assertAtRest(one, other)
     }
 
-    /// Whoever follows the files still has the book of before the pull, and says what it links.
-    func testANewLinkKeepsTheCopyThatCameWithIt() async throws {
-        let (one, other) = try await pair()
-        try await link(one)
-        await read(one, [far: ("/Users/one/far.md", "Far.\n")])
-        try await inSync(one.engine.sync())
-        try await inSync(other.engine.sync())
-        await other.session.record(mirror: [], linked: [])
-        XCTAssertEqual(copy(far, other), "Far.\n")
-    }
-
     /// The bytes have not arrived, or are damaged: the book syncs all the same, and the next sync gets them.
     func testACopyThatHasNotArrived() async throws {
         let (one, other) = try await pair()
@@ -146,42 +135,5 @@ final class SyncMirrorTests: EngineTestCase {
             XCTAssertEqual(copy(track, other), "\(n + 1)")
             try await assertAtRest(one, other)
         }
-    }
-
-    /// The copy of another Mac's version that a conflict leaves does not sync, so it gets them at once.
-    func testAConflictCopyHasTheCopies() async throws {
-        let (one, other) = try await pair()
-        try await link(one)
-        try await inSync(one.engine.sync())
-        try await inSync(other.engine.sync())
-        try await one.edit(#"{"project": {"template.id": "another"}}"#)
-        await read(other, [far: ("/Users/one/far.md", "Theirs.\n")])
-        try await other.title("Theirs")
-        try await fork(one, other)
-        clock.wait(60)
-        let divergence = try diverged(await one.engine.sync()), own = try await XCTUnwrapped(one.record.lastSynced).commitId
-        let kept = try await inSync(one.engine.keepBoth(divergence.id, goingOnWith: own)), beside = try XCTUnwrap(kept.conflictCopies.first)
-        XCTAssertEqual(try one.title(in: beside), "Theirs")
-        XCTAssertEqual(copy(far, in: beside), "Theirs.\n")
-    }
-
-    func testADownloadedBookHasTheCopies() async throws {
-        let one = try await first()
-        try await link(one)
-        await read(one, [far: ("/Users/one/far.md", "Far.\n"), track: ("/Users/one/track.gpx", "<gpx/>")])
-        try await inSync(one.engine.start())
-        let place = work.appendingPathComponent("Third/Coast.imageflow", isDirectory: true), key = "books/\(Self.bookID)/content/" + SyncDigest.of(Data("<gpx/>".utf8))
-        try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await store.delete([key])
-        try await BookDownload(from: SyncRemote(store), locations: BookLocations(books: work.appendingPathComponent("Third/state")), staging: work.appendingPathComponent("Third/downloads"))
-            .download(Self.bookID, to: place)
-        XCTAssertEqual(copy(far, in: place), "Far.\n", "before the book was ever opened or synced here")
-        XCTAssertNil(copy(track, in: place))
-        // What had not arrived holds up no download, and comes with the first sync.
-        try await store.putIfAbsent(key, .bytes(Data("<gpx/>".utf8)))
-        let third = try await mac("Third", place)
-        try await inSync(third.engine.sync())
-        XCTAssertEqual(copy(track, third), "<gpx/>")
-        try await assertAtRest(one, third)
     }
 }

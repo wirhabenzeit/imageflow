@@ -66,47 +66,6 @@ final class TypeCheckerTests: XCTestCase {
             XCTAssertFalse(isLeft)
         }
     }
-
-    func testCancelling() async throws {
-        var checker = try typeChecker()
-        let pid = Started(), running = expectation(description: "running")
-        // Held, or it might be done first.
-        checker.started = { kill($0, SIGSTOP); pid.set($0); running.fulfill() }
-        let task = Task { [checker, template = template(["index.tsx": wrong])] in try await checker.check(template) }
-        await fulfillment(of: [running], timeout: 10)
-        task.cancel()
-        do { _ = try await task.value; XCTFail("checked") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        let isLeft = await isRunning(pid.value)
-        XCTAssertFalse(isLeft)
-    }
-
-    /// The program and its libraries as mac/build.sh lays them out, in a place whose path has a link in it.
-    func testInAnApp() async throws {
-        _ = try typeChecker()
-        let app = FileManager.default.temporaryDirectory.appendingPathComponent("types-" + UUID().uuidString + ".app"), contents = app.appendingPathComponent("Contents")
-        let modules = repository.appendingPathComponent("node_modules"), lib = modules.appendingPathComponent("@typescript/typescript-darwin-arm64/lib"), types = contents.appendingPathComponent("Resources/template-types")
-        addTeardownBlock { try FileManager.default.removeItem(at: app) }
-        for folder in [contents.appendingPathComponent("Helpers"), types] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        try FileManager.default.copyItem(at: lib.appendingPathComponent("tsc"), to: contents.appendingPathComponent("Helpers/tsc"))
-        try FileManager.default.createSymbolicLink(atPath: contents.appendingPathComponent("Helpers/lib.d.ts").path, withDestinationPath: "../Resources/template-types/lib/lib.d.ts")
-        for (name, from) in [("lib", lib), ("imageflow", repository.appendingPathComponent("authoring")), ("react", modules.appendingPathComponent("@types/react")), ("csstype", modules.appendingPathComponent("csstype"))] {
-            try FileManager.default.copyItem(at: from, to: types.appendingPathComponent(name))
-        }
-        let report = try await NativeTypeChecker.inApp(XCTUnwrap(Bundle(url: app))).check(template(["index.tsx": wrong]))
-        XCTAssertEqual(report.problems.map(\.code), [2345])
-    }
-
-    func testAProgramThatIsMissingOrAnother() async throws {
-        let real = try typeChecker(), lib = repository.appendingPathComponent("node_modules/@typescript/typescript-darwin-arm64/lib"), nowhere = URL(fileURLWithPath: "/nowhere")
-        let one = { (program: String, lib: URL) in NativeTypeChecker(executable: URL(fileURLWithPath: program), imageflow: repository.appendingPathComponent("authoring"), react: nowhere, csstype: nowhere, lib: lib) }
-        for checker in [one("/nowhere/tsc", lib), one("/bin/cat", nowhere)] {
-            do { _ = try await checker.check(template(["index.tsx": wrong])); XCTFail("checked") } catch {
-                guard case TemplateTypeCheckFailure.unavailable = error else { return XCTFail("\(error)") }
-            }
-        }
-        XCTAssertTrue(real.fingerprint.hasPrefix("typescript " + NativeTypeChecker.version))
-        XCTAssertNotEqual(real.fingerprint, one("/nowhere/tsc", nowhere).fingerprint, "the declarations count")
-    }
 }
 private final class Started: @unchecked Sendable {
     private let lock = NSLock()

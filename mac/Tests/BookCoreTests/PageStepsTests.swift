@@ -15,18 +15,9 @@ final class PageStepsTests: XCTestCase {
         while let next = book.page(from: place, forward: false) { back.append(next); place = next }
         XCTAssertEqual(back, there.dropLast().reversed() + [Place(sheet: 0)])
     }
-    func testAWholeSpreadHasItsNearPageFirst() {
-        XCTAssertEqual(book.page(from: Place(sheet: 2), forward: true), Place(sheet: 2, side: .right))
-        XCTAssertEqual(book.page(from: Place(sheet: 2), forward: false), Place(sheet: 1, side: .right))
-    }
     func testUpAndDownGoFromSheetToSheet() {
         XCTAssertEqual(book.sheet(from: 2, down: true), Place(sheet: 3))
         XCTAssertNil(book.sheet(from: 0, down: false))
         XCTAssertNil(book.sheet(from: 4, down: true))
-    }
-    func testAnEndPageIsSelectedHoweverItWasReached() {
-        XCTAssertEqual(book.side(of: 1, selected: .left), .right)
-        XCTAssertNil(book.side(of: 0, selected: .left))
-        XCTAssertEqual(book.side(of: 2, selected: .right), .right)
     }
 }

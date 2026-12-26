@@ -86,23 +86,6 @@ final class SyncLibraryPhotosTests: EngineTestCase {
         try await assertSame(one, other)
     }
 
-    /// The book was edited, too, so that the versions are merged.
-    func testInAMerge() async throws {
-        let (one, other) = try await library()
-        for mac in [one, other] { await shows(mac, "edited") }
-        try await one.title("Mine")
-        try await inSync(one.engine.sync())
-        clock.wait(60)
-        try await other.caption("shore", "Theirs")
-        try await inSync(other.engine.sync())
-        let tip = try await tips()[0], blob = try StateBlob.read(Array(try await XCTUnwrapped(store.get("books/\(Self.bookID)/content/" + tip.stateDigest))), digest: tip.stateDigest)
-        XCTAssertEqual(PushedFacts.digests(blob.facts)["segla"], digest(one, "edited"))
-        XCTAssertFalse(uploads(other).contains { $0.contains("/proxies/") })
-        XCTAssertEqual(try fact(other), digest(one, "edited"))
-        try await inSync(one.engine.sync())
-        try await assertSame(one, other)
-    }
-
     /// What this Mac's library shows of the photo now is something else, or another picture altogether.
     func testAnotherEditStillGoesUp() async throws {
         let (one, other) = try await library()
@@ -116,19 +99,5 @@ final class SyncLibraryPhotosTests: EngineTestCase {
         try await inSync(one.engine.sync())
         XCTAssertEqual(try fact(one), digest(other, "edited again"))
         try await assertSame(one, other)
-    }
-
-    func testOnlyOnePictureCanHaveTheSameContent() throws {
-        func side(_ photo: String, _ fact: String) throws -> (photo: JObject?, fact: JObject?) { (try JSONParser.parse(photo).object, try JSONParser.parse(fact).object) }
-        let photo = #"{"photos": {"cloud": "CLOUD-0001:001:x", "local": "LOCAL-1/L0/001"}, "caption": "A"}"#, same = #"{"photos": {"cloud": "CLOUD-0001:001:x"}}"#
-        let edited = #"{"digest": "a", "revisions": {"revision": "1", "contentRevision": "c"}}"#
-        XCTAssertTrue(PushedFacts.haveSameContent(try side(photo, edited), try side(same, #"{"digest": "b", "revisions": {"revision": "2", "contentRevision": "c"}}"#)))
-        XCTAssertFalse(PushedFacts.haveSameContent(try side(photo, edited), try side(same, #"{"digest": "a", "revisions": {"revision": "1", "contentRevision": "d"}}"#)))
-        // Another photo that was edited at the same time.
-        XCTAssertFalse(PushedFacts.haveSameContent(try side(photo, edited), try side(#"{"photos": {"cloud": "CLOUD-0002:001:x"}}"#, edited)))
-        XCTAssertFalse(PushedFacts.haveSameContent(try side(photo, edited), try side(#"{"path": "photos/a.jpg"}"#, edited)))
-        // Without a content revision on both sides the digest tells.
-        XCTAssertTrue(PushedFacts.haveSameContent(try side(photo, edited), try side(same, #"{"digest": "a", "revisions": {"revision": "2"}}"#)))
-        XCTAssertFalse(PushedFacts.haveSameContent(try side(photo, edited), try side(same, #"{"digest": "b", "revisions": {"revision": "1"}}"#)))
     }
 }

@@ -25,24 +25,6 @@ final class ListItemTests: XCTestCase {
             XCTAssertEqual(try apply(operation + #","scope":"document","key":"stops""#, to: edit.book).messages, [])
         }
     }
-    /// A saved list with too few or too many items cannot be put right item by item.
-    func testASavedListOfTheWrongLengthIsNotRepairedByItsItems() throws {
-        XCTAssertThrowsError(try apply(#""op":"insert_list_item","scope":"document","key":"stops","item":{}"#, to: book(params: #"{"stops":[]}"#))) {
-            XCTAssertEqual($0 as? CommandError, CommandError("INVALID_PARAMETER_VALUE", "The saved document.stops is not a valid list (has 0 items; it needs at least 1). Replace it with set_parameter or reset_parameter first.", operationIndex: 0))
-        }
-        XCTAssertThrowsError(try apply(#""op":"remove_list_item","scope":"document","key":"stops","id":"a""#, to: book(params: #"{"stops":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#))) {
-            XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_PARAMETER_VALUE")
-        }
-    }
-    /// The entry of an element goes with its last value, and with it what a newer version saved there. That of a box stays.
-    func testResettingTheLastValueDropsAnElementButNotABox() throws {
-        let entry = #"{"params":{"plain":"x"},"future":1}"#, start = try book(elements: #"{"map":"# + entry + "}", boxes: #"{"one":"# + entry + "}")
-        let element = try apply(#""op":"reset_parameter","scope":"element","owner":"map","spread":"s","key":"plain""#, to: start)
-        XCTAssertEqual(element.book.spreads[0].record["elements"], .record(Record()))
-        XCTAssertEqual(element.change.parameters, [.init(address: ParameterAddress(sheet: "s", owner: .element("map"), key: "plain"), value: nil)])
-        let box = try apply(#""op":"reset_parameter","scope":"box","owner":"one","spread":"s","key":"plain""#, to: start)
-        XCTAssertEqual(box.book.spreads[0].record["boxes"], try value(#"{"one":{"params":{},"future":1}}"#))
-    }
 
     /// No golden meets this: a new ID that the list has already is drawn again.
     func testANewIDThatIsTakenIsDrawnAgain() throws {

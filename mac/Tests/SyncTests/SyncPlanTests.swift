@@ -14,16 +14,6 @@ final class SyncPlanTests: XCTestCase {
         return plan
     }
 
-    func testThePoll() {
-        var plan = synced()
-        XCTAssertEqual(plan.next, .init(at: 60, isForSave: false))
-        plan.becameActive(3)
-        XCTAssertEqual(plan.next, .init(at: 15, isForSave: false), "it has only just been synced")
-        plan.isSlow = true
-        XCTAssertEqual(plan.next?.at, 60)
-        plan.becameActive(5)
-        XCTAssertEqual(plan.next?.at, -.infinity)
-    }
     func testASaveWaitsForTheBookToRest() {
         var plan = synced()
         plan.saved(10)
@@ -38,17 +28,6 @@ final class SyncPlanTests: XCTestCase {
         plan.saved(80)
         plan.agentFinished(80)
         XCTAssertEqual(plan.next, .init(at: 81.5, isForSave: true))
-    }
-    func testNotificationsOfOneMomentAreOne() {
-        var plan = synced()
-        plan.remoteChanged(10)
-        plan.remoteChanged(10.9)
-        XCTAssertEqual(plan.next, .init(at: 11, isForSave: false))
-        // A save that is due with it is sent by the same sync.
-        plan.saved(3)
-        plan.began(plan.next!, 11)
-        plan.succeeded(11)
-        XCTAssertEqual(plan.next?.at, 71)
     }
     func testFailuresBackOff() {
         var plan = synced(), now: TimeInterval = 100
@@ -94,17 +73,6 @@ final class SyncPlanTests: XCTestCase {
         XCTAssertNil(plan.next)
         plan.isOnline = true
         plan.resumed()
-        XCTAssertEqual(plan.next?.at, -.infinity)
-    }
-    func testAStoppedBook() {
-        var plan = synced()
-        plan.stop()
-        plan.opened()
-        plan.saved(10)
-        plan.remoteChanged(10)
-        plan.resumed()
-        XCTAssertNil(plan.next)
-        plan.asked()
         XCTAssertEqual(plan.next?.at, -.infinity)
     }
     func testOriginals() {

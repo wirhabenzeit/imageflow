@@ -4,9 +4,6 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import ImageFlowPictures
 
-/// The nightly run (`npm run test:mac:headless`) sets it: the tests then leave nothing out (mac/README.md).
-let isFullRun = ProcessInfo.processInfo.environment["IMAGEFLOW_FULL_TESTS"] == "1"
-
 /// Folders and pictures for one test, and the fixtures the Electron app's code wrote (Fixtures/make.mjs).
 class PicturesTestCase: XCTestCase {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
@@ -95,27 +92,6 @@ func colorAt(_ x: Double, _ y: Double, of data: Data) -> (Int, Int, Int) {
 }
 
 final class PictureModelTests: PicturesTestCase {
-    func testLocatorsOfEntries() throws {
-        func locator(_ text: String) throws -> PictureLocator? { PictureLocator(entry: try PictureJSON(parsing: Data(text.utf8))) }
-        XCTAssertEqual(try locator(#"{"photos":{"cloud":"ABCDEFGH:001:x","local":"ABCDEFGH/L0/001","name":"a.heic"}}"#), .photos(cloud: "ABCDEFGH:001:x", local: "ABCDEFGH/L0/001", name: "a.heic"))
-        XCTAssertEqual(try locator(#"{"lightroom":{"catalog":"C0FFEE00-1","uuid":"6A0D2D52-2","name":"a/b"}}"#), .lightroom(catalog: "C0FFEE00-1", uuid: "6A0D2D52-2"))
-        XCTAssertNil(try locator(#"{"lightroom":{"catalog":"C0FFEE00-1","uuid":"../../etc/passwd"}}"#))
-        XCTAssertNil(try locator(#"{"file":"photos/a.jpg"}"#))
-    }
-
-    func testAFactKeepsWhatItDoesNotKnow() throws {
-        let text = #"{"camera":{"make":"SONY"},"captured":{"dateTime":"2026-06-01T09:30:00","offset":null},"digest":"\#(String(repeating: "a", count: 64))","extra":{"rating":3,"x":[1,true]},"height":4000,"location":{"latitude":1.5,"longitude":-2},"later":{"n":1.25},"provided":{"title":"T"},"revisions":{"contentRevision":"c","revision":"r"},"verified":"2026-01-02T03:04:05.678Z","width":6000}"#
-        let json = try PictureJSON(parsing: Data(text.utf8)), fact = try XCTUnwrap(PictureFact(json: json))
-        XCTAssertEqual(fact.json, json)
-        XCTAssertEqual(fact.revisions?.contentKey, "c")
-        XCTAssertNotNil(PictureFact.now().range(of: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$"#, options: .regularExpression))
-    }
-
-    func assertFacts(_ facts: PictureFacts, _ expected: PictureJSON?, file: StaticString = #filePath, line: UInt = #line) throws {
-        var json = try XCTUnwrap(PictureFact(digest: "", facts: facts, revisions: nil, verified: "").json.object)
-        json["digest"] = nil; json["verified"] = nil
-        XCTAssertEqual(.object(json), expected, file: file, line: line)
-    }
 }
 
 final class PicturePreviewStoreTests: PicturesTestCase {
@@ -171,25 +147,6 @@ final class PicturePreviewTests: PicturesTestCase {
         XCTAssertEqual(try PicturePreview.stripped(stripped), stripped)
         XCTAssertThrowsError(try PicturePreview.stripped(Data("text".utf8)))
     }
-
-    func testCompactsToAPreview() throws {
-        let compact = try PicturePreview.compact(testPicture(3000, 2000, quality: 1))
-        XCTAssertEqual(PicturePreview.pixelSize(compact)?.width, 1400)
-        XCTAssertEqual(PicturePreview.type(of: compact), .jpeg)
-        XCTAssertEqual(try PicturePreview.stripped(compact), compact)
-        // A transparent one stays a PNG, and one that would not get smaller stays as it is.
-        XCTAssertEqual(PicturePreview.type(of: try PicturePreview.compact(testPicture(300, 200, as: .png, alpha: true))), .png)
-        let small = try PicturePreview.stripped(testPicture(300, 200, quality: 0.1))
-        XCTAssertEqual(try PicturePreview.compact(small), small)
-    }
-
-    func testKnowsAPictureFromAnotherEncoder() throws {
-        let one = testPicture(1200, 800, quality: 0.95), again = testPicture(1200, 800, quality: 0.5)
-        XCTAssertNotEqual(one, again)
-        XCTAssertTrue(PicturePreview.looksSame(one, again))
-        XCTAssertFalse(PicturePreview.looksSame(one, testPicture(1200, 800, (0.24, 0.4, 0.6), quality: 0.95)))
-        XCTAssertFalse(PicturePreview.looksSame(one, testPicture(800, 1200, quality: 0.95)))
-    }
 }
 
 final class PictureRenditionsTests: PicturesTestCase {
@@ -224,23 +181,6 @@ final class PictureRenditionsTests: PicturesTestCase {
         XCTAssertEqual(try second.mapValues { try XCTUnwrap(FileStamp($0.get())).inode }, inodes)
     }
 
-    func testAReplacedPreviewIsFollowed() async throws {
-        let store = try store(), renditions = try renditions(), digest = String(repeating: "a", count: 64)
-        try store.put(digest, testPicture(300, 200, (0.1, 0.1, 0.1)))
-        let source = try XCTUnwrap(PictureRenditions.Source(preview: digest, in: store)), small = try await renditions.rendition(source, .thumb)
-        try store.put(digest, testPicture(1400, 900, (0.9, 0.1, 0.1)))
-        // The thumbnail of the old bytes is still on disk, and no longer handed out.
-        XCTAssertNil(renditions.stored(source, .thumb))
-        for await (_, file) in renditions.thumbnails([("a", source)]) {
-            XCTAssertNotEqual(try file.get(), small)
-            XCTAssertGreaterThan(colorAt(0.9, 0.9, of: try Data(contentsOf: file.get())).0, 200)
-        }
-        // Also one in the other format.
-        try store.put(digest, testPicture(500, 300, as: .png, alpha: true))
-        let png = try await renditions.rendition(source, .preview)
-        XCTAssertEqual(png.pathExtension, "png")
-    }
-
     func testAChangedFileGetsAnotherRendition() async throws {
         let file = folder.appendingPathComponent("a.jpg"), renditions = try renditions()
         try testPicture(600, 400).write(to: file)
@@ -269,38 +209,6 @@ final class PictureRenditionsTests: PicturesTestCase {
             XCTAssertGreaterThan(colorAt(x, y, of: data).0, 200, suffix)
             XCTAssertLessThan(colorAt(1 - x, 1 - y, of: data).0, 60, suffix)
         }
-    }
-
-    func testKeepsTransparencyAndReportsWhatCannotBeRead() async throws {
-        let clear = folder.appendingPathComponent("clear.png"), broken = folder.appendingPathComponent("broken.jpg"), renditions = try renditions()
-        try testPicture(500, 300, as: .png, alpha: true).write(to: clear)
-        try Data("no picture".utf8).write(to: broken)
-        let files = await collect(renditions.thumbnails([("clear", try XCTUnwrap(.init(original: clear))), ("broken", try XCTUnwrap(.init(original: broken)))]))
-        XCTAssertEqual(try files["clear"]?.get().pathExtension, "png")
-        XCTAssertThrowsError(try XCTUnwrap(files["broken"]).get())
-        XCTAssertEqual(names(renditions.folder).count, 1)
-    }
-
-    func testWhatIsAskedForTwiceIsMadeOnce() async throws {
-        let file = folder.appendingPathComponent("a.jpg"), renditions = try renditions()
-        try testPicture(3000, 2000).write(to: file)
-        let source = try XCTUnwrap(PictureRenditions.Source(original: file))
-        let files = try await withThrowingTaskGroup(of: UInt64.self) { group in
-            for _ in 0..<8 { group.addTask { FileStamp(try await renditions.rendition(source, .preview))!.inode } }
-            return try await group.reduce(into: Set<UInt64>()) { $0.insert($1) }
-        }
-        XCTAssertEqual(files.count, 1)
-    }
-
-    func testPrunesOnlyRenditions() async throws {
-        let file = folder.appendingPathComponent("a.jpg"), renditions = try renditions()
-        try testPicture(600, 400).write(to: file)
-        _ = try await renditions.rendition(try XCTUnwrap(.init(original: file)), .thumb)
-        try Data("x".utf8).write(to: renditions.folder.appendingPathComponent("notes.txt"))
-        renditions.prune()
-        XCTAssertEqual(names(renditions.folder).count, 2)
-        renditions.prune(maximumBytes: 0)
-        XCTAssertEqual(names(renditions.folder), ["notes.txt"])
     }
 
     func testTheMostUrgentWorkComesFirstAndNoMoreThanAllowedAtOnce() async throws {

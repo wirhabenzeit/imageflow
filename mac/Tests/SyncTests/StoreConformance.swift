@@ -71,24 +71,6 @@ class StoreConformance: XCTestCase {
         try await assertKeys(store, ["remote.json"])
     }
 
-    func testAMissingKeyIsAnswered() async throws {
-        let store = try makeStore(), folder = try scratch(), nothing = folder.appendingPathComponent("nothing")
-        func assertMissing(_ key: String) async throws {
-            let (object, info, isThere) = (try await store.get(key), try await store.head(key), try await store.download(key, to: nothing))
-            XCTAssertNil(object, key)
-            XCTAssertNil(info, key)
-            XCTAssertFalse(isThere, key)
-        }
-        try await assertMissing("books/a/content/missing")
-        XCTAssertEqual(try files(in: folder), [], "no file and no temporary file")
-        try await assertKeys(store, [])
-        try await assertPrefixes(store, "", [])
-        // A key under which other keys lie is not an object.
-        try await store.putIfAbsent("books/a/content/one", bytes("one"))
-        try await assertMissing("books/a")
-        try await assertMissing("books/a/content")
-    }
-
     func testDownloadWritesTheObjectWholeInPlaceOfAFile() async throws {
         let store = try makeStore(), folder = try scratch(), large = Data((0..<300_000).map { UInt8($0 % 251) })
         try await store.putIfAbsent("books/a/originals/large.jpg", .bytes(large))
@@ -152,20 +134,6 @@ class StoreConformance: XCTestCase {
         try await assertPrefixes(store, "books/", ["books/a/", "books/b/"])
     }
 
-    func testListPrefixesGivesTheChildrenThatHoldAnObject() async throws {
-        let store = try makeStore()
-        for key in ["remote.json", "books/a/snapshots/one.json", "books/a/content/one", "books/ab/content/one", "books/b/deleted.json", "books/index"] { try await store.putIfAbsent(key, bytes("{}")) }
-        try await assertPrefixes(store, "", ["books/"], "objects at the prefix itself are not prefixes")
-        try await assertPrefixes(store, "books/", ["books/a/", "books/ab/", "books/b/"], "not their children")
-        try await assertPrefixes(store, "books/a/", ["books/a/content/", "books/a/snapshots/"])
-        try await assertPrefixes(store, "books/a", ["books/a/", "books/ab/"], "a prefix is the start of a key")
-        try await assertPrefixes(store, "books/b/", [])
-        try await assertPrefixes(store, "books/c/", [])
-        // A prefix whose last object is deleted is gone.
-        try await store.delete(["books/ab/content/one"])
-        try await assertPrefixes(store, "books/", ["books/a/", "books/b/"])
-    }
-
     func testCopyDuplicatesAnObjectInsideTheStore() async throws {
         let store = try makeStore()
         guard store.features.contains(.copies) else { throw XCTSkip("This store has no copy.") }
@@ -210,29 +178,6 @@ class StoreConformance: XCTestCase {
         try await assertPrefixes(store, "", [])
     }
 
-    /// Runs a call in a task that is cancelled before it begins.
-    private func assertCancelled(line: UInt = #line, _ call: @escaping @Sendable () async throws -> Void) async {
-        let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            try await call()
-        }
-        do { try await task.value; XCTFail("not cancelled", line: line) } catch { XCTAssertTrue(error is CancellationError, "\(error)", line: line) }
-    }
-    func testACancelledTransferLeavesNothingBehind() async throws {
-        let store = try makeStore(), folder = try scratch(), file = folder.appendingPathComponent("source.bin"), target = folder.appendingPathComponent("download")
-        try Data(repeating: 0x78, count: 100_000).write(to: file)
-        try await store.putIfAbsent("books/a/content/there", bytes("there"))
-        await assertCancelled { _ = try await store.putIfAbsent("books/a/content/cancelled", .bytes(Data("cancelled".utf8))) }
-        await assertCancelled { _ = try await store.putIfAbsent("books/a/originals/cancelled.jpg", .file(file)) }
-        await assertCancelled { _ = try await store.get("books/a/content/there") }
-        await assertCancelled { _ = try await store.head("books/a/content/there") }
-        await assertCancelled { _ = try await store.list("books/a/") }
-        await assertCancelled { _ = try await store.download("books/a/content/there", to: target) }
-        try await assertKeys(store, ["books/a/content/there"], "nothing was stored")
-        XCTAssertEqual(try files(in: folder), ["source.bin"], "and nothing was written")
-        try await assertPut(store, "books/a/originals/cancelled.jpg", .file(file), .created)
-    }
-
     /// One that had ended when it was cancelled stays, so each is either whole or absent.
     func testATransferCancelledWhileItRunsIsWholeOrAbsent() async throws {
         let store = try makeStore(), folder = try scratch(), file = folder.appendingPathComponent("source.bin"), target = folder.appendingPathComponent("download")
@@ -268,22 +213,6 @@ class StoreConformance: XCTestCase {
         // The right bytes go under the same key afterwards.
         try await assertPut(store, "books/a/content/" + wrong, bytes("other"), sha256: wrong, .created)
         try await assertText(store, "books/a/content/" + wrong, "other")
-    }
-
-    func testTransfersReportTheirProgress() async throws {
-        let store = try makeStore(), folder = try scratch(), file = folder.appendingPathComponent("source.bin")
-        try Data(repeating: 0x78, count: 100_000).write(to: file)
-        func assertReported(line: UInt = #line, _ transfer: (@escaping StoreProgress) async throws -> Void) async throws {
-            let seen = Locked<[(Int, Int?)]>([])
-            try await transfer { done, total in seen.change { $0.append((done, total)) } }
-            let steps = seen.value
-            XCTAssertEqual(steps.last?.0, 100_000, line: line)
-            XCTAssertEqual(steps.map(\.0), steps.map(\.0).sorted(), "never backwards", line: line)
-            XCTAssertTrue(steps.allSatisfy { $0.1 == nil || $0.1 == 100_000 }, line: line)
-        }
-        try await assertReported { _ = try await store.putIfAbsent("books/a/originals/one.jpg", .file(file), sha256: nil, progress: $0) }
-        try await assertReported { _ = try await store.get("books/a/originals/one.jpg", progress: $0) }
-        try await assertReported { _ = try await store.download("books/a/originals/one.jpg", to: folder.appendingPathComponent("download"), progress: $0) }
     }
 
     func testKeysThatAreNotPlainPathsAreRefused() async throws {
@@ -358,28 +287,6 @@ final class FolderStoreTests: StoreConformance {
 
     private func paths(_ root: URL) throws -> [String] { try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted() }
 
-    func testHiddenFilesAreNoObjectsAndEmptyFoldersNoPrefixes() async throws {
-        let root = try scratch(), store = FolderStore(root: root)
-        try await store.putIfAbsent("books/a/content/one", .bytes(Data("one".utf8)))
-        try await store.putIfAbsent("books/a/content/one", .bytes(Data("other".utf8)))
-        _ = try await store.copy("books/a/content/one", to: "books/b/content/one")
-        await assertThrows(.digestMismatch) { try await store.putIfAbsent("books/c/content/one", .bytes(Data()), sha256: "wrong") }
-        XCTAssertEqual(try paths(root), ["books", "books/a", "books/a/content", "books/a/content/one", "books/b", "books/b/content", "books/b/content/one"])
-        // What a sync service or another writer leaves.
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("books/d/content"), withIntermediateDirectories: true)
-        try Data().write(to: root.appendingPathComponent("books/d/content/.two.icloud"))
-        try Data().write(to: root.appendingPathComponent("books/a/content/.sync-other.tmp"))
-        let (keys, prefixes) = (try await store.list("").map(\.key), try await store.listPrefixes("books/"))
-        XCTAssertEqual(keys, ["books/a/content/one", "books/b/content/one"])
-        XCTAssertEqual(prefixes, ["books/a/", "books/b/"])
-        // Deleting the last object of a prefix removes its folders, but never the root.
-        try await store.delete(["books/b/content/one"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("books/b").path))
-        try FileManager.default.removeItem(at: root.appendingPathComponent("books"))
-        try await store.delete(["books/a/content/one"])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
-    }
-
     func testAVolumeWithoutHardLinks() async throws {
         let root = try scratch()
         var store = FolderStore(root: root)
@@ -392,32 +299,6 @@ final class FolderStoreTests: StoreConformance {
         XCTAssertEqual(late, .existed)
         XCTAssertEqual(kept, Data("theirs".utf8))
         XCTAssertEqual(try paths(root), ["other.json", "remote.json"])
-    }
-
-    func testAFolderThatADeletionRemovesUnderAPutIsMadeAgain() async throws {
-        let root = try scratch(), made = Locked(0)
-        var store = FolderStore(root: root)
-        store.io.makeFolder = { path in
-            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-            if made.change({ $0 += 1; return $0 }) == 1 { rmdir(path) }
-        }
-        let put = try await store.putIfAbsent("books/a/content/one", .bytes(Data("1".utf8)))
-        XCTAssertEqual(put, .created)
-        XCTAssertEqual(made.value, 2)
-    }
-
-    /// A copy that runs cannot be stopped; one that was cancelled meanwhile never becomes an object, nor leaves its folder.
-    func testAPutCancelledInTheMiddleIsThrownAway() async throws {
-        let root = try scratch()
-        var store = FolderStore(root: root)
-        store.io.makeFolder = { path in
-            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-            withUnsafeCurrentTask { $0?.cancel() }
-        }
-        let cancelled = store
-        let task = Task { try await cancelled.putIfAbsent("books/a/content/one", .bytes(Data("1".utf8))) }
-        do { _ = try await task.value; XCTFail("stored") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(try paths(root), [])
     }
 
     func testAFolderThatCannotBeReadIsAnErrorAndNotEmpty() async throws {

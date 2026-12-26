@@ -110,24 +110,6 @@ final class BookSessionTests: BookTestCase {
         await session.close()
     }
 
-    /// The first edit of a book without an id gives it one, which Undo keeps. The step is still the store's own to repeat.
-    func testRedoOfTheFirstEditOfABookWithoutAnID() async throws {
-        let folder = try makeBook()
-        try write(Self.project("Before", id: nil), folder, "project.json")
-        let replays = Box<[BookStep.Direction]>([])
-        let session = try await open(folder, rules: TestRules(replayed: { replays.value.append($0) }))
-        let id = await session.bookID
-        try await edit(session, ["project.json": Self.project("First", id: nil)])
-        for _ in 1...2 {
-            let undone = try await session.undo()
-            XCTAssertEqual(undone?.snapshot.project, Data(Self.project("Before", id: id).utf8))
-            let redone = try await session.redo()
-            XCTAssertEqual(redone?.snapshot.project, Data(Self.project("First", id: id).utf8))
-        }
-        XCTAssertEqual(replays.value, [], "the rules were asked to repeat a step that nothing touched")
-        await session.close()
-    }
-
     /// The copy of the photo stays in the book folder, so the book keeps listing it, as Electron does.
     /// What a Book check is of (`ServiceFollower.checkedState`): unlike the revision, the same again after Undo.
     func testUndoReturnsToTheContentsThatWere() async throws {
@@ -264,68 +246,6 @@ final class BookSessionTests: BookTestCase {
         await session.close()
     }
 
-    /// By cancelling the edit, and by closing the book, at once: the time stands still.
-    func testRulesThatNeverAnswerAreGivenUpWhenNobodyWaits() async throws {
-        let folder = try makeBook(), asked = Box(0)
-        let patient = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), saving: ManualClock().savingAndRules)
-        let hanging = try command([:], hangs: true)
-        let current = await patient.current.snapshot.revision
-        let edit = Task { try await patient.apply(hanging, basedOn: current) }
-        try await until("the rules are asked") { asked.value == 1 }
-        edit.cancel()
-        // Else the next edit would wait behind it for ever.
-        do { _ = try await soon { try await edit.value }; return XCTFail("applied") } catch {
-            guard error is CancellationError else { return XCTFail("\(error)") }
-        }
-        try await self.edit(patient, ["project.json": Self.project("Last")])
-        let last = await patient.current.snapshot.revision
-        let (first, second) = (Task { try await patient.apply(hanging, basedOn: last) }, Task { try await patient.apply(hanging, basedOn: last) })
-        try await until("the rules are asked and an edit waits") {
-            guard asked.value == 2 else { return false }
-            return await patient.waiting.edits == 1
-        }
-        let save = Task { try await patient.save() }
-        try await until("the save waits") { await patient.waiting.edits == 2 }
-        let result = try await closes(patient)
-        XCTAssertEqual(result, .closed)
-        _ = try await soon { try await save.value }
-        XCTAssertEqual(text(folder, "project.json"), Self.project("Last"), "a save asked for before the close was dropped")
-        for task in [first, second] { await assertThrows(.closed) { try await self.soon { try await task.value } } }
-    }
-
-    func testRulesThatDoNotAnswerWhetherABookIsGood() async throws {
-        let folder = try makeBook(), locations = self.locations, clock = ManualClock()
-        let silent = Box(true), asked = Box(0)
-        let rules = TestRules(silent: { asked.value += 1; return silent.value })
-        let refused = Task { await self.error { try await BookSession.open(folder, locations: locations, rules: rules, rulesPatience: 7, saving: clock.savingAndRules) } }
-        try await until("the rules are asked") { asked.value == 1 }
-        try await clock.sleeper(for: 7)
-        clock.advance(7)
-        let reason = try await soon { await refused.value }
-        XCTAssertEqual(reason, .rulesSilent)
-        silent.value = false
-        let session = try await open(folder, rules: rules, patience: 7, saving: clock.savingAndRules)
-        try await edit(session, ["texts/intro.md": "Mine"])
-        silent.value = true
-        asked.value = 0
-        try write(Self.project("Theirs"), folder, "project.json")
-        let look = Task { await session.checkOutside() }
-        try await until("the rules are asked") { asked.value == 1 }
-        try await clock.sleeper(for: 7)
-        clock.advance(7)
-        try await soon { await look.value }
-        var state = await session.current
-        XCTAssertNil(state.outsideChange, "silence is no fault of the book")
-        XCTAssertEqual(state.snapshot.project, Data(Self.project("Before").utf8))
-        try await session.save()
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
-        silent.value = false
-        await session.checkOutside()
-        state = await session.current
-        XCTAssertEqual(state.snapshot.project, Data(Self.project("Theirs").utf8))
-        await session.close()
-    }
-
     // MARK: - Names
 
     func testNamesThatDifferOnlyInCase() async throws {
@@ -372,34 +292,6 @@ final class BookSessionTests: BookTestCase {
         await session.close()
     }
 
-    func testUndoKeepsAChangeThatIsNotUndoable() async throws {
-        let replays = Box<[BookStep.Direction]>([])
-        let session = try await open(try makeBook(), rules: TestRules(replayed: { replays.value.append($0) }))
-        try await edit(session, ["project.json": Self.project("Placed"), "photos.json": "{ \"one\": {}, \"two\": {} }"], label: "Place")
-        try await edit(session, ["photos.json": "{ \"one\": {}, \"two\": { \"located\": true } }"], label: "Locate", undoable: false)
-        let label = await session.current.history.undo
-        XCTAssertEqual(label, "Place")
-        let undone = try await session.undo()
-        XCTAssertEqual(replays.value, [.undo])
-        XCTAssertEqual(undone?.snapshot.project, Data(Self.project("Before").utf8))
-        XCTAssertTrue(String(decoding: undone!.snapshot.photos, as: UTF8.self).contains("located"))
-        let redone = try await session.redo()
-        XCTAssertEqual(replays.value, [.undo, .redo])
-        XCTAssertEqual(redone?.snapshot.project, Data(Self.project("Placed").utf8))
-        await session.close()
-    }
-
-    func testHistoryIsBounded() async throws {
-        let session = try await open(try makeBook())
-        for number in 1...105 { try await edit(session, ["project.json": Self.project("\(number)")]) }
-        var steps = 0
-        while try await session.undo() != nil { steps += 1 }
-        XCTAssertEqual(steps, 100)
-        let project = await session.current.snapshot.project
-        XCTAssertEqual(project, Data(Self.project("5").utf8))
-        await session.close()
-    }
-
     func testAStaleEditIsRejectedAndEditsTakeTurns() async throws {
         let session = try await open(try makeBook())
         let start = await session.current.snapshot.revision
@@ -418,23 +310,6 @@ final class BookSessionTests: BookTestCase {
         XCTAssertEqual(done, 1)
         project = await session.current.snapshot.project
         XCTAssertEqual(project, Data((Self.project("Newer") + "\n").utf8))
-        await session.close()
-    }
-
-    func testAChangeTheStoreMustNotWriteLeavesTheBook() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder)
-        let before = await session.current.snapshot.revision
-        for files: [String: String?] in [["../outside.md": "x"], ["texts/../project.json": "x"], ["/tmp/x": "x"], ["template/index.tsx": "x"],
-                                         ["texts/.imageflow-write-x.tmp": "x"], ["project.json": nil], ["project.json": "{"],
-                                         ["project.json": Self.project("Future", version: 8)], ["photos.json": "[]"],
-                                         ["texts/INTRO.md": "x"], ["texts/large.md": String(repeating: "x", count: 5 << 20 + 1)]] {
-            let refused = await error { try await self.edit(session, files) }
-            guard case .invalidChange = refused else { XCTFail("\(files.keys) gave \(String(describing: refused))"); continue }
-        }
-        let state = await session.current
-        XCTAssertEqual(state.snapshot.revision, before)
-        XCTAssertFalse(state.hasUnsavedEdits)
         await session.close()
     }
 

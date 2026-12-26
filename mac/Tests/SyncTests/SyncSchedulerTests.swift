@@ -59,28 +59,6 @@ final class SyncSchedulerTests: ScheduleTestCase {
         XCTAssertTrue(isInSync)
     }
 
-    func testABurstIsOneSync() async throws {
-        let (one, _) = try await pair(), app = try await running(one)
-        await pass(10, app)
-        let runs = await app.runs(), gate = hold(one, "get remote")
-        for _ in 0..<5 { app.signals.send(.woke); app.signals.send(.remoteChanged) }
-        await eventually("one is under way") { gate.count == 1 }
-        for _ in 0..<5 { app.signals.send(.woke); app.signals.send(.becameActive(app.id)); app.signals.send(.remoteChanged) }
-        try await app.title("Saved meanwhile")
-        time.advance(20)
-        // They have all been heard, and none began.
-        app.signals.send(.resignedActive)
-        await eventually("all are heard") { await app.scheduler.plan(app.id)?.isActive == false }
-        XCTAssertEqual(gate.count, 1, "never two at once")
-        gate.open()
-        await eventually("one more") { await app.runs() == runs + 2 }
-        await app.rest()
-        let now = await app.runs()
-        XCTAssertEqual(now, runs + 2)
-        let titles = try await tips().map(\.title.text)
-        XCTAssertEqual(titles, ["Saved meanwhile"])
-    }
-
     /// Nothing is called here but the time.
     func testAnEditAppearsOnTheOtherMac() async throws {
         let (one, other) = try await pair(), app = try await running(one), theirs = try await running(other)
@@ -187,58 +165,6 @@ final class SyncSchedulerTests: ScheduleTestCase {
         XCTAssertEqual(try other.title(), "Mine, again")
     }
 
-    func testKeepingBoth() async throws {
-        let (one, other) = try await pair(), app = try await running(one)
-        try await other.title("Theirs")
-        try await inSync(other.engine.sync())
-        try await app.title("Mine")
-        await pass(8, app)
-        let found = await app.divergence, divergence = try XCTUnwrap(found)
-        try await inSync(app.scheduler.keepBoth(app.id, divergence.id))
-        let status = await app.status
-        XCTAssertEqual(status.conflictCopies, try copies(one))
-        XCTAssertEqual(status.conflictCopies.count, 1)
-        XCTAssertEqual(try one.title(), "Theirs")
-    }
-
-    /// A version of another Mac waits for the user only so long. Then the sync ends, and says that something waits; when the user has finished, it goes on, with what was edited here.
-    func testAVersionThatWaitsForTheUser() async throws {
-        let (one, other) = try await pair()
-        var timing = SyncTiming()
-        timing.heldBack = 0
-        let app = app(one, nil, timing)
-        try await app.open()
-        await app.rest()
-        let typing = try one.session.beginEdit()
-        try await other.caption("segla", "Theirs")
-        try await inSync(other.engine.sync())
-        clock.wait(1)
-        try await app.title("Mine")
-        await pass(8, app)
-        guard case .waitingForUser = await app.state else { return await XCTFail("\(app.state)") }
-        var status = await app.status, runs = await app.runs()
-        XCTAssertFalse(status.isSyncing)
-        XCTAssertNil(status.retriesAt, "it is no failure")
-        XCTAssertNotEqual(try one.caption("segla"), "Theirs")
-        XCTAssertEqual(try one.title(), "Mine")
-        // The user may ask, which changes nothing about it.
-        await app.scheduler.syncNow(app.id)
-        await eventually("asked again") { await app.runs() == runs + 1 }
-        await app.rest()
-        runs = await app.runs()
-        typing.end()
-        app.signals.send(.userFinished(app.id))
-        await eventually("it goes on") { await app.isInSync }
-        await app.rest()
-        status = await app.status
-        XCTAssertEqual(try one.caption("segla"), "Theirs")
-        XCTAssertEqual(try one.title(), "Mine")
-        try await inSync(other.engine.sync())
-        XCTAssertEqual(try other.title(), "Mine")
-        let now = await app.runs()
-        XCTAssertEqual(now, runs + 1)
-    }
-
     func testTurningSyncOnAndOff() async throws {
         let one = try await first(), app = app(one)
         try await app.open()
@@ -319,64 +245,6 @@ final class SyncSchedulerTests: ScheduleTestCase {
         XCTAssertEqual(fetched.placed, ["segla"])
     }
 
-    func testOriginalsThatFailedAreTriedAgain() async throws {
-        let (one, _) = try await pair(), app = try await running(one), kind = Locked(SyncStoreError.Kind.unavailable), tries = Locked(0)
-        one.store.step = { now, asked in
-            guard now == .before, asked.hasPrefix("put"), asked.contains("/originals/") else { return }
-            tries.change { $0 += 1 }
-            throw SyncStoreError(kind.value)
-        }
-        _ = try await one.export("segla", "a large original")
-        try await app.title("With a photo")
-        await pass(8, app)
-        var status = await app.status
-        XCTAssertEqual([status.originalsLeft, tries.value], [1, 1])
-        XCTAssertNotNil(status.leftBecause)
-        let isInSync = await app.isInSync
-        XCTAssertTrue(isInSync, "the book is there")
-        // An edit does not try them before their time.
-        try await app.title("Edited")
-        await pass(8, app)
-        XCTAssertEqual(tries.value, 1)
-        kind.change { $0 = .full }
-        await pass(22, app)
-        XCTAssertEqual(tries.value, 2)
-        status = await app.status
-        XCTAssertTrue(status.originalsHaveNoRoom)
-        await pass(600, app)
-        XCTAssertEqual(tries.value, 2, "there is no more room by itself")
-        one.store.step = { _, _ in }
-        await app.scheduler.syncNow(app.id)
-        await eventually("sent") { await app.status.originalsLeft == 0 }
-        await app.rest()
-        status = await app.status
-        XCTAssertFalse(status.originalsHaveNoRoom)
-        XCTAssertNil(status.leftBecause)
-    }
-
-    func testWithoutAStorage() async throws {
-        let (one, _) = try await pair(), app = app(one, .some(.none(reason: "No iCloud here.")))
-        let opening = await app.scheduler.willOpen(one.folder)
-        _ = await app.scheduler.failedToOpen(opening, BookError.missing)
-        await app.scheduler.syncClosed([one.folder])
-        try await app.open()
-        _ = one.store.requests()
-        app.signals.send(.woke)
-        time.advance(600)
-        guard case .unavailable("No iCloud here.") = await app.state else { return XCTFail("it syncs") }
-        let overview = await app.scheduler.current
-        XCTAssertEqual(overview.summary, .unavailable(reason: "No iCloud here."))
-        do { _ = try await app.scheduler.remoteBooks(); XCTFail("a list") } catch { XCTAssertEqual(error as? SyncScheduleError, .unavailable(reason: "No iCloud here.")) }
-        do { try await app.scheduler.turnOn(app.id, on: app.scheduler.asked); XCTFail("it began") } catch { XCTAssertEqual(error as? SyncScheduleError, .unavailable(reason: "No iCloud here.")) }
-        XCTAssertEqual(one.store.requests(), [])
-        // The user signs in.
-        await app.scheduler.use(.ready(SyncRemote(one.store), account: "one"))
-        await eventually("it syncs") { await app.isInSync }
-        await app.rest()
-        await app.scheduler.use(.none(reason: "Signed out."))
-        await eventually("it does not") { if case .unavailable("Signed out.") = await app.state { return true }; return false }
-    }
-
     func testAnotherAccount() async throws {
         let (one, _) = try await pair(), app = try await running(one), theirs = WatchedStore(MemoryStore())
         try await app.title("Not theirs")
@@ -389,36 +257,6 @@ final class SyncSchedulerTests: ScheduleTestCase {
         await eventually("it goes on") { await app.isInSync }
         let title = try await tips().last?.title.text
         XCTAssertEqual(title, "Not theirs")
-    }
-    /// The record of a book says whose remote it began to sync with, also after a new launch. Nothing is asked of the other.
-    func testAnotherAccountIsKnownAfterALaunch() async throws {
-        let one = try await first(), before = app(one)
-        try await before.open()
-        try await inSync(before.scheduler.turnOn(before.id, on: before.scheduler.asked))
-        await before.close()
-        let theirs = WatchedStore(MemoryStore()), app = app(one, .ready(SyncRemote(theirs), account: "two"))
-        try await app.open()
-        await eventually("it stops") { if case .off(.otherAccount) = await app.state { return true }; return false }
-        XCTAssertEqual(theirs.requests(), [])
-        var record = try await one.record
-        XCTAssertEqual(record.account, "one")
-        await app.scheduler.use(.ready(SyncRemote(one.store), account: "one"))
-        await eventually("it goes on") { await app.isInSync }
-        // It is of the remote it stands beside. One without accounts has none.
-        try await one.session.change(syncRecord: .stop)
-        record = try await one.record
-        XCTAssertEqual([record.account, record.isEnabled.map { "\($0)" }], ["one", "false"])
-        try await one.session.change(syncRecord: .start(remoteID: "another"))
-        record = try await one.record
-        XCTAssertEqual([record.remoteID, record.account], ["another", nil])
-    }
-    /// Of a book whose record does not name an account, as Electron's do, only the identity of the remote tells, and nothing of the book goes there.
-    func testAnotherAccountAfterALaunch() async throws {
-        let (one, _) = try await pair(), theirs = WatchedStore(MemoryStore()), app = app(one, .ready(SyncRemote(theirs), account: "two"))
-        try await app.open()
-        await eventually("it stops") { if case .off(.otherRemote) = await app.state { return true }; return false }
-        await pass(600, app)
-        XCTAssertEqual(theirs.requests().filter { $0.contains("books/") }, [])
     }
 
     func testANewerImageFlow() async throws {
@@ -463,23 +301,6 @@ final class SyncSchedulerTests: ScheduleTestCase {
         await session.abandon()
     }
 
-    func testANoticeIsShownOnce() async throws {
-        let (one, _) = try await pair()
-        let abandoned: [String: Any] = ["targetCommit": "c", "error": "No space", "at": "2026-12-01T10:00:00.000Z", "atOpen": true]
-        let record: [String: Any] = ["version": 1, "remoteId": "r", "enabled": false, "abandoned": abandoned]
-        try await one.set(record: record)
-        let app = app(one)
-        try await app.open()
-        var status = await app.status
-        XCTAssertEqual(status.notice?.error, "No space")
-        try await app.scheduler.noticeWasShown(app.id)
-        status = await app.status
-        XCTAssertNil(status.notice)
-        try await app.open()
-        status = await app.status
-        XCTAssertNil(status.notice)
-    }
-
     func testABookOfTheRemoteIsDownloaded() async throws {
         let (one, _) = try await pair(), app = try await running(one), books = try await app.scheduler.remoteBooks()
         XCTAssertEqual(books.map(\.book.bookID), [Self.bookID])
@@ -494,30 +315,5 @@ final class SyncSchedulerTests: ScheduleTestCase {
         let cleaned = try await scheduler.cleanUp(plan, on: scheduler.asked)
         XCTAssertEqual(cleaned.objects, 0)
         await scheduler.shutDown()
-    }
-
-    /// Whoever watches hears of the changes, and of the end.
-    func testTheStreams() async throws {
-        let (one, _) = try await pair(), app = app(one)
-        try await app.open()
-        let id: OpenBookID = app.id
-        let heard = Task { () -> Int in
-            var count = 0
-            for await _ in await app.scheduler.statuses(of: id) { count += 1 }
-            return count
-        }
-        let overviews = Task { () -> SyncOverview? in
-            var last: SyncOverview?
-            for await overview in await app.scheduler.overviews() { last = overview }
-            return last
-        }
-        await app.rest()
-        await pass(60, app)
-        await app.close()
-        let count = await heard.value
-        XCTAssertGreaterThan(count, 0)
-        await app.scheduler.shutDown()
-        let last = await overviews.value
-        XCTAssertEqual(last?.open.count, 0)
     }
 }

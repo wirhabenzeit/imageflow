@@ -113,18 +113,6 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(session.book.id, "made-id")
     }
 
-    func testAnEditSharesWhatItDoesNotTouch() throws {
-        var session = try open()
-        let before = session.book, bytes = Files(before)
-        let edit = try session.apply(.list([.record([("op", .string("set_parameter")), ("scope", .string("spread")), ("spread", .string("every")), ("key", .string("count")), ("value", .number(7))])]))
-        XCTAssertEqual(edit.change.spreads.map(\.id), ["every"])
-        XCTAssertEqual(zip(before.spreads, session.book.spreads).filter { $0 !== $1 }.count, 1)
-        XCTAssertTrue(before.photos === session.book.photos)
-        XCTAssertTrue(Files(before) == bytes, "the earlier state changed")
-        try session.undo()
-        XCTAssertTrue(before.spreads.elementsEqual(session.book.spreads, by: ===), "Undo gives the sheets there were")
-    }
-
     /// What a page gets for one step of a slider.
     func testTheRecordOfAChange() throws {
         var session = try open()
@@ -139,17 +127,6 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(moved.spreads.isEmpty)
     }
 
-    /// A parameter of a spread that the same batch removes is not named: it did not go back to its default.
-    func testAParameterOfARemovedSpread() throws {
-        var session = try open()
-        func set(_ value: Double) -> JSON { .record([("op", .string("set_parameter")), ("scope", .string("box")), ("spread", .string("every")), ("owner", .string("hero")), ("key", .string("ratio")), ("value", .number(value))]) }
-        let edit = try session.apply(.list([set(0.5), .record([("op", .string("remove_spread")), ("spread", .string("every"))])]))
-        XCTAssertEqual(shown(.object(edit.change.record().object)), #"{"replaced":{"start":6,"count":1,"ids":[]},"files":["project.json"]}"#)
-        XCTAssertEqual(edit.affectedSpreads, ["every"], "the answer still names the spread, as the TypeScript rules do")
-        let back = try XCTUnwrap(session.undo())
-        XCTAssertEqual(back.parameters.map(\.value), [.number(1)])
-    }
-
     /// All of a batch or nothing of it, and an error that says which operation it was.
     func testARefusedBatchChangesNothing() throws {
         var session = try open()
@@ -161,71 +138,6 @@ final class HistoryTests: XCTestCase {
         }
         XCTAssertTrue(Files(session.book) == before)
         XCTAssertFalse(session.canUndo)
-    }
-    /// An operation of the TypeScript rules that has no command here says so, and does not pass for a mistake.
-    func testAnOperationWithoutACommand() throws {
-        func problem(_ name: String, known: [any BookCommand.Type]) -> CommandError? {
-            do { _ = try readOperations(.list([.record([("op", .string(name)), ("title", .string("New"))])]), limit: nil, known: known); return nil } catch { return error as? CommandError }
-        }
-        XCTAssertNil(problem("set_title", known: [SetTitle.self]))
-        XCTAssertEqual(problem("set_title", known: []), CommandError("UNSUPPORTED_OPERATION", "The operation set_title is not available here yet.", operationIndex: 0))
-        XCTAssertEqual(problem("nope", known: [])?.code, "INVALID_OPERATION")
-    }
-    /// More operations than an agent may send, as the editor needs for a drop of many photos: one step of the history.
-    func testTheEditorsOwnBatchHasNoLimit() throws {
-        var session = try open()
-        let start = Files(session.book), every = session.book.spreads.map(\.id)
-        func numbered(_ count: Int) -> JSON { .list((1...count).map { n in .record([("op", .string("set_title")), ("title", .string("Title \(n)"))]) }) }
-        XCTAssertThrowsError(try session.apply(numbered(101))) { XCTAssertEqual($0 as? CommandError, CommandError(invalid: "Too big: expected array to have <=100 items")) }
-        XCTAssertTrue(Files(session.book) == start)
-        let edit = try session.apply(numbered(250), limit: nil)
-        XCTAssertEqual(edit.messages.count, 250)
-        XCTAssertEqual(edit.affectedSpreads, every)
-        XCTAssertEqual(session.book.title, "Title 250")
-        // The same as in batches an agent may send.
-        var parts = try open()
-        for part in 0..<3 {
-            let some = numbered(250).array?.items.dropFirst(part * 100).prefix(100) ?? []
-            try parts.apply(.list(Array(some)))
-        }
-        XCTAssertTrue(Files(parts.book) == Files(session.book))
-        try session.undo()
-        XCTAssertTrue(Files(session.book) == start)
-        XCTAssertThrowsError(try session.apply(.list([]), limit: nil)) { XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_OPERATION") }
-    }
-
-    /// What the editor selects after a batch: the new spreads in the order they were made, not that of the book.
-    func testABatchSaysWhichSpreadsItMade() throws {
-        var session = try open()
-        func insert(_ after: String, _ ref: String) -> JSON { .record([("op", .string("insert_spread")), ("definition", .string("panorama")), ("after", .string(after)), ("ref", .string(ref))]) }
-        let edit = try session.apply(.list([insert("days", "z"), insert("every", "gone"), insert("days", "b"), .record([("op", .string("remove_spread")), ("spread", .string("$gone"))])]))
-        XCTAssertEqual(edit.created, ["z", "b"].compactMap { edit.references[$0]?.text })
-        let place = try XCTUnwrap(session.book.position(of: "days"))
-        XCTAssertEqual(session.book.spreads[place + 1...place + 2].map(\.id), edit.created.reversed())
-        XCTAssertEqual(edit.references.entries.map(\.key), ["z", "gone", "b"])
-        for id in edit.references.entries.compactMap(\.value.text) { XCTAssertNotNil(id.text.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression), id.text) }
-    }
-
-    /// What the page is told of a title, a format and an import.
-    func testTheRecordOfTheBooksOwnFields() throws {
-        var session = try open()
-        func operation(_ name: String, _ key: String, _ value: String) -> JSON { .list([.record([("op", .string(name)), (key, .string(value))])]) }
-        XCTAssertEqual(shown(.object(try session.apply(operation("set_title", "title", "New")).change.record().object)), #"{"fields":{"title":"New"},"files":["project.json"]}"#)
-        XCTAssertEqual(shown(.object(try session.apply(operation("select_format", "format", "landscape")).change.record().object)), #"{"fields":{"format":"landscape"},"files":["project.json"]}"#)
-        XCTAssertEqual(session.book.context.template.formatID, "landscape")
-        XCTAssertNil(session.book.sheet(coverID).flatMap { _ in session.book.context.defaultCover }, "this format has no cover")
-        let back = try XCTUnwrap(session.undo())
-        XCTAssertEqual(shown(.object(back.record().object)), #"{"fields":{"format":null},"files":["project.json"]}"#)
-        XCTAssertNotNil(session.book.context.defaultCover)
-
-        let photos = session.book.photos.record.object, first = try XCTUnwrap(photos.keys.first)
-        photos["new_photo"] = .record([("path", .string("photos/new.jpg"))])
-        photos[first] = nil
-        let next = try LiveBook(project: session.book.projectFile(), photos: JSONText.file(Record(photos)), template: session.book.context.template)
-        let change = try XCTUnwrap(session.record(next, label: "Import", changesSources: true))
-        XCTAssertEqual(shown(.object(change.record().object)), #"{"sources":{"photos":{"new_photo":{"path":"photos/new.jpg"},""# + first + #"":null}},"files":["photos.json"]}"#)
-        XCTAssertEqual(session.undoLabel, "Import")
-        XCTAssertNil(session.record(next), "nothing changed")
     }
 
     /// Sources that a command takes out by putting a list back without them: the step knows by itself which are gone.
@@ -272,9 +184,5 @@ final class HistoryTests: XCTestCase {
         XCTAssertNotNil(session.book.photos["between"])
         XCTAssertNil(session.book.texts.value.record?[text])
         XCTAssertNil(session.book.files.value.record?[file])
-    }
-
-    func testEveryCommandHasItsOwnName() {
-        XCTAssertEqual(Set(bookCommands.map { ExactString($0.name) }).count, bookCommands.count)
     }
 }

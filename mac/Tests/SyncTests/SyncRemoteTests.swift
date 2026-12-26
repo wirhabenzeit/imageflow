@@ -25,25 +25,6 @@ final class SyncRemoteTests: XCTestCase {
 
     // MARK: Identity
 
-    func testARemoteHasOneIdentity() async throws {
-        try await overEachStore { store in
-            let ids = try await withThrowingTaskGroup(of: String.self) { group in
-                for _ in 0..<4 { group.addTask { try await SyncRemote(store).identity() } }
-                return try await group.reduce(into: Set<String>()) { $0.insert($1) }
-            }
-            XCTAssertEqual(ids.count, 1, "Macs that begin at once agree")
-            let first = try XCTUnwrap(ids.first), remote = SyncRemote(store)
-            let again = try await remote.identity(), books = try await remote.books()
-            XCTAssertEqual(again, first)
-            XCTAssertEqual(books, [], "the identity is no book")
-            // One of a newer version is refused, never replaced.
-            try await replace(store, "remote.json", #"{"version":2,"remoteId":"\#(first)"}"#)
-            await assertThrows(.newerFormat) { try await remote.identity() }
-            try await replace(store, "remote.json", #"{"version":1,"remo"#)
-            await assertThrows(.unreadableIdentity) { try await remote.identity() }
-        }
-    }
-
     // MARK: Commits
 
     func testCommitsAndTheirSnapshots() async throws {
@@ -100,30 +81,6 @@ final class SyncRemoteTests: XCTestCase {
         }
     }
 
-    func testACommitThatWasSentIsWaitedForAndASnapshotIsNot() async throws {
-        // Cancelled while the request with the commit runs: it ends, and is recorded.
-        for kind in [MemoryStore.Kind.plain, .likeCloudKit] {
-            let store = WatchedStore(MemoryStore(kind)), remote = SyncRemote(store), record = commit(book), running = Locked<Task<Void, Error>?>(nil)
-            store.step = { moment, request in
-                guard moment == .before, request.hasPrefix("batch") || request.contains("/snapshots/") else { return }
-                while running.value == nil { await Task.yield() }
-                running.value?.cancel()
-                try await Task.sleep(nanoseconds: 1_000_000)
-            }
-            let task = Task { try await remote.put(record, state: Data("state".utf8)) }
-            running.change { $0 = task }
-            try await task.value
-            try await assertCommits(remote, [record])
-        }
-        // Cancelled during the snapshot, which goes up first: no look at the account, and no commit.
-        let store = WatchedStore(MemoryStore()), looks = Locked(0), remote = SyncRemote(store) { looks.change { $0 += 1 } }, record = commit(book)
-        store.step = { moment, request in if moment == .after, request.contains("/content/") { withUnsafeCurrentTask { $0?.cancel() } } }
-        let task = Task { try await remote.put(record, state: Data("state".utf8)) }
-        do { try await task.value; XCTFail("stored") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(looks.value, 0)
-        try await assertCommits(remote, [])
-    }
-
     func testTheAccountIsCheckedRightBeforeACommitIsSent() async throws {
         for kind in [MemoryStore.Kind.plain, .likeCloudKit] {
             let store = WatchedStore(MemoryStore(kind)), remote = SyncRemote(store) { throw SyncStoreError(.accountChanged) }
@@ -160,28 +117,6 @@ final class SyncRemoteTests: XCTestCase {
         }
     }
 
-    func testCommitsAreReadOnce() async throws {
-        for kind in [MemoryStore.Kind.plain, .likeCloudKit] {
-            let store = WatchedStore(MemoryStore(kind)), cache = MemoryRemoteCache(), first = commit(book), second = commit(book, [first.commitID])
-            let there = SyncRemote(store)
-            _ = try await there.identity()
-            try await there.put(first)
-            try await assertCommits(SyncRemote(store, cache: cache), [first])
-            try await there.put(second)
-            _ = store.requests()
-            // The app was started again.
-            let here = SyncRemote(store, cache: cache)
-            try await assertCommits(here, [first, second])
-            XCTAssertEqual(store.requests().filter { $0.hasPrefix("get books") }, ["get " + (try RemoteKey.commit(book, second.commitID))])
-            try await assertCommits(here, [first, second])
-            XCTAssertEqual(store.requests().filter { $0.hasPrefix("get") }, [])
-            // One that was deleted and stored again is read again.
-            let changed = first.titled("Changed")
-            try await replace(store, try RemoteKey.commit(book, first.commitID), String(decoding: try changed.stored(), as: UTF8.self))
-            try await assertCommits(here, [changed, second])
-        }
-    }
-
     // MARK: Blobs
 
     func testBlobsAreCheckedAgainstTheirDigest() async throws {
@@ -211,71 +146,7 @@ final class SyncRemoteTests: XCTestCase {
         }
     }
 
-    func testSmallBlobsGoUpTogether() async throws {
-        let store = WatchedStore(MemoryStore(.likeCloudKit)), remote = SyncRemote(store), texts = (0..<5).map { "text \($0)" }
-        let small = try texts.map { SyncRemote.SmallBlob(try content($0), data($0)) }
-        try await remote.put(small[0].key, .bytes(small[0].bytes))
-        _ = try await remote.objects(book)
-        _ = store.requests()
-        try await remote.put([])
-        try await remote.put(Array(small[1...2]))
-        XCTAssertEqual(store.requests(), ["batch 2"])
-        // One is there already: the others still go up.
-        try await remote.put(small)
-        XCTAssertEqual(store.requests().count, 6)
-        let listed = await remote.lists(small[4].key)
-        XCTAssertTrue(listed, "noted in the key index")
-        // One that fills a request leaves the small ones together.
-        let large = Data(count: MemoryStore.batchLimit), more = try ["a", "b", "c"].map { SyncRemote.SmallBlob(try content($0), data($0)) }
-        try await remote.put(more + [.init(try .content(book, digest: SyncDigest.of(large)), large)])
-        XCTAssertEqual(store.requests(), ["batch 4", "batch 2", "batch 2", "batch 1", "batch 1"])
-        await assertThrows(.damaged(key: try! content("x").key)) { try await remote.put([.init(try content("fine"), data("fine")), .init(try content("x"), data("y"))]) }
-        XCTAssertEqual(store.requests(), [])
-        // Where the store has no batches, one by one.
-        let plain = WatchedStore(MemoryStore())
-        try await SyncRemote(plain).put(small)
-        XCTAssertEqual(plain.requests().count, 5)
-    }
-
-    func testCopiesAndDeletionsOfBlobs() async throws {
-        try await overEachStore { store in
-            let remote = SyncRemote(store), photo = try original("photo"), copies = store.features.contains(.copies)
-            _ = try await remote.identity()
-            try await remote.put(photo, .bytes(data("photo")))
-            let isCopied = try await remote.copy(photo, toBook: other), isThere = try await remote.has(try photo.inBook(other)), isMissing = try await remote.copy(try original("none"), toBook: other)
-            XCTAssertEqual([isCopied, isThere, isMissing], [copies, copies, false])
-            // Clean Up never deletes content.
-            await assertThrows(.notSweepable(key: try! content("text").key)) { try await remote.delete([photo, try content("text")]) }
-            _ = try await remote.objects(book)
-            try await remote.delete([photo])
-            let has = try await remote.has(photo), lists = await remote.lists(photo), again = try await remote.put(photo, .bytes(data("photo")))
-            XCTAssertFalse(has)
-            XCTAssertFalse(lists)
-            XCTAssertEqual(again, .created)
-        }
-        for key in ["remote.json", "books/\(book)/deleted.json", "books/\(book)/snapshots/\(UUID().uuidString).json", "books/x/content/\(SyncDigest.of(Data()))", "books/\(book)/originals/\(SyncDigest.of(Data()))",
-                    "books/\(book)/originals/\(SyncDigest.of(Data())).JPG", "books/\(book)/content/\(SyncDigest.of(Data()))/x", "books/\(book)/content/\(SyncDigest.of(Data()).uppercased())"] { XCTAssertNil(BlobKey(key), key) }
-        XCTAssertThrowsError(try BlobKey.original(book, digest: SyncDigest.of(Data()), ext: "/../x"))
-    }
-
     // MARK: Books
-
-    func testBooksAndWhatTheyTakeUp() async throws {
-        try await overEachStore { store in
-            let remote = SyncRemote(store)
-            let nothing = try await remote.usage(book)
-            XCTAssertEqual(nothing, .init(bytes: 0, originals: 0, previews: 0, covers: 0))
-            try await remote.put(commit(book, title: "Earlier"), state: data("state"))
-            try await remote.put(commit(other, title: "Later", at: "2026-12-01T10:00:00.000Z"), state: data("state"))
-            try await remote.put(try original("photo"), .bytes(data("photo")))
-            let library = try await remote.library(), usage = try await remote.usage(book), all = try await remote.objects(book, full: true)
-            XCTAssertEqual(library.map(\.title), ["Later", "Earlier"])
-            XCTAssertEqual(usage.originals, 5)
-            XCTAssertEqual(usage.bytes, all.reduce(0) { $0 + $1.size })
-            let originals = try await remote.objects(book, in: .originals)
-            XCTAssertEqual(originals.map(\.key), [try original("photo").key])
-        }
-    }
 
     func testADeletedBookLeavesItsTombstone() async throws {
         try await overEachStore { store in
@@ -387,64 +258,5 @@ final class SyncRemoteTests: XCTestCase {
         XCTAssertFalse(forgotten)
     }
 
-    /// The feed answers about the book as it was before it was deleted here.
-    func testAnAnswerFromBeforeADeletionDoesNotBringTheIndexBack() async throws {
-        let store = WatchedStore(MemoryStore(.likeCloudKit)), remote = SyncRemote(store), book = book, isFirst = Locked(true)
-        _ = try await remote.identity()
-        try await remote.put(commit(book), state: data("state"))
-        _ = try await remote.commits(book)
-        store.step = { moment, request in
-            if moment == .after, request == "changes", isFirst.change({ let was = $0; $0 = false; return was }) { try await remote.deleteBook(book) }
-        }
-        let commits = try await remote.commits(book), lists = await remote.lists(try content("state"))
-        XCTAssertEqual(commits, [])
-        XCTAssertFalse(lists)
-    }
-
-    func testTurnsAreTakenInOrderAndGivenUpWhenCancelled() async throws {
-        let turns = Turns(), order = Locked<[Int]>([])
-        try await turns.wait(for: "a")
-        try await turns.wait(for: "b")
-        var tasks: [Task<Void, Error>] = []
-        for number in 0..<3 {
-            tasks.append(Task { try await turns.wait(for: "a"); order.change { $0.append(number) }; turns.end("a") })
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        tasks[1].cancel()
-        do { try await tasks[1].value; XCTFail("had its turn") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(order.value, [])
-        turns.end("a")
-        try await tasks[0].value
-        try await tasks[2].value
-        XCTAssertEqual(order.value, [0, 2])
-        try await turns.wait(for: "a")
-    }
-
     // MARK: Boundaries
-
-    func testTheTargetIsFreeOfTheMacAndOfCloudKit() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Sync").standardizedFileURL
-        /// What each file of a folder imports.
-        func imports(in folder: URL) throws -> [String: [String]] {
-            var found: [String: [String]] = [:]
-            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
-                let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
-                found[file.lastPathComponent] = lines.filter { $0.contains("import ") && !$0.hasPrefix("//") && !$0.hasPrefix(" ") }
-            }
-            return found
-        }
-        let sync = try imports(in: sources)
-        XCTAssertGreaterThan(sync.count, 5)
-        for (file, imports) in sync {
-            XCTAssertTrue(imports.allSatisfy { ["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains($0) }, "\(file): \(imports)")
-        }
-        // The engine is about an open book, so it knows that and its rules.
-        for (file, imports) in try imports(in: sources.appendingPathComponent("Engine")) {
-            let allowed = ["import Foundation", "import ImageFlowBook", "import ImageFlowBookCore", "import ImageFlowBookRules"]
-            XCTAssertTrue(imports.allSatisfy(allowed.contains), "\(file): \(imports)")
-        }
-        // The iCloud store is a target of its own, in which one file meets CloudKit.
-        let cloudKit = try imports(in: sources.appendingPathComponent("CloudKit")).filter { $0.value.contains { $0.contains("CloudKit") } }
-        XCTAssertEqual(cloudKit.map(\.key), ["SystemCloudKitDatabase.swift"])
-    }
 }

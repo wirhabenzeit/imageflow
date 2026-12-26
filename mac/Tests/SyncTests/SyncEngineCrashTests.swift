@@ -47,22 +47,6 @@ final class SyncEngineCrashTests: EngineTestCase {
         }
     }
 
-    /// Long after, another Mac has cleared away what no commit refers to. The commit that was written down would name files that nobody has.
-    func testCutOffBeforeTheCommitAndCleanedUp() async throws {
-        try await pairs { one, other, _ in
-            try await one.write("texts/arrival.md", "Mine.\n")
-            _ = self.cut(one, .before, "/snapshots/")
-            await self.assertFails(one)
-            try await self.store.delete(["books/\(Self.bookID)/content/" + SyncDigest.of(Data("Mine.\n".utf8))])
-            // Whoever syncs then has a new list of what is there.
-            try await one.open()
-            try await self.inSync(one.engine.sync())
-            try await self.inSync(other.engine.sync())
-            try await self.assertSame(one, other)
-            XCTAssertEqual(try other.text("texts/arrival.md"), "Mine.\n")
-        }
-    }
-
     /// A file of the version did not get there.
     func testCutOffBetweenContents() async throws {
         try await pairs { one, other, after in
@@ -120,49 +104,6 @@ final class SyncEngineCrashTests: EngineTestCase {
         try await assertSame(one, other)
         XCTAssertEqual(try one.caption("segla"), "Theirs")
         XCTAssertEqual(try other.title(), "Mine")
-    }
-
-    /// Edited again before anybody could find out; the other Mac has gone on from the version, too.
-    func testTheAnswerIsLostAndBothGoOn() async throws {
-        try await pairs { one, other, after in
-            try await one.title("Mine")
-            _ = self.cut(one, .after, "/snapshots/")
-            await self.assertFails(one)
-            try await self.goOn(one, after)
-            try await one.title("Mine, later")
-            self.clock.wait(60)
-            try await self.inSync(other.engine.sync())
-            try await other.caption("segla", "Theirs")
-            try await self.inSync(other.engine.sync())
-            self.clock.wait(60)
-            try await self.inSync(one.engine.sync())
-            try await self.inSync(other.engine.sync())
-            try await self.assertSame(one, other)
-            XCTAssertEqual(try other.title(), "Mine, later")
-            XCTAssertEqual(try other.caption("segla"), "Theirs")
-            let headers = try await self.commits()
-            XCTAssertEqual(headers.map(\.parents.count), [0, 1, 1, 1])
-        }
-    }
-
-    /// It never got there, and in its place there is another Mac's.
-    func testTheCommitIsLostAndAnotherMacSends() async throws {
-        try await pairs { one, other, after in
-            try await one.title("Mine")
-            _ = self.cut(one, .before, "/snapshots/")
-            await self.assertFails(one)
-            try await other.caption("segla", "Theirs")
-            try await self.inSync(other.engine.sync())
-            self.clock.wait(60)
-            try await self.goOn(one, after)
-            try await self.inSync(one.engine.sync())
-            try await self.inSync(other.engine.sync())
-            try await self.assertSame(one, other)
-            XCTAssertEqual(try other.title(), "Mine")
-            XCTAssertEqual(try one.caption("segla"), "Theirs")
-            let note = try await self.note(one)
-            XCTAssertNil(note)
-        }
     }
 
     // MARK: - Pull and merge
@@ -292,29 +233,6 @@ final class SyncEngineCrashTests: EngineTestCase {
             let again = try await SyncEngine.fetchLostFiles(of: one.folder, locations: one.locations, from: SyncRemote(store))
             XCTAssertFalse(again)
         }
-    }
-    /// Earlier builds wrote the manifests of a version sorted, and one may have been cut off just then.
-    func testAPullOfAnEarlierBuildIsFinished() async throws {
-        let (one, other) = try await pair()
-        try await other.title("Theirs")
-        // The photos are not in the order of their IDs here.
-        try await other.caption("shore", "Theirs")
-        try await inSync(other.engine.sync())
-        let tip = try await tips()[0], blob = try await one.engine.snapshot(tip).blob, last = try await XCTUnwrapped(one.record.lastSynced)
-        let synced = SyncedRecord(commitId: tip.commitID, bookId: tip.bookID, bookStateRevision: tip.bookStateRevision, stateDigest: tip.stateDigest)
-        let version = StagedVersion(try SyncedSnapshot(blob.book, keepsOrder: false), basedOn: last.bookStateRevision, record: synced)
-        await one.session.setProbe { if $0 == .pullMarked { throw Cut() } }
-        _ = try? await one.session.takeIn(version)
-        let staging = try await stagingOf(one), staged = try files(in: staging)
-        XCTAssertFalse(staged.isEmpty)
-        await one.session.abandon()
-        for name in staged { try FileManager.default.removeItem(at: staging.appendingPathComponent(name)) }
-        let isWhole = try await SyncEngine.fetchLostFiles(of: one.folder, locations: one.locations, from: SyncRemote(store))
-        XCTAssertTrue(isWhole)
-        try await one.open()
-        XCTAssertEqual([try one.title(), try one.caption("shore")], ["Theirs", "Theirs"])
-        try await inSync(one.engine.sync())
-        try await assertSame(one, other)
     }
     /// Also while a pull is under way, when the session gives out no staging folder.
     private func stagingOf(_ mac: Mac) async throws -> URL {

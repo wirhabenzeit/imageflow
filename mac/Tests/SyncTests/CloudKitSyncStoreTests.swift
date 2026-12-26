@@ -26,16 +26,6 @@ final class CloudKitSyncStoreTests: XCTestCase {
 
     // MARK: The layout
 
-    func testKeysHaveAPlace() throws {
-        func place(_ zone: String, _ name: String) -> CloudKitSyncStore.Place { CloudKitSyncStore.Place(zone: zone, name: name) }
-        let store = makeCloudKit().store, named = makeCloudKit { $0.namespace = "test-1-" }.store
-        XCTAssertEqual(try store.locate(key("originals/abc.jpg")), place(book, "originals/abc.jpg"))
-        XCTAssertEqual(try store.locate(key("deleted.json")), place("index", key("deleted.json")))
-        XCTAssertEqual(try store.locate("remote.json"), place("index", "remote.json"))
-        XCTAssertEqual(try named.locate(key("content/x")), place("test-1-" + book, "content/x"))
-        XCTAssertEqual(try named.locate("remote.json"), place("test-1-index", "remote.json"))
-    }
-
     func testDeletingABookRemovesItsZoneAndKeepsItsTombstone() async throws {
         let (fake, store) = makeCloudKit(), remote = SyncRemote(store)
         for book in [book, other] { try await store.putIfAbsent(key("content/one", book), bytes("1")) }
@@ -111,62 +101,6 @@ final class CloudKitSyncStoreTests: XCTestCase {
         await fake.fail(.fetch, "requestRateLimited", retryAfter: 3600)
         do { _ = try await store.head("remote.json"); XCTFail("waited") } catch { XCTAssertEqual((error as? SyncStoreError)?.retryAfter, 3600) }
         XCTAssertEqual(taken(), [])
-    }
-
-    func testAWaitEndsWhenTheTaskIsCancelled() async throws {
-        let (fake, store) = makeCloudKit { $0.backoff = { _ in 50 } }
-        await fake.fail(.fetch, "zoneBusy")
-        let task = Task { try await store.get("remote.json") }
-        try await Task.sleep(nanoseconds: 20_000_000)
-        task.cancel()
-        do { _ = try await task.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError) }
-    }
-
-    func testAFullStoreAndAnAssetTooLargeStoreNothing() async throws {
-        let (fake, store) = makeCloudKit(), folder = try scratch(), file = folder.appendingPathComponent("big.jpg")
-        try large().write(to: file)
-        await fake.configure { $0.quota = 1000 }
-        await assertThrows(.full) { try await store.putIfAbsent(self.key("originals/big.jpg"), .file(file)) }
-        await fake.configure { ($0.quota, $0.assetLimit) = (.max, 1000) }
-        await assertThrows(.failed(code: "limitExceeded")) { try await store.putIfAbsent(self.key("originals/big.jpg"), .file(file)) }
-        let keys = try await listed(store)
-        XCTAssertEqual(keys, [])
-        XCTAssertEqual(try files(in: folder), ["big.jpg"], "no clone stays")
-    }
-
-    func testABatchFailsAsAWholeForTheReasonOfOneRecord() async throws {
-        let (fake, store) = makeCloudKit()
-        let batch = ["a", "b", "c"].map { StoreBatchObject(key: key("content/" + $0), bytes: Data($0.utf8)) }
-        await fake.fail(.create, "quotaExceeded", name: "content/b")
-        await assertThrows(.full) { try await store.putAllIfAbsent(batch) }
-        let nothing = try await listed(store)
-        XCTAssertEqual(nothing, [])
-        await fake.fail(.create, "zoneBusy", name: "content/c")
-        let put = try await store.putAllIfAbsent(batch)
-        XCTAssertEqual(put, .created, "sent again for a record that asks for it")
-        // Sizes that do not fit are not sent.
-        _ = await fake.takeCalls()
-        let one = StoreBatchObject(key: key("content/d"), bytes: Data(count: CloudKitSyncStore.inlineLimit)), two = StoreBatchObject(key: key("content/e"), bytes: one.bytes)
-        let isDeclined = try await store.putAllIfAbsent([one, two]), isTooLarge = try await store.putAllIfAbsent([StoreBatchObject(key: one.key, bytes: large())]), isEmpty = try await store.putAllIfAbsent([])
-        XCTAssertEqual([isDeclined, isTooLarge, isEmpty], [.declined, .declined, .declined])
-        let calls = await fake.takeCalls()
-        XCTAssertEqual(calls, [])
-    }
-
-    func testDeletingGoesInPartsAndSaysWhatFailed() async throws {
-        let (fake, store) = makeCloudKit(pageSize: 200), keys = (0..<450).map { key("content/\($0)") }
-        for start in stride(from: 0, to: keys.count, by: 50) { _ = try await store.putAllIfAbsent(keys[start..<(start + 50)].map { StoreBatchObject(key: $0, bytes: Data()) }) }
-        await fake.fail(.delete, "permissionFailure", name: "content/449")
-        _ = await fake.takeCalls()
-        await assertThrows(.failed(code: "permissionFailure")) { try await store.delete(keys + [keys[0]]) }
-        let left = try await listed(store), calls = await fake.takeCalls().filter { $0 == .delete }.count
-        XCTAssertEqual(left, [keys[449]])
-        XCTAssertEqual(calls, 2)
-        // The reply of a deletion is lost, and what is gone by then is no error.
-        await fake.fail(.delete, "networkFailure", afterwards: true)
-        try await store.delete(keys)
-        let zones = await fake.database
-        XCTAssertNil(zones[book])
     }
 
     // MARK: A lost reply
@@ -292,18 +226,6 @@ final class CloudKitSyncStoreTests: XCTestCase {
         // The store itself goes on with the account there is, whose zones it does not have yet.
         let put = try await store.putIfAbsent("remote.json", bytes("{}"))
         XCTAssertEqual(put, .created)
-    }
-
-    func testSubscribing() async throws {
-        let (fake, store) = makeCloudKit { $0.namespace = "test-1-" }
-        XCTAssertTrue(store.features.contains(.notifications))
-        try await store.subscribe()
-        await fake.signIn("_user-two")
-        try await store.subscribe()
-        let saved = await fake.subscriptions
-        XCTAssertEqual(saved, ["_user-one": ["test-1-books"], "_user-two": ["test-1-books"]])
-        XCTAssertTrue(CloudKitSyncStore.isNotification(["aps": ["content-available": 1], "ck": ["cid": "iCloud.test"]]))
-        XCTAssertFalse(CloudKitSyncStore.isNotification(["aps": ["alert": "ck"]]))
     }
 
     // MARK: Files

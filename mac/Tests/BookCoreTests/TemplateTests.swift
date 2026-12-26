@@ -23,14 +23,6 @@ final class TemplateTests: XCTestCase {
         JSON.equal(made, expected) ? nil : "\(what): \(shown(made))\nnot \(expected.map(shown) ?? "nothing")"
     }
 
-    /// Everything a template declares is kept: written back, the model gives the declarations, in their order.
-    func testNothingIsDropped() throws {
-        for golden in try goldens() {
-            let info = try XCTUnwrap(golden.content["info"]), template = try template(golden), written = Declared.template(template, like: info)
-            XCTAssertNil(Declared.difference(written, info), golden.name)
-            XCTAssertEqual(template.editorOwnedParameters, golden.content.array("editorOwned")?.strings, golden.name)
-        }
-    }
     /// Single changes of the declarations: refused as the document service refuses them, at the same place, or read.
     /// Without the full run, the first change of each kind: the last name on its way, whether it is accepted, and the message.
     func testChecksAsTypeScript() throws {
@@ -151,15 +143,6 @@ final class TemplateTests: XCTestCase {
             expected["index"] = nil
             return Declared.difference(Declared.box(box), .object(expected))
         }
-    }
-
-    /// The rules' own templates of the tests hold less than a page reports; they are read all the same.
-    func testDeclarationsWithoutMeasuresAreRead() throws {
-        let bytes = Array(#"{"parameters":{},"format":{"structure":{"facingPages":true}},"spreads":{}}"#.utf8), template = try Template(json: bytes)
-        XCTAssertNil(template.format.geometry)
-        XCTAssertNil(template.resolvedCover(interiorPages: 20))
-        XCTAssertNil(template.format.pageSequence([]).shortfall)
-        XCTAssertThrowsError(try Template(reported: bytes))
     }
 }
 

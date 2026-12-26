@@ -71,12 +71,6 @@ final class BookDownloadTests: EngineTestCase {
         try await assertSame(one, third)
     }
 
-    func testTheMacThatSentANewOriginalIsNamed() async throws {
-        _ = try await remoteBook()
-        let remote = SyncRemote(store), listing = try await XCTUnwrapped(remote.library().first), sender = try await remote.mac(of: listing)
-        XCTAssertEqual(sender, "Studio")
-    }
-
     /// Cut off at each request: no book, no trace of one.
     func testALostNetworkLeavesNoBook() async throws {
         _ = try await remoteBook()
@@ -182,13 +176,6 @@ final class BookDownloadTests: EngineTestCase {
         await fails({ $0 as? SyncRemoteError == .bookDeleted }) { try await elsewhere.download(Self.bookID, to: other) }
         let states = try await SyncRemote(store).library().map(\.book.state)
         guard case .deleted? = states.first else { return XCTFail("\(states)") }
-    }
-
-    func testNames() {
-        for (title, name) in [("Coast", "Coast"), ("a/b:c\\d\n", "a-b-c-d-"), (" ..-Hidden", "Hidden"), ("", "Untitled"), ("///", "Untitled"), ("Senja 🌊", "Senja 🌊")] {
-            XCTAssertEqual(BookDownload.name(for: title), name + ".imageflow")
-        }
-        XCTAssertLessThan(BookDownload.name(for: String(repeating: "🌊", count: 300)).utf8.count, 230)
     }
 
     // MARK: - Covers

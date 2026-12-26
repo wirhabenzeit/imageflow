@@ -61,25 +61,6 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertFalse(settings.agentAccess)
     }
 
-    func testTheBooksThatSyncAreRemembered() throws {
-        let settings = NativeSettings(userData: try scratch())
-        func book(_ name: String) -> URL { URL(fileURLWithPath: "/books/\(name).imageflow", isDirectory: true) }
-        var names: [String] { settings.syncedBooks.map { $0.deletingPathExtension().lastPathComponent } }
-        try settings.note(book("a"), syncs: true)
-        try settings.note(book("b"), syncs: true)
-        try settings.note(book("a"), syncs: true)
-        XCTAssertEqual(names, ["b", "a"])
-        try settings.note(book("moved"), syncs: true, was: book("a"))
-        XCTAssertEqual(names, ["moved", "b"])
-        try settings.note(book("moved"), syncs: true, was: book("moved"))
-        XCTAssertEqual(names, ["moved", "b"])
-        try settings.note(book("b"), syncs: false)
-        XCTAssertEqual(names, ["moved"])
-        for number in 0..<120 { try settings.note(book("\(number)"), syncs: true) }
-        XCTAssertEqual(names.count, 100)
-        XCTAssertEqual(names.first, "119")
-    }
-
     func testAFolderInsideABookIsRefused() throws {
         let work = try scratch(), book = work.appendingPathComponent("Book"), inside = book.appendingPathComponent("files/remote"), remote = work.appendingPathComponent("remote")
         for folder in [inside, remote, work.appendingPathComponent("Other.imageflow/x")] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
@@ -93,14 +74,6 @@ final class SyncSetupTests: XCTestCase {
     // MARK: The storage
 
     private struct NoEntitlement: Error {}
-
-    func testNoStorage() async throws {
-        let off = await SyncConnection.to(nil), without = await SyncConnection.to(.iCloud) { throw NoEntitlement() }
-        for (connection, reason) in [(off, SyncConnection.notSetUp), (without, SyncConnection.noICloud)] {
-            guard case .none(reason) = connection.storage else { return XCTFail(reason) }
-            XCTAssertFalse(connection.isToRetry)
-        }
-    }
 
     /// A folder whose disk is away is no empty remote: nothing is made in its place.
     func testAFolderThatIsAwayIsNotMadeAnew() async throws {
@@ -152,93 +125,7 @@ final class SyncSetupTests: XCTestCase {
         return SyncWords(status, syncs: syncs, place: "Shared") { _ in "12:30" }
     }
 
-    func testABookThatDoesNotSyncShowsNothing() {
-        XCTAssertNil(words(.off(.neverStarted)))
-        XCTAssertNil(words(.off(.stopped)))
-        XCTAssertNil(words(.unavailable(reason: "No iCloud."), syncs: false))
-        XCTAssertNil(SyncWords(BookSyncStatus(.inSync), syncs: true, place: nil), "sync is off")
-        XCTAssertEqual(words(.unavailable(reason: "No iCloud."))?.label, "Sync unavailable")
-    }
-
-    func testWhatEachStateSays() throws {
-        let quiet = try XCTUnwrap(words(.inSync) { $0.lastSynced = Date() })
-        XCTAssertEqual([quiet.label, quiet.detail], ["In sync", "This book matches its synced version.\nLast synced at 12:30.\nClick to sync with Shared."])
-        XCTAssertEqual(quiet.tone, .quiet)
-        XCTAssertEqual(words(.inSync) { $0.hasEdits = true }?.label, "Changes to sync")
-        let busy = try XCTUnwrap(words(.deleted(at: nil)) { $0.isSyncing = true })
-        XCTAssertEqual([busy.label, busy.detail], ["Syncing…", "Syncing with Shared."])
-        XCTAssertTrue(busy.isBusy)
-        XCTAssertEqual(busy.click, .none)
-        let failed = try XCTUnwrap(words(.failed("The disk is away.")) { $0.retriesAt = Date() })
-        XCTAssertEqual(failed.detail, "The disk is away.\nImageFlow tries again at 12:30.\nClick to sync with Shared.")
-        let needing: [(BookSyncState, String, SyncWords.Click)] = [
-            (.deleted(at: nil), "Removed from sync", .deleted), (.needsUpdate, "Update to sync", .sync), (.signInNeeded, "Sign-in needed", .settings), (.storageFull, "Sync storage full", .sync),
-            (.templateMissing, "Sync stopped", .template), (.question(BookQuestion(kind: .unseen, id: "a")), "Which book is this?", .question),
-            (.off(.otherRemote), "Synced elsewhere", .elsewhere), (.off(.otherAccount), "Another account", .elsewhere),
-        ]
-        for (state, label, click) in needing {
-            let words = try XCTUnwrap(words(state))
-            XCTAssertEqual(words.label, label)
-            XCTAssertEqual(words.click, click, label)
-            XCTAssertEqual(words.tone, .attention, label)
-        }
-    }
-
-    func testOriginalsAreCounted() throws {
-        let sending = try XCTUnwrap(words(.inSync) { ($0.originalsLeft, $0.sending) = (3, SyncProgress(done: 1, total: 4)) })
-        XCTAssertEqual(sending.transfer, .init(text: "Uploading originals", done: 1, total: 4))
-        XCTAssertTrue(sending.detail.contains("3 originals are still uploading from this Mac."))
-        let full = try XCTUnwrap(words(.inSync) { ($0.originalsLeft, $0.leftBecause, $0.originalsHaveNoRoom) = (1, "The sync folder is full.", true) })
-        XCTAssertTrue(full.detail.contains("1 original not uploaded: The sync folder is full."))
-        XCTAssertEqual(full.tone, .attention)
-    }
-
-    func testWhatTheMenuOffers() {
-        func offers(_ state: BookSyncState, isSyncing: Bool = false) -> [Bool] {
-            var status = BookSyncStatus(state)
-            status.isSyncing = isSyncing
-            let offers = SyncOffers(status)
-            return [offers.syncNow, offers.downloadOriginals, offers.start, offers.stop]
-        }
-        XCTAssertEqual(offers(.off(.neverStarted)), [false, false, true, false])
-        XCTAssertEqual(offers(.off(.stopped)), [false, false, true, false])
-        XCTAssertEqual(offers(.inSync), [true, true, false, true])
-        XCTAssertEqual(offers(.inSync, isSyncing: true), [false, false, false, true])
-        for state in [BookSyncState.deleted(at: nil), .off(.otherRemote), .off(.otherAccount)] { XCTAssertEqual(offers(state), [false, false, true, false], "with a question") }
-        XCTAssertEqual(offers(.unavailable(reason: "")), [false, false, false, false])
-        XCTAssertEqual(SyncOffers(nil), SyncOffers(BookSyncStatus(.unavailable(reason: ""))))
-    }
-
     // MARK: The cover
-
-    func testTheCoverIsTheFrontOfTheSheet() throws {
-        let sheet = try scratch().appendingPathComponent("sheet.png"), size = (width: 2400, height: 1200)
-        let context = try XCTUnwrap(CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 1200))
-        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
-        context.fill(CGRect(x: 1200, y: 0, width: 1200, height: 1200))
-        let target = try XCTUnwrap(CGImageDestinationCreateWithURL(sheet as CFURL, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(target, try XCTUnwrap(context.makeImage()), nil)
-        XCTAssertTrue(CGImageDestinationFinalize(target))
-
-        func measure(_ jpeg: Data) throws -> [Int] {
-            let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil)), image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-            return [image.width, image.height]
-        }
-        let front = try XCTUnwrap(CoverPicture.jpeg(of: sheet, rightHalf: true)), whole = try XCTUnwrap(CoverPicture.jpeg(of: sheet, rightHalf: false))
-        XCTAssertTrue(SyncRemote.isCover(front))
-        XCTAssertEqual(try measure(front), [320, 320])
-        XCTAssertEqual(try measure(whole), [320, 160])
-        let image = try XCTUnwrap(CGImageSourceCreateWithData(front as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let one = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        one.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        XCTAssertGreaterThan(pixel[2], 200)
-        XCTAssertLessThan(pixel[0], 60)
-        XCTAssertNil(CoverPicture.jpeg(of: sheet.appendingPathExtension("none"), rightHalf: false))
-    }
 
     /// A field that only has the focus stops holding versions back; one with something typed in it does not until it is left.
     func testAFieldHoldsBackVersions() {

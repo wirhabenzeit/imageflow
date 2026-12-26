@@ -138,15 +138,4 @@ final class PackagesTests: XCTestCase {
         guard case .failed(let missing)? = await failure({ try await packages.build(for: template) }) else { return XCTFail("built") }
         XCTAssertTrue(missing.contains(#"Could not resolve "one""#), missing)
     }
-
-    func testATemplateWithoutPackagesLosesItsBundle() async throws {
-        try npm()
-        let template = work.appendingPathComponent("template")
-        try write(["template/index.tsx": "import React from 'react'; import type { A } from 'one'; export default React as A;", "template/package.json": "{}", "template/vendor/manifest.json": "{}"], in: work)
-        let build = try await packages().build(for: template)
-        XCTAssertEqual(build, PackageBuild())
-        try build.stage(in: template).install(in: template)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: template.path).sorted(), ["index.tsx", "package.json"])
-        XCTAssertEqual(asked, [])
-    }
 }

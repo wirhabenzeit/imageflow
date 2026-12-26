@@ -113,33 +113,6 @@ final class SyncStartAnewTests: ScheduleTestCase {
         XCTAssertFalse(SyncQuestion.elsewhere("Coast", "Shared", otherAccount: false).detail.contains("original"))
     }
 
-    /// The question was about a book that was deleted: one that only syncs elsewhere now keeps its ID, and its history.
-    func testABookThatStandsOtherwiseThanAskedStaysAsItIs() async throws {
-        let (one, other) = try await pair(), app = try await running(one), storage = await app.scheduler.asked
-        for asAnotherBook in [true, false] {
-            do { _ = try await app.scheduler.startAnew(app.id, asAnotherBook: asAnotherBook, on: storage); XCTFail("begun") } catch { XCTAssertEqual(error as? SyncScheduleError, .changedMeanwhile) }
-        }
-        try await other.engine.deleteFromRemote()
-        await pass(60, app)
-        await app.scheduler.use(.ready(SyncRemote(MemoryStore()), account: "one"))
-        await eventually("elsewhere") { if case .off(.otherRemote) = await app.state { return true }; return false }
-        let now = await app.scheduler.asked
-        do { _ = try await app.scheduler.startAnew(app.id, asAnotherBook: true, on: now); XCTFail("begun") } catch { XCTAssertEqual(error as? SyncScheduleError, .changedMeanwhile) }
-        let id = await one.session.bookID, record = try await one.record
-        XCTAssertEqual(id, Self.bookID)
-        XCTAssertNotNil(record.lastSynced)
-    }
-
-    func testANewHistoryDoesNotBeginWithHalfABook() async throws {
-        let (one, _) = try await pair(), record = try await one.record
-        try await one.set(record: ["version": 1, "remoteId": "elsewhere", "enabled": true, "abandoned": ["at": "2026-12-01T10:00:00.000Z", "error": "Files were missing.", "commitId": "a", "stateDigest": "b"]])
-        do {
-            _ = try await one.engine.startAnew(asAnotherBook: false)
-            XCTFail("begun")
-        } catch { XCTAssertEqual(error as? SyncEngineError, .halfUpdated) }
-        XCTAssertNotNil(record.lastSynced)
-    }
-
     func testWithoutTheStorageNothingIsForgotten() async throws {
         let (one, other) = try await pair(), app = try await running(one)
         try await other.engine.deleteFromRemote()

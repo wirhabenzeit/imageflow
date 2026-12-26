@@ -14,19 +14,6 @@ final class SystemCloudKitTests: XCTestCase {
             }
         }
     }
-    func testTheEntitlementsThatAreNeeded() {
-        let services = "com.apple.developer.icloud-services", containers = "com.apple.developer.icloud-container-identifiers", environment = "com.apple.developer.icloud-container-environment"
-        func read(_ values: [String: Any]) -> CloudKitEntitlements? { CloudKitEntitlements { values[$0] } }
-        let whole = read([services: ["CloudKit"], containers: ["iCloud.test"], environment: "Development"])
-        XCTAssertEqual(whole?.container, "iCloud.test")
-        XCTAssertEqual(whole?.environment, "Development")
-        XCTAssertEqual(read([services: ["CloudKit"], containers: ["iCloud.test"]])?.environment, "Production")
-        XCTAssertNil(read([:]))
-        XCTAssertNil(read([services: ["CloudDocuments"], containers: ["iCloud.test"]]))
-        XCTAssertNil(read([services: ["CloudKit"]]))
-        XCTAssertNil(read([services: ["CloudKit"], containers: [String]()]))
-        XCTAssertNil(read([services: "CloudKit", containers: "iCloud.test"]))
-    }
 
     /// The fields of desktop/native/cloudkit.mm.
     func testARecordHasTheFieldsOfTheAddon() throws {

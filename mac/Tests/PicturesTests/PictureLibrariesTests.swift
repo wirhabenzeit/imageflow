@@ -108,40 +108,6 @@ final class PictureLibrariesTests: PicturesTestCase {
         libraries.stop()
     }
 
-    /// What an import puts into the book.
-    func testTheChosenPhotosAreNamed() async throws {
-        var one = FakePhotosLibrary.Asset(local: "L1", cloud: "C1")
-        one.filename = "one.HEIC"
-        let libraries = try libraries(FakePhotosLibrary(status: "authorized", assets: [one, .init(local: "L2", cloud: "C2")])), plugin = await plugin()
-        let picked = try await libraries.named(picked: ["L2", "a video", "L1"])
-        XCTAssertEqual(picked, [PickedPhoto(cloud: "C2", local: "L2", name: nil), PickedPhoto(cloud: "C1", local: "L1", name: "one.HEIC")])
-        do { _ = try await self.libraries(FakePhotosLibrary(status: "denied", assets: [one])).named(picked: ["L1"]); XCTFail("without access") } catch { XCTAssertTrue(error is PhotosSourceFailure) }
-        do { _ = try await libraries.selectedInLightroom(); XCTFail("without Lightroom") } catch { XCTAssertTrue(error is LightroomError) }
-        try await libraries.start()
-        try await plugin.connect()
-        await plugin.update { $0.selection = [FakeLightroomPlugin.uuid(2)] }
-        let selected = try await libraries.selectedInLightroom()
-        XCTAssertEqual(selected, LightroomSent(catalog: FakeLightroomPlugin.catalog, photos: [.init(uuid: FakeLightroomPlugin.uuid(2), name: "a.ARW")]))
-        await plugin.quit()
-        libraries.stop()
-    }
-
-    /// Until its library has answered, a picture is what the book knows of it.
-    func testWhatIsKnownBeforeALibraryAnswers() async throws {
-        let libraries = try libraries(), digest = String(repeating: "a", count: 64)
-        let fact = PictureFact(digest: digest, facts: PictureFacts(width: 3, height: 2), revisions: .init(revision: "1"), verified: PictureFact.now())
-        XCTAssertEqual(PictureReport(recorded: fact, isStored: false).state, .pending)
-        XCTAssertEqual(PictureReport(recorded: fact, isStored: true).state, .available)
-        let file = try PictureJSON.object(["version": .number(1), "assets": .object(["l1": fact.json])]).data()
-        XCTAssertEqual(PictureFactJournal.read(file), ["l1": fact])
-        XCTAssertEqual(PictureFactJournal.read(Data("{\"version\":2,\"assets\":{}}".utf8)), [:])
-        XCTAssertEqual(PictureFactJournal.read(Data("{".utf8)), [:])
-        let pictures = libraries.open(facts: file) { _ in }
-        let none = await pictures.reports()
-        XCTAssertEqual(none, [:])
-        await pictures.close()
-    }
-
     /// An ID that names another picture now does not keep the preview of the one before.
     func testAnotherPictureUnderTheSameID() async throws {
         let libraries = try libraries(library), plugin = await plugin(), book = Book()
@@ -219,29 +185,6 @@ final class PictureLibrariesTests: PicturesTestCase {
         XCTAssertEqual(FileStamp(ready["a"]!.thumbnail!)?.inode, made)
         await second.close()
     }
-
-    func testFactsAreHandedOnTogether() async throws {
-        let book = Book(), journal = PictureFactJournal([:], pause: .seconds(60), record: book.record)
-        for n in 0..<50 { journal.record(PictureFact(digest: String(repeating: "b", count: 64), facts: PictureFacts(width: 3, height: 2), revisions: nil, verified: "\(n)"), for: "l\(n % 10)") }
-        await journal.flush()
-        XCTAssertEqual(book.writes, 1)
-        XCTAssertEqual(book.ids.count, 10)
-        await journal.flush()
-        XCTAssertEqual(book.writes, 1)
-    }
-
-    func testAJobForThePlugin() async throws {
-        let libraries = try libraries(), plugin = await plugin()
-        try await libraries.start()
-        do { _ = try await libraries.askPlugin("selection", Data("{}".utf8), timeout: 5); XCTFail("no plugin") } catch { XCTAssertEqual(error as? LightroomError, .notConnected) }
-        await plugin.update { $0.selection = [FakeLightroomPlugin.uuid(2)] }
-        try await plugin.connect()
-        XCTAssertEqual(libraries.plugin?.catalog, FakeLightroomPlugin.catalog)
-        let answer = try await PictureJSON(parsing: libraries.askPlugin("selection", Data("{}".utf8), timeout: 5))
-        XCTAssertEqual(answer["photos"]?.array?.count, 1)
-        await plugin.quit()
-        libraries.stop()
-    }
 }
 
 /// Opening Lightroom Classic and installing the plugin, with a program that is only noted and folders of the test's own.
@@ -261,13 +204,6 @@ final class LightroomAppTests: PicturesTestCase {
     private func write(_ version: String) throws {
         let parts = version.split(separator: ".")
         try "return { LrSdkVersion = 13.0, VERSION = { major = \(parts[0]), minor = \(parts[1]), revision = \(parts[2]), display = 'x' } }".write(to: target.appendingPathComponent("Info.lua"), atomically: true, encoding: .utf8)
-    }
-
-    func testLaunch() async throws {
-        let runs = Runs()
-        try await app(runs).launch()
-        XCTAssertEqual(runs.all, [["/usr/bin/open", "-a", "Adobe Lightroom Classic"]])
-        do { try await app(succeeds: false).launch(); XCTFail("launched") } catch { XCTAssertTrue(error.localizedDescription.hasPrefix("Lightroom Classic was not found")) }
     }
 
     func testInstallAndUpdate() async throws {

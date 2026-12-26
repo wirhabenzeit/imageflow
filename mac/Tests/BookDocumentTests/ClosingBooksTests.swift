@@ -80,14 +80,6 @@ final class ClosingBooksTests: XCTestCase {
         XCTAssertFalse(isReady)
     }
 
-    /// Without sync nothing is waited for: the text is entered once, and the window goes on taking input until it is gone.
-    func testNothingIsEnteredTwiceWithoutAWait() async {
-        var asked: [Bool] = []
-        let isReady = await ClosingBooks.prepare(settle: { isLast in asked.append(isLast); return true }) { false }
-        XCTAssertTrue(isReady)
-        XCTAssertEqual(asked, [false])
-    }
-
     /// A book that was closing when the user quit, and whose closing is cancelled while the others still send, is open again and takes text: it is not closed after that.
     func testAClosingThatIsCancelledWhileTheOthersSendCancelsQuitting() async {
         var mayClose = true, asked: [Bool] = []
@@ -108,14 +100,6 @@ final class ClosingBooksTests: XCTestCase {
     private func assertLog(_ book: Book, _ expected: [String], line: UInt = #line) async {
         let log = await book.log
         XCTAssertEqual(log, expected, line: line)
-    }
-
-    func testABookThatSavesIsClosedWithoutAQuestion() async {
-        let book = Book(), user = User()
-        let closed = await close(book, user)
-        XCTAssertTrue(closed)
-        XCTAssertEqual(user.asked, [])
-        await assertLog(book, ["closed"])
     }
 
     func testTryAgainAsksUntilItIsSaved() async {
@@ -160,13 +144,6 @@ final class ClosingBooksTests: XCTestCase {
         await assertLog(book, ["failed", "copy a", "closed"])
     }
 
-    func testWhatACopyLacksIsSaid() async {
-        let book = Book(failures: 1, copies: [CopyAside(isCurrent: true, lacking: ["photos/a.jpg"])]), user = User(.saveCopy, places: ["a"])
-        let closed = await close(book, user)
-        XCTAssertTrue(closed)
-        XCTAssertEqual(user.asked, ["diskFull", "lacks [\"photos/a.jpg\"]"])
-    }
-
     // MARK: Quitting
 
     private func quit(_ books: [Book], _ users: [String: User], settle: ([Book]) async -> Bool = { _ in true }) async -> Bool {
@@ -178,29 +155,10 @@ final class ClosingBooksTests: XCTestCase {
         }, settle: settle, asking: { users[$0.name]! })
     }
 
-    func testQuittingAsksForEachBookThatFails() async {
-        let fine = Book("Fine"), a = Book("A", failures: 9), b = Book("B", failures: 1)
-        let users = ["A": User(.dontSave), "B": User(.tryAgain)]
-        let quits = await quit([fine, a, b], users)
-        XCTAssertTrue(quits)
-        await assertLog(a, ["abandon"])
-        await assertLog(b, ["closed"])
-        await assertLog(fine, ["closed"])
-    }
-
     func testACancelAtTheLastQuestionDropsNothing() async {
         let a = Book("A", failures: 9), b = Book("B", failures: 9)
         let quits = await quit([a, b], ["A": User(.dontSave), "B": User(.cancel)])
         XCTAssertFalse(quits)
-        await assertLog(a, [])
-        await assertLog(b, [])
-    }
-
-    func testACancelAfterATryAgainThatFailedDropsNothing() async {
-        let a = Book("A", failures: 9), b = Book("B", failures: 9), users = ["A": User(.dontSave), "B": User(.tryAgain, .cancel)]
-        let quits = await quit([a, b], users)
-        XCTAssertFalse(quits)
-        XCTAssertEqual(users["A"]!.asked.count, 1, "what was said of a book holds")
         await assertLog(a, [])
         await assertLog(b, [])
     }

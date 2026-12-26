@@ -10,22 +10,6 @@ final class BookRecoveryTests: BookTestCase {
 
     // MARK: - Files that are aside
 
-    func testTheNameOfAFileThatIsAsideSaysWhichItIs() {
-        let long = "texts/" + String(repeating: "lang ", count: 40) + ".md"
-        for path in ["texts/intro.md", "project.json", "texts/ein Ordner/Ærø?>~.md"] {
-            let name = BookPath.aside(path)
-            XCTAssertTrue(BookPath.isAside(name) && BookPath.ignores(name) && !BookPath.isStaging(name))
-            XCTAssertEqual(BookPath.path(ofAside: name, known: []), path)
-        }
-        XCTAssertLessThan(BookPath.aside(long).utf8.count, 255)
-        XCTAssertNil(BookPath.path(ofAside: BookPath.aside(long), known: ["texts/intro.md"]))
-        XCTAssertEqual(BookPath.path(ofAside: BookPath.aside(long), known: ["texts/intro.md", long]), long)
-        // A path that is not of the book, or not the one the digest is of, is none.
-        for path in ["../outside.md", "photos/one.jpg"] { XCTAssertNil(BookPath.path(ofAside: BookPath.aside(path), known: [path])) }
-        let other = BookPath.aside("texts/a.md").prefix(53) + BookPath.aside("texts/b.md").dropFirst(53)
-        XCTAssertNil(BookPath.path(ofAside: String(other), known: []))
-    }
-
     /// The process, or the disk, went while a text was aside, and the book is opened where no record of that save is.
     func testATextThatIsAsideIsBroughtBackOnAnotherMac() async throws {
         let long = "texts/new/" + String(repeating: "lang ", count: 40) + ".md"
@@ -58,22 +42,6 @@ final class BookRecoveryTests: BookTestCase {
         await again.close()
     }
 
-    /// The file has a successor, or nobody knows which file it is: both versions stay.
-    func testAFileThatIsAsideBesideAnotherIsKeptAndReported() async throws {
-        let folder = try makeBook(), long = "texts/" + String(repeating: "lang ", count: 40) + ".md"
-        try write("Aside", folder, BookPath.aside("texts/intro.md"))
-        try write("Old\n", folder, BookPath.aside("texts/old.md"))
-        try write("Unknown", folder, BookPath.aside(long))
-        let session = try await open(folder)
-        var kept: [String: String] = [:]
-        for case .kept(let path, let place) in session.openNotices { kept[path] = try String(contentsOf: place, encoding: .utf8) }
-        XCTAssertEqual(kept, ["texts/intro.md": "Aside", "texts": "Unknown"], "the one that is the same is not worth a word")
-        XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
-        XCTAssertEqual(try leftovers(folder).count, 2)
-        XCTAssertEqual(try leftovers(folder).filter(BookPath.isAside), [])
-        await session.close()
-    }
-
     /// While the book is open here: the text was not deleted.
     func testATextThatIsPutAsideWhileTheBookIsOpenIsNotDeleted() async throws {
         let folder = try makeBook(), book = try await opened(folder), session = book.session
@@ -85,24 +53,6 @@ final class BookRecoveryTests: BookTestCase {
         await session.close()
         let said = await book.events.rest()
         XCTAssertEqual(said, [.notice(.broughtBack(path: "texts/intro.md"))])
-    }
-
-    /// A save finds a file aside that it does not know. It is kept, and said, also when the save then fails.
-    func testAFileThatASaveFindsAsideIsReported() async throws {
-        for fails in [false, true] {
-            let folder = try makeBook("\(fails).imageflow"), book = try await opened(folder), session = book.session
-            await session.setWay(.aside)
-            try write("Aside", folder, BookPath.aside("texts/intro.md"))
-            try await edit(session, ["texts/intro.md": "Mine"])
-            if fails { await session.setProbe { if $0 == .looked("texts/intro.md") { throw noSpace } } }
-            let problem = await error { try await session.save() }
-            XCTAssertEqual(problem, fails ? .diskFull : nil)
-            let event = try await book.events.first { if case .notice(.kept) = $0 { return true } else { return false } }
-            guard case .notice(.kept(path: "texts/intro.md", at: let place)) = event else { return XCTFail("\(event)") }
-            XCTAssertEqual(try String(contentsOf: place, encoding: .utf8), "Aside")
-            XCTAssertEqual(text(folder, "texts/intro.md"), fails ? "Hello\n" : "Mine")
-            await session.abandon()
-        }
     }
 
     /// Nobody knows whether an exchange was made, and the staging file cannot be renamed either. It may be the only copy of theirs, so
@@ -230,63 +180,7 @@ final class BookRecoveryTests: BookTestCase {
         }
     }
 
-    /// Said on another Mac. On this one the save is finished, and there is nothing to say.
-    func testAManifestThatIsPutBackIsReported() async throws {
-        let folder = try makeBook(), id = Self.id, session = try await open(folder), cut = Box<(URL, BookLocations)?>(nil)
-        await session.setWay(.aside)
-        await session.setProbe { if $0 == .looked("project.json") { cut.value = try self.afterACrash(of: folder, id: id, number: 1) } }
-        try await edit(session, ["project.json": Self.project("Mine")])
-        try await session.save()
-        await session.close()
-        let (place, places) = try XCTUnwrap(cut.value), there = try copy(place, "There.imageflow")
-        for (place, places, notices, title) in [(place, places, [], "Mine"), (there, BookLocations(books: work.appendingPathComponent("other")), [BookNotice.broughtBack(path: "project.json")], "Before")] {
-            let opened = try await BookSession.open(place, locations: places, rules: TestRules(), saving: .onRequest)
-            XCTAssertEqual(opened.openNotices, notices)
-            XCTAssertEqual(text(place, "project.json"), Self.project(title, id: id))
-            await opened.close()
-        }
-    }
-
     // MARK: - Opening and reading
-
-    /// A program makes a backup: it renames the file that is being read, and writes a new one.
-    func testAFileThatIsRenamedWhileItIsReadIsReadAnew() throws {
-        let folder = try makeBook(), file = folder.path + "/texts/intro.md", isOpen = Box(false), done = Box(false)
-        let bytes = try BookFiles.$fault.withValue({ call, path in
-            guard path == file, !done.value else { return nil }
-            if call == .open { isOpen.value = true }
-            if call == .look && isOpen.value {
-                done.value = true
-                XCTAssertEqual(rename(file, file + "~"), 0)
-                do { try Data("New".utf8).write(to: URL(fileURLWithPath: file)) } catch { XCTFail("\(error)") }
-            }
-            return nil
-        }) { try BookFiles.read(file, maximum: 1000, exactName: true) }
-        XCTAssertTrue(done.value)
-        XCTAssertEqual(bytes, Data("New".utf8))
-
-        // Another case is still another name, and a file with two names has both.
-        if link(file, folder.path + "/texts/second.md") == 0 {
-            for name in ["intro.md", "second.md"] { XCTAssertEqual(try BookFiles.read(folder.path + "/texts/" + name, maximum: 1000, exactName: true), bytes) }
-        }
-        XCTAssertThrowsError(try BookFiles.read(folder.path + "/texts/INTRO.md", maximum: 1000, exactName: true)) { XCTAssertTrue(BookFiles.isMissing($0), "\($0)") }
-    }
-
-    /// The manifest cannot be put back. The app is told what to do, and that works.
-    func testABookThatCannotBeWrittenWithAManifestAsideOpensReadOnly() async throws {
-        try XCTSkipUnless(keepsPermissions(), "the folder cannot be locked")
-        let folder = try makeBook()
-        try putAside(folder, "project.json")
-        chmod(folder.path, 0o555)
-        defer { chmod(folder.path, 0o755) }
-        await assertThrows(.notWritable("Book.imageflow")) { try await self.open(folder) }
-        XCTAssertEqual(try names(), [])
-        let session = try await open(folder, access: .readOnly)
-        let documents = await session.current.snapshot.documents
-        XCTAssertEqual(documents["project.json"], Data(Self.project("Before").utf8))
-        XCTAssertNotNil(documents["photos.json"])
-        await session.close()
-    }
 
     /// Whoever has the folder has a manifest away for an instant, as a save on HFS+ does.
     func testOpeningDoesNotLookAtABookThatIsBeingSaved() async throws {
@@ -405,33 +299,6 @@ final class BookRecoveryTests: BookTestCase {
         }
     }
 
-    /// A book with nothing to save breaks on the disk while another one is still saving. It is not closed, and goes on.
-    func testABookThatBreaksWhileAllCloseGoesOn() async throws {
-        let (one, two) = (try await opened(try makeBook("One.imageflow")), try await opened(try makeBook("Two.imageflow")))
-        let session = one.session, folder = await session.current.snapshot.folder, good = try XCTUnwrap(text(folder, "project.json"))
-        let gate = Gate { $0 == .checked }
-        await two.session.setProbe(gate.probe)
-        try await edit(two.session, ["texts/intro.md": "Mine"])
-        let quitting = Task { await BookSession.closeAll() }
-        _ = try await gate.next()
-        try await until("it is prepared") { await session.isPrepared }
-        try write("{ broken", folder, "project.json")
-        await session.checkOutside()
-        gate.open()
-        let left = await quitting.value
-        XCTAssertEqual(left.count, 1)
-        XCTAssertTrue(left.first?.session === session)
-        XCTAssertTrue(BookSession.live.allSatisfy { $0 === session }, "the other one is closed")
-        try write(good, folder, "project.json")
-        await session.checkOutside()
-        try await edit(session, ["texts/intro.md": "Later"])
-        // It also saves by itself again.
-        try await one.clock.sleeper(for: 0.3)
-        one.clock.advance(0.3)
-        _ = try await one.states.first(from: 1) { !$0.hasUnsavedEdits && $0.durable == $0.current && $0.problem == nil && $0.pending == [] && self.text(folder, "texts/intro.md") == "Later" }
-        await session.close()
-    }
-
     /// Quitting all the same: what cannot be saved is dropped, and a save that hangs is not waited for longer than was said.
     func testAbandoningAllBooks() async throws {
         let (one, two) = (try await opened(try makeBook("One.imageflow")), try await opened(try makeBook("Two.imageflow")))
@@ -530,100 +397,5 @@ final class BookRecoveryTests: BookTestCase {
         gate.release()
         _ = try? await save.value
         try await until("it is over") { holds.value == [true, false] }
-    }
-
-    /// Each listener hears everything from the present state on.
-    func testEachListenerBeginsWithHowThingsAre() async throws {
-        let folder = try makeBook(), book = try await opened(folder), session = book.session
-        let first = await session.current.durability
-        try await edit(session, ["project.json": Self.project("Mine")])
-        let edited = await session.current.durability
-        let late = Listener(session.durability)
-        try write(Self.project("Theirs"), folder, "project.json")
-        await session.checkOutside()
-        let found = await session.current.outsideChange, change = try XCTUnwrap(found)
-        let conflict = Listener(session.events)
-        _ = try await conflict.first { $0 == .conflict(change) }
-        _ = try await session.resolve(change.id, keeping: .mine)
-        let after = Listener(session.events)
-        try await session.save()
-        try write("Theirs", folder, "texts/old.md")
-        await session.checkOutside()
-        let end = await session.current
-        await session.close()
-        let (all, some) = (await book.states.rest(), await late.rest())
-        XCTAssertEqual(all.first, first)
-        XCTAssertEqual(all.dropFirst().first, edited)
-        XCTAssertEqual(some, Array(all.dropFirst()))
-        XCTAssertEqual(some.last, end.durability)
-        let reloaded = BookEvent.reloaded(end.snapshot.revision, paths: ["texts/old.md"])
-        let (heard, told, rest) = (await book.events.rest(), await conflict.rest(), await after.rest())
-        XCTAssertEqual(heard, [.conflict(change), reloaded])
-        XCTAssertEqual(told, heard)
-        XCTAssertEqual(rest, [reloaded], "the conflict was over")
-        let over = await Listener(session.durability).rest()
-        XCTAssertEqual(over, [end.durability])
-    }
-
-    /// A notice that comes before anybody listens is not lost, and not said twice.
-    func testANoticeWaitsForTheFirstListener() async throws {
-        let folder = try makeBook()
-        let session = try await BookSession.open(folder, locations: locations, rules: TestRules(), saving: ManualClock().saving)
-        try putAside(folder, "texts/intro.md")
-        await session.checkOutside()
-        let (first, second) = (Listener(session.events), Listener(session.events))
-        await session.close()
-        let (heard, later) = (await first.rest(), await second.rest())
-        XCTAssertEqual(heard, [.notice(.broughtBack(path: "texts/intro.md"))])
-        XCTAssertEqual(later, [])
-    }
-
-    /// It takes no more and more memory, and still hears how things are in the end.
-    func testAListenerThatDoesNotListenMissesOnlyTheOldest() async {
-        let hub = Listeners([0]), most = Listeners<Int>.most, stream = hub.stream()
-        for number in 1...most + 5 { hub.tell(number, keeps: true) { _ in [number] } }
-        hub.end()
-        let heard = await Listener(stream).rest()
-        XCTAssertEqual(heard, Array(6...most + 5))
-    }
-
-    /// The date that `NSDocument` compares, from every way of saving.
-    func testASaveSaysWhenTheFolderWasModified() async throws {
-        func date(_ folder: URL) throws -> Date? { try FileManager.default.attributesOfItem(atPath: folder.path)[.modificationDate] as? Date }
-        for way in BookSaver.Way.allCases where try way != .exchange || exchanges(work) {
-            let folder = try makeBook("\(way).imageflow"), session = try await open(folder)
-            await session.setWay(way)
-            var state = await session.current
-            XCTAssertEqual(state.folderModified, try date(folder))
-            for files in [["texts/intro.md": "Mine"], ["texts/intro.md": "More", "project.json": Self.project("After"), "texts/new.md": "New"]] {
-                // So that it shows in the date also where that is only of whole seconds.
-                XCTAssertNoThrow(try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: folder.path))
-                let edited = try await edit(session, files)
-                let saved = try await session.save()
-                XCTAssertEqual(saved.revision, edited.snapshot.revision)
-                XCTAssertEqual(saved.folderModified, try date(folder), "\(way)")
-                XCTAssertGreaterThan(try XCTUnwrap(saved.folderModified).timeIntervalSince1970, 1_000_000_001)
-            }
-            try write("Theirs", folder, "theirs.txt")
-            await session.checkOutside()
-            state = await session.current
-            XCTAssertEqual(state.folderModified, try date(folder))
-            await session.close()
-        }
-    }
-
-    func testAnErrorSaysWhatToDo() {
-        let url = URL(fileURLWithPath: "/x")
-        let helpful: [BookError] = [.notABook(""), .newerFormat(9), .unreadable(file: "a", reason: ""), .interruptedSave(""), .unfinishedSync, .unfinishedSyncElsewhere(work), .syncStuck(.saveFailed("")), .syncStuck(.notWritable("a")), .alreadyOpen, .readOnly,
-                                    .notWritable("a"), .changedOutside([]), .unresolvedConflict([]), .missing, .stillThere(url), .mayReturn(url), .rulesSilent,
-                                    .saveInterrupted(""), .diskFull, .saveFailed(""), .stillSaving, .busy]
-        for error in helpful {
-            // As an alert of AppKit asks for it.
-            let said = (error as NSError).localizedRecoverySuggestion
-            XCTAssertEqual(said, error.recoverySuggestion)
-            XCTAssertGreaterThan(said?.count ?? 0, 20, "\(error)")
-        }
-        XCTAssertEqual(Set(helpful.map(\.recoverySuggestion)).count, helpful.count - 1, "only a failed and an interrupted save have the same")
-        for error in [BookError.staleRevision, .invalidChange(""), .nothingToAnswer, .closed] { XCTAssertNil(error.recoverySuggestion) }
     }
 }

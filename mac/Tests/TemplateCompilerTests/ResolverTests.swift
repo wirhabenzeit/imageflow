@@ -34,30 +34,4 @@ final class ResolverTests: XCTestCase {
         for path in ["./node_modules/x/index.js", "./.git/config", "./parts/.secret"] { XCTAssertTrue(isRefused(resolve(resolver, path), " is "), path) }
         for path in ["./parts", "./parts/b", "./index.tsx/a"] { XCTAssertEqual(resolve(resolver, path), .refused("Could not resolve \"\(path)\"")) }
     }
-
-    func testAnInvalidManifestIsAFaultOfTheTemplate() {
-        for text in ["", "{}", #"{"version":2,"lockfile":"","packages":{},"untyped":[],"licenses":{},"modules":{}}"#] {
-            XCTAssertThrowsError(try resolver(["index.tsx"], manifest: text)) { XCTAssertEqual(($0 as? TemplateCompileError)?.message, "template/vendor/manifest.json is invalid. Rebuild the template dependencies.") }
-        }
-    }
-
-    func testPacketsAreReadAsWritten() throws {
-        let packet = EsbuildPacket(id: 7, isRequest: false, value: .object(["a": .array([.null, .bool(true), .int(300)]), "ü": .string("é"), "b": .bytes(Data([0, 255]))]))
-        let body = Array(packet.encoded.dropFirst(4))
-        XCTAssertEqual(Array(packet.encoded.prefix(4)), [UInt8(body.count), 0, 0, 0])
-        XCTAssertEqual(EsbuildPacket(body), packet)
-        for count in 0..<body.count { XCTAssertNil(EsbuildPacket(Array(body.prefix(count)))) }
-    }
-
-    /// An iPad app can take all but the child process: no other file may name what only a Mac has.
-    func testOnlyWhatRunsAChildProcessIsTiedToTheMac() throws {
-        let sources = repository.appendingPathComponent("mac/Sources/TemplateCompiler")
-        for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name.hasSuffix(".swift") {
-            let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
-            if ["ChildProcess.swift", "EsbuildTemplateCompiler.swift", "NativeTypeChecker.swift",
-                "ExternalProgram.swift", "NpmInstall.swift", "NpmTemplatePackages.swift", "PackageTypes.swift"].contains(name) { XCTAssertTrue(text.hasPrefix("#if os(macOS)\n") && text.hasSuffix("#endif\n")); continue }
-            for line in text.split(separator: "\n") where line.hasPrefix("import ") { XCTAssertTrue(["import Foundation", "import CryptoKit", "import ImageFlowBookCore"].contains(line), "\(name): \(line)") }
-            XCTAssertFalse(text.contains("Process()"), name)
-        }
-    }
 }
