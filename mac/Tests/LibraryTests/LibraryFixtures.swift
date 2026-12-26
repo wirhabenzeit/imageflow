@@ -39,8 +39,8 @@ class LibraryTestCase: XCTestCase {
     }
 
     static func answer(id: String, version: String, openings: String = "[]") -> Data {
-        let mm = { (value: Int) in #"{"value":\#(value),"unit":"mm"}"# }, edges = { (value: Int) in #"{"top":\#(mm(value)),"bottom":\#(mm(value)),"outside":\#(mm(value)),"binding":\#(mm(value))}"# }
-        let format = #"{"label":"Square","trim":{"width":\#(mm(200)),"height":\#(mm(200))},"bleed":\#(edges(3)),"safe":\#(edges(10)),"structure":{"delivery":"pages","ends":"single-pages","# +
+        let mm = { (value: Int) in #"{"value":\#(value),"unit":"mm"}"# }, edges = { (value: Int, binding: Int) in #"{"top":\#(mm(value)),"bottom":\#(mm(value)),"outside":\#(mm(value)),"binding":\#(mm(binding))}"# }
+        let format = #"{"label":"Square","trim":{"width":\#(mm(200)),"height":\#(mm(200))},"bleed":\#(edges(3, 0)),"safe":\#(edges(10, 10)),"structure":{"delivery":"pages","ends":"single-pages","# +
             #""pageCount":{"min":2,"max":20,"step":2}},"output":{"container":"pdf","colorSpace":"sRGB","transparency":"allow"}}"#
         let layout = { (label: String, span: String) in #"{"label":"\#(label)","span":"\#(span)","parameters":{},"boxes":{},"elements":{}}"# }
         return Data((#"{"defaultFormatId":"default","info":{"id":"\#(id)","version":"\#(version)","label":"Travel","network":["https://maps.example"],"parameters":{},"format":\#(format),"formatId":"default","# +

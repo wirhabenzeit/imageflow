@@ -57,7 +57,8 @@ public struct LibraryTemplate: Identifiable, Equatable, Sendable {
         formats = named.isEmpty ? template.map { [$0.format.label] } ?? [] : named
         layouts = template?.layouts.entries.map(\.value.label) ?? []
         openingSpreads = declared?.openings.count ?? 0
-        shape = geometry.map { $0.pageWidth == $0.height ? "Square" : $0.pageWidth > $0.height ? "Landscape" : "Portrait" }
+        // Of the trimmed page. The Electron app takes the bleed in, which is not the same on all sides, and calls a square book Portrait.
+        shape = geometry.map { $0.trimWidth == $0.trimHeight ? "Square" : $0.trimWidth > $0.trimHeight ? "Landscape" : "Portrait" }
         aspect = geometry.map { $0.trimWidth / $0.trimHeight }
         (self.isBuiltIn, self.importedAt, self.importedFrom, self.hash, self.folder, self.unavailable) = (isBuiltIn, importedAt, importedFrom, hash, folder, unavailable)
         packages = Self.packages(files["vendor/manifest.json"])

@@ -234,8 +234,8 @@ final class DocumentTestControl {
             if !text("place").isEmpty { WelcomeWindow.place = URL(fileURLWithPath: text("place"), isDirectory: true) }
             if let action = WelcomeBook.Action(rawValue: text("action")) {
                 guard state.perform(action, on: text("row")) else { throw EditorError("Not offered: " + action.rawValue) }
-                if action == .rename {
-                    state.newTitle = text("title")
+                if action == .rename, let title = command["title"] as? String {
+                    state.newTitle = title
                     state.finishRenaming()
                 }
             }
