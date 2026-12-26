@@ -27,7 +27,7 @@ final class AppTemplates {
         trust = LibraryTrust(file: settings.appendingPathComponent("template-trust.json"))
         let host = engine.makeHiddenPages(), isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
         library = TemplateLibrary(root: settings.appendingPathComponent("Templates", isDirectory: true), builtIns: Self.builtIns(), caches: PreviewCache.folder("template-library", ofTests: "template-library"),
-                                  version: Self.reader, sdk: AuthoringSDK(folder: Self.resources.appendingPathComponent("authoring-sdk", isDirectory: true)), trash: { folder in
+                                  version: Self.reader, sdk: .inApp(), trash: { folder in
             guard isCheck else { return try FileManager.default.trashItem(at: folder, resultingItemURL: nil) }
             // Not the user's.
             try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)

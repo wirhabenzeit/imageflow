@@ -227,9 +227,13 @@ final class TemplateLibraryTests: LibraryTestCase {
         // `npm ci` writes them there.
         let written = repository.appendingPathComponent("sample/starter/template/.imageflow-sdk"), folder = work.appendingPathComponent("sdk")
         guard FileManager.default.fileExists(atPath: written.path) else { throw XCTSkip("no node_modules") }
-        try FileManager.default.copyItem(at: written, to: folder)
-        for name in ["api.json", "tsconfig.json"] { try FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
-        let files = try AuthoringSDK(folder: folder).files(for: TemplateSnapshot(folder: written.deletingLastPathComponent()).files)
+        // As mac/bundle.sh puts them into the app.
+        let own = folder.appendingPathComponent("imageflow"), others = [("react-runtime", "react"), ("csstype", "csstype")]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: written, to: own)
+        for name in ["api.json", "tsconfig.json"] { try FileManager.default.removeItem(at: own.appendingPathComponent(name)) }
+        for (name, place) in others { try FileManager.default.moveItem(at: own.appendingPathComponent(name), to: folder.appendingPathComponent(place)) }
+        let files = try AuthoringSDK(types: folder, skills: work).files(for: TemplateSnapshot(folder: written.deletingLastPathComponent()).files)
         for name in ["api.json", "tsconfig.json"] { XCTAssertEqual(files[".imageflow-sdk/" + name].map { String(decoding: $0, as: UTF8.self) }, try String(contentsOf: written.appendingPathComponent(name), encoding: .utf8)) }
         XCTAssertNotNil(files[".imageflow-sdk/csstype/index.d.ts"])
     }

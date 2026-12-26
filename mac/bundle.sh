@@ -70,22 +70,18 @@ own_templates() {
     const released = Object.keys(JSON.parse(await readFile(releasedFile, "utf8")).templates), current = (await builtInHashes()).map(({ hash }) => hash);
     console.log(JSON.stringify([...new Set([...released, ...current])].sort()));' > "$1/Resources/own-templates.json"
 }
-# The templates that New Book offers (mac/Sources/App/AppTemplates.swift), without what belongs to this checkout, and what a new book gets beside its template for whoever edits
-# that: the declarations of `imageflow` and React (mac/Sources/Library/AuthoringSDK.swift), as scripts/stage-desktop.mjs has them.
+# The templates that New Book offers (mac/Sources/App/AppTemplates.swift), without what belongs to this checkout. A new book gets the declarations of `type_checker` beside them.
 starters() {
   # $1 Contents folder
-  local folder sdk="$1/Resources/authoring-sdk"
-  rm -rf "$1/Resources/starters" "$sdk"
-  mkdir -p "$1/Resources/starters" "$sdk"
+  local folder
+  # `authoring-sdk`: an earlier build had it.
+  rm -rf "$1/Resources/starters" "$1/Resources/authoring-sdk"
+  mkdir -p "$1/Resources/starters"
   cp sample/starters.json "$1/Resources/starters/"
   for folder in $(sed -n 's/.*"folder": "\([a-z-]*\)".*/\1/p' sample/starters.json); do
     mkdir -p "$1/Resources/starters/$folder"
     rsync -a --exclude '.*' --exclude node_modules "sample/$folder/template" "$1/Resources/starters/$folder/"
   done
-  if [[ ! -d node_modules/@types/react ]]; then echo "mac/bundle.sh: new books get no type declarations (no node_modules/@types/react; run npm ci)" >&2; return; fi
-  cp -R authoring/. "$sdk/"
-  cp -R node_modules/@types/react "$sdk/react-runtime"
-  cp -R node_modules/csstype "$sdk/csstype"
 }
 # The plugin for Lightroom Classic, which the app installs on request (mac/Sources/Pictures/LightroomApp.swift).
 lightroom_plugin() {

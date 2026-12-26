@@ -174,7 +174,7 @@ Trust belongs to the book, as in Electron: a trusted one is never asked about ag
   content security policy does not. What the filter is not asked about [goes by the same list](#template-code). The page in which the declarations are read has no network at all. The template is compiled in either case: the compiler runs none of its code.
 - The service is only told whether its pages may have the declared sites (`reachesSites` of `openBook.follow` and `followBook`), for the policy it writes and for the drawings it keeps, which are other ones with sites than without. It asks nothing. Other sites are a reason to draw every sheet again, though the book is the same.
 - **Trust given ahead.** A book that is made from a template whose sites the user has allowed in [the library](#the-template-library), or from one of ImageFlow's own, is trusted from the start: `NewBook` writes the record into the book's state.
-- **Book → Template → Stop Trusting This Book’s Template…** takes the record back first (`BookSession.stopTrustingTemplate`). Then an export or a Book check that runs is ended, as its hidden page
+- **Book → Template → Stop Trusting This Book’s Template…** takes the record back first (`BookSession.stopTrustingTemplate`). Then an export or a Book check that runs is ended, also one of an agent, as its hidden page
   was made with the sites; a check that the user had asked for is made again. An untrusted book never syncs, so its sync ends on this Mac (`SyncScheduler.endHere`), also without a storage or with one that is out of reach. The question comes again when the book is opened again, or when its template or its sites change.
 - Not done: a declined question is not asked again when an element editor opens.
 
