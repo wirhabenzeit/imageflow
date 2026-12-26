@@ -93,23 +93,41 @@ final class UITests: XCTestCase {
 
         XCTAssertEqual(state.summary, "2 errors · 1 warning")
         XCTAssertEqual(state.stepCount, 3)
-        XCTAssertEqual(state.positionText, "—/3")
+        XCTAssertEqual(state.positionText, "")
 
         state.step(forward: true)
-        XCTAssertEqual(state.positionText, "1/3")
+        XCTAssertEqual(state.positionText, "1 of 3")
         XCTAssertEqual(visited.last?.0, p1)
         XCTAssertEqual(visited.last?.1, false)
 
         state.step(forward: true)
-        XCTAssertEqual(state.positionText, "2/3")
+        XCTAssertEqual(state.positionText, "2 of 3")
         XCTAssertEqual(visited.last?.0, p2)
 
         state.step(forward: false)
-        XCTAssertEqual(state.positionText, "1/3")
+        XCTAssertEqual(state.positionText, "1 of 3")
+
+        // It stops at both ends.
+        XCTAssertFalse(state.canStepBack)
+        let before = visited.count
+        state.step(forward: false)
+        XCTAssertEqual(state.positionText, "1 of 3")
+        XCTAssertEqual(visited.count, before)
+        for _ in 0..<5 { state.step(forward: true) }
+        XCTAssertEqual(state.positionText, "3 of 3")
+        XCTAssertFalse(state.canStepForward)
 
         state.goToFirstPlace()
         XCTAssertEqual(visited.last?.0, p1)
         XCTAssertEqual(visited.last?.1, true)
+    }
+
+    func testFindingSaysWhatToDoAndListsOnlyPlacesWithAName() {
+        let finding = BookFinding(severity: .error, message: "Does not compile", count: 1, fileText: "template/index.tsx:12:5",
+                                  suggestion: "Fix the code.", places: [BookFindingPlace(path: "template/index.tsx"), BookFindingPlace(spread: "s1", place: "Pages 2–3")])
+        XCTAssertEqual(finding.notes, ["template/index.tsx:12:5", "Fix the code."])
+        XCTAssertEqual(finding.namedPlaces.map(\.text), ["Pages 2–3"])
+        XCTAssertEqual(BookFinding(severity: .warning, message: "Empty box", count: 1, suggestion: "").notes, [])
     }
 
     func testAssetFilterStateControlsAndActions() {

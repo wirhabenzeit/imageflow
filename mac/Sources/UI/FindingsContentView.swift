@@ -35,11 +35,18 @@ public struct BookFinding: Equatable, Sendable {
     public let message: String
     public let count: Int
     public let fileText: String?
+    /// What to do about it.
+    public let suggestion: String?
     public let places: [BookFindingPlace]
 
-    public init(severity: Severity, message: String, count: Int, fileText: String? = nil, places: [BookFindingPlace] = []) {
-        (self.severity, self.message, self.count, self.fileText, self.places) = (severity, message, count, fileText, places)
+    public init(severity: Severity, message: String, count: Int, fileText: String? = nil, suggestion: String? = nil, places: [BookFindingPlace] = []) {
+        (self.severity, self.message, self.count, self.fileText, self.suggestion, self.places) = (severity, message, count, fileText, suggestion, places)
     }
+
+    /// What stands below the message.
+    public var notes: [String] { [fileText, suggestion].compactMap { $0 }.filter { !$0.isEmpty } }
+    /// The places that can be listed: those with something to say.
+    public var namedPlaces: [BookFindingPlace] { places.filter { !$0.text.isEmpty } }
 }
 
 /// Observable state and ‹ › stepper for the book check's findings list.
@@ -69,11 +76,12 @@ public final class FindingsState {
     }
 
     public var stepCount: Int { stops.count }
-    public var canStep: Bool { !stops.isEmpty }
+    /// Neither goes on past its end.
+    public var canStepBack: Bool { !stops.isEmpty && currentIndex != 0 }
+    public var canStepForward: Bool { !stops.isEmpty && currentIndex != stops.count - 1 }
 
     public var positionText: String {
-        guard !stops.isEmpty else { return "" }
-        return currentIndex < 0 ? "—/\(stops.count)" : "\(currentIndex + 1)/\(stops.count)"
+        currentIndex < 0 ? "" : "\(currentIndex + 1) of \(stops.count)"
     }
 
     public var summary: String {
@@ -87,21 +95,18 @@ public final class FindingsState {
     }
 
     public func step(forward: Bool) {
-        guard !stops.isEmpty else { return }
+        guard forward ? canStepForward : canStepBack else { return }
         if currentIndex < 0 {
             currentIndex = forward ? 0 : stops.count - 1
         } else {
-            currentIndex = (currentIndex + (forward ? 1 : stops.count - 1)) % stops.count
+            currentIndex += forward ? 1 : -1
         }
         if let place = stops[currentIndex].place { onGo(place, false) }
     }
 
     public func goToFirstPlace() {
         for finding in findings.prefix(Self.shownFindings) {
-            for place in finding.places.prefix(Self.shownPlaces) where !place.text.isEmpty {
-                onGo(place, true)
-                return
-            }
+            if let place = finding.namedPlaces.first { return onGo(place, true) }
         }
     }
 }
@@ -122,7 +127,7 @@ public struct FindingsContentView: View {
                     Spacer(minLength: 0)
                     Button("‹") { state.step(forward: false) }
                         .controlSize(.small)
-                        .disabled(!state.canStep)
+                        .disabled(!state.canStepBack)
                         .help("Previous finding")
                         .accessibilityLabel("Previous finding")
                     Text(state.positionText)
@@ -132,7 +137,7 @@ public struct FindingsContentView: View {
                         .frame(minWidth: 38)
                     Button("›") { state.step(forward: true) }
                         .controlSize(.small)
-                        .disabled(!state.canStep)
+                        .disabled(!state.canStepForward)
                         .help("Next finding")
                         .accessibilityLabel("Next finding")
                 }
@@ -158,31 +163,29 @@ public struct FindingsContentView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        if let file = finding.fileText {
-                            Text(file)
+                        ForEach(finding.notes, id: \.self) { note in
+                            Text(note)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.leading, 18)
                         }
 
-                        let shown = Array(finding.places.prefix(FindingsState.shownPlaces))
+                        let named = finding.namedPlaces, shown = Array(named.prefix(FindingsState.shownPlaces))
                         ForEach(Array(shown.enumerated()), id: \.offset) { _, place in
-                            let text = place.text
-                            if !text.isEmpty {
-                                Button { state.onGo(place, true) } label: {
-                                    Text(text)
-                                        .font(.caption)
-                                        .foregroundStyle(.tint)
-                                        .multilineTextAlignment(.leading)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.leading, 18)
+                            Button { state.onGo(place, true) } label: {
+                                Text(place.text)
+                                    .font(.caption)
+                                    .foregroundStyle(.tint)
+                                    .multilineTextAlignment(.leading)
                             }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 18)
                         }
 
-                        let extra = finding.places.count - shown.count
+                        let extra = named.count - shown.count
                         if extra > 0 {
-                            Text("and \(extra) more")
+                            Text("and \(extra) more places")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 18)

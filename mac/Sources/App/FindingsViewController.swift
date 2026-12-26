@@ -14,6 +14,7 @@ final class FindingsViewController: NSViewController {
                 message: finding.message,
                 count: finding.count,
                 fileText: finding.fileText,
+                suggestion: finding.suggestion,
                 places: finding.places.map {
                     BookFindingPlace(spread: $0.spread, cover: $0.cover == true, page: $0.page, place: $0.place,
                                      box: $0.box, path: $0.path, line: $0.line, column: $0.column)
