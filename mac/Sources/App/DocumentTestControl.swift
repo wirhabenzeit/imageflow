@@ -68,9 +68,7 @@ final class DocumentTestControl {
         case "close": editor.window?.performClose(nil)
         default: break
         }
-        if let path = command["path"] as? String, let window = editor.window, let image = WindowPicture.of(window, .boundsIgnoreFraming) {
-            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-        }
+        if let path = command["path"] as? String, let view = editor.window?.contentView?.superview { try Self.draw(view, to: path) }
         let model = editor.model
         return ["open": editors.windows[id] != nil, "contents": view.string, "name": model.name, "original": model.linkedPath ?? NSNull(), "status": model.status.rawValue, "problem": model.problem ?? NSNull(),
                 "conflict": model.conflict ?? NSNull(), "isEdited": editor.window?.isDocumentEdited ?? false, "words": model.header.words, "fields": model.header.fields.map { [$0.name, $0.value] },
