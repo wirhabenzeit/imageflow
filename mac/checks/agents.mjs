@@ -506,6 +506,31 @@ try {
     }
     assert.equal(await readFile(join(book, '.claude/skills/imageflow-templates/SKILL.md'), 'utf8'), await readFile('skills/imageflow-templates/SKILL.md', 'utf8'));
   });
+  await check('the template library: an agent reads it, and saves the book’s template into it, but over nothing it was not told of, and with no site allowed', async () => {
+    const list = async () => (await call(claude, 'list_library_templates')).structuredContent.templates, save = async (more = {}) => (await call(claude, 'save_template_to_library', { project: first.project, ...more })).structuredContent;
+    const before = await list(), id = code1.match(/\bid: '([^']+)'/)[1], shipped = before.find(one => one.id === id);
+    assert.deepEqual(before.map(one => one.source), before.map(() => 'built-in'));
+    assert.ok(before.every(one => /^[a-f0-9]{64}$/.test(one.hash) && one.layouts.length) && !JSON.stringify(before).includes(work));
+    // The book's template has the ID of the one it was made from, and other files.
+    const refused = await save();
+    assert.deepEqual([refused.status, refused.reason, refused.current.hash], ['conflict', 'built-in', shipped.hash], JSON.stringify(refused));
+    assert.equal(await exists(join(userData, 'Templates', id)), false);
+    const { files, compared } = (await call(claude, 'read_library_template', { template: id, project: first.project })).structuredContent;
+    assert.deepEqual([compared, files.find(one => one.path === 'index.tsx').status], ['template/ of the book', 'changed']);
+    try {
+      await writeFile(template, code1.replace(/\bid: '[^']+',/, "id: 'from-an-agent', network: ['https://tiles.example'],"));
+      const saved = await save();
+      assert.equal(saved.status, 'saved', JSON.stringify(saved));
+      assert.match(saved.notice, /does not allow the sites/);
+      assert.equal((await save()).status, 'unchanged');
+      const mine = (await list()).find(one => one.id === 'from-an-agent');
+      assert.deepEqual([mine.source, mine.hash, mine.network, mine.networkTrust], ['imported', saved.template.hash, ['https://tiles.example'], undefined]);
+      const read = (await call(claude, 'read_library_template', { template: 'from-an-agent', path: 'index.tsx' })).structuredContent;
+      assert.equal(read.text.slice(0, 200), (await readFile(template, 'utf8')).slice(0, 200));
+      assert.equal(code(await call(claude, 'read_library_template', { template: 'from-an-agent', path: '../library.json' })), 'PATH_NOT_ALLOWED');
+      assert.equal(await exists(join(userData, 'template-trust.json')), false);
+    } finally { await writeFile(template, code1); }
+  });
   await check('wrong arguments: what is wrong', async () => {
     assert.equal(code(await call(claude, 'check_book', {})), 'INVALID_TOOL_ARGUMENTS');
     assert.equal(code(await call(claude, 'list_books', { title: '\ud800' })), 'INVALID_TOOL_ARGUMENTS');

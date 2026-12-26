@@ -20,12 +20,12 @@ final class BookSites {
     var onNotice: ((String) -> Void)?
 
     /// The hashes of the templates that ImageFlow ships or has shipped, which `build.sh` puts into the app.
-    private static let own: Set<String> = {
+    nonisolated private static let own: Set<String> = {
         let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/own-templates.json")
         return Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? [])
     }()
 
-    static func isOwn(_ hash: String) -> Bool { own.contains(hash) }
+    nonisolated static func isOwn(_ hash: String) -> Bool { own.contains(hash) }
 
     private let session: BookSession
     private let declarations: TemplatePages

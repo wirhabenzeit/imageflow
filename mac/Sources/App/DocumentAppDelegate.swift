@@ -70,7 +70,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
                 self.welcomeIfEmpty()
             }
         }
-        agents = AgentAccess(launch.settings, controller)
+        agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
         agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
         agents.start()
         testControl = DocumentTestControl(controller)
