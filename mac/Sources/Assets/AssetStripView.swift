@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowUI
 import ObjectiveC
 import QuickLookUI
+import SwiftUI
 
 // MARK: - Constants and small helpers
 
@@ -28,15 +29,6 @@ func assetLabelColor(_ label: AssetColorLabel) -> NSColor {
     case .green: .systemGreen
     case .blue: .systemBlue
     case .purple: .systemPurple
-    }
-}
-
-/// A small filled circle, for colour label menu items.
-private func assetSwatch(_ color: NSColor) -> NSImage {
-    NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
-        color.setFill()
-        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-        return true
     }
 }
 
@@ -109,7 +101,6 @@ private func assetMenuHeader(_ title: String) -> NSMenuItem {
 /// callbacks (`onLocate`, `onLocateFolder`, `onRetry`, `onShowInLightroom`, `onLaunchLightroom`).
 @MainActor
 final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
-    NSMenuDelegate, NSSearchFieldDelegate,
     @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate, NSDraggingSource {
     /// A tile is being dragged, or not any more. The canvas takes the drag itself (CanvasDrops.swift).
     var onDragging: ((Bool) -> Void)?
@@ -326,36 +317,20 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     private let backgroundView = NSBox()
     private let topBorder = NSBox()
     private let barView = NSView()
-    private let segmentedControl = NSSegmentedControl()
-    private let searchField = NSSearchField()
-    /// The Filter control, which opens the popover (C-8) — no pull-down menu any more.
-    private let filterButton = NSButton(title: "Filter", target: nil, action: nil)
-    /// The chips of what the active filter narrows, each one removing itself when clicked (C-8).
-    private let chipStack = NSStackView()
-    private let viewButton = NSPopUpButton(frame: .zero, pullsDown: true)
-    /// The bar's New Text button, shown on the Texts tab only (C-7).
-    private let newTextButton = NSButton(title: "New Text", target: nil, action: nil)
-    /// The bar's Import… button: the host opens its panel (the strip styles nothing about the choice itself).
-    private let importButton = NSButton(title: "Import…", target: nil, action: nil)
+    private let headerState = AssetHeaderState()
+    private lazy var barHost = NSHostingView(rootView: AssetHeaderContentView(state: headerState))
+    private lazy var emptyHost = NSHostingView(rootView: AssetEmptyStateView(state: headerState))
     private let scrollView = NSScrollView()
     private let collectionView = AssetCollectionView()
     /// The headings above a grouped strip's runs of photos (C-10), scrolling with the tiles.
     private let headingOverlay = AssetHeadingOverlay()
     /// The Filter popover, rebuilt from state on each open (C-8).
     private let filterPopover = AssetFilterPopover()
-    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
-    private let emptyClearButton = NSButton(title: "Clear Filters", target: nil, action: nil)
-    private let emptyStack = NSStackView()
     /// What a file drag over the strip will do, as the guide's label at the window's bottom does: "Copy into
     /// the book" or "Link to the originals", changing while Option is held.
     private let dropHint = NSTextField(labelWithString: "")
     private let drops = DropReader<DroppedFiles>()
     private var barHeightConstraint: NSLayoutConstraint!
-    private var searchWidthConstraint: NSLayoutConstraint!
-    private let leadingControls = NSStackView(), trailingControls = NSStackView()
-    /// What the bar gave up for its width, and the width and content it was last fitted to.
-    private var barFit = BarFit.full
-    private var fittedBar = ""
     /// The height the tile sizes were computed for; a change invalidates the layout.
     private var laidOutHeight: CGFloat = 0
     /// The strip's own height at its last layout.
@@ -390,102 +365,32 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         barView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(barView)
 
-        segmentedControl.segmentCount = 2
-        segmentedControl.segmentStyle = .automatic
-        segmentedControl.trackingMode = .selectOne
-        segmentedControl.controlSize = .small
-        segmentedControl.target = self
-        segmentedControl.action = #selector(segmentChanged)
-        segmentedControl.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        searchField.controlSize = .small
-        searchField.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        searchField.placeholderString = "Search"
-        searchField.sendsSearchStringImmediately = true
-        searchField.sendsWholeSearchString = false
-        searchField.delegate = self
-        searchField.target = self
-        searchField.action = #selector(searchChanged)
-        searchField.setAccessibilityLabel("Search assets")
-        searchField.toolTip = "Search by title, file name, text, keywords or caption"
-
-        // The Filter control opens the popover, and takes the accent colour while a filter is in effect.
-        filterButton.bezelStyle = .rounded
-        filterButton.controlSize = .small
-        filterButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        filterButton.image = NSImage(systemSymbolName: "line.3.horizontal.decrease.circle", accessibilityDescription: nil)
-        filterButton.imagePosition = .imageLeading
-        filterButton.target = self
-        filterButton.action = #selector(filterPressed)
-        filterButton.setAccessibilityLabel("Filter")
+        headerState.onSelectTab = { [weak self] in self?.setTab($0) }
+        headerState.onSearchChanged = { [weak self] in self?.setSearch($0) }
+        headerState.onToggleFilter = { [weak self] in self?.filterPressed() }
+        headerState.onRemoveChip = { [weak self] filter in
+            guard let self else { return }
+            self.filters[self.activeTab] = filter
+            if self.filterPopover.isShown { self.filterPopover.refresh(filter) }
+            self.relist(restoring: self.selectedIDs)
+        }
+        headerState.onUpdateView = { [weak self] change in self?.updateView(change) }
+        headerState.onCustomGap = { [weak self] in self?.promptForGapMinutes() }
+        headerState.onNewText = { [weak self] in self?.onNewText?() }
+        headerState.onImport = { [weak self] in self?.onImport?() }
+        headerState.onClearEmptyState = { [weak self] in self?.clearEmptyState() }
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
 
-        chipStack.orientation = .horizontal
-        chipStack.alignment = .centerY
-        chipStack.spacing = 4
-        chipStack.setHuggingPriority(.defaultHigh, for: .horizontal)
-        chipStack.distribution = .fill
-        chipStack.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        chipStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-
-        configurePullDown(viewButton, title: "View", symbol: "rectangle.grid.1x2",
-                          tooltip: "Sort, group, source indicators and capture times")
-
-        // New Text, the Texts tab's own button (C-7): the host prompts for the name and creates the text.
-        newTextButton.bezelStyle = .rounded
-        newTextButton.controlSize = .small
-        newTextButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        newTextButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        newTextButton.imagePosition = .imageLeading
-        newTextButton.target = self
-        newTextButton.action = #selector(newTextPressed)
-        newTextButton.toolTip = "New Text"
-        newTextButton.setAccessibilityLabel("New Text")
-        newTextButton.isHidden = true
-
-        importButton.bezelStyle = .rounded
-        importButton.controlSize = .small
-        importButton.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        importButton.setButtonType(.momentaryPushIn)
-        importButton.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
-        importButton.imagePosition = .noImage
-        importButton.target = self
-        importButton.action = #selector(importPressed)
-        importButton.toolTip = "Import photos, Markdown texts and other files into this book"
-        importButton.setAccessibilityLabel("Import")
-
-        // As Electron's bar: the tabs at the left (and the search, which only its Files tab has), what opens or adds something at the
-        // right, and the filter's chips in the space between.
-        for (stack, views) in [(leadingControls, [segmentedControl, searchField, chipStack]),
-                               (trailingControls, [filterButton, viewButton, newTextButton, importButton])] {
-            stack.setViews(views, in: .leading)
-            stack.orientation = .horizontal
-            stack.alignment = .centerY
-            stack.spacing = Metrics.barSpacing
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            barView.addSubview(stack)
-        }
+        barHost.translatesAutoresizingMaskIntoConstraints = false
+        barView.addSubview(barHost)
 
         configureCollection()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scrollView)
 
-        emptyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.alignment = .center
-        emptyLabel.maximumNumberOfLines = 2
-        emptyLabel.lineBreakMode = .byWordWrapping
-        emptyClearButton.controlSize = .small
-        emptyClearButton.bezelStyle = .push
-        emptyClearButton.target = self
-        emptyClearButton.action = #selector(clearEmptyState)
-        emptyStack.orientation = .vertical
-        emptyStack.spacing = 6
-        emptyStack.addArrangedSubview(emptyLabel)
-        emptyStack.addArrangedSubview(emptyClearButton)
-        emptyStack.translatesAutoresizingMaskIntoConstraints = false
-        emptyStack.isHidden = true
-        addSubview(emptyStack)
+        emptyHost.translatesAutoresizingMaskIntoConstraints = false
+        emptyHost.isHidden = true
+        addSubview(emptyHost)
 
         dropHint.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         dropHint.textColor = .labelColor
@@ -493,7 +398,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         dropHint.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dropHint)
 
-        searchWidthConstraint = searchField.widthAnchor.constraint(equalToConstant: Metrics.searchWidth)
         barHeightConstraint = barView.heightAnchor.constraint(equalToConstant: Metrics.barHeight)
         NSLayoutConstraint.activate([
             backgroundView.topAnchor.constraint(equalTo: topAnchor),
@@ -511,21 +415,20 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             barView.trailingAnchor.constraint(equalTo: trailingAnchor),
             barHeightConstraint,
 
-            leadingControls.leadingAnchor.constraint(equalTo: barView.leadingAnchor, constant: Metrics.barInset),
-            leadingControls.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
-            trailingControls.trailingAnchor.constraint(equalTo: barView.trailingAnchor, constant: -Metrics.barInset),
-            trailingControls.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
-            searchWidthConstraint,
+            barHost.topAnchor.constraint(equalTo: barView.topAnchor),
+            barHost.bottomAnchor.constraint(equalTo: barView.bottomAnchor),
+            barHost.leadingAnchor.constraint(equalTo: barView.leadingAnchor),
+            barHost.trailingAnchor.constraint(equalTo: barView.trailingAnchor),
 
             scrollView.topAnchor.constraint(equalTo: barView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            emptyStack.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyStack.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            emptyStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
-            emptyStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16),
+            emptyHost.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+            emptyHost.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            emptyHost.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
+            emptyHost.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16),
 
             dropHint.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: Metrics.sideInset),
             dropHint.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5)
@@ -536,19 +439,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         registerForDraggedTypes(DroppedFiles.types)
         refreshChrome()
         updateEmptyState()
-    }
-
-    private func configurePullDown(_ button: NSPopUpButton, title: String, symbol: String, tooltip: String) {
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        button.toolTip = tooltip
-        button.setAccessibilityLabel(title)
-        button.menu?.delegate = self
-        let titleItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        titleItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        button.menu?.addItem(titleItem)
-        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
     }
 
     private func configureCollection() {
@@ -627,7 +517,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// Tile sizes follow the strip's height: a resize re-flows the tiles in place, with the tile at the left edge
     /// staying there, and the grouped strip's headings draw where the tiles now sit.
     override func layout() {
-        fitBar()
+        headerState.barWidth = bounds.width
         let anchor = leftmostTile()
         super.layout()
         let height = scrollView.bounds.height
@@ -659,48 +549,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - The bar in a narrow window
 
-    /// What the bar gives up as it narrows, one after the other: nothing is ever cut off or shortened to dots. A button without its
-    /// title keeps its symbol and its tooltip.
-    private enum BarFit: Int, CaseIterable {
-        case full, smallSearch, symbols, withoutChips, withoutCounts, tight
-    }
-
-    private func fitBar() {
-        guard !compact, bounds.width > 0 else { return }
-        let content = "\(bounds.width)|\(activeTab)|\(tabLabels(counts: true))|\(chipTitles)|\(!searchText.isEmpty)"
-        guard content != fittedBar else { return }
-        fittedBar = content
-        for fit in BarFit.allCases {
-            show(fit)
-            let needed = 2 * Metrics.barInset + leadingControls.fittingSize.width + leadingControls.spacing + trailingControls.fittingSize.width
-            if needed <= bounds.width { break }
-        }
-    }
-
-    private func show(_ fit: BarFit) {
-        barFit = fit
-        func past(_ step: BarFit) -> Bool { fit.rawValue >= step.rawValue }
-        for button in [filterButton, newTextButton, importButton] { button.imagePosition = past(.symbols) ? .imageOnly : button === importButton ? .noImage : .imageLeading }
-        (viewButton.cell as? NSPopUpButtonCell)?.imagePosition = past(.symbols) ? .imageOnly : .imageLeading
-        viewButton.imagePosition = past(.symbols) ? .imageOnly : .imageLeading
-        chipStack.isHidden = past(.withoutChips) || chipStack.arrangedSubviews.isEmpty
-        for (index, label) in tabLabels(counts: !past(.withoutCounts)).enumerated() where index < segmentedControl.segmentCount {
-            segmentedControl.setLabel(label, forSegment: index)
-        }
-        // Room for the glass and what is typed, or in the end for little more than the glass.
-        searchWidthConstraint.constant = past(.tight) ? 34 : past(.smallSearch) ? 80 : Metrics.searchWidth
-        searchField.placeholderString = past(.tight) ? "" : "Search"
-        for stack in [leadingControls, trailingControls] { stack.spacing = past(.withoutCounts) ? 4 : Metrics.barSpacing }
-    }
-
-    /// The tabs' labels: plain totals, or shown/total while a search or filter narrows the list (C-6).
-    private func tabLabels(counts: Bool) -> [String] {
-        func label(_ name: String, _ kind: AssetKind, _ shown: Int, _ total: Int) -> String {
-            guard counts else { return name }
-            return (filters[kind] ?? .all).isActive || !searchText.isEmpty ? "\(name) \(shown)/\(total)" : "\(name) \(total)"
-        }
-        return [label("Photos", .photo, shownPhotoCount, state.photos.count), label("Texts", .text, shownTextCount, state.texts.count)]
-            + (state.offersFiles ? [label("Files", .file, shownFileCount, state.fileList.count)] : [])
+    private func stripRect(fromBar rect: CGRect) -> NSRect {
+        guard !barView.isHidden, rect != .zero else { return .zero }
+        let bar = convert(barView.bounds, from: barView)
+        return NSRect(x: bar.minX + rect.minX, y: bar.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
     /// One control of the bar as it stands, for checks.
@@ -714,14 +566,15 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         /// Narrower than what it says.
         let isCut: Bool
     }
+
     var barControls: [BarControl] {
-        layoutSubtreeIfNeeded()
-        let named: [(String, NSControl, String)] = [("Tabs", segmentedControl, tabTitles.joined(separator: " ")), ("Search", searchField, searchField.placeholderString ?? ""),
-            ("Filter", filterButton, filterButton.title), ("View", viewButton, viewButton.title), ("New Text", newTextButton, newTextButton.title), ("Import", importButton, importButton.title)]
-            + chipStack.arrangedSubviews.compactMap { $0 as? NSButton }.map { ("Chip", $0, $0.title) }
-        return named.filter { !$0.1.isHiddenOrHasHiddenAncestor }.map { name, control, title in
-            BarControl(name: name, title: (control as? NSButton)?.imagePosition == .imageOnly ? "" : title, toolTip: control.toolTip, frame: convert(control.bounds, from: control),
-                       isCut: control !== searchField && control.bounds.width < control.intrinsicContentSize.width - 1)
+        for _ in 0..<3 {
+            let before = headerState.barFit
+            layoutSubtreeIfNeeded()
+            if headerState.barFit == before { break }
+        }
+        return headerState.controls().map {
+            BarControl(name: $0.name, title: $0.title, toolTip: $0.toolTip, frame: stripRect(fromBar: $0.frame), isCut: $0.isCut)
         }
     }
 
@@ -747,7 +600,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     func setTab(_ kind: AssetKind) {
         guard kind != activeTab else {
-            syncSegmented()
+            refreshChrome()
             return
         }
         activeTab = kind
@@ -764,7 +617,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     func setSearch(_ text: String) {
-        if searchField.stringValue != text { searchField.stringValue = text }
         guard text != searchText else { return }
         searchText = text
         relist(restoring: selectedIDs)
@@ -777,6 +629,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let before = preferredHeight
         viewOptions = options
         saveViewOptions()
+        headerState.viewOptions = options
         if reorders {
             relist(restoring: selectedIDs)
         } else {
@@ -809,22 +662,14 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// The tabs' labels with their counts ("Photos 9"), for checks; "Files" appears only where the book offers it (C-3).
-    var tabTitles: [String] {
-        (0..<segmentedControl.segmentCount).map { segmentedControl.label(forSegment: $0) ?? "" }
-    }
+    var tabTitles: [String] { headerState.tabTitles }
 
     /// The bar's filter chips by title, for checks (C-8).
-    var chipTitles: [String] {
-        chipStack.arrangedSubviews.compactMap { ($0 as? NSButton)?.title }
-    }
+    var chipTitles: [String] { headerState.chipTitles }
 
     /// Runs the chip with that label, as a click on it would.
     @discardableResult
-    func removeChip(labeled label: String) -> Bool {
-        guard let button = chipStack.arrangedSubviews.compactMap({ $0 as? NSButton }).first(where: { $0.title.hasPrefix(label) }) else { return false }
-        button.performClick(nil)
-        return true
-    }
+    func removeChip(labeled label: String) -> Bool { headerState.removeChip(labeled: label) }
 
     /// The tiles' frames in strip coordinates, in list order, for the one-row and sizing checks (C-14).
     var tileFrames: [NSRect] {
@@ -837,12 +682,13 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var barFrame: NSRect { barView.isHidden ? .zero : convert(barView.bounds, from: barView) }
 
     /// The search field's width, for the narrower and shrinkable bar (C-5).
-    var searchWidth: CGFloat { searchField.frame.width }
+    var searchWidth: CGFloat {
+        let measured = headerState.geometry.search.width
+        return measured > 0 ? measured : headerState.searchFieldWidth
+    }
 
     /// Whether the bar carries a close button: it must not any more (C-5).
-    var barButtonTitles: [String] {
-        barView.subviews.compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty }
-    }
+    var barButtonTitles: [String] { headerState.barButtonTitles }
 
     /// The badge strings of the visible tiles by asset ID ("3×", capture time), for checks (C-1, C-11).
     var tileBadgeTexts: [String: [String]] {
@@ -910,8 +756,12 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     /// tile; for checks that photograph the menus.
     func menuAnchor(_ which: String) -> NSRect? {
         switch which {
-        case "filter": return convert(filterButton.bounds, from: filterButton)
-        case "view": return convert(viewButton.bounds, from: viewButton)
+        case "filter":
+            let rect = stripRect(fromBar: headerState.geometry.filter)
+            return rect == .zero ? nil : rect
+        case "view":
+            let rect = stripRect(fromBar: headerState.geometry.view)
+            return rect == .zero ? nil : rect
         default:
             guard let first = collectionView.selectionIndexPaths.min(), let item = collectionView.item(at: first) else { return nil }
             return convert(item.view.bounds, from: item.view)
@@ -926,7 +776,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     private func relist(restoring selection: [String]) {
         recomputeDisplayed()
-        syncSegmented()
         refreshChrome()
         reloadPreservingScroll(restoring: selection)
         updateEmptyState()
@@ -1063,57 +912,24 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     private func refreshChrome() {
-        let wantedSegments = state.offersFiles ? 3 : 2
-        if segmentedControl.segmentCount != wantedSegments { segmentedControl.segmentCount = wantedSegments }
-        for (index, label) in tabLabels(counts: barFit.rawValue < BarFit.withoutCounts.rawValue).enumerated() { segmentedControl.setLabel(label, forSegment: index) }
-        newTextButton.isHidden = activeTab != .text
-        // Files have one order, by name, and nothing else to choose. Electron's Files tab has no View menu either.
-        viewButton.isHidden = activeTab == .file
+        headerState.activeTab = activeTab
+        headerState.offersFiles = state.offersFiles
+        headerState.photoCounts = .init(shown: shownPhotoCount, total: state.photos.count)
+        headerState.textCounts = .init(shown: shownTextCount, total: state.texts.count)
+        headerState.fileCounts = .init(shown: shownFileCount, total: state.fileList.count)
+        headerState.tabFiltersActive = [
+            .photo: (filters[.photo] ?? .all).isActive,
+            .text: (filters[.text] ?? .all).isActive,
+            .file: (filters[.file] ?? .all).isActive,
+        ]
+        headerState.activeFilter = activeFilter
+        headerState.searchText = searchText
+        headerState.viewOptions = viewOptions
+        headerState.multipleSources = multipleSources
+        headerState.compact = compact
+        headerState.barWidth = bounds.width
+        headerState.recomputeFit()
         needsLayout = true
-
-        // The Filter button fills and takes the accent colour while a filter is in effect, with its summary
-        // as the tooltip; the chips of what is in effect sit in the bar beside it (C-8).
-        let active = activeFilter.isActive
-        let symbol = active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
-        filterButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        filterButton.contentTintColor = active ? .controlAccentColor : nil
-        let summary = activeFilter.summary(for: activeTab)
-        filterButton.toolTip = active ? "Filtered: " + summary : "Filter by placement, source, rating, flag and color label"
-        filterButton.setAccessibilityValue(active ? summary : "None")
-        rebuildChips()
-        syncSegmented()
-    }
-
-    /// The chips of what the active filter narrows, each one removing its own part when clicked (C-8).
-    private func rebuildChips() {
-        for view in chipStack.arrangedSubviews { chipStack.removeArrangedSubview(view); view.removeFromSuperview() }
-        for chip in activeFilter.chips(for: activeTab) {
-            let button = NSButton(title: chip.label + "  ×", target: nil, action: nil)
-            button.controlSize = .small
-            button.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-            button.bezelStyle = .inline
-            button.lineBreakMode = .byTruncatingTail
-            button.cell?.truncatesLastVisibleLine = true
-            button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-            button.toolTip = chip.title
-            button.setAccessibilityLabel("Remove filter: " + chip.title)
-            button.onAction { [weak self] in
-                guard let self else { return }
-                self.filters[self.activeTab] = chip.remove
-                if self.filterPopover.isShown { self.filterPopover.refresh(chip.remove) }
-                self.relist(restoring: self.selectedIDs)
-            }
-            button.sizeToFit()
-            button.widthAnchor.constraint(equalToConstant: ceil(button.frame.width) + 6).isActive = true
-            chipStack.addArrangedSubview(button)
-        }
-        chipStack.isHidden = barFit.rawValue >= BarFit.withoutChips.rawValue || chipStack.arrangedSubviews.isEmpty
-    }
-
-    private func syncSegmented() {
-        segmentedControl.setSelected(activeTab == .photo, forSegment: 0)
-        segmentedControl.setSelected(activeTab == .text, forSegment: 1)
-        if segmentedControl.segmentCount > 2 { segmentedControl.setSelected(activeTab == .file, forSegment: 2) }
     }
 
     private func updateEmptyState() {
@@ -1140,10 +956,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         } else {
             text = ""
         }
-        emptyLabel.stringValue = text
-        emptyClearButton.title = activeFilter.isActive ? "Clear Filters" : "Clear Search"
-        emptyClearButton.isHidden = !clear || compact
-        emptyStack.isHidden = text.isEmpty
+        headerState.emptyMessage = text
+        headerState.clearButtonTitle = activeFilter.isActive ? "Clear Filters" : "Clear Search"
+        headerState.showsClearButton = clear
+        headerState.compact = compact
+        emptyHost.isHidden = text.isEmpty
     }
 
     private func applyCompact() {
@@ -1341,7 +1158,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let characters = event.charactersIgnoringModifiers ?? ""
         if modifiers == .command || modifiers == [.command, .shift] {
             switch characters {
-            case "f" where !compact: window?.makeFirstResponder(searchField); return true
+            case "f" where !compact: headerState.requestSearchFocus(); return true
             default: return false
             }
         }
@@ -1498,13 +1315,6 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Filter popover and View menu
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === viewButton.menu else { return }
-        // A pull-down's first item is its title.
-        while menu.items.count > 1 { menu.removeItem(at: 1) }
-        for item in viewMenuItems() { menu.addItem(item) }
-    }
-
     /// Opens the Filter popover on the bar's button, rebuilt from the strip's state (C-8). It stays open
     /// while filters combine; a click outside closes it.
     func openFilterPopover() {
@@ -1513,7 +1323,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             guard let self, self.activeTab == .photo else { return false }
             return self.state.photos.contains { $0.properties?.contains(kind) ?? false }
         }
-        filterPopover.show(relativeTo: filterButton.bounds, of: filterButton, preferredEdge: .maxY)
+        let anchor = menuAnchor("filter") ?? NSRect(x: max(0, bounds.maxX - 180), y: barView.frame.minY, width: 64, height: barView.frame.height)
+        filterPopover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
     }
 
     func closeFilterPopover() {
@@ -1812,28 +1623,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
 
     // MARK: - Actions
 
-    @objc private func segmentChanged() {
-        setTab(segmentedControl.selectedSegment == 0 ? .photo : segmentedControl.selectedSegment == 1 ? .text : .file)
-    }
-
-    @objc private func searchChanged() {
-        setSearch(searchField.stringValue)
-    }
-
-    func controlTextDidChange(_ notification: Notification) {
-        setSearch(searchField.stringValue)
-    }
-
     /// The Filter control: the popover opens on its button and stays while filters combine (C-8).
-    @objc private func filterPressed() {
+    private func filterPressed() {
         if filterPopoverVisible { closeFilterPopover() } else { openFilterPopover() }
     }
-
-    /// The bar's New Text: the host prompts for the name and creates the text (C-7).
-    @objc private func newTextPressed() {
-        onNewText?()
-    }
-
 
     /// Clear Filters leaves the search alone, as the Electron strip does.
     @objc func clearFilters() {
@@ -1841,16 +1634,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     }
 
     /// The empty state's button: whatever hides every asset goes, the filter and the search.
-    @objc private func clearEmptyState() {
+    private func clearEmptyState() {
         filters[activeTab] = nil
-        searchField.stringValue = ""
         searchText = ""
         relist(restoring: selectedIDs)
-    }
-
-    /// The bar's Import…: the host opens its panel; the strip only hands the request over.
-    @objc private func importPressed() {
-        onImport?()
     }
 
     // MARK: - File drop destination

@@ -1,24 +1,32 @@
 import AppKit
+import ImageFlowUI
+import SwiftUI
 
-/// The question when a book's template declares sites it may not reach yet (ADR 0006), which `BookSites` asks, or the document service for a book of its own, worded
-/// as the Electron app words it, shown as a sheet on the book window. The book is already open without those sites; the
-/// answer goes back to who asked when the user chooses, and only "Trust This Book" lets the template reach them.
+/// Hosts the cross-platform SwiftUI `BookTrustSheetView` as a macOS sheet on the book window (ADR 0006).
+/// The book stays open without those sites until the user answers, and only "Trust This Book" allows them.
 @MainActor
 final class BookTrustQuestion {
-    static let message = "Trust this book’s template?"
-    static let trustButton = "Trust This Book"
-    static let declineButton = "Not Now"
+    /// Active trust sheets by their `NSWindow`, so `DocumentTestControl` can inspect and press them cleanly.
+    private static var active: [ObjectIdentifier: BookTrustQuestion] = [:]
+    static func of(_ window: NSWindow) -> BookTrustQuestion? { active[ObjectIdentifier(window)] }
 
-    static func detail(_ origins: [String]) -> String {
-        "Its template contains code that loads maps or data from:\n" + origins.joined(separator: "\n")
-            + "\n\nTrust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes."
-    }
+    static let message = BookTrustState.message
+    static let trustButton = BookTrustState.trustButton
+    static let declineButton = BookTrustState.declineButton
+    static func detail(_ origins: [String]) -> String { BookTrustState.detail(origins) }
 
     private final class Pending {
-        let alert: NSAlert
-        let origins: [String]
+        let state: BookTrustState
+        let sheet: NSWindow
+        weak var parent: NSWindow?
         var continuation: CheckedContinuation<Bool, Never>?
-        init(alert: NSAlert, origins: [String]) { self.alert = alert; self.origins = origins }
+
+        init(state: BookTrustState, sheet: NSWindow, parent: NSWindow) {
+            self.state = state
+            self.sheet = sheet
+            self.parent = parent
+        }
+
         func finish(_ trusted: Bool) {
             continuation?.resume(returning: trusted)
             continuation = nil
@@ -27,27 +35,37 @@ final class BookTrustQuestion {
 
     private var pending: Pending?
 
+    /// The state of the sheet currently on show, or nil while there is none.
+    var state: BookTrustState? { pending?.state }
     /// The origins the sheet on show asks about, or nil while there is none.
-    var origins: [String]? { pending?.origins }
-    var alert: NSAlert? { pending?.alert }
+    var origins: [String]? { pending?.state.origins }
+    var isAsking: Bool { pending != nil }
 
     /// Shows the sheet and waits for the user's choice. A question already on show is dismissed first, as not trusted.
     func ask(_ origins: [String], in window: NSWindow) async -> Bool {
         dismiss()
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = Self.message
-        alert.informativeText = Self.detail(origins)
-        // A Return that was meant for the book must not trust it.
-        alert.addButton(withTitle: Self.trustButton).keyEquivalent = ""
-        alert.addButton(withTitle: Self.declineButton).keyEquivalent = "\r"
-        let question = Pending(alert: alert, origins: origins)
+        let state = BookTrustState(origins: origins)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 220),
+                             styleMask: [.titled], backing: .buffered, defer: true)
+        let host = NSHostingView(rootView: BookTrustSheetView(state: state))
+        sheet.contentView = host
+        host.layoutSubtreeIfNeeded()
+        sheet.setContentSize(host.fittingSize)
+
+        let question = Pending(state: state, sheet: sheet, parent: window)
         pending = question
+        Self.active[ObjectIdentifier(sheet)] = self
+
+        state.onAnswer = { [weak self, weak question] trusted in
+            guard let self, let question else { return }
+            self.complete(question, trusted: trusted)
+        }
+
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             question.continuation = continuation
-            alert.beginSheetModal(for: window) { [weak self] response in
-                question.finish(response == .alertFirstButtonReturn)
-                if self?.pending === question { self?.pending = nil }
+            window.beginSheet(sheet) { [weak self, weak question] _ in
+                guard let self, let question else { return }
+                self.complete(question, trusted: false)
             }
         }
     }
@@ -55,14 +73,21 @@ final class BookTrustQuestion {
     /// Takes the sheet down as not trusted: the window is closing, or the service that asked is gone.
     func dismiss() {
         guard let question = pending else { return }
-        pending = nil
-        question.finish(false)
-        question.alert.window.sheetParent?.endSheet(question.alert.window)
+        complete(question, trusted: false)
     }
 
     /// Chooses a button as a click would (the test control).
     func choose(trust: Bool) {
-        guard let alert = pending?.alert, let parent = alert.window.sheetParent else { return }
-        parent.endSheet(alert.window, returnCode: trust ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        guard let question = pending else { return }
+        complete(question, trusted: trust)
+    }
+
+    private func complete(_ question: Pending, trusted: Bool) {
+        Self.active[ObjectIdentifier(question.sheet)] = nil
+        if pending === question { pending = nil }
+        if let parent = question.parent, question.sheet.sheetParent === parent {
+            parent.endSheet(question.sheet)
+        }
+        question.finish(trusted)
     }
 }

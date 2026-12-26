@@ -109,6 +109,8 @@ final class DocumentTestControl {
             let wanted = text("title")
             if let sheet = alerts.compactMap(ConflictSheet.of).first(where: { $0.state.press(title: wanted) }) {
                 _ = sheet
+            } else if let trust = alerts.compactMap(BookTrustQuestion.of).first(where: { $0.state?.press(title: wanted) == true }) {
+                _ = trust
             } else {
                 guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
                 button.performClick(nil)
@@ -119,6 +121,9 @@ final class DocumentTestControl {
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
             if let conflict = ConflictSheet.of(attached) {
                 return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles, "chosen": conflict.state.chosenTitles]
+            }
+            if let trust = BookTrustQuestion.of(attached)?.state {
+                return ["texts": trust.texts, "buttons": trust.buttonTitles, "chosen": []]
             }
             return ["texts": Self.texts(content), "buttons": Self.buttons(content).map(\.title), "chosen": Self.buttons(content).filter { $0.state == .on }.map(\.title)]
         case "syncedBooks":
@@ -268,7 +273,15 @@ final class DocumentTestControl {
                 "dot": window?.isDocumentEdited ?? false, "edited": document.isDocumentEdited || document.hasUnautosavedChanges,
                 "modified": document.fileModificationDate.map { $0.timeIntervalSince1970 * 1000 } ?? 0,
                 "restorable": window?.isRestorable ?? false, "visible": window?.isVisible ?? false, "page": document.book?.browser != nil,
-                "sheets": (window?.sheets ?? []).map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] },
+                "sheets": (window?.sheets ?? []).map { sheet -> [String: Any] in
+                    if let conflict = ConflictSheet.of(sheet) {
+                        return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles]
+                    }
+                    if let trust = BookTrustQuestion.of(sheet)?.state {
+                        return ["texts": trust.texts, "buttons": trust.buttonTitles]
+                    }
+                    return ["texts": Self.texts(sheet.contentView), "buttons": Self.buttons(sheet.contentView).map(\.title)]
+                },
             ])
         }
         let alert = NSApp.modalWindow.map { ["texts": Self.texts($0.contentView), "buttons": Self.buttons($0.contentView).map(\.title)] }

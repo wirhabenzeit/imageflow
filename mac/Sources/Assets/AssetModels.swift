@@ -55,50 +55,6 @@ extension AssetFilter {
     }
 }
 
-// MARK: - View options
-
-/// The strip's View settings, the native counterpart of src/photo-view.ts's `PhotoView`. Persisted per book.
-struct AssetViewOptions: Codable, Equatable {
-    enum PhotoSort: String, Codable, CaseIterable { case capture, name, importOrder }
-    enum TextSort: String, Codable, CaseIterable { case name, importOrder }
-    enum Grouping: String, Codable { case none, day, gap }
-
-    var photoSort = PhotoSort.capture
-    var textSort = TextSort.importOrder
-    var grouping = Grouping.none
-    /// Minutes without a photo that start a new group while grouping by time gap (1…10080).
-    var gapMinutes = 120
-    var showCaptureTime = false
-    /// Whether the tiles carry a badge for where an asset comes from (photo-view.ts `showSource`).
-    var showSourceIndicators = true
-    /// The height the panel was dragged to; nil until then.
-    var height: Double?
-
-    static let standard = AssetViewOptions()
-
-    /// A stored value, tolerating keys a later build added or an earlier one lacked.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        photoSort = (try? container.decode(PhotoSort.self, forKey: .photoSort)) ?? .capture
-        textSort = (try? container.decode(TextSort.self, forKey: .textSort)) ?? .importOrder
-        grouping = (try? container.decode(Grouping.self, forKey: .grouping)) ?? .none
-        if let minutes = try? container.decode(Int.self, forKey: .gapMinutes) {
-            gapMinutes = min(10080, max(1, minutes))
-        }
-        showCaptureTime = (try? container.decode(Bool.self, forKey: .showCaptureTime)) ?? false
-        showSourceIndicators = (try? container.decode(Bool.self, forKey: .showSourceIndicators)) ?? true
-        height = try? container.decode(Double.self, forKey: .height)
-        // Earlier builds kept the value of a size slider instead, from tiles of 56 pt to 120 pt.
-        if height == nil, let scale = try? decoder.container(keyedBy: Earlier.self).decode(Double.self, forKey: .tileScale), scale.isFinite {
-            height = (44 + 56 + 64 * min(1, max(0, scale))).rounded()
-        }
-    }
-
-    private enum Earlier: String, CodingKey { case tileScale }
-
-    init() {}
-}
-
 /// A group of photos when the strip groups by capture day or time gap: the heading its band shows and the
 /// photos in strip order.
 struct AssetPhotoGroup: Equatable {

@@ -333,16 +333,16 @@ final class TestControl {
     /// show, what it says and which sites it names. `answer` clicks Trust This Book or Not Now, and waits for the sheet to go.
     private func trust(_ command: [String: Any], _ book: BookWindowController) async {
         if command["op"] as? String == "answer" {
-            guard book.trustQuestion.alert != nil else { return reply(["error": "no trust question is on show"]) }
+            guard book.trustQuestion.isAsking else { return reply(["error": "no trust question is on show"]) }
             book.trustQuestion.choose(trust: command["trust"] as? Bool ?? false)
-            for _ in 0..<50 where book.trustQuestion.alert != nil || book.window.attachedSheet != nil {
+            for _ in 0..<50 where book.trustQuestion.isAsking || book.window.attachedSheet != nil {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
-        let alert = book.trustQuestion.alert
-        reply(["asking": alert != nil, "sheet": book.window.attachedSheet != nil,
-               "message": alert?.messageText ?? "", "detail": alert?.informativeText ?? "",
-               "buttons": alert?.buttons.map(\.title) ?? [], "origins": book.trustQuestion.origins ?? []])
+        let state = book.trustQuestion.state
+        reply(["asking": state != nil, "sheet": book.window.attachedSheet != nil,
+               "message": state?.message ?? "", "detail": state?.detail ?? "",
+               "buttons": state?.buttonTitles ?? [], "origins": state?.origins ?? []])
     }
 
     /// `{"cmd":"service", …}`: the state of the window's document service and its restart, for the restart check.

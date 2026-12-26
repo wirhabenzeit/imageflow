@@ -174,4 +174,157 @@ final class UITests: XCTestCase {
         XCTAssertTrue(state.choose(buttonTitle: "Sync automatically"))
         XCTAssertEqual(autoValue, false)
     }
+
+    func testEditBarControllerCropTextAndSchemaOverflow() {
+        let controller = EditBarController()
+        var commands: [EditBarCommand] = []
+        controller.onCommand = { commands.append($0) }
+
+        // Crop mode: zoom slider tracks log scale and ignores echoed zoom while dragging.
+        controller.apply(EditBarSnapshot(
+            kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0,
+            ppi: 260, resolutionStatus: .warn, canReset: true, canTurn: true, canRemove: true
+        ))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.sliderLogZoom, log(2.0), accuracy: 0.001)
+
+        controller.zoomEditingChanged(true)
+        controller.zoomChanged(log(3.0))
+        controller.apply(EditBarSnapshot(kind: .crop, label: "Main photo", zoom: 2.0, minZoom: 1.0, maxZoom: 4.0))
+        XCTAssertEqual(controller.sliderLogZoom, log(3.0), accuracy: 0.001, "incoming echo must not overwrite active drag")
+        controller.zoomEditingChanged(false)
+        controller.rotate(reverse: true)
+        controller.resetCrop()
+        controller.removePhoto()
+        controller.pressDone()
+        XCTAssertTrue(commands.contains(.turn(by: -90)))
+        XCTAssertTrue(commands.contains(.reset))
+        XCTAssertTrue(commands.contains(.remove))
+        XCTAssertTrue(commands.contains(.done))
+
+        // Schema-driven bar: wide width keeps inline fields; narrow width moves excess behind More.
+        let json = """
+        {
+          "schema": 1,
+          "owner": { "kind": "element", "id": "map" },
+          "revision": 7,
+          "hint": "Map settings",
+          "groups": [
+            {
+              "items": [
+                { "kind": "label", "id": "title", "label": "Route Map", "tone": "title" },
+                {
+                  "kind": "menu",
+                  "id": "style",
+                  "label": "Style",
+                  "detail": "Topo",
+                  "options": [
+                    { "id": "topo", "label": "Topo" },
+                    { "id": "sat", "label": "Satellite", "separatorBefore": true }
+                  ]
+                },
+                {
+                  "kind": "parameter",
+                  "id": "showTrack",
+                  "field": {
+                    "target": { "scope": "element", "owner": "map", "spread": "s1", "key": "showTrack" },
+                    "label": "Show Track",
+                    "value": true,
+                    "param": { "type": "boolean", "label": "Show Track", "default": true }
+                  }
+                },
+                {
+                  "kind": "parameter",
+                  "id": "zoom",
+                  "field": {
+                    "target": { "scope": "element", "owner": "map", "spread": "s1", "key": "zoom" },
+                    "label": "Zoom Level",
+                    "value": 12,
+                    "param": { "type": "number", "label": "Zoom Level", "default": 12, "min": 1, "max": 20 }
+                  }
+                },
+                { "kind": "button", "id": "recenter", "label": "Recenter" }
+              ]
+            }
+          ]
+        }
+        """
+        let bar = try! XCTUnwrap(EditBarDescription(json))
+        controller.availableWidth = 900
+        controller.apply(EditBarSnapshot(kind: .element, bar: bar))
+        XCTAssertEqual(controller.inRowFields.count, 2)
+        XCTAssertNil(controller.moreSettings)
+        XCTAssertEqual(controller.titles, ["Style  Topo", "Show Track", "Zoom Level", "Recenter"])
+
+        controller.availableWidth = 360
+        XCTAssertLessThan(controller.inRowFields.count, 2)
+        XCTAssertNotNil(controller.moreSettings)
+        XCTAssertEqual(controller.states.count, 2, "all fields stay reachable across row and More popover")
+        XCTAssertTrue(controller.openMore())
+        XCTAssertTrue(controller.isMorePresented)
+
+        commands.removeAll()
+        controller.chooseMenuOption(menuID: "style", optionID: "sat")
+        controller.pressItemButton("recenter")
+        controller.cancelEditing()
+        XCTAssertEqual(commands, [
+            .item(id: "style", revision: 7, value: .text(ExactString("sat"))),
+            .item(id: "recenter", revision: 7, value: nil),
+            .cancel,
+        ])
+    }
+
+    func testAssetHeaderStateResponsiveFitTabsAndChips() {
+        let state = AssetHeaderState()
+        state.offersFiles = true
+        state.photoCounts = .init(shown: 2, total: 9)
+        state.textCounts = .init(shown: 3, total: 3)
+        state.fileCounts = .init(shown: 4, total: 4)
+        state.tabFiltersActive = [.photo: true]
+        state.activeFilter = AssetFilter(placement: .unused)
+        state.activeTab = .photo
+
+        state.barWidth = 1000
+        XCTAssertEqual(state.barFit, .full)
+        XCTAssertTrue(state.showsTitles)
+        XCTAssertTrue(state.showsChips)
+        XCTAssertTrue(state.showsCounts)
+        XCTAssertEqual(state.tabTitles, ["Photos 2/9", "Texts 3", "Files 4"])
+        XCTAssertEqual(state.chipTitles, ["Unused  ×"])
+        XCTAssertEqual(state.searchFieldWidth, AssetHeaderState.fullSearchWidth)
+        XCTAssertEqual(state.controls().map(\.name), ["Tabs", "Search", "Filter", "View", "Import", "Chip"])
+
+        var removedFilter: AssetFilter?
+        state.onRemoveChip = { removedFilter = $0 }
+        XCTAssertTrue(state.removeChip(labeled: "Unused"))
+        XCTAssertEqual(removedFilter, .all)
+
+        state.activeTab = .text
+        state.barWidth = 360
+        XCTAssertGreaterThanOrEqual(state.barFit.rawValue, AssetHeaderState.BarFit.symbols.rawValue)
+        XCTAssertFalse(state.showsTitles)
+        XCTAssertEqual(state.controls().map(\.name).filter { $0 != "Chip" }, ["Tabs", "Search", "Filter", "View", "New Text", "Import"])
+
+        state.activeTab = .file
+        XCTAssertFalse(state.showsViewMenu)
+        XCTAssertFalse(state.showsNewText)
+    }
+
+    func testBookTrustStateWordingAndActions() {
+        let origins = ["https://maps.example", "https://tiles.example"]
+        let state = BookTrustState(origins: origins)
+        var answers: [Bool] = []
+        state.onAnswer = { answers.append($0) }
+
+        XCTAssertEqual(state.message, "Trust this book’s template?")
+        XCTAssertEqual(state.buttonTitles, ["Trust This Book", "Not Now"])
+        XCTAssertEqual(
+            state.detail,
+            "Its template contains code that loads maps or data from:\nhttps://maps.example\nhttps://tiles.example\n\nTrust only books you made or got from someone you trust. A trusted book does not ask again, even when its template changes."
+        )
+        XCTAssertTrue(state.press(title: "Not Now"))
+        XCTAssertTrue(state.press(title: "Trust This Book"))
+        XCTAssertFalse(state.press(title: "Cancel"))
+        XCTAssertEqual(answers, [false, true])
+    }
 }
