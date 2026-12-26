@@ -29,6 +29,8 @@ export async function isBuilt() {
   } catch { return false; }
 }
 
+// Only when something is built.
+const esbuild = async () => (await import('esbuild')).build;
 const common = { bundle: true, write: false, metafile: true, logLevel: 'warning', absWorkingDir: root };
 
 /**
@@ -55,7 +57,7 @@ async function bundleAgentChecks(bundle) {
 }
 
 async function build() {
-  const { build: bundle } = await import('esbuild');
+  const bundle = await esbuild();
   const started = Date.now();
   const [backend, pageHost, agentChecks] = await Promise.all([
     bundle({
@@ -102,6 +104,6 @@ async function build() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === 'agent-checks') await writeFile(process.argv[3], (await bundleAgentChecks((await import('esbuild')).build)).outputFiles[0].contents);
+  if (process.argv[2] === 'agent-checks') await writeFile(process.argv[3], (await bundleAgentChecks(await esbuild())).outputFiles[0].contents);
   else await build();
 }
