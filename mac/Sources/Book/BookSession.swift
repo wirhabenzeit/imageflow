@@ -1189,11 +1189,12 @@ public actor BookSession {
 
     /// Copies files into the book under new names, as `replaceResources` puts files there. The book does not list them yet: that is for the edit that follows, and
     /// `takeOut` is for the case that it is refused. Undo of that edit leaves the files where they are, for Redo.
-    public func copyIn(_ files: [FileToCopy]) async throws {
+    /// `copied` is told, on some thread, how many of them there are so far.
+    public func copyIn(_ files: [FileToCopy], copied: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
         guard access == .edit, let state else { throw BookError.notWritable(snapshot.folder.lastPathComponent) }
         guard !files.isEmpty else { return }
         let folder = snapshot.folder.path
-        let own = try await offMain { try BookImport.staged(files, in: folder, state) }
+        let own = try await offMain { try BookImport.staged(files, in: folder, state, copied: copied) }
         do { try await replaceResources { try own.moveIn($0.path) } } catch {
             try? await offMain { own.takeBack(in: folder) }
             throw error

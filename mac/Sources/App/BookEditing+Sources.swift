@@ -36,7 +36,12 @@ extension BookEditing {
         // Links are approved before the book refers to them.
         try await session.approve(found.files.filter(\.isLinked).map { SourceGrant(key: $0.key, path: $0.path, accept: $0.kind == .file ? sources.fileTypes : nil) })
         let copies = found.files.filter { !$0.isLinked }.map { FileToCopy(original: $0.original, path: $0.path) }
-        try await session.copyIn(copies)
+        isCopying = true
+        defer {
+            isCopying = false
+            onCopied?(nil)
+        }
+        try await session.copyIn(copies) { [weak self] done in Task { @MainActor in self?.copied(done, of: copies.count) } }
         let added = found.files.map { file in
             ImportedFile(file.kind.list, id: file.id, path: file.path, isLinked: file.isLinked, title: file.kind == .photo ? file.title : nil, dialect: file.dialect)
         }
@@ -54,6 +59,10 @@ extension BookEditing {
             throw error
         }
     }
+
+    private func copied(_ done: Int, of total: Int) { if isCopying { onCopied?((done, total)) } }
+    /// Has files that are imported from now on copied into the book, or left where they are.
+    func set(copiesImports: Bool) async throws -> String { try await say(.importMode(copiesImports ? "copy" : "link"), label: "Import policy changed") }
 
     /// The original of the source with this key, as `photo:<id>`, is the file at `path` now. This is no step of Undo.
     func locate(_ key: String, at path: String) async throws -> String {
