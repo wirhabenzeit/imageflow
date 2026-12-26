@@ -58,6 +58,8 @@ enum MainMenu {
         add("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", to: menu)
         add("Zoom", #selector(NSWindow.performZoom(_:)), to: menu)
         menu.addItem(.separator())
+        add("Welcome to ImageFlow", #selector(DocumentAppDelegate.showWelcome(_:)), "1", [.shift, .command], to: menu)
+        add("Templates", #selector(DocumentAppDelegate.showTemplates(_:)), to: menu)
         add("Synced Books", #selector(DocumentAppDelegate.showSyncedBooks(_:)), "4", [.control, .command], to: menu)
         menu.addItem(.separator())
         add("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), to: menu)

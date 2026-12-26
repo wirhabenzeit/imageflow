@@ -40,6 +40,11 @@ public struct TemplateTrust: Equatable, Sendable {
         let others = entries.filter { $0.key != mark && !$0.key.hasPrefix(network) }
         return others.count == entries.count ? record : joined(others)
     }
+    /// The record with nothing but this: of a copy that has all its files in its own folder.
+    static func onlyTrust(_ record: Data) -> Data {
+        guard let entries = JSONObject(record)?.ordered else { return record }
+        return joined(entries.filter { $0.key == mark || $0.key.hasPrefix(network) })
+    }
     private static func joined(_ entries: [(key: String, value: Data)]) -> Data {
         Data("{".utf8) + Data(entries.map { JSONObject.quoted($0.key) + Data(":".utf8) + $0.value }.joined(separator: Data(",".utf8))) + Data("}".utf8)
     }

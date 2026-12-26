@@ -22,6 +22,12 @@ public struct SidebarActionAvailability: Equatable, Sendable {
 @MainActor @Observable
 public final class SidebarHeaderModel {
     public var title = ""
+    /// The name of the book's file, without its extension.
+    public var fileName = ""
+    /// Whether the title can be changed now.
+    public var canRename = false
+    /// What is being typed for the title; nil while nobody does.
+    public var draft: String?
     public var counts = ""
     public var isBusy = false
     /// The sidebar is a rail, of thumbnails alone.
@@ -29,8 +35,21 @@ public final class SidebarHeaderModel {
     /// What the selected sheet allows.
     public var actions = SidebarActionAvailability.none
     @ObservationIgnored public var perform: (Action) -> Void = { _ in }
+    @ObservationIgnored public var rename: (String) -> Void = { _ in }
 
     public init() {}
+
+    var shownTitle: String { BookTitle.shown(title, file: fileName) }
+    /// A title that was never set apart from the name the Finder gave the file can be made the same again.
+    public var offersFileName: Bool { draft != nil && !fileName.isEmpty && fileName != title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public func beginRenaming() { if canRename, draft == nil { draft = shownTitle } }
+    /// An emptied title keeps the book's name, and so does one that came while the book cannot be edited.
+    public func finishRenaming(_ title: String? = nil) {
+        guard let draft else { return }
+        self.draft = nil
+        let next = String((title ?? draft).trimmingCharacters(in: .whitespacesAndNewlines).prefix(BookTitle.longest))
+        if canRename, !next.isEmpty, next != self.title { rename(next) }
+    }
 
     public enum Action: CaseIterable, Sendable {
         case add, duplicate, up, down, delete
@@ -73,7 +92,7 @@ public struct SidebarView<ListContent: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 1) {
-                            PanelLabel(header.title).font(.headline).help(header.title)
+                            BookTitleField(model: header)
                             PanelLabel(header.counts).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -91,6 +110,31 @@ public struct SidebarView<ListContent: View>: View {
         }
         // Plain colours, as those of the labels in the list.
         .environment(\.backgroundMaterial, nil)
+    }
+}
+
+/// The book's title, renamed in place (src/BookTitle.tsx).
+struct BookTitleField: View {
+    @Bindable var model: SidebarHeaderModel
+    @FocusState private var hasFocus: Bool
+
+    var body: some View {
+        if model.draft != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Book title", text: Binding { model.draft ?? "" } set: { if model.draft != nil { model.draft = $0 } })
+                    .textFieldStyle(.roundedBorder).focused($hasFocus)
+                    .onSubmit { model.finishRenaming() }
+                    .onKeyPress(.escape) { model.draft = nil; return .handled }
+                    .onChange(of: hasFocus) { if !hasFocus { model.finishRenaming() } }
+                    .onAppear { hasFocus = true }
+                if model.offersFileName { Button("Use File Name “\(model.fileName)”") { model.finishRenaming(model.fileName) }.buttonStyle(.link).font(.footnote).lineLimit(1) }
+            }
+        } else {
+            Button { model.beginRenaming() } label: { PanelLabel(model.shownTitle).font(.headline).contentShape(.rect) }
+                .buttonStyle(.plain).disabled(!model.canRename)
+                .help((model.canRename ? "Rename book" : model.shownTitle) + (model.fileName.isEmpty || model.fileName == model.shownTitle ? "" : " · stored as “\(model.fileName).imageflow”"))
+                .accessibilityHint(model.canRename ? "Renames the book" : "")
+        }
     }
 }
 

@@ -25,7 +25,7 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
         host.sizingOptions = []
         window.contentView = host
         window.center()
-        books.onChange = { [weak self] in self?.show() }
+        books.onChange { [weak self] in self?.show() }
         books.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.books.refresh() } }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

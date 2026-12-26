@@ -107,6 +107,7 @@ public actor BookSession {
 
     private let rules: any BookRules
     private let access: BookAccess
+    public nonisolated var isReadOnly: Bool { access == .readOnly }
     private let rulesPatience: TimeInterval
     private let saving: BookSaving
     /// What opening the book did or found that the user may want to know.
@@ -1300,6 +1301,23 @@ public actor BookSession {
         }
     }
 
+    /// The user trusts the template no longer: it reaches no site, and is asked about again. Which files outside the book it may read stays.
+    public func stopTrustingTemplate() async throws {
+        guard access == .edit else { throw BookError.readOnly }
+        try await withFiles {
+            guard let state else { throw BookError.readOnly }
+            let file = try await offMain { () -> Data? in
+                guard let record = try state.bytes(BookClaim.approvals) else { return nil }
+                let file = TemplateTrust.withoutTrust(record)
+                if file != record { try BookFiles.replace(state.path + "/" + BookClaim.approvals, with: file) }
+                return file
+            }
+            guard approvals != file else { return }
+            approvals = file
+            durabilityReport.tell(shown) { $0 }
+        }
+    }
+
     /// So that AppKit takes it for no other program's.
     private func noteOwnWrite(_ written: (isChanged: Bool, modified: Date?)?) {
         guard let written, written.isChanged, !closed else { return }
@@ -1363,9 +1381,11 @@ public actor BookSession {
     /// Writes a copy of the book, with its unsaved edits, to a place where nothing is yet: Duplicate and Save As. The copy
     /// is a book of its own, with a new `bookId`. It keeps what the user allowed this one, and does not sync.
     /// Its record says where the originals are that this one has synced (`SyncRecord.CopySource`).
-    public func copy(to url: URL) async throws {
+    ///
+    /// `changing` is given the book as it is when its turn comes, and says what the copy has instead. What it throws ends the copy before anything is written.
+    public func copy(to url: URL, changing: (@Sendable (BookSnapshot) throws -> CopyChanges)? = nil) async throws {
         await editsAskedFor()
-        try await withFiles { try await writeCopy(to: url) }
+        try await withFiles { try await writeCopy(to: url, changing) }
     }
     /// Makes a book of its own, with a new `bookId`, of the files in a folder: a version of this one that is in no other book. Nothing in it was approved by the user.
     public func makeBook(of folder: URL, at url: URL) async throws {
@@ -1373,17 +1393,22 @@ public actor BookSession {
         try await offMain { try BookCopy(source: folder.path, documents: BookDisk.read(folder).documents).write(to: url, approvals: nil, locations) }
     }
 
-    private func writeCopy(to url: URL) async throws {
+    private func writeCopy(to url: URL, _ changing: (@Sendable (BookSnapshot) throws -> CopyChanges)?) async throws {
         if let pull { throw pull.problem }
         guard interrupted == nil else { throw BookError.saveInterrupted("Save the book before copying it.") }
-        let (folder, documents, coordination, locations, state) = (try await locate(), snapshot.documents, self.coordination, self.locations, self.state)
+        let (folder, snapshot, coordination, locations, state) = (try await locate(), self.snapshot, self.coordination, self.locations, self.state)
         let approvals = try await currentApprovals()
         try await offMain {
-            let sync = state.flatMap { SyncRecord.ofCopy(of: documents, in: $0) }
+            let change = try changing?(snapshot) ?? CopyChanges(documents: snapshot.documents)
+            var copy = BookCopy(source: nil, documents: change.documents)
+            if change.isWhole { copy.leavingOut = [BookMirror.index, BookMirror.folder] }
+            if !change.files.isEmpty { copy.take(change.files) }
+            let sync = state.flatMap { SyncRecord.ofCopy(of: snapshot.documents, in: $0) }
             try coordination.read(folder) { source in
                 // A reader does not take part in the pull of the session that edits the book.
                 try PullSign.check(source.path, state: state, locations)
-                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, sync: sync, locations)
+                copy.source = source.path
+                try copy.write(to: url, approvals: change.isWhole ? approvals.map(TemplateTrust.onlyTrust) : approvals, sync: sync, locations)
             }
         }
     }

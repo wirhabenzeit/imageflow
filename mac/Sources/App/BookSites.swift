@@ -25,6 +25,8 @@ final class BookSites {
         return Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? [])
     }()
 
+    static func isOwn(_ hash: String) -> Bool { own.contains(hash) }
+
     private let session: BookSession
     private let declarations: TemplatePages
     private var gate = TemplateGate()
@@ -54,6 +56,15 @@ final class BookSites {
         looking?.cancel()
     }
 
+    /// The user trusts the book no longer. It reaches nothing from here on, and they are asked again when it is opened the next time, or its template is another one.
+    func stopTrusting() async {
+        answered = nil
+        if let template = await template() { gate.decline(template) }
+        allowed = []
+        reachable.set([])
+        onChange?()
+    }
+
     /// The template or the record may be another one.
     func lookSoon() { Task { await look() } }
     /// Returns once `allowed` is of the template as it is now. While what it declares cannot be read, as of a broken one, that is nothing.
@@ -69,12 +80,7 @@ final class BookSites {
 
     private func decide() async {
         guard !isEnded else { return }
-        var template: TemplateSites?
-        if let (bundle, declared) = try? await declarations.sites() {
-            var hash: String?
-            if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
-            template = TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
-        }
+        let template = await template()
         var trust = TemplateTrust(await session.approvals)
         if let answered { trust = trust.trusting(answered) }
         guard !isEnded else { return }
@@ -85,6 +91,13 @@ final class BookSites {
         if !step.record.isEmpty { await keep(step.record, step.recordHash) }
         if let notice = step.notice { onNotice?(notice) }
         if let template, !step.question.isEmpty { question(step.question, template) }
+    }
+
+    private func template() async -> TemplateSites? {
+        guard let (bundle, declared) = try? await declarations.sites() else { return nil }
+        var hash: String?
+        if !declared.isEmpty { hash = await Task.detached { TemplateBundle.templateHash(of: bundle) }.value }
+        return TemplateSites(hash: hash, declared: declared, isOwn: hash.map(Self.own.contains) ?? false)
     }
 
     /// The book does not wait for the answer. One question at a time: what comes meanwhile is looked at after it.

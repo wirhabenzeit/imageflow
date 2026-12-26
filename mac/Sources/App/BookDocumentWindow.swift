@@ -93,6 +93,8 @@ final class BookDocumentWindowController: NSWindowController {
     override func setDocumentEdited(_ edited: Bool) {
         super.setDocumentEdited((document as? BookDocument)?.hasUnsavedEdits ?? edited)
     }
+    /// The book's title. The menu below it, with Rename and Move To, is about the file.
+    override func windowTitle(forDocumentDisplayName name: String) -> String { (document as? BookDocument)?.shownTitle ?? name }
 }
 
 enum DocumentMenu {
@@ -100,7 +102,9 @@ enum DocumentMenu {
     private static func fill(_ file: NSMenu, _ commands: [(String, Selector, String)]) {
         for (index, (title, action, key)) in commands.enumerated() { file.insertItem(NSMenuItem(title: title, action: action, keyEquivalent: key), at: index) }
     }
-    private static let open = ("Open…", #selector(NSDocumentController.openDocument(_:)), "o")
+    /// The first commands of File, with or without a book.
+    private static let starts = [("New Book…", #selector(DocumentAppDelegate.newBook(_:)), "n"), ("Open…", #selector(NSDocumentController.openDocument(_:)), "o")]
+    private static let close = ("Close", #selector(NSWindow.performClose(_:)), "w")
 
     /// The document's commands, before the window's own in File.
     @MainActor
@@ -111,16 +115,30 @@ enum DocumentMenu {
         }
         guard let file = menu.items.compactMap(\.submenu).first(where: { $0.title == "File" }) else { return }
         file.insertItem(.separator(), at: 0)
-        fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w"), ("Save", #selector(NSDocument.save(_:)), "s"),
-                    ("Rename…", #selector(NSDocument.rename(_:)), ""), ("Move To…", #selector(NSDocument.move(_:)), "")])
+        let commands: [(String, Selector, String)] = [close, ("Save", #selector(NSDocument.save(_:)), "s"), ("Duplicate…", #selector(BookDocument.duplicateBook(_:)), "S"),
+                    ("Rename…", #selector(NSDocument.rename(_:)), ""), ("Move To…", #selector(NSDocument.move(_:)), ""), ("Show in Finder", #selector(BookDocument.showBookInFinder(_:)), "")]
+        fill(file, starts + commands)
+        file.insertItem(revert(), at: starts.count + commands.count)
+        file.insertItem(RecentsMenu.item(), at: starts.count)
+        file.insertItem(.separator(), at: starts.count + 1)
         file.addItem(.separator())
         file.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = sync()
         // After Edit, as in the Electron app; the messages about packages name this path.
         let bookMenu = NSMenu(title: "Book"), template = NSMenu(title: "Template"), bookItem = MainMenu.item(bookMenu)
         template.addItem(withTitle: "Rebuild Template Dependencies", action: #selector(BookDocument.rebuildTemplateDependencies(_:)), keyEquivalent: "")
+        template.addItem(withTitle: "Stop Trusting This Book’s Template…", action: #selector(BookDocument.stopTrustingTemplate(_:)), keyEquivalent: "")
         bookMenu.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
         book.installBookCommands(menu: bookMenu)
         menu.insertItem(bookItem, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
+    }
+
+    @MainActor
+    private static func revert() -> NSMenuItem {
+        let menu = NSMenu(title: "Revert To"), item = NSMenuItem(title: "Revert To", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Last Opened…", action: #selector(BookDocument.revertToOpened(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Version on Disk", action: #selector(BookDocument.revertToDisk(_:)), keyEquivalent: "")
+        item.submenu = menu
+        return item
     }
 
     /// As the Electron app's.
@@ -160,7 +178,9 @@ enum DocumentMenu {
     @MainActor
     static func withoutBook() -> NSMenu {
         let menu = editBar(), file = NSMenu(title: "File")
-        fill(file, [open, ("Close", #selector(NSWindow.performClose(_:)), "w")])
+        fill(file, starts + [close])
+        file.insertItem(RecentsMenu.item(), at: starts.count)
+        file.insertItem(.separator(), at: starts.count + 1)
         file.addItem(.separator())
         // A book that is only in the storage is found without another one open.
         file.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")

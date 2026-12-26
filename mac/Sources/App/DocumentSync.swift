@@ -9,7 +9,8 @@ import ImageFlowSyncSetup
 @MainActor
 final class DocumentSync {
     let id: OpenBookID
-    private let app: AppSync, session: BookSession
+    let app: AppSync
+    private let session: BookSession
     private weak var document: BookDocument?
     private(set) var status: BookSyncStatus?
     /// Whether the book is one of those that sync on this Mac, as far as that was ever known.
@@ -242,6 +243,11 @@ final class DocumentSync {
             guard await ask(.stop(name, place)) == 0 else { return }
             try await app.scheduler.turnOff(id, on: storage)
         }
+    }
+    /// Without a question: the user has answered another one.
+    func turnOff() async throws {
+        guard app.place != nil else { return }
+        try await app.scheduler.turnOff(id, on: app.asked().storage)
     }
     func downloadOriginals() { attempt { [self] in try await fetchOriginals() } }
     private func fetchOriginals(from other: SyncRemote? = nil) async throws {

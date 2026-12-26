@@ -202,6 +202,31 @@ final class TemplatePages: TemplateDeclarationsSource {
         return Data(value.utf8)
     }
 
+    // MARK: Without a book
+
+    /// Compiles a template of the library; what comes of it is kept as that of a book is, which has it at once then.
+    nonisolated static func compiled(_ template: TemplateSnapshot) async throws -> URL {
+        let compiler = EsbuildTemplateCompiler.inApp(), cache = await TemplateBundleCache(folder: PreviewCache.folder("templates", ofTests: "templates")), hash = template.templateHash
+        if let hash, let file = cache.bundle(templateHash: hash, compiler: compiler.fingerprint) { return file }
+        return try cache.store(try await compiler.compile(template), templateHash: hash, compiler: compiler.fingerprint)
+    }
+    /// What the page of a template answers that no book names yet. The page wants to know by which ID a book would name it, and says which it is.
+    static func probe(_ template: TemplateSnapshot, in host: HiddenPageHost) async throws -> Data {
+        let bundle = try await compiled(template)
+        func ask(_ id: String) async throws -> Data {
+            let page = UUID().uuidString.lowercased()
+            defer { host.close(page) }
+            let answer = try await answer(of: bundle, id, nil, host, page)
+            _ = try await Task.detached(priority: .userInitiated) { try DefaultFormatDeclarations(reported: Array(answer)) }.value
+            return answer
+        }
+        do { return try await ask("template-check") } catch let fault as TemplateDeclarationFault {
+            let words = "The template declares ID ", end = ", but project.json uses template-check."
+            guard let issue = fault.issues.first(where: { $0.path == "id" && $0.message.hasPrefix(words) && $0.message.hasSuffix(end) }) else { throw fault }
+            return try await ask(String(issue.message.dropFirst(words.count).dropLast(end.count)))
+        }
+    }
+
     /// What the template declares in the format of the book, as `{ info, defaultFormatId }` for the page of the editor. Throws what is wrong with the template.
     func answerForBook() async throws -> Data {
         let (bundle, _) = try await read()

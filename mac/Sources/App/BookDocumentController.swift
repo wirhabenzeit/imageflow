@@ -1,6 +1,7 @@
 import AppKit
 import ImageFlowBook
 import ImageFlowBookDocument
+import ImageFlowLibrary
 import ImageFlowSyncSetup
 import ImageFlowUI
 import UniformTypeIdentifiers
@@ -11,7 +12,13 @@ import UniformTypeIdentifiers
 final class BookDocumentController: NSDocumentController {
     typealias Completion = (NSDocument?, Bool, Error?) -> Void
 
-    private var setup: DocumentSetup?
+    private(set) var setup: DocumentSetup?
+    /// A window of a book came up.
+    var onShow: () -> Void = {}
+    /// Books whose title is being changed without a window.
+    private var retitling: [URL: Task<Void, Never>] = [:]
+    /// Whether something that was asked for is still to open.
+    var isOpening: Bool { !waiting.isEmpty || !opens.folders.isEmpty }
     private let opens = RunningOpens<BookDocument>()
     /// Requests from before the app was ready, or while it was quitting.
     private var waiting: [(URL, Bool, Completion)] = []
@@ -38,7 +45,18 @@ final class BookDocumentController: NSDocumentController {
     /// session waits to write it coordinated, and fails after half a minute.
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping Completion) {
         guard let setup, !isQuitting else { return waiting.append((url, display, completionHandler)) }
+        if TemplateArchive.isArchive(url) {
+            completionHandler(nil, false, CocoaError(.userCancelled))
+            return (NSApp.delegate as? DocumentAppDelegate)?.importTemplates([url]) ?? ()
+        }
         let folder = BookPlace.canonical(url)
+        if let busy = retitling[folder] {
+            Task {
+                await busy.value
+                onRunLoop { self.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler) }
+            }
+            return
+        }
         if let closing = (document(for: folder) as? BookDocument)?.closing {
             // It may be closed or kept. The request is made again when that is settled.
             Task {
@@ -70,7 +88,33 @@ final class BookDocumentController: NSDocumentController {
     private func show(_ document: NSDocument) {
         if document.windowControllers.isEmpty { document.makeWindowControllers() }
         document.showWindows()
+        onShow()
     }
+
+    /// Gives a book another title. One that is not open is opened for it without a window, and saved.
+    func retitle(_ folder: URL, _ title: String) async throws {
+        guard let setup, !isQuitting else { return }
+        let folder = BookPlace.canonical(folder)
+        if let open = document(for: folder) as? BookDocument { return open.retitle(title) }
+        guard retitling[folder] == nil, !opens.folders.contains(folder) else { throw BookError.busy }
+        let work = Task {
+            let ((session, parts), opening) = try await setup.sync.opening(folder) { try await session(folder, setup, false) }
+            let editing = BookEditing(session, parts, isCopy: setup.areCopies, pictures: nil, facts: nil)
+            var problem: (any Error)?
+            if await editing.retitle(title) { do { _ = try await session.save(within: setup.patience) } catch { problem = error } } else { problem = EditorError(editing.refusals.words) }
+            editing.end()
+            _ = await session.close(within: setup.patience)
+            await setup.sync.scheduler.failedToOpen(opening, CancellationError())
+            if let problem { throw problem }
+            setup.recents.note(folder, title: title, bookID: await session.bookID, isOpening: false)
+        }
+        retitling[folder] = Task { _ = await work.result }
+        defer { retitling[folder] = nil }
+        try await work.value
+    }
+
+    /// The pictures that Welcome shows of the open books.
+    func keepCovers() async { for document in books { await document.keepCover() } }
 
     /// A book that a sync has left partly updated does not open. The user says what is to be done about it, as often as it takes.
     private func openOrRepair(_ folder: URL, _ setup: DocumentSetup) async throws -> BookDocument {
@@ -102,6 +146,8 @@ final class BookDocumentController: NSDocumentController {
         let document = await BookDocument.make(session, parts, setup, opening)
         LaunchClock.note("document")
         addDocument(document)
+        document.note(isOpening: true)
+        noteNewRecentDocumentURL(folder)
         return document
     }
 
@@ -109,7 +155,11 @@ final class BookDocumentController: NSDocumentController {
         opened.removeAll { $0.session == nil }
         // One whose document is gone, but that still has edits to save.
         if let open = await BookSession.session(at: folder), let parts = opened.first(where: { $0.session === open })?.parts { return (open, parts) }
-        let parts = BookParts(setup.engine), session = try await BookSession.open(folder, locations: setup.locations(folder), rules: parts.rules, finishingSyncHere: finishingSyncHere)
+        let parts = BookParts(setup.engine), locations = setup.locations(folder), session: BookSession
+        do { session = try await BookSession.open(folder, locations: locations, rules: parts.rules, finishingSyncHere: finishingSyncHere) } catch BookError.notWritable {
+            // On a disk or in a folder that takes no changes: it can still be read and exported.
+            session = try await BookSession.open(folder, locations: locations, rules: parts.rules, access: .readOnly)
+        }
         opened.append(Opened(session: session, parts: parts))
         return (session, parts)
     }
@@ -123,8 +173,10 @@ final class BookDocumentController: NSDocumentController {
         }
     }
 
-    /// AppKit notes every document it is given. Trials work on copies in temporary folders, which are no use in Open Recent or the Dock's menu.
-    override func noteNewRecentDocumentURL(_ url: URL) {}
+    /// The app's own list is `RecentBooks`. The system's is for the Dock's menu: trials work on copies in temporary folders, which are no use there.
+    var listsInSystem = false
+    override func noteNewRecentDocumentURL(_ url: URL) { if listsInSystem { super.noteNewRecentDocumentURL(url) } }
+    func clearSystemRecents() { if listsInSystem { clearRecentDocuments(nil) } }
 
     /// Nobody answers in a check.
     override func presentError(_ error: Error) -> Bool {
@@ -175,6 +227,11 @@ final class BookDocumentController: NSDocumentController {
     /// Closes every book, and asks about each that cannot be saved. False when the user cancels. Until then no book is opened; afterwards those are that
     /// were asked for meanwhile. The windows of books that were closed all the same go by themselves (`BookDocument.sessionEnded`).
     func quit() async -> Bool {
+        for document in books {
+            guard document.closing == nil, let book = document.book, book.jobs.exporting else { continue }
+            if await SyncQuestion.exporting(document.shownTitle, quits: true).ask(on: book.window) != 0, book.jobs.exporting { return false }
+        }
+        await keepCovers()
         isQuitting = true
         let limit = setup?.patience ?? 10
         // Those that are closing already see to themselves, unless that is cancelled. No other closing begins from here on.

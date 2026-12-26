@@ -1,13 +1,26 @@
 import Foundation
 
+/// What a copy has in place of what the book has: Duplicate.
+public struct CopyChanges: Sendable {
+    /// All documents of the copy.
+    public var documents: [String: Data]
+    /// Files from elsewhere that it has besides, each where nothing of the book is.
+    public var files: [FileToCopy]
+    /// It links nothing any more, so it needs neither the copies that a book keeps of its linked files nor the user's permission to read them.
+    public var isWhole: Bool
+    public init(documents: [String: Data], files: [FileToCopy] = [], isWhole: Bool = false) { (self.documents, self.files, self.isWhole) = (documents, files, isWhole) }
+}
+
 /// A copy of an open book as a book of its own. On APFS the files are clones, which take no time and no space.
 struct BookCopy {
     /// nil when the book's folder is missing: then only its documents are written.
-    let source: String?
+    var source: String?
     /// The book as the session holds it, unsaved edits included.
     let documents: [String: Data]
     /// Also the files that a save or a pull has moved aside, of a folder in which one was cut off.
     var withAsides = false
+    /// Names in the folder that the copy does without.
+    var leavingOut: Set<String> = []
     /// Writes more into the folder, before the documents: what a new book begins with, or the originals that a copy takes in.
     var fill: ((_ folder: String) throws -> Void)?
 
@@ -28,7 +41,7 @@ struct BookCopy {
             defer { withExtendedLifetime(lock) {} }
             state = made
             if let source {
-                try copy(source, staged)
+                try copy(source, staged, without: leavingOut)
                 if withAsides { for name in try BookFiles.names(in: source) where BookPath.isKept(name) || BookPath.isAside(name) { try copyFile(source + "/" + name, staged + "/" + name) } }
             }
             try fill?(staged)
@@ -54,6 +67,19 @@ struct BookCopy {
         }
     }
 
+    /// Has the copy take these files in.
+    mutating func take(_ files: [FileToCopy]) {
+        fill = { [self] folder in
+            for file in files {
+                let place = folder + "/" + file.path
+                guard BookPath.resourceFolders.contains(where: { file.path.hasPrefix($0 + "/") }), !file.path.split(separator: "/").contains("..") else { throw BookError.invalidChange("\(file.path) is no place for a file.") }
+                try FileManager.default.createDirectory(atPath: (place as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                // Without links: the copy has the file itself.
+                try copyFile(BookFiles.realPath(file.original), place)
+            }
+        }
+    }
+
     /// A copy that is interrupted begins again, a few times.
     private func copyFile(_ from: String, _ to: String) throws {
         var problem: Error?
@@ -72,8 +98,8 @@ struct BookCopy {
         if !isCopied { throw problem ?? BookFiles.failure("Copying", from) }
     }
 
-    private func copy(_ folder: String, _ target: String) throws {
-        for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
+    private func copy(_ folder: String, _ target: String, without: Set<String> = []) throws {
+        for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) && !without.contains(name) {
             let (from, to) = (folder + "/" + name, target + "/" + name)
             if BookFiles.isDirectory(try BookFiles.info(from)) {
                 try BookFiles.makeNewFolder(to, mode: 0o755)

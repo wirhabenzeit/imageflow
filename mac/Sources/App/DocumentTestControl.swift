@@ -33,6 +33,11 @@ import ImageFlowUI
 ///   {"cmd":"settings","pane":"sources","press":"Install Plugin"}  a pane of Settings, and one of its buttons; answers what the pane says, and saves a picture of the window to "path"; "close" closes it
 ///   {"cmd":"syncSettings","choose":"Folder","folder":…}  a choice of Settings → Sync, if there is one; answers what the window says, and saves a picture of it to "path"
 ///   {"cmd":"sync","book":…,"click":true}         what the window shows of the book's sync, and whether a synced version would wait for the user; clicks on it first, and saves a picture of the status bar to "path"
+///   {"cmd":"newBook","template":…,"start":"empty","place":…}  New Book: chooses a template and how it starts, if they are there, and with a "place" makes the book there; answers what the window says
+///   {"cmd":"welcome","action":"Rename…","row":…,"title":…}  the Welcome window, and one of the actions of a book in it; "place" is where Locate… finds it; "close" closes it
+///   {"cmd":"templates","action":"Export…","template":…,"place":…}  the Templates window, and one of the actions of a template in it; "import" takes these files in; "allow" is its switch for its sites; "search" looks for one
+///   {"cmd":"duplicate","book":…,"path":…,"all":true}  Duplicate…, to this place, with all files or not
+///     All three windows save a picture of themselves to "path".
 ///   {"cmd":"print","path":…}                     the Finder's Print
 ///   {"cmd":"quit"}                               Quit in the app menu
 @MainActor
@@ -62,6 +67,17 @@ final class DocumentTestControl {
         let name = command["book"] as? String
         guard let document = controller.books.first(where: { $0.name == name }) else { throw EditorError("No document \(name ?? "")") }
         return document
+    }
+
+    private func app() throws -> DocumentAppDelegate {
+        guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
+        return app
+    }
+    /// With its title bar, as the window server has it.
+    private static func picture(_ window: NSWindow?, _ path: String) throws {
+        guard !path.isEmpty, let window else { return }
+        guard let image = WindowPicture.of(window, .boundsIgnoreFraming), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw EditorError("No picture") }
+        try png.write(to: URL(fileURLWithPath: path))
     }
 
     private func run(_ command: [String: Any]) async throws -> [String: Any] {
@@ -197,6 +213,50 @@ final class DocumentTestControl {
             let words = sync.words
             return ["label": words?.label ?? NSNull(), "detail": words?.detail ?? NSNull(), "shown": book.statusBar.syncTitle, "isBusy": words?.isBusy ?? false, "holds": sync.isHoldingBack,
                     "transfer": words?.transfer?.text ?? NSNull(), "lastSynced": sync.status?.lastSynced?.timeIntervalSince1970 ?? 0, "cover": await book.syncCover()?.count ?? 0]
+        case "newBook":
+            let window = try app().newBooks, state = window.state
+            if window.window?.isVisible != true { try app().newBook(nil) }
+            if !text("template").isEmpty { state.selected = text("template") }
+            if let start = NewBookState.Start(rawValue: text("start")) { state.start = start }
+            if !text("place").isEmpty {
+                NewBookWindow.place = URL(fileURLWithPath: text("place"))
+                guard state.canCreate else { throw EditorError("No template to make a book of") }
+                state.create()
+            }
+            try Self.picture(window.window, text("path"))
+            return ["isVisible": window.window?.isVisible ?? false, "selected": state.selected ?? "", "isBusy": state.isBusy, "failure": state.failure ?? NSNull(),
+                    "groups": state.groups.map { group in ["title": group.title, "templates": group.templates.map { ["id": $0.id, "label": $0.label, "detail": $0.formatSummary, "spreads": $0.openingSpreads, "hasPicture": $0.picture != nil, "unavailable": $0.unavailable ?? NSNull()] as [String: Any] }] as [String: Any] }]
+        case "welcome":
+            let window = try app().welcome, state = window.state
+            if command["look"] as? Bool != true, window.window?.isVisible != true { try app().showWelcome(nil) }
+            if !text("place").isEmpty { WelcomeWindow.place = URL(fileURLWithPath: text("place"), isDirectory: true) }
+            if let action = WelcomeBook.Action(rawValue: text("action")) {
+                guard state.perform(action, on: text("row")) else { throw EditorError("Not offered: " + action.rawValue) }
+                if action == .rename {
+                    state.newTitle = text("title")
+                    state.finishRenaming()
+                }
+            }
+            if let title = WelcomeState.Command.allCases.first(where: { state.title(of: $0) == text("press") }) { state.onCommand?(title) }
+            try Self.picture(window.window, text("path"))
+            if command["close"] as? Bool == true { window.window?.performClose(nil) }
+            return ["isVisible": window.window?.isVisible ?? false, "commands": WelcomeState.Command.allCases.map(state.title), "sheets": (window.window?.sheets ?? []).map { Self.texts($0.contentView) },
+                    "books": state.books.map { ["id": $0.id, "title": $0.title, "place": $0.place, "detail": $0.detail, "path": $0.folder?.path ?? NSNull(), "isRemote": $0.isRemote, "hasCover": state.covers[$0.id].map { $0.image != nil || $0.file != nil } ?? false, "actions": $0.actions.map(\.rawValue)] as [String: Any] }]
+        case "templates":
+            let window = try app().library, state = window.state
+            if window.window?.isVisible != true { try app().showTemplates(nil) }
+            if !text("place").isEmpty { TemplatesWindow.place = URL(fileURLWithPath: text("place")) }
+            if let search = command["search"] as? String { state.search = search }
+            if !text("template").isEmpty { state.selected = text("template") }
+            if let files = command["import"] as? [String] { window.importTemplates(files.map { URL(fileURLWithPath: $0) }) }
+            if let action = TemplatesState.Action(rawValue: text("action")), !state.perform(action, on: text("template")) { throw EditorError("Not offered: " + action.rawValue) }
+            if let allow = command["allow"] as? Bool, let template = state.current { state.onAllow?(allow, template) }
+            try Self.picture(window.window, text("path"))
+            return ["isVisible": window.window?.isVisible ?? false, "isBusy": state.isBusy, "selected": state.selected ?? "", "results": state.results.map { [$0.words] + $0.details }, "trusted": state.trusted.sorted(), "isKnown": state.templates != nil,
+                    "templates": state.shown.map { ["id": $0.id, "label": $0.label, "version": $0.version, "isBuiltIn": $0.isBuiltIn, "network": $0.network, "folder": $0.folder.path, "hasPicture": $0.picture != nil, "unavailable": $0.unavailable ?? NSNull()] as [String: Any] }]
+        case "duplicate":
+            BookDocument.placeOfDuplicate = (URL(fileURLWithPath: text("path")), command["all"] as? Bool ?? true)
+            try document(command).duplicateBook(nil)
         case "print":
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.isForPrinting = true
