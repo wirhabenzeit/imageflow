@@ -143,6 +143,12 @@ extension BookWindowController {
             editText(ask.id)
             return nil
         }
+        switch ask.action {
+        case "show-assets": return showInAssets(isPhoto ? .photo : .text, ask.id) ? nil : "The book has no such " + ask.kind + " any more."
+        case "show-lightroom": showInLightroom(photoIDs: [ask.id]); return nil
+        case "show-photos": showInPhotos([ask.id]); return nil
+        default: break
+        }
         let path = isPhoto ? assets?.photos.first { $0.id == ask.id }.map { $0.originalPath ?? $0.thumbnailPath ?? "" } : assets?.texts.first { $0.id == ask.id }.map { $0.originalPath ?? "" }
         guard let path else { return "The book has no such " + ask.kind + " any more." }
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return isPhoto ? "The photo’s original is not available." : "The text’s file is missing." }
@@ -157,6 +163,18 @@ extension BookWindowController {
         default: return "Not available in the native editor yet."
         }
         return nil
+    }
+
+    /// The asset panel with this one selected and in view: what of its filter and search hides it goes.
+    func showInAssets(_ kind: AssetKind, _ id: String) -> Bool {
+        if assetsMode != .expanded { setAssetsMode(.expanded) }
+        assetStrip.setTab(kind)
+        if !assetStrip.shows(id) {
+            assetStrip.setSearch("")
+            if !assetStrip.shows(id) { assetStrip.setFilter(.all) }
+        }
+        assetStrip.select(ids: [id], chooses: true)
+        return assetStrip.selectedIDs == [id]
     }
 
     private func chooseFiles(_ ask: AppAsksChooseFiles) -> Bool {

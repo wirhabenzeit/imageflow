@@ -547,6 +547,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 guard let self else { return }
                 inspector?.asset.strip(selected: assetStrip.selectedIDs, assetStrip.activeTab)
             }
+            assetStrip.onManage = { [weak self] in self?.manageAssets() }
             assetStrip.onRefresh = { [weak self] in self?.refreshFromLightroom($0) }
             assetStrip.onCopy = { [weak self] chosen in self?.copyIntoBook(chosen.map { Self.key($0.kind, $0.id) }) }
             assetStrip.onShowInPhotos = { [weak self] in self?.showInPhotos($0) }

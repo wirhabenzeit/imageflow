@@ -175,6 +175,18 @@ final class TestControl {
             let bar = book.editBar
             switch command["op"] as? String {
             case "done": bar.pressDone()
+            // The crop bar: "turn" as `EditBarTurn` has it, "panel" as `CropPanel`, a value of the crop by its key, the caption.
+            case "turn": EditBarTurn(rawValue: command["by"] as? String ?? "").map(bar.settings.turn)
+            case "panel": bar.settings.cropPanel = (command["panel"] as? String).flatMap(EditBarController.CropPanel.init)
+            case "crop":
+                guard let value = command["value"] as? Double, let control = bar.settings.cropValues.states.first(where: { $0.field.target.key.text == command["key"] as? String }) else { return reply(["error": "no such value"]) }
+                return reply(["set": control.commit(.number(value))])
+            case "picture":
+                do { try DocumentTestControl.draw(bar, to: command["path"] as? String ?? "") } catch { return reply(["error": error.localizedDescription]) }
+            // A picture of the popover that is open, drawn by its views.
+            case "popover":
+                guard let view = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Popover") })?.contentView, let path = command["path"] as? String else { return reply(["error": "no popover"]) }
+                do { try DocumentTestControl.draw(view, to: path) } catch { return reply(["error": error.localizedDescription]) }
             case "more": return reply(["shown": bar.settings.openMore()])
             case "set":
                 guard let raw = command["value"], let value = Self.value(raw), let control = bar.settings.states.first(where: { $0.field.label == command["label"] as? String }) else { return reply(["error": "no such control"]) }
@@ -186,7 +198,8 @@ final class TestControl {
             }
             book.window.contentView?.layoutSubtreeIfNeeded()
             let frame = bar.convert(bar.bounds, to: nil), canvas = book.canvas.convert(book.canvas.bounds, to: nil)
-            reply(["kind": book.editBarState.kind.rawValue, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
+            reply(["kind": book.editBarState.kind.rawValue, "zoom": book.editBarState.zoom, "center": book.editBarState.center.map { [$0.x, $0.y] } ?? NSNull(), "panel": bar.settings.cropPanel?.rawValue ?? NSNull(),
+                   "choices": bar.settings.photo?.choices.map(\.id) ?? [], "showsSettings": bar.settings.showsPhotoSettings, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
                    "canvas": [canvas.minX, canvas.minY, canvas.width, canvas.height], "titles": bar.settings.titles,
                    "values": Dictionary(bar.settings.states.map { ($0.field.label, Self.plain($0.field.value)) }, uniquingKeysWith: { first, _ in first })])
         case "descriptions":
@@ -1508,6 +1521,14 @@ final class TestControl {
             contents.fold.isOpen = !(command["collapsed"] as? Bool ?? contents.fold.isOpen)
         case "foldParameters":
             form.fold.isOpen = !(command["collapsed"] as? Bool ?? form.fold.isOpen)
+        case "removeContent":
+            // Remove beside a photo that its set does not show.
+            guard let id = command["id"] as? String, let set = contents.items.first(where: { $0.items?.contains { $0.id == id } == true }), let photo = set.items?.first(where: { $0.id == id }), photo.overLimit == true,
+                  let remove = contents.onRemove else { return reply(["error": "no such photo beyond the limit"]) }
+            remove(photo, set)
+        case "resetSettings":
+            guard !form.resettable.isEmpty, let reset = form.onReset else { return reply(["error": "nothing to reset"]) }
+            reset(form.resettable)
         case "selectContent":
             // The row's own click path: the id names a top-level item or a photo set's member.
             guard let id = command["id"] as? String else { return reply(["error": "selectContent needs an id"]) }

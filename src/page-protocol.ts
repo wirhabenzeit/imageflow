@@ -45,6 +45,8 @@ const editBarReport = named('EditBarReport', z.object({
   kind: string, version: int, label: string.optional(),
   // The crop editor.
   zoom: number.optional(), minZoom: number.optional(), maxZoom: number.optional(),
+  /** The middle of the part that shows, in parts of the photo's width and height. */
+  centerX: number.optional(), centerY: number.optional(),
   ppi: int.nullable().optional(),
   /** How the resolution compares with the template's limits: `ok`, below the target (`warn`) or the minimum (`low`). */
   resolutionStatus: string.optional(),
@@ -130,8 +132,9 @@ export const appAsks = {
   showLayouts: asks({}, done),
   /** What the page has to tell the user: in the Electron app its status bar says it. `isError`: something did not work. A request, since each one counts. */
   showNotice: asks({ text: string, isError: boolean }, done),
-  /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from. */
-  sourceAction: asks({ action: z.enum(['edit', 'open', 'open-app', 'reveal', 'quick-look']), kind: z.enum(['photo', 'text']), id: string },
+  /** What a text box's menus do with the book's text or photo itself: `edit` and `open` open its file in its app, `open-app` in the one it is linked from.
+   * `show-assets` selects it in the asset panel, `show-lightroom` and `show-photos` show the photo in its library. */
+  sourceAction: asks({ action: z.enum(['edit', 'open', 'open-app', 'reveal', 'quick-look', 'show-assets', 'show-lightroom', 'show-photos']), kind: z.enum(['photo', 'text']), id: string },
     named('PageSourceAnswer', z.object({ error: string.optional() }))),
   /** Has the user choose files from the disk for this box; they go into the book and the box with one step. `ok`: the panel was shown. */
   chooseFiles: asks({ kind: z.enum(['photo', 'text']), spread: string, box: string, page: page.optional() }, done),
@@ -142,7 +145,7 @@ export const pageAsks = {
   /** For tests and measurements: nothing in the product sends it. */
   ping: { params: ping(), result: pong },
   /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
-   * {by}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/service/live-editor.mjs). */
+   * {by: 90, -90, 'flip-horizontal' or 'flip-vertical'}, `place` {centerX, centerY, zoom}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/service/live-editor.mjs). */
   editBarAction: asks({ name: string, payload: z.record(string, parameterValue).optional() }, done),
   /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
   selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },

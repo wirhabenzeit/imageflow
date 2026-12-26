@@ -176,6 +176,20 @@ public struct AssetHeaderContentView: View {
                 .measureBarControl("View", in: spaceName, geometry: { state.geometry.view = $0 }, ideal: { state.geometry.idealWidths["View"] = $0 })
             }
 
+            if state.showsFilesMenu {
+                Menu {
+                    Button("Locate Folder…") { state.onLocateFolder?() }.disabled(state.isReadOnly || !state.hasMissingFiles)
+                    if state.outsideFiles > 0 { Button(state.copyFilesTitle) { state.onCopyFiles?() }.disabled(state.isReadOnly) }
+                    Divider()
+                    Button("Manage Assets…") { state.onManage?() }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.bordered).controlSize(.small).fixedSize()
+                .help("More for the files of this book")
+                .accessibilityLabel("More")
+            }
+
             if state.showsNewText {
                 Button {
                     state.onNewText?()

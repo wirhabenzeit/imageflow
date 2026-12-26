@@ -1697,9 +1697,9 @@ export function App() {
       // The text's own editor, as Edit Text… does in the box's bar and in Assets.
       case 'box-edit-text': if (source?.kind === 'text') void openMarkdown(api, { id: source.id }).then((opened) => { if ('error' in opened) setNotice(opened.error); }, () => setNotice('Could not open the Markdown editor.')); break;
       case 'asset-preview': if (source) setQuick(source); break;
-      case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
-      case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;
-      case 'asset-open-app': if (source?.kind === 'text') void runSourceAction({ action: 'open-app', keys: ['markdown:' + source.id] }); break;
+      case 'asset-show-lightroom': if (source) showSource(source, 'show-lightroom'); break;
+      case 'asset-show-photos': if (source) showSource(source, 'show-photos'); break;
+      case 'asset-open-app': if (source?.kind === 'text') showSource(source, 'open-app'); break;
       case 'box-show-assets': if (source) showInAssets(source); break;
       case 'box-remove-photo': case 'box-remove-text': {
         // A set item goes with its photo (takePhotoOut); a fixed box is emptied.
@@ -2421,6 +2421,7 @@ export function App() {
   }
   // Show in Assets: the strip opens with the asset selected and in view, so what of its filter hides it is cleared.
   function showInAssets(source: SourceRef) {
+    if (api?.hostWindow) { api.hostWindow.show(source, 'show-assets'); return; }
     choose(source);
     if (summary) setStripFilters((filters) => ({ ...filters, [source.kind]: filterShowing(summary, source.kind, source.id, filters[source.kind], usage) }));
     showPanel('bottom');
@@ -2694,6 +2695,10 @@ export function App() {
       if (response.value.message) setNotice(response.value.message);
     } finally { if (copy) setCopying(false); resolve(); }
   })));
+  function showSource(source: SourceRef, action: 'show-lightroom' | 'show-photos' | 'open-app') {
+    if (api?.hostWindow) api.hostWindow.show(source, action);
+    else void runSourceAction({ action, keys: [(source.kind === 'photo' ? 'photo:' : 'markdown:') + source.id] });
+  }
   const importSources = useLiveCallback(act);
   const importSourcePaths = useLiveCallback((files: File[], mode?: ImportMode) => {
     const paths = api?.pathsForFiles(files) ?? [];

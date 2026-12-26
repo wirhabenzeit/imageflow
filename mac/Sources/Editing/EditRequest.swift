@@ -170,7 +170,10 @@ public struct EditOperation: Equatable, Sendable {
     /// Chooses one of the template's print formats for the book.
     public static func selectFormat(_ format: ExactString) -> EditOperation { EditOperation("select_format", [("format", .text(format))]) }
     /// Sets a parameter of the document, a spread, a page, the cover (`coverID`), or a box or element of one.
-    public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation {
+    public static func setParameter(_ address: ParameterAddress, to value: Value) -> EditOperation { EditOperation("set_parameter", fields(of: address) + [("value", value)]) }
+    /// Has the template's default count again for a parameter.
+    public static func resetParameter(_ address: ParameterAddress) -> EditOperation { EditOperation("reset_parameter", fields(of: address)) }
+    private static func fields(of address: ParameterAddress) -> [(ExactString, Value)] {
         let scope: ExactString, owner: ExactString?
         switch address.owner {
         case .layout: (scope, owner) = (address.sheet == nil ? "document" : address.sheet == coverID ? "cover" : "spread", nil)
@@ -179,9 +182,10 @@ public struct EditOperation: Equatable, Sendable {
         }
         // For its own parameters the cover is the scope.
         let place = scope == "cover" ? [] : self.place(address.sheet, address.page)
-        return EditOperation("set_parameter", [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? [])
-                             + [("key", .text(address.key)), ("value", value)])
+        return [("scope", .text(scope))] + place + (owner.map { [("owner", .text($0))] } ?? []) + [("key", .text(address.key))]
     }
+    /// Takes the photo or text out of a box, an item out of its photo set, or all items out of a set.
+    public static func clearBox(_ box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation { EditOperation("clear_box", place(sheet, page) + [("box", .text(box))]) }
     /// Puts a photo into a box, or in the place of an item of a photo set. The crops of the one before go, the settings of the box stay.
     public static func placePhoto(_ photo: ExactString, in box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation {
         EditOperation("assign_source", place(sheet, page) + [("box", .text(box)), ("kind", .text("photo")), ("source", .text(photo))])

@@ -142,6 +142,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onRefresh: (([String]) -> Void)?
     /// The user chose tiles, or none any more, or pressed one that was chosen before.
     var onChoose: (() -> Void)?
+    /// Manage Assets…
+    var onManage: (() -> Void)? { get { headerState.onManage } set { headerState.onManage = newValue } }
     /// Copy into Book…, for chosen assets whose originals are outside the book: the host asks first.
     var onCopy: (([(kind: AssetKind, id: String)]) -> Void)?
     /// Show in Photos, for chosen photos of the library of Apple Photos.
@@ -390,6 +392,11 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         headerState.onUpdateView = { [weak self] change in self?.updateView(change) }
         headerState.onCustomGap = { [weak self] in self?.promptForGapMinutes() }
         headerState.onNewText = { [weak self] in self?.onNewText?() }
+        headerState.onLocateFolder = { [weak self] in self?.onLocateFolder?() }
+        headerState.onCopyFiles = { [weak self] in
+            guard let self else { return }
+            onCopy?(outsideFiles.map { (AssetKind.file, $0.id) })
+        }
         headerState.onImport = { [weak self] in self?.onImport?() }
         headerState.onClearEmptyState = { [weak self] in self?.clearEmptyState() }
         filterPopover.onFilter = { [weak self] filter in self?.setFilter(filter) }
@@ -754,6 +761,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         reloadQuickLookIfOpen()
         onChoose?()
     }
+    func shows(_ id: String) -> Bool { allIndexPaths.contains { asset(at: $0)?.id == id } }
     /// Selects the shown assets with these IDs. `chooses`: as clicks would.
     func select(ids: [String], chooses: Bool = false) {
         let wanted = Set(ids)
@@ -933,12 +941,16 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         return titles
     }
 
+    private var outsideFiles: [FileAsset] { state.fileList.filter { ($0.provider ?? "package") != "package" } }
+
     private func refreshChrome() {
         headerState.activeTab = activeTab
         headerState.offersFiles = state.offersFiles
         headerState.photoCounts = .init(shown: shownPhotoCount, total: state.photos.count)
         headerState.textCounts = .init(shown: shownTextCount, total: state.texts.count)
         headerState.fileCounts = .init(shown: shownFileCount, total: state.fileList.count)
+        headerState.outsideFiles = outsideFiles.count
+        headerState.hasMissingFiles = state.fileList.contains { ($0.sourceState ?? "available") != "available" && ($0.repairs ?? ["locate-folder"]).contains("locate-folder") }
         headerState.tabFiltersActive = [
             .photo: (filters[.photo] ?? .all).isActive,
             .text: (filters[.text] ?? .all).isActive,
@@ -1069,7 +1081,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         guard canEdit(text) else { return nil }
         return { [weak self] in self?.onEditText?(text) }
     }
-    private func canEdit(_ text: TextAsset) -> Bool { text.originalPath != nil || editsAwayTexts && text.provider == "linked" }
+    private func canEdit(_ text: TextAsset) -> Bool { !isReadOnly && (text.originalPath != nil || editsAwayTexts && text.provider == "linked") }
 
     /// An item's position in the whole list, for its accessibility identifier.
     private func flatIndex(of indexPath: IndexPath) -> Int {
@@ -1476,13 +1488,13 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             case .photo: fileName = ""
             }
             menu.addItem(AssetMenuItem("Rename…",
-                                       enabled: !linked && first.sourceState != "missing") {
+                                       enabled: !linked && first.sourceState != "missing" && !isReadOnly) {
                 onRename(first.kind, first.id, fileName)
             })
         }
         let outside = chosen.filter { ($0.provider ?? "package") != "package" }
         if !outside.isEmpty, let onCopy {
-            menu.addItem(AssetMenuItem(outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…") { onCopy(outside.map { ($0.kind, $0.id) }) })
+            menu.addItem(AssetMenuItem(outside.count == 1 ? "Copy into Book…" : "Copy \(outside.count) into Book…", enabled: !isReadOnly) { onCopy(outside.map { ($0.kind, $0.id) }) })
         }
         menu.addItem(.separator())
         let paths = chosen.compactMap(\.path)
@@ -1532,10 +1544,10 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             menu.addItem(AssetMenuItem("Retry") { onRetry() })
         }
         if chosen.count == 1, offers("locate"), let onLocate {
-            menu.addItem(AssetMenuItem("Locate…") { onLocate(first.kind, first.id) })
+            menu.addItem(AssetMenuItem("Locate…", enabled: !isReadOnly) { onLocate(first.kind, first.id) })
         }
         if offers("locate-folder"), let onLocateFolder {
-            menu.addItem(AssetMenuItem("Locate Folder…") { onLocateFolder() })
+            menu.addItem(AssetMenuItem("Locate Folder…", enabled: !isReadOnly) { onLocateFolder() })
         }
         // Remove from Book last, as the Electron asset menu ends with it: one undoable step that clears
         // the placements with it (C-12, C-13). The host asks again for what is placed.
@@ -1543,7 +1555,7 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
             let ofKind = chosen.filter { $0.kind == first.kind }
             let title = ofKind.count > 1 ? "Remove \(ofKind.count) Assets from Book" : "Remove from Book"
             menu.addItem(.separator())
-            menu.addItem(AssetMenuItem(title) {
+            menu.addItem(AssetMenuItem(title, enabled: !isReadOnly) {
                 onRemove(first.kind, ofKind.map(\.id))
             })
         }

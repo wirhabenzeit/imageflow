@@ -489,7 +489,7 @@ final class DocumentTestControl {
         return (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons($0) }
     }
     /// Drawn here: the window server draws nothing new while the screen is locked.
-    private static func draw(_ view: NSView, to path: String) throws {
+    static func draw(_ view: NSView, to path: String) throws {
         guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds), let context = NSGraphicsContext(bitmapImageRep: picture) else { throw EditorError("No picture") }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context

@@ -73,6 +73,7 @@ final class BookEditing: DocumentHistory {
         pages = SwiftPages(queue, pictures, template, declarations, sites.reachable, parts.pages)
         drawings = LocalDrawings(session: session, queue: queue, declarations: parts.declarations, sites: sites, template: template, pictures: pictures, pages: pages)
         let panels = SwiftPanels(queue, pictures, declarations, sites, drawings)
+        panels.isReadOnly = session.isReadOnly
         self.panels = panels
         marked = { [weak panels] in panels?.take($0) }
         named = { [weak panels] in panels?.take($0) }

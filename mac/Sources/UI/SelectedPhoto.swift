@@ -13,7 +13,7 @@ public final class SelectedPhoto {
     @ObservationIgnored public var onReplacePhoto: ((String) -> Void)?
     @ObservationIgnored public var onOpenCaption: (() -> Void)?
     /// The photos of the book, in the order of the asset panel.
-    @ObservationIgnored public var photoChoices: (() -> [(id: String, title: String, enabled: Bool)])?
+    @ObservationIgnored public var photoChoices: (() -> [PhotoChoice])?
     @ObservationIgnored public var thumbnailPath: ((String) -> String?)?
 
     /// Nil while nothing is known of the box yet.
@@ -21,6 +21,8 @@ public final class SelectedPhoto {
     @ObservationIgnored public private(set) var basis: ControlBasis?
     public private(set) var thumbnail: CGImage?
     public private(set) var canReplace = false
+    /// The photos to replace it by are on show in the Inspector.
+    public var showsChoices = false
     /// Counts the changes of the book's photos, for a menu that is on show.
     public private(set) var photosTurn = 0
     /// The settings of the box, then those of what is marked on it besides.
@@ -43,7 +45,7 @@ public final class SelectedPhoto {
     /// wants it calls `commitPending` before (`keepsControls`).
     public func apply(_ next: InspectorForm?, revision: String? = nil) {
         let next = next?.selectedPhoto == nil ? nil : next
-        if next?.selectedPhoto?.photo?.id != state?.selectedPhoto?.photo?.id { thumbnail = nil }
+        if next?.selectedPhoto?.photo?.id != state?.selectedPhoto?.photo?.id { (thumbnail, showsChoices) = (nil, false) }
         if state != next { state = next }
         basis = next?.photoBasis(revision)
         if let next, let photo = next.selectedPhoto {
@@ -64,7 +66,7 @@ public final class SelectedPhoto {
     public var isEnabled: Bool { state.map { !$0.readOnly && !$0.isHeld } ?? false }
 
     /// The photos it can be replaced by.
-    public var choices: [(id: String, title: String, enabled: Bool)] {
+    public var choices: [PhotoChoice] {
         let current = state?.selectedPhoto?.photo?.id
         return (photoChoices?() ?? []).filter { $0.id != current }
     }
@@ -72,7 +74,7 @@ public final class SelectedPhoto {
     public func reloadPhotoChoices() {
         photosTurn += 1
         if thumbnail == nil, let id = state?.selectedPhoto?.photo?.id { thumbnail = thumbnailPath?(id).flatMap(ThumbnailLoader.load(contentsOfFile:)) }
-        let can = state != nil && choices.contains(where: \.enabled)
+        let can = state != nil && choices.contains(where: \.isEnabled)
         if canReplace != can { canReplace = can }
     }
 
@@ -93,7 +95,7 @@ public final class SelectedPhoto {
 }
 
 public struct SelectedPhotoView: View {
-    public let model: SelectedPhoto
+    @Bindable public var model: SelectedPhoto
     public init(model: SelectedPhoto) { self.model = model }
 
     public var body: some View {
@@ -109,7 +111,8 @@ public struct SelectedPhotoView: View {
                     PanelThumbnail(image: model.thumbnail, symbol: "photo", size: CGSize(width: 72, height: 54))
                     VStack(alignment: .leading, spacing: 6) {
                         PanelLabel(photo.photo?.name ?? "No photo").fontWeight(.medium).help(photo.photo?.name ?? "")
-                        Menu(model.replaceTitle) { PhotoChoices(model: model) }
+                        Button(model.replaceTitle) { model.showsChoices = true }
+                            .popover(isPresented: $model.showsChoices, arrowEdge: .leading) { PhotoChoices(model: model) { model.showsChoices = false } }
                             .fixedSize()
                             .disabled(!model.canReplace)
                             .help(photo.photo == nil ? "Choose a photo for this box" : "Replace the photo in this box")
@@ -142,11 +145,14 @@ public struct SelectedPhotoView: View {
     }
 }
 
-/// Every other photo of the book, which may be many: this is made when the menu opens.
-private struct PhotoChoices: View {
-    let model: SelectedPhoto
+/// Every other photo of the book, for the box of the selected one.
+struct PhotoChoices: View {
+    let model: SelectedPhoto, done: () -> Void
     var body: some View {
         let _ = model.photosTurn
-        ForEach(model.choices, id: \.id) { choice in Button(choice.title) { model.onReplacePhoto?(choice.id) }.disabled(!choice.enabled) }
+        PhotoPicker(title: model.replaceTitle.replacingOccurrences(of: "…", with: ""), choices: model.choices, thumbnailPath: { model.thumbnailPath?($0) }) {
+            done()
+            model.onReplacePhoto?($0)
+        }
     }
 }

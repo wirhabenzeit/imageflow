@@ -12,9 +12,9 @@ type Point = { x: number; y: number };
 const patience = 60 * 60_000;
 
 /** What the native app has no way to do for the page yet; an entry that does nothing would be worse than none. */
-const missing = new Set(['box-show-assets', 'asset-show-lightroom', 'asset-show-photos', 'asset-open-app', 'book-check']);
+const missing = new Set(['book-check']);
 /** What only a window that edits the book itself does (`createHostWindow`). */
-const ofWindow = new Set(['box-replace-photo', 'box-replace-text', 'box-edit-text', 'asset-preview']);
+const ofWindow = new Set(['box-replace-photo', 'box-replace-text', 'box-edit-text', 'asset-preview', 'box-show-assets', 'asset-show-lightroom', 'asset-show-photos', 'asset-open-app']);
 
 /** Without separators at the ends or next to each other. */
 function tidy(items: Item[]): Item[] {
@@ -47,14 +47,16 @@ export function commandItems(items: ContextMenuItem[], snapshot?: BookMenuState,
 /** What the page leaves to the window of an app that edits the book itself. The window tells the user what it could not do. */
 export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<DesktopApi, 'showMarkdown' | 'sourceAction'> & { hostWindow: HostWindow } {
   const unanswered = 'ImageFlow did not answer. Try again.';
-  const act = (action: AppAsks['sourceAction']['params']['action'], kind: 'photo' | 'text', id: string) =>
+  type Action = AppAsks['sourceAction']['params']['action'];
+  const act = (action: Action, kind: 'photo' | 'text', id: string) =>
     channel.request('sourceAction', { action, kind, id }).then(({ error }) => error, () => unanswered);
-  const hostWindow: HostWindow = {
+  const hostWindow: HostWindow & { show(source: { kind: 'photo' | 'text'; id: string }, action: Action): void } = {
     arrowKey: (key) => { channel.request('arrowKey', { key }).catch(() => undefined); },
     showLayouts: () => { channel.request('showLayouts', {}).catch(() => undefined); },
     // In a message's size: words of a template can be any length.
     notice: (text, isError) => { channel.request('showNotice', { text: text.slice(0, 2000), isError }).catch(() => undefined); },
-    quickLook: ({ kind, id }) => { void act('quick-look', kind, id).then((error) => { if (error) hostWindow.notice(error, true); }); },
+    quickLook: (source) => hostWindow.show(source, 'quick-look'),
+    show: ({ kind, id }, action) => { void act(action, kind, id).then((error) => { if (error) hostWindow.notice(error, true); }); },
     chooseFiles: (kind, { spread, box, page }) => {
       channel.request('chooseFiles', { kind, spread, box, ...(page ? { page } : {}) }).catch(() => hostWindow.notice(unanswered, true));
     },

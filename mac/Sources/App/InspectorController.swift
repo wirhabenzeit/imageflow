@@ -86,13 +86,16 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.photo.photoChoices = { [weak book] in
             guard let book, let photos = book.assets?.photos else { return [] }
             return photos.map { photo in
-                (id: photo.id, title: photo.title, enabled: (photo.sourceState ?? "available") == "available")
+                PhotoChoice(id: photo.id, title: photo.title, isEnabled: (photo.sourceState ?? "available") == "available")
             }
         }
         sections.photo.thumbnailPath = { [weak book] photo in
             book?.assets?.photos.first { $0.id == photo }?.thumbnailPath
         }
         sections.photo.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
+        book.editBar.settings.photo = sections.photo
+        sections.contents.onRemove = book.editing == nil ? nil : { [weak self] photo, set in self?.remove(photo, from: set) }
+        sections.parameters.onReset = book.editing == nil ? nil : { [weak self] in self?.reset($0) }
         sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
@@ -133,6 +136,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     func join(_ side: SidePane) {
         self.side = side
+        book.editBar.settings.showsPhotoSettings = side.mode != .expanded
         side.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
             self.book.window.makeFirstResponder(self.book.canvas)
@@ -141,6 +145,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             guard let self else { return }
             self.layoutPicker.compact = next == .compact
             self.sections.isCompact = next == .compact
+            self.book.editBar.settings.showsPhotoSettings = next != .expanded
             self.book.refreshChrome()
             self.tilesMayBeDue()
         }
@@ -385,6 +390,23 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
         queue(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
               spread: selection.spread, page: selection.page, basis: sections.photo.basis)
+    }
+
+    /// Takes a photo out of a set that does not show it.
+    private func remove(_ photo: InspectorContentItem, from set: InspectorContentItem) {
+        let state = sections.parameters.state
+        change([.clearBox(ExactString(photo.id), of: ExactString(state.spreadId), page: (photo.page ?? state.page).flatMap(PageSide.init))], label: photo.value + " removed from " + set.label)
+    }
+    private func reset(_ fields: [InspectorModel.Field]) {
+        let state = sections.parameters.state
+        guard !fields.isEmpty else { return }
+        change(fields.map { .resetParameter($0.target) }, label: (state.page != nil ? "Page" : state.spreadId == coverID.text ? "Cover" : "Spread") + " settings reset")
+    }
+    /// What the user chose in the form is of the sheet it shows.
+    private func change(_ operations: [EditOperation], label: String) {
+        guard let editing = book.editing, book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.editing?.refuse(Self.notTaken) ?? NSSound.beep() }
+        sections.parameters.commitPending()
+        editing.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
     }
 
     /// Why a value is not in the book when the window takes none.

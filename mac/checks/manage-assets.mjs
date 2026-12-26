@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import sharp from 'sharp';
 import { launch } from './document-app.mjs';
+import { windowOf } from './swift-document-edits.mjs';
 
 const option = name => { const at = process.argv.indexOf(name); return at > 0 ? resolve(process.argv[at + 1]) : undefined; };
 const shots = option('--shots');
@@ -22,6 +23,10 @@ const env = {}, app = await launch({ env, app: option('--app') ?? '.build/mac/Im
   // What an import that was undone long ago has left, and a file that somebody else put there.
   await writeFile(join(book, 'photos/ph-0123abcd-012-Old.jpg'), 'a photo of long ago');
   await writeFile(join(book, 'texts/tx-0123abcd-012-loose.md'), 'Loose.\n');
+  // A photo more than the layout of its set shows.
+  const project = JSON.parse(await readFile(join(book, 'project.json'), 'utf8')), road = project.spreads.find(({ id }) => id === 'road'), items = Array.from({ length: 61 }, (_, index) => 'item-' + index);
+  Object.assign(road, { definition: 'dayByDay', params: { dayTitle: 'All of it' }, sets: { days: items }, boxes: Object.fromEntries(items.map(item => [item, { photo: 'shore' }])) });
+  await writeFile(join(book, 'project.json'), JSON.stringify(project, null, 2) + '\n');
 } });
 const { ask, inWindow, until, book } = app;
 const manifest = async name => JSON.parse(await readFile(join(book, name), 'utf8'));
@@ -65,6 +70,52 @@ try {
   await until('the syntax in the book', async () => (await manifest('project.json')).texts[note].dialect === 'obsidian');
   await picture('inspector-text', path => inWindow({ cmd: 'panels', op: 'snapshot', panel: 'inspector', path }));
   console.log('ok   The Inspector shows a photo and a text, and what is entered there is in the book, for the photo it was typed for');
+
+  // A photo in a box: its bar, and the photos to replace it by.
+  const bar = (op, more) => inWindow({ cmd: 'editBar', op, ...more });
+  const box = async (sheet, id) => { const { boxes, pages } = (await manifest('project.json')).spreads[sheet - 1]; return (boxes ?? pages?.left?.boxes)[id]; };
+  const show = async sheet => { await inWindow({ cmd: 'sidebar', op: 'select', sheet }); await until('sheet ' + sheet, async () => { const place = await inWindow({ cmd: 'place' }); return place.isLive && place.sheet === sheet; }); };
+  await show(3);
+  await until('the crop bar', async () => { await inspector('selectContent', { id: 'hero' }); await sleep(300); return (await bar('state')).kind === 'crop'; });
+  let crop = await until('the photo in the Inspector', async () => { const now = await bar('state'); return now.choices.length && now.center && now; });
+  await bar('turn', { by: 'flip-horizontal' });
+  await until('the flip', async () => (await box(3, 'hero')).mirror === true);
+  await bar('turn', { by: 'left' });
+  await until('the turn', async () => (await box(3, 'hero')).rotation === 270);
+  await bar('crop', { key: 'zoom', value: 2 });
+  await until('the zoom', async () => (await bar('state')).zoom === 2);
+  await bar('crop', { key: 'centerX', value: 0.4 });
+  await until('the crop', async () => { const { zoom, centerX } = (await box(3, 'hero')).crops?.opener ?? {}; return zoom === 2 && Math.abs(centerX - 0.4) < 0.001; });
+  assert.equal((await editing()).undo, 'Crop updated');
+  for (const panel of ['values', 'photos']) { await bar('panel', { panel }); await picture(panel === 'values' ? 'crop-values' : 'photo-picker', path => bar('popover', { path })); }
+  await bar('panel');
+  await inspector('replacePhoto', { photo: 'aurora' });
+  await until('the other photo', async () => (await box(3, 'hero')).photo === 'aurora');
+  await bar('done');
+  await until('no editor', async () => (await bar('state')).kind === 'none');
+  await saved();
+  const page = windowOf(inWindow, until);
+  const { menu } = await page.chooses(() => page.rightClick(0.5, 0.4), 'Show in Assets');
+  assert.ok(menu.includes('Flip Horizontally') && !menu.some(title => /Lightroom|Photos$/.test(title)), menu.join(' | '));
+  assert.equal((await asset('photo:aurora')).name, 'Northern lights');
+  console.log('ok   The bar of a photo turns and flips it, sets its crop as numbers and replaces it, and its menu shows it in Assets');
+
+  // Beyond the limit of a set, and settings that are as the template has them again.
+  await show(14);
+  await until('the photo beyond the limit', async () => (await inspector('state')).sheet === 14 && inspector('removeContent', { id: 'item-60' }).then(() => true, () => false));
+  await until('one less', async () => { const { sets, boxes } = (await manifest('project.json')).spreads[13]; return sets.days.length === 60 && !boxes['item-60'] && boxes['item-59']; });
+  assert.match((await editing()).undo, /removed from Photos$/);
+  const align = async () => Object.values((await manifest('project.json')).spreads[5].pages).map(({ params }) => params?.align).find(Boolean);
+  const shows = value => until('its setting ' + value, async () => { const { fields, sheet } = await inspector('state'); return sheet === 6 && fields.find(({ key }) => key === 'align')?.value === value; });
+  await show(6);
+  await shows('own');
+  await inspector('set', { key: 'align', value: 'facing' });
+  await until('the setting in the book', async () => await align() === 'facing');
+  await shows('facing');
+  await inspector('resetSettings');
+  await until('no setting', async () => await align() === undefined);
+  assert.equal((await editing()).undo, 'Page settings reset');
+  console.log('ok   A photo that its set has no place for can be removed, and the settings of a sheet can be reset');
 
   // Manage Assets.
   await rename(join(outside, 'far.jpg'), join(outside, 'gone.jpg'));

@@ -72,7 +72,11 @@ final class EditBarView: NSView {
         case .reset:
             onAction?("reset", nil)
         case .turn(let by):
-            onAction?("turn", ["by": .number(Double(by))])
+            onAction?("turn", ["by": by == .right ? .number(90) : by == .left ? .number(-90) : .string(by.rawValue)])
+        case .place(let key, let value):
+            onAction?("place", [key: .number(value)])
+        case .caption:
+            onAction?("caption", nil)
         case .remove:
             onAction?("remove", nil)
         case .format(let id):

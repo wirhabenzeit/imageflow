@@ -178,6 +178,9 @@ public final class AssetHeaderState {
     public var compact = false
     /// Nothing can be added to a book that is open for reading only.
     public var isReadOnly = false
+    /// How many of the files have their original outside the book, and whether one is missing that a folder may have.
+    public var outsideFiles = 0
+    public var hasMissingFiles = false
 
     public var emptyMessage = ""
     public var showsClearButton = false
@@ -206,6 +209,9 @@ public final class AssetHeaderState {
     @ObservationIgnored public var onUpdateView: (((inout AssetViewOptions) -> Void) -> Void)?
     @ObservationIgnored public var onCustomGap: (() -> Void)?
     @ObservationIgnored public var onNewText: (() -> Void)?
+    @ObservationIgnored public var onLocateFolder: (() -> Void)?
+    @ObservationIgnored public var onCopyFiles: (() -> Void)?
+    @ObservationIgnored public var onManage: (() -> Void)?
     @ObservationIgnored public var onImport: (() -> Void)?
     @ObservationIgnored public var onClearEmptyState: (() -> Void)?
 
@@ -220,6 +226,9 @@ public final class AssetHeaderState {
     public var showsChips: Bool { !isPast(.withoutChips) && !chips.isEmpty }
     public var showsViewMenu: Bool { activeTab != .file }
     public var showsNewText: Bool { activeTab == .text }
+    /// The files have no other order or grouping; the menu there is for what is done with all of them.
+    public var showsFilesMenu: Bool { activeTab == .file && onManage != nil }
+    public var copyFilesTitle: String { outsideFiles == 1 ? "Copy 1 File into Book…" : "Copy All \(outsideFiles) Files into Book…" }
 
     public var searchFieldWidth: CGFloat {
         isPast(.tight) ? Self.tightSearchWidth : isPast(.smallSearch) ? Self.smallSearchWidth : Self.fullSearchWidth
