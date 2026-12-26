@@ -70,8 +70,15 @@ async function aligned(step) {
   do {
     state = await panels('state');
     if (state.aligned) {
-      const missing = (await request({ cmd: 'chrome' })).items.filter(item => !item.visible).map(item => item.id);
+      const chrome = await request({ cmd: 'chrome' });
+      const missing = chrome.items.filter(item => !item.visible).map(item => item.id);
       assert.deepEqual(missing, [], step + ': every button has its place in the toolbar');
+      // The sidebar has the whole height of the window, and the status bar goes across everything beside it.
+      const beside = state.sidebar.mode === 'hidden' ? 0 : state.sidebar.width + 1;
+      if (beside) near(state.sidebarHeight, chrome.window[1], step + ': height of the sidebar');
+      near(chrome.statusBarRect[0], beside, step + ': the status bar begins at the sidebar');
+      near(chrome.statusBarRect[0] + chrome.statusBarRect[2], chrome.window[0], step + ': the status bar ends with the window');
+      assert.ok(chrome.assetsToggle.visible && Math.abs(chrome.assetsToggle.rect[0] - beside - 12) < 10, step + ': the assets toggle is at the left end of the status bar');
       return state;
     }
     await sleep(50);
@@ -135,6 +142,8 @@ try {
     await aligned(panel + ' expanded');
   }
   const assets = { before: await panels('state') };
+  // The asset panel is below the canvas alone, and leaves the Inspector its height.
+  near(assets.before.assetsWidth, assets.before.canvasWidth, 'width of the asset panel');
   assets.compact = await panels('mode', { panel: 'assets', mode: 'compact' });
   assert.equal(assets.compact.assets.compact, true, 'the strip shows one row without its bar');
   near(assets.compact.assets.height, 72, 'compact strip height');
@@ -142,6 +151,7 @@ try {
   await aligned('assets compact');
   assets.hidden = await panels('mode', { panel: 'assets', mode: 'hidden' });
   assert.equal(assets.hidden.assets.height, 0);
+  near(assets.hidden.inspectorHeight, assets.before.inspectorHeight, 'the Inspector keeps its height');
   await request({ cmd: 'assets', op: 'toggle' });
   assert.equal((await panels('state')).assets.mode, 'compact', 'the strip toggles back to compact');
   near((await panels('mode', { panel: 'assets', mode: 'expanded' })).canvasHeight, assets.before.canvasHeight, 'strip restores');

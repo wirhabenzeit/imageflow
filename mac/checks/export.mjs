@@ -56,7 +56,8 @@ try {
 
   // The toolbar carries the new items, and the status line no longer says "Spread N ·".
   const chrome = await request({ cmd: 'chrome' });
-  for (const id of ['export', 'focus', 'sidebar', 'assets', 'inspector', 'zoom']) assert.ok(item(chrome, id), id + ' is in the toolbar');
+  for (const id of ['export', 'focus', 'sidebar', 'inspector', 'zoom']) assert.ok(item(chrome, id), id + ' is in the toolbar');
+  assert.equal(chrome.assetsToggle.visible, true, 'the asset panel is toggled in the status bar');
   assert.ok(!/^Spread \d+ ·/.test(chrome.status), 'the status line has no spread prefix: ' + chrome.status);
   // The export button carries a visible menu arrow with the content and cover PDF items.
   assert.equal(item(chrome, 'export').arrow, true, 'the export menu arrow is visible in the toolbar');

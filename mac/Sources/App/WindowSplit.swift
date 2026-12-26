@@ -1,31 +1,58 @@
 import AppKit
 
-/// The panes of a book's window: the system's sidebar, the canvas with the asset panel and the status bar below it, and the system's
-/// inspector. Both side panes reach from the top of the window to its bottom; the toolbar's separators follow their dividers.
+/// The panes of a book's window. The system's sidebar has its whole height, beside the toolbar and the status bar. Those two go across
+/// the rest: the canvas with the asset panel, and the system's inspector, which are between them.
 @MainActor
 final class WindowSplit: NSSplitViewController {
     /// The bar of the asset panel needs this much, too.
     static let minimumCanvasWidth: CGFloat = 400
     let sidebar, inspector: SidePane
+    /// The canvas and the Inspector, above the status bar. This controller's own split view has the sidebar and everything beside it.
+    private let inner = NSSplitViewController()
+    /// The split view whose divider is that of a side pane; each has the one.
+    var sidebarSplit: NSSplitView { splitView }
+    var inspectorSplit: NSSplitView { inner.splitView }
     /// The divider of a side pane is being dragged, or has been let go of.
     var onDrag: (() -> Void)?
 
     init(sidebar list: NSView, content: NSView, statusBar: NSView, inspector pane: NSView) {
-        let panes = PanelSplitView()
-        panes.isVertical = true
-        panes.dividerStyle = .thin
-        sidebar = SidePane("sidebar", NSSplitViewItem(sidebarWithViewController: PaneController(list)), in: panes, isLeading: true, widths: 180...340, usual: 220)
-        inspector = SidePane("inspector", NSSplitViewItem(inspectorWithViewController: PaneController(pane)), in: panes, isLeading: false, widths: 240...360, usual: 280)
+        let besideSidebar = PanelSplitView(), besideInspector = PanelSplitView()
+        for split in [besideSidebar, besideInspector] { (split.isVertical, split.dividerStyle) = (true, .thin) }
+        sidebar = SidePane("sidebar", NSSplitViewItem(sidebarWithViewController: PaneController(list)), in: besideSidebar, isLeading: true, widths: 180...340, usual: 220)
+        inspector = SidePane("inspector", NSSplitViewItem(inspectorWithViewController: PaneController(pane)), in: besideInspector, isLeading: false, widths: 240...360, usual: 280)
         super.init(nibName: nil, bundle: nil)
-        splitView = panes
-        panes.onDragged = { [weak self] in
-            for pane in [self?.sidebar, self?.inspector] { pane?.noteWidth() }
-            self?.onDrag?()
+        (splitView, inner.splitView) = (besideSidebar, besideInspector)
+        for split in [besideSidebar, besideInspector] {
+            split.onDragged = { [weak self] in
+                for pane in [self?.sidebar, self?.inspector] { pane?.noteWidth() }
+                self?.onDrag?()
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(panesResized(_:)), name: NSSplitView.didResizeSubviewsNotification, object: split)
         }
-        let middle = NSSplitViewItem(viewController: PaneController(content, above: statusBar))
-        middle.minimumThickness = Self.minimumCanvasWidth
-        middle.holdingPriority = .defaultLow
-        splitViewItems = [sidebar.item, middle, inspector.item]
+        let canvas = NSSplitViewItem(viewController: PaneController(content))
+        inner.splitViewItems = [canvas, inspector.item]
+
+        let host = NSViewController()
+        host.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        host.addChild(inner)
+        for view in [inner.view, statusBar] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            host.view.addSubview(view)
+            view.leadingAnchor.constraint(equalTo: host.view.leadingAnchor).isActive = true
+            view.trailingAnchor.constraint(equalTo: host.view.trailingAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            // The window's content reaches under its toolbar, for the sidebar.
+            inner.view.topAnchor.constraint(equalTo: host.view.safeAreaLayoutGuide.topAnchor),
+            inner.view.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
+        ])
+        let rest = NSSplitViewItem(viewController: host)
+        for item in [canvas, rest] {
+            item.minimumThickness = Self.minimumCanvasWidth
+            item.holdingPriority = .defaultLow
+        }
+        splitViewItems = [sidebar.item, rest]
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -33,9 +60,8 @@ final class WindowSplit: NSSplitViewController {
     /// What a window needs to show all of it.
     var minimumWidth: CGFloat { sidebar.widths.lowerBound + Self.minimumCanvasWidth + inspector.widths.lowerBound + 2 * splitView.dividerThickness }
 
-    override func splitViewDidResizeSubviews(_ notification: Notification) {
-        super.splitViewDidResizeSubviews(notification)
-        if (splitView as? PanelSplitView)?.isDragging == true { onDrag?() }
+    @objc private func panesResized(_ note: Notification) {
+        if (note.object as? PanelSplitView)?.isDragging == true { onDrag?() }
     }
 }
 
@@ -119,7 +145,7 @@ final class SidePane {
     private func place(_ wanted: CGFloat) {
         guard abs(width - wanted) > 0.5 else { return }
         split.layoutSubtreeIfNeeded()
-        if isLeading { split.setPosition(wanted, ofDividerAt: 0) } else { split.setPosition(split.bounds.width - split.dividerThickness - wanted, ofDividerAt: 1) }
+        split.setPosition(isLeading ? wanted : split.bounds.width - split.dividerThickness - wanted, ofDividerAt: 0)
     }
     private func take(_ next: PanelMode) {
         if next != .hidden { lastVisibleMode = next }
@@ -144,27 +170,25 @@ final class SidePane {
 }
 
 private final class PaneController: NSViewController {
-    init(_ content: NSView, above bar: NSView? = nil) {
+    init(_ content: NSView) {
         super.init(nibName: nil, bundle: nil)
-        view = PaneView(content, bar)
+        view = PaneView(content)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-/// A pane reaches under the toolbar, and its content begins below that. The content is placed, not constrained: what is in a pane
-/// has no say in how wide it is.
+/// The sidebar's pane reaches under the title bar, and its content begins below that. The content is placed, not constrained: what is
+/// in a pane has no say in how wide it is.
 private final class PaneView: NSView {
-    private let content: NSView, bar: NSView?
+    private let content: NSView
 
-    init(_ content: NSView, _ bar: NSView?) {
-        (self.content, self.bar) = (content, bar)
+    init(_ content: NSView) {
+        self.content = content
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
-        for view in [content, bar].compactMap({ $0 }) {
-            view.translatesAutoresizingMaskIntoConstraints = true
-            view.autoresizingMask = []
-            addSubview(view)
-        }
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.autoresizingMask = []
+        addSubview(content)
         place()
     }
 
@@ -179,9 +203,7 @@ private final class PaneView: NSView {
         place()
     }
     private func place() {
-        let below = bar == nil ? 0 : StatusBarView.barHeight
-        bar?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: below)
-        content.frame = NSRect(x: 0, y: below, width: bounds.width, height: max(0, bounds.height - safeAreaInsets.top - below))
+        content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - safeAreaInsets.top))
     }
 }
 

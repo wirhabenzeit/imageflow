@@ -2,7 +2,7 @@ import AppKit
 import ImageFlowSyncSetup
 
 /// The window's bottom bar, the Electron app's status bar (`<footer className="status-bar">`, src/App.tsx) as a
-/// native window-bottom bar: the status line with a spinner while work runs — or, while the print export
+/// native bar across the bottom of the window, beside the sidebar: the toggle of the asset panel that opens above it, the status line with a spinner while work runs — or, while the print export
 /// renders, its stage with a progress bar, count and a Cancel button (src/TaskStatus.tsx) — and at the trailing
 /// edge the book check's badge, the selected spread's position and the notice of where edits go.
 ///
@@ -21,7 +21,9 @@ final class StatusBarView: NSView {
     /// The quiet notice at the trailing edge.
     private let noticeField = NSTextField(labelWithString: "Temporary copy of the starter book")
 
-    private let backgroundView = NSVisualEffectView()
+    /// Shows and hides the asset panel, at the same place whether that is open or not. Its modes are in the menu of a right click.
+    private let assetsButton = NSButton(title: "Assets", target: nil, action: nil)
+    private let backgroundView = NSBox()
     private let topBorder = NSBox()
     private let spinner = NSProgressIndicator()
     private let taskBar = NSProgressIndicator()
@@ -60,9 +62,8 @@ final class StatusBarView: NSView {
 
     private func configure() {
         backgroundView.translatesAutoresizingMaskIntoConstraints = false
-        backgroundView.material = .sidebar
-        backgroundView.blendingMode = .behindWindow
-        backgroundView.state = .followsWindowActiveState
+        // As the toolbar at the other end of the window.
+        (backgroundView.boxType, backgroundView.borderWidth, backgroundView.cornerRadius, backgroundView.fillColor) = (.custom, 0, 0, .windowBackgroundColor)
         addSubview(backgroundView)
 
         topBorder.translatesAutoresizingMaskIntoConstraints = false
@@ -92,9 +93,22 @@ final class StatusBarView: NSView {
         cancelButton.target = self
         cancelButton.action = #selector(cancelTask)
 
-        let leading = NSStackView(views: [spinner, taskBar, taskCount, statusField, cancelButton])
+        assetsButton.image = NSImage(systemSymbolName: "rectangle.bottomthird.inset.filled", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        assetsButton.imagePosition = .imageLeading
+        assetsButton.isBordered = false
+        assetsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        assetsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let separator = NSBox()
+        separator.boxType = .separator
+        // The longer side decides which way the line goes.
+        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        separator.heightAnchor.constraint(equalToConstant: 14).isActive = true
+
+        let leading = NSStackView(views: [assetsButton, separator, spinner, taskBar, taskCount, statusField, cancelButton])
         leading.orientation = .horizontal
         leading.spacing = 6
+        for view in [assetsButton, separator] { leading.setCustomSpacing(10, after: view) }
         leading.translatesAutoresizingMaskIntoConstraints = false
         addSubview(leading)
 
@@ -158,9 +172,12 @@ final class StatusBarView: NSView {
         cancelButton.isHidden = true
     }
 
-    /// Pins the bar across the window's bottom edge, below the split view's own bottom.
+    /// The bar is in its window.
     func begin(of book: BookWindowController) {
         self.book = book
+        assetsButton.target = book
+        assetsButton.action = #selector(BookWindowController.toggleAssetStrip)
+        assetsButton.menu = PanelPreferences.modeMenu("Assets", target: book, action: #selector(BookWindowController.chooseAssetsMode(_:)), compactKey: "a")
         book.chromeChanged()
     }
 
@@ -186,6 +203,13 @@ final class StatusBarView: NSView {
         else if !visible, reported == Self.selectionHint { report("") }
     }
 
+    /// The asset panel's toggle, for the test control.
+    var assetsToggleState: [String: Any] {
+        let place = assetsButton.convert(assetsButton.bounds, to: nil)
+        return ["tip": assetsButton.toolTip ?? "", "visible": !assetsButton.isHiddenOrHasHiddenAncestor && assetsButton.frame.width > 0,
+                "rect": [place.minX, place.minY, place.width, place.height].map(Double.init), "menu": assetsButton.menu?.items.map(\.title) ?? []]
+    }
+    func clickAssetsToggle() { assetsButton.performClick(nil) }
     /// The spread position the bar shows, for the test control.
     var positionText: String { positionField.stringValue }
     /// The badge's text and level, for the test control.
@@ -208,6 +232,10 @@ final class StatusBarView: NSView {
     /// Reads the book into the bar: the spinner while work runs, the export's task, the check badge and the
     /// selected spread's position.
     func refreshState(from book: BookWindowController) {
+        assetsButton.contentTintColor = book.assetsVisible ? .controlAccentColor : .secondaryLabelColor
+        assetsButton.toolTip = (book.assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌃⌘A)"
+        assetsButton.setAccessibilityLabel("Assets")
+        assetsButton.setAccessibilityValue(book.assetsMode.title)
         let jobs = book.jobs
         let task = jobs.progress ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)

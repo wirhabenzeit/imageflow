@@ -116,8 +116,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     }
 
     /// Builds the View menu: each panel's ⌃⌘ toggle and a submenu of its three modes, Compact on ⌃⌥⌘ and
-    /// the same letter, the focus item and the zoom steps. The panels' own toggles live in the window's
-    /// toolbar (`WindowToolbar`), which calls the same actions.
+    /// the same letter, the focus item and the zoom steps. The side panes' own toggles live in the window's
+    /// toolbar (`WindowToolbar`) and the assets' in the status bar; they call the same actions.
     func installControls(menu: NSMenu) {
         let view = NSMenu(title: "View")
         let toggleItem = view.addItem(withTitle: "Toggle Sidebar", action: #selector(toggle), keyEquivalent: "s")

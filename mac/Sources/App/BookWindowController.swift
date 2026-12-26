@@ -40,8 +40,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var previewsDue: DispatchWorkItem?
     var assetsDue: DispatchWorkItem?
     let canvas = CanvasScrollView(frame: .zero)
-    /// The canvas and the asset strip below it, as the sidebar split's right pane: the left thumbnail
-    /// sidebar spans the window's full height while the strip belongs to the canvas alone.
+    /// The canvas and the asset strip below it: the pane between the sidebar and the Inspector.
     let canvasColumn = NSView()
     let assetStrip = AssetStripView(frame: .zero)
     let editBar = EditBarView(frame: .zero)
@@ -86,7 +85,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
     /// hidden. Expanded by default, so the book's assets are visible at once.
     private(set) var assetsMode: PanelMode = .expanded
-    /// The mode the toolbar toggle and ⌃⌘A bring a hidden strip back to.
+    /// The mode the status bar's toggle and ⌃⌘A bring a hidden strip back to.
     private var assetsLastVisibleMode: PanelMode = .expanded
     var assetsVisible: Bool { assetsMode != .hidden }
     /// The latest asset state, as the strip shows it.
@@ -106,8 +105,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let statusBar = StatusBarView()
     /// The status text the window reports; the status bar's own field, which the test control reads back.
     var status: NSTextField { statusBar.statusField }
-    /// The window's real toolbar: the panels' toggles, the book's history and its zoom, as a unified title
-    /// bar whose tracking separators follow the split view's dividers.
+    /// The window's real toolbar: the side panes' toggles, the book's history and its zoom, in the title bar beside the sidebar.
     lazy var windowToolbar = WindowToolbar(book: self)
     /// The print export and the book check, which the document service runs beside the editor.
     lazy var jobs = BookJobs(book: self)
@@ -249,16 +247,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         buildCanvasColumn()
         connectAssetStrip()
         connectEditBar()
-        // The inspector comes first: the sidebar's split adds its pane as the third pane, and its delegate
-        // constrains that pane's divider.
+        // The inspector comes first: the sidebar's controller makes the window's panes, and its pane is one of them.
         inspector = InspectorController(self)
         sidebar = SidebarController(self)
         sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         connectEditing()
     }
 
-    /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps
-    /// its natural height while open (its `close` button and the toolbar toggle collapse it to nothing).
+    /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps its height
+    /// while open (the toggle at the left end of the status bar collapses it to nothing).
     private func buildCanvasColumn() {
         canvas.translatesAutoresizingMaskIntoConstraints = false
         assetStrip.translatesAutoresizingMaskIntoConstraints = false
@@ -272,7 +269,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStripEdge.onDrag = { [weak self] extent, ended in self?.assetStripDragged(to: extent, ended: ended) }
         assetStripEdge.extentOrigin = { [weak self] in
             guard let self else { return 0 }
-            return self.canvasColumn.convert(NSPoint(x: 0, y: self.canvasColumn.isFlipped ? self.canvasColumn.bounds.maxY : 0), to: nil).y
+            return self.canvasColumn.convert(NSPoint.zero, to: nil).y
         }
         banner.translatesAutoresizingMaskIntoConstraints = false
         canvasColumn.addSubview(banner, positioned: .above, relativeTo: nil)
@@ -495,8 +492,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                                           "y": .number(Double(point.y))])
     }
 
-    /// The strip owns only its list; the canvas takes the drags it starts, and its close button
-    /// runs the same toggle as the toolbar and the View menu. Imports and repairs ask the document service
+    /// The strip owns only its list; the canvas takes the drags it starts. Imports and repairs ask the document service
     /// through the queued book-change path (runBookChange), the dialogs — the Import… panel, the locate
     /// pickers, the Photos picker, the Lightroom questions — shown here.
     private func connectAssetStrip() {
@@ -1194,8 +1190,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // The panels open as those of the last window did, sized against the window's real width.
         content.layoutSubtreeIfNeeded()
         sidebar.restoreModes()
-        // The toolbar goes on once the split view is laid out: its tracking separators latch the dividers'
-        // positions as they are then, and follow them from there.
+        // The toolbar goes on once the split view is laid out: its tracking separator latches the divider's
+        // position as it is then, and follows it from there.
         windowToolbar.attach(to: window)
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -1999,7 +1995,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
-    /// The thumbnail sidebar spans the window's full height either way; only the canvas column gives up room.
+    /// Only the canvas gives up the room for it.
     func setAssetsMode(_ mode: PanelMode) {
         if mode != .hidden { assetsLastVisibleMode = mode }
         assetsMode = mode
