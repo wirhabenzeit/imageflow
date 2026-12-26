@@ -53,11 +53,12 @@ public final class OpenBookPictures: Sendable {
     private let files: BookFileSources
     private let facts: PictureFactJournal
     let store: PicturePreviewStore
+    let originalStore: PictureOriginalStore
     private let thumbnails: BookThumbnails
     private let references = References()
 
-    init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore, _ renditions: PictureRenditions) {
-        (self.pictures, self.files, self.facts, self.store) = (pictures, files, facts, store)
+    init(_ pictures: BookPictures, _ files: BookFileSources, _ facts: PictureFactJournal, _ store: PicturePreviewStore, _ renditions: PictureRenditions, _ originals: PictureOriginalStore) {
+        (self.pictures, self.files, self.facts, self.store, originalStore) = (pictures, files, facts, store, originals)
         thumbnails = BookThumbnails(renditions) { [mailbox = pictures.mailbox] in mailbox.put(.thumbnails) }
     }
 
@@ -150,6 +151,7 @@ public final class OpenBookPictures: Sendable {
         let asked = Set(ids)
         return references.lock.withLock { references.all }.filter { asked.contains($0.id) }
     }
+    func revisions(of all: [PictureReference]) async -> [String: PictureRevisions] { await pictures.revisions(of: all) }
     /// See `PictureProvider.originals`.
     func makeOriginals(of all: [PictureReference], staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
         await pictures.originals(of: all, staging: staging, deliver: deliver)

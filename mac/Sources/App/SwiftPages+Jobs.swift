@@ -55,13 +55,16 @@ extension SwiftPages {
             let code: String?, stage: String?, severity: String, message: String, suggestion: String?, location: FindingPlace?, occurrences: [FindingPlace]?, details: Details?
         }
         let state: String, diagnostics: [Finding]
-        var report: CheckReport {
-            CheckReport(state: state, issues: diagnostics.map {
-                CheckFinding(code: $0.code, stage: $0.stage, severity: $0.severity, message: $0.message, suggestion: $0.suggestion, location: $0.location, occurrences: $0.occurrences,
-                             needsPermission: $0.details?.networkPending?.isEmpty == false ? true : nil)
-            })
+        var report: CheckReport { CheckReport(state: state, issues: SwiftPages.findings(diagnostics)) }
+    }
+    private nonisolated static func findings(_ all: [Drawn.Finding]) -> [CheckFinding] {
+        all.map {
+            CheckFinding(code: $0.code, stage: $0.stage, severity: $0.severity, message: $0.message, suggestion: $0.suggestion, location: $0.location, occurrences: $0.occurrences,
+                         needsPermission: $0.details?.networkPending?.isEmpty == false ? true : nil)
         }
     }
+    /// Those of `diagnostics` alone.
+    nonisolated static func findings(in diagnostics: Data) throws -> [CheckFinding] { try findings(JSONDecoder().decode([Drawn.Finding].self, from: diagnostics)) }
 
     /// Draws the whole book as it is now and says what the page found. Nil when it was cancelled.
     func check() async -> CheckReport? {
@@ -99,5 +102,54 @@ extension SwiftPages {
         }
         let fonts = copy.fontNames
         return (finished, try await Task.detached(priority: .userInitiated) { try PrintedBook.finish(printed, plan, fontNames: fonts, to: finished) }.value)
+    }
+
+    // MARK: Proof
+
+    /// What the page says once it has laid out a proof, or could not.
+    private struct Laid: Decodable { let state: String, message: String?, units: Int?, warnings: [PrintPlan.Finding]?, errors: [PrintPlan.Finding]? }
+    private static let laid = """
+        JSON.stringify(((it) => ({ state: it.state, message: it.message, units: it.units && it.units.length, warnings: it.warnings, errors: it.errors }))(window.imageflowRenderStatus))
+        """
+
+    /// The sheets of a design proof (`printProof` of desktop/export.ts): laid out by the page itself, several spreads to an A4 sheet, or the cover on one of its own.
+    private func proofSheets(_ copy: PrintCopy, _ query: [(String, String)], to file: URL, printing: () -> Void) async throws -> Laid {
+        host.printFolder = copy.folder.path
+        var parts = URLComponents()
+        parts.queryItems = query.map { URLQueryItem(name: $0, value: $1) }
+        // The page reads a plus as a space.
+        let text = (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        return try await drawn(copy.book, "?" + text, print: true, idleMs: 180_000) { page in
+            let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: Self.laid, timeoutMs: 60_000, maxLength: Self.maxLength))
+            let answer = try Self.value(said, timedOut: "Timed out preparing the proof.", crashed: "The proof could not be prepared: the renderer process of its page ended.")
+            let laid = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(Laid.self, from: Data(answer.utf8)) }.value
+            guard laid.state == "ready" else { return laid }
+            printing()
+            // The page has a size of its own, A4 one way or the other.
+            let made = await host.print(PrintHiddenPageRequest(page: page, path: file.path, timeoutMs: Self.printMs, paperWidthInches: 297 / 25.4, paperHeightInches: 210 / 25.4,
+                                                               scale: 1, preferCSSPageSize: true, printBackground: true))
+            _ = try Self.value(made, timedOut: "Timed out printing the PDF.", crashed: "The PDF could not be printed: the renderer process of its page ended.")
+            return laid
+        }
+    }
+    /// A design proof of the copy. The PDF is among its files, and goes with them. A cover that cannot be drawn is left out, which a warning says.
+    func proof(_ copy: PrintCopy, title: String, perSheet: Int, cover: Bool, progress: (_ stage: String) -> Void) async throws -> (pdf: URL, found: PrintedBook.Finished) {
+        let about = [("title", title), ("date", Date().formatted(date: .abbreviated, time: .omitted))]
+        let sheets = copy.folder.appendingPathComponent("proof.pdf"), first = copy.folder.appendingPathComponent("cover.pdf"), bound = copy.folder.appendingPathComponent("finished.pdf")
+        progress("Laying out proof…")
+        let interior = try await proofSheets(copy, [("view", "proof"), ("per", String(perSheet))] + about, to: sheets) { progress("Printing proof…") }
+        guard interior.state == "ready" else { throw JobFailure(errorDescription: interior.message) }
+        guard interior.units ?? 0 > 0 else { throw JobFailure(errorDescription: "The book has no spreads yet. Add a spread before exporting.") }
+        let (warnings, errors) = (interior.warnings ?? [], interior.errors ?? [])
+        guard cover else { return (sheets, .init(warnings: warnings, errors: errors)) }
+        progress("Laying out cover…")
+        let outside = try await proofSheets(copy, [("view", "cover-proof")] + about, to: first) {}
+        guard outside.state == "ready" else {
+            var omitted = PrintPlan.Finding(message: "The proof has no cover: " + (outside.message ?? "It could not be drawn."), code: "proof-cover-unavailable")
+            (omitted.cover, omitted.where) = (true, "Cover")
+            return (sheets, .init(warnings: warnings + [omitted], errors: errors))
+        }
+        try await Task.detached(priority: .userInitiated) { try PrintedBook.bind(cover: first, before: sheets, to: bound) }.value
+        return (bound, .init(warnings: (outside.warnings ?? []) + warnings, errors: (outside.errors ?? []) + errors))
     }
 }

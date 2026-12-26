@@ -221,4 +221,26 @@ final class CheckBookTests: AgentToolsTestCase {
         let sources = try await book.call { try await $0.context(GetAuthoringContextArguments(project: book.handle, includeSource: ["template/index.tsx"]), by: Self.caller) }.get()
         XCTAssertNil(sources.more["sdk"])
     }
+
+    /// The words of an export are Electron's too (src/export-errors.ts).
+    func testAnExportSumsUpTheOriginalsThatAreNotHereByTheirCause() async throws {
+        let script = CheckScript(try Self.script.get().appendingPathComponent("agent-checks.js"))
+        func missing(_ source: String, _ spread: String, _ problem: String, _ more: String = "") -> String {
+            #"{"message":"m","code":"source-unavailable","source":"\#(source)","spread":"\#(spread)","problem":"\#(problem)","where":"Pages 2–3"\#(more)}"#
+        }
+        let errors = Data(("[" + [missing("a", "one", "Lightroom Classic is not running."), missing("a", "two", "Lightroom Classic is not running."), missing("b", "two", "Lightroom Classic is not running."),
+                                   missing("c", "two", "The file is gone."), #"{"message":"Text overflows.","code":"text-overflow","where":"Pages 2–3"}"#].joined(separator: ",") + "]").utf8)
+        let list = try await script.exportErrors(errors)
+        XCTAssertEqual(list.split(separator: "\n").map(String.init), ["Lightroom Classic is not running: 2 photos on 2 spreads will print from cached previews.",
+                                                                      "The file is gone: 1 photo on 1 spread will print from cached previews.", "Pages 2–3 · Text overflows."])
+        let away = Data(("[" + missing("a", "one", "Lightroom Classic is not running.", #","away":"catalog""#) + "]").utf8), boxes = Data("[\(Self.empty),\(Self.empty)]".utf8)
+        let printed = try await script.exportFound(errors: away, warnings: boxes, isProof: false), proof = try await script.exportFound(errors: away, warnings: Data("[]".utf8), isProof: true)
+        XCTAssertEqual(printed, " 2 warnings in Book check. 1 photo prints from a preview, on a marked page.")
+        XCTAssertEqual(proof, " 1 photo prints from a preview, on a marked page.")
+        // The empty boxes are one finding with its places, and the original that is elsewhere is no error.
+        let check = try JSONSerialization.jsonObject(with: await script.exportCheck(errors: away, warnings: boxes)) as? [[String: Any]]
+        XCTAssertEqual(check?.compactMap { $0["severity"] as? String }.contains("error"), false)
+        XCTAssertEqual((check?.first { $0["code"] as? String == "photo-box-empty" }?["occurrences"] as? [Any])?.count, 2)
+        XCTAssertEqual(check?.count, 2)
+    }
 }

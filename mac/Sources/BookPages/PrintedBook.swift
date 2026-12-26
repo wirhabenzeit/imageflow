@@ -6,9 +6,25 @@ public struct PrintPlan: Decodable, Sendable {
     /// In points, from the lower left corner.
     public struct Box: Decodable, Sendable { let x: Double, y: Double, width: Double, height: Double }
     public struct Page: Decodable, Sendable { let `where`: String, trim: Box, unavailable: Bool }
-    /// A finding of the book, as the export's dialog lists it.
-    public struct Finding: Decodable, Equatable, Sendable {
+    /// A finding of the book, with all that the page says of it (`Issue` of src/desktop.ts): the words of the export are made from it (`CheckScript`).
+    public struct Finding: Codable, Equatable, Sendable {
+        public enum Detail: Codable, Equatable, Sendable {
+            case text(String), number(Double)
+            public init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let number = try? value.decode(Double.self) { self = .number(number) } else { self = .text(try value.decode(String.self)) }
+            }
+            public func encode(to encoder: Encoder) throws {
+                var value = encoder.singleValueContainer()
+                switch self {
+                case .text(let text): try value.encode(text)
+                case .number(let number): try value.encode(number)
+                }
+            }
+        }
         public let message: String, code: String?
+        public var spread: String?, `where`: String?, cover: Bool?, box: String?, element: String?, source: String?, parameter: String?, page: String?
+        public var details: [String: Detail]?, suggestion: String?, sourceKind: String?, state: String?, problem: String?, away: String?
         public init(message: String, code: String?) { (self.message, self.code) = (message, code) }
     }
     /// The output sheet in mm.
@@ -21,7 +37,10 @@ public struct PrintPlan: Decodable, Sendable {
 /// kept as they are. Pages with unavailable originals were marked before they were printed.
 public enum PrintedBook {
     public struct Failure: LocalizedError { public let errorDescription: String? }
-    public struct Finished: Sendable { public let warnings: [PrintPlan.Finding], errors: [PrintPlan.Finding] }
+    public struct Finished: Sendable {
+        public let warnings: [PrintPlan.Finding], errors: [PrintPlan.Finding]
+        public init(warnings: [PrintPlan.Finding], errors: [PrintPlan.Finding]) { (self.warnings, self.errors) = (warnings, errors) }
+    }
 
     /// Reads `printed` and writes the finished PDF to `file`. `fontNames`: the PostScript names of the template's fonts. Not for the main thread.
     public static func finish(_ printed: URL, _ plan: PrintPlan, fontNames: Set<String>, to file: URL) throws -> Finished {
@@ -47,6 +66,13 @@ public enum PrintedBook {
             errors.append(.init(message: "The PDF is \(Int((Double(size) / 1e6).rounded(.up))) MB; the format allows \(limit / 1_000_000) MB.", code: "pdf-file-size"))
         }
         return Finished(warnings: plan.warnings, errors: errors)
+    }
+
+    /// The sheets of a proof with that of its cover before them (`printProof` of desktop/export.ts).
+    public static func bind(cover: URL, before sheets: URL, to file: URL) throws {
+        guard let pdf = PDFDocument(url: sheets), let first = PDFDocument(url: cover)?.page(at: 0) else { throw Failure(errorDescription: "Chromium did not produce the pages of the proof.") }
+        pdf.insert(first, at: 0)
+        guard pdf.write(to: file) else { throw Failure(errorDescription: "The PDF could not be written.") }
     }
 
     /// Puts the finished PDF at `place` in one step: nobody sees half of one, and one that was there is replaced only by a whole one.

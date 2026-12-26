@@ -245,6 +245,8 @@ public struct BookWorkspaceToolbar: ToolbarContent {
                     .disabled(!chrome.canExportContent)
                 Button("Export Cover PDF…") { chrome.onExportCover() }
                     .disabled(!chrome.canExportCover)
+                Button("Export Proof…") { chrome.onExportProof() }
+                    .disabled(!chrome.canExportProof)
             } label: {
                 Label(
                     chrome.isExporting ? "Cancel Export" : "Export PDF",

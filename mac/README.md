@@ -710,8 +710,20 @@ with libjpeg's tables for the quality, which are the ones in Electron's files, t
 **CMYK originals** come out slightly different from Electron's, since ColorSync converts them here and lcms there. The same photo in the Generic CMYK profile differs by 0.9 of 255 in the mean and 12 at most, in sharp's own CMYK
 profile by 2.3 and 35. The rendering intent makes no difference, and neither of the two is the right one, so this stays.
 
-`OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library into a folder of the
-export. A photo that cannot be had is printed from its preview and its page marked.
+`OpenBookPictures.printOriginals` finds the originals: files from their places, pictures in a library made by the library. A photo that cannot be had is printed from its preview and
+its page marked.
+
+**What a library made is kept** in `<user data>/Cache/originals` (`PictureOriginalStore`), so the next export has it at once, and the renditions made of it for print too. The name has the
+picture and its content revision: a photo edited in Develop or in Photos is made anew, one that got a rating is not. (Electron asks again for both.) One that changes while it is made is asked for up to
+three times. The store holds 5 GB; the older versions of a photo, then those used longest ago, go when the app starts, and nothing goes that this run of the app has printed.
+
+**Export Proof…** (⌥⌘E) prints 1, 4 or 12 spreads to an A4 sheet, for reading. The shared page lays the sheets out (`view=proof`, `view=cover-proof`; `src/proof-sheet.ts`), with photos no
+larger than they show there. `SwiftPages.proof` draws the spreads, then the cover, in one hidden page after the other, and `PrintedBook.bind` puts the cover first. A cover that cannot be drawn is left out, which the
+notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view of an `NSSavePanel`, since SwiftUI's `fileExporter` has no place for choices; `ProofChoices` remembers them.
+
+**The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it use Electron's own words: `CheckScript` runs `src/export-errors.ts`. Originals that cannot be had are
+one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book; what the last check said of the cover and of the template's types
+stays (`BookJobs.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.
 
 ## Compiling templates in Swift
 

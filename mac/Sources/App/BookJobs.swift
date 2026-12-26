@@ -1,5 +1,8 @@
 import AppKit
+import ImageFlowAgentTools
 import ImageFlowBookPages
+import ImageFlowUI
+import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - What the document service says about the book's long jobs
@@ -69,17 +72,60 @@ final class BookJobs {
         return cover ? info?.hasCover == true : book.sidebar.state?.isWithoutSpreads != true
     }
 
+    /// A proof is made by the app itself, of a book that has spreads.
+    var canExportProof: Bool { book.editing != nil && canExport(cover: false) }
+
+    /// Asks where to save a design proof and how (or uses `preset`, which a check passes), and makes it.
+    func exportProof(to preset: URL? = nil) {
+        guard canExportProof else { NSSound.beep(); return }
+        let options = ProofOptionsState(proofChoices, hasCover: info?.hasCover == true)
+        if let preset { return begin(proof: options, url: preset) }
+        // The save panel is AppKit's, with SwiftUI's choices in it: the exporter of SwiftUI has no room for any.
+        let panel = savePanel("Export Proof", " - Proof"), accessory = NSHostingView(rootView: ProofOptionsView(state: options))
+        accessory.setFrameSize(accessory.fittingSize)
+        panel.accessoryView = accessory
+        panel.beginSheetModal(for: book.window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated { self?.begin(proof: options, url: url) }
+        }
+    }
+    /// The choices made last. Checks have none of the user's, and leave them alone.
+    var proofChoices: ProofChoices {
+        get { Self.automated ? Self.proofChoicesOfChecks : ProofChoices(.standard) }
+        set { if Self.automated { Self.proofChoicesOfChecks = newValue } else { newValue.save(to: .standard) } }
+    }
+    private static var proofChoicesOfChecks = ProofChoices()
+
+    private func savePanel(_ title: String, _ suffix: String) -> NSSavePanel {
+        let panel = NSSavePanel()
+        panel.title = title
+        panel.prompt = "Export"
+        panel.allowedContentTypes = [.pdf]
+        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        panel.nameFieldStringValue = (info?.title ?? "Book").replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression) + suffix + ".pdf"
+        return panel
+    }
+
+    private func begin(proof options: ProofOptionsState, url: URL) {
+        guard canExportProof, let editing = book.editing else { return }
+        proofChoices = options.choices
+        start(url, "Laying out proof…")
+        exportTask = Task { [weak self] in await self?.proof(editing, options, to: url) }
+        book.refreshChrome()
+    }
+    private func start(_ url: URL, _ stage: String) {
+        destination = url
+        cancelRequested = false
+        lastOutcome = ""
+        phase = .rendering
+        progress = ServiceProgress(text: stage, cancel: true)
+    }
+
     /// Asks where to save (or uses `preset`, which a check passes) and starts the export.
     func export(cover: Bool = false, to preset: URL? = nil) {
         guard canExport(cover: cover) else { NSSound.beep(); return }
         if let preset { begin(cover: cover, url: preset); return }
-        let panel = NSSavePanel()
-        panel.title = cover ? "Export Cover PDF" : "Export PDF"
-        panel.prompt = "Export"
-        panel.allowedContentTypes = [.pdf]
-        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        let base = (info?.title ?? "Book").replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression)
-        panel.nameFieldStringValue = base + (cover ? " - Cover" : "") + ".pdf"
+        let panel = savePanel(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "")
         panel.beginSheetModal(for: book.window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.begin(cover: cover, url: url) }
@@ -88,11 +134,7 @@ final class BookJobs {
 
     private func begin(cover: Bool, url: URL) {
         guard canExport(cover: cover) else { return }
-        destination = url
-        cancelRequested = false
-        lastOutcome = ""
-        phase = .rendering
-        progress = ServiceProgress(text: cover ? "Rendering cover…" : "Preparing export…", cancel: true)
+        start(url, cover ? "Rendering cover…" : "Preparing export…")
         if let editing = book.editing {
             exportTask = Task { [weak self] in await self?.export(editing, cover: cover, to: url) }
             return book.refreshChrome()
@@ -144,30 +186,67 @@ final class BookJobs {
         }
         Task { [weak self] in
             guard let self else { return }
-            if await self.mayExport(errors.map(\.message)) { return self.commit(token: token, warnings: warnings.count, errors: errors.count) }
+            if await self.mayExport(errors.map { .init(message: $0.message, code: $0.code) }) { return self.commit(token: token, warnings: warnings.count, errors: errors.count) }
             self.discard(token)
             self.finish("Export cancelled.")
         }
     }
 
+    /// The code of the Electron app that says what an export found.
+    private let words = CheckScript(Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/agents/agent-checks.js"))
+    /// The question on show, whether to save a PDF with problems.
+    let question = ExportQuestion()
+    /// Nobody would answer in most checks: the PDF is saved then.
+    var asksInChecks = false
+
     /// Asks the user whether to save a PDF with these errors.
-    private func mayExport(_ errors: [String]) async -> Bool {
+    private func mayExport(_ errors: [PrintPlan.Finding]) async -> Bool {
         phase = .reviewing
         progress = nil
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Export PDF with errors?"
-        var seen = Set<String>()
-        let lines = errors.filter { seen.insert($0).inserted }
-        alert.informativeText = lines.prefix(6).joined(separator: "\n") + (lines.count > 6 ? "\n… and \(lines.count - 6) more." : "")
-            + "\n\nThe PDF may contain missing content or printing problems. Export anyway?"
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Export Anyway")
-        return await alert.beginSheetModal(for: book.window) == .alertSecondButtonReturn
+        let list: String
+        do { list = try await words.exportErrors(JSONEncoder().encode(errors)) } catch { list = errors.map(\.message).joined(separator: "\n") }
+        return await question.ask(ExportQuestionState(problems: list, isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.window)
     }
 
     /// The whole export of a book that the app edits, up to the saved PDF.
     private func export(_ editing: BookEditing, cover: Bool, to place: URL) async {
+        await make("PDF saved.", .print, to: place) {
+            let copy = try await editing.pages.forPrint { [weak self] done, total in
+                Task { @MainActor in self?.exportProgress(ServiceProgress(text: "Preparing originals", done: done, total: total)) }
+            }
+            let state = await editing.drawings.checkedState()
+            exportProgress(ServiceProgress(text: cover ? "Rendering cover…" : "Rendering spreads…"))
+            return (copy, {
+                let (pdf, found) = try await editing.pages.printed(copy, cover: cover)
+                try await copy.checkIsCurrent()
+                try Task.checkCancellation()
+                if !found.errors.isEmpty, !Self.automated || self.asksInChecks {
+                    guard await self.mayExport(found.errors) else { throw CancellationError() }
+                    // An agent or a sync may have changed it meanwhile.
+                    try await copy.checkIsCurrent()
+                }
+                return (pdf, found)
+            }, { [weak self] found in if !cover { await self?.printed(found, of: state, editing) } })
+        }
+    }
+    /// A design proof. It saves whatever it finds: the notice says how much is missing or wrong in it.
+    private func proof(_ editing: BookEditing, _ options: ProofOptionsState, to place: URL) async {
+        await make("Proof saved.", .proof, to: place) {
+            let copy = try await editing.pages.forProof()
+            return (copy, {
+                let made = try await editing.pages.proof(copy, title: self.info?.title ?? "Book", perSheet: options.choices.spreadsPerSheet, cover: options.includesCover) {
+                    self.exportProgress(ServiceProgress(text: $0))
+                }
+                try await copy.checkIsCurrent()
+                return made
+            }, { _ in })
+        }
+    }
+
+    private enum Kind { case print, proof }
+    /// `prepared` takes the copy of the book, and gives with it what draws it and what is done once the PDF is saved.
+    private func make(_ notice: String, _ kind: Kind, to place: URL, _ prepared: () async throws -> (copy: SwiftPages.PrintCopy, draw: () async throws -> (pdf: URL, found: PrintedBook.Finished),
+                                                                                                     saved: (PrintedBook.Finished) async -> Void)) async {
         defer {
             exportTask = nil
             book.refreshChrome()
@@ -175,27 +254,35 @@ final class BookJobs {
         do {
             await book.sync?.holdBack()
             if let problem = await book.settleForJob() { return finish("Export failed: \(problem)", alert: problem) }
-            let copy = try await editing.pages.forPrint { [weak self] done, total in
-                Task { @MainActor in self?.exportProgress(ServiceProgress(text: "Preparing originals", done: done, total: total)) }
-            }
+            let (copy, draw, saved) = try await prepared()
             defer { copy.end() }
-            exportProgress(ServiceProgress(text: cover ? "Rendering cover…" : "Rendering spreads…"))
-            let (pdf, found) = try await editing.pages.printed(copy, cover: cover)
+            let (pdf, found) = try await draw()
             // How often each kind of finding, which the notice only counts.
             let kinds = [("error", found.errors), ("warning", found.warnings)].flatMap { name, all in Dictionary(grouping: all) { $0.code ?? "PDF" }.map { "\($0.value.count) × \(name) \($0.key)" } }.sorted()
             if !kinds.isEmpty { fputs("Export: " + kinds.joined(separator: ", ") + "\n", stderr) }
-            try await copy.checkIsCurrent()
             try Task.checkCancellation()
-            if !found.errors.isEmpty, !Self.automated, !(await mayExport(found.errors.map(\.message))) { return finish("Export cancelled.") }
             phase = .saving
             progress = ServiceProgress(text: "Saving PDF…")
             book.refreshChrome()
             try await Task.detached(priority: .userInitiated) { try PrintedBook.save(pdf, at: place) }.value
-            saved(place.path, warnings: found.warnings.count, errors: found.errors.count)
+            await saved(found)
+            let words = try? await words.exportFound(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), isProof: kind == .proof)
+            lastOutcome = "saved:" + place.path
+            finish(notice + (words ?? Self.counts(found.errors.count, found.warnings.count)))
         } catch {
-            if cancelRequested || Task.isCancelled { return finish("Export cancelled.") }
+            if cancelRequested || error is CancellationError || Task.isCancelled { return finish("Export cancelled.") }
             finish("Export failed: \(error.localizedDescription)", alert: error.localizedDescription)
         }
+    }
+
+    /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
+    /// types, which stay as the last check had them; where that was of another book, a check follows.
+    private func printed(_ found: PrintedBook.Finished, of state: String, _ editing: BookEditing) async {
+        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings)),
+              let issues = try? SwiftPages.findings(in: all) else { return }
+        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state)?.issues ?? nil : nil
+        let kept = (before ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
+        checks.printed(CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" }), state: before == nil ? nil : state)
     }
 
     private func discard(_ token: String) {
@@ -217,11 +304,11 @@ final class BookJobs {
         }
     }
     private func saved(_ path: String, warnings: Int, errors: Int) {
-        var notice = "PDF saved."
-        if errors > 0 { notice += " \(errors) error\(errors == 1 ? "" : "s")." }
-        if warnings > 0 { notice += " \(warnings) warning\(warnings == 1 ? "" : "s")." }
         lastOutcome = "saved:" + path
-        finish(notice)
+        finish("PDF saved." + Self.counts(errors, warnings))
+    }
+    private static func counts(_ errors: Int, _ warnings: Int) -> String {
+        [(errors, "error"), (warnings, "warning")].map { count, name in count > 0 ? " \(count) \(name)\(count == 1 ? "" : "s")." : "" }.joined()
     }
 
     private func finish(_ notice: String, alert message: String? = nil) {
@@ -401,6 +488,7 @@ final class BookJobs {
     /// The window is closed.
     func end() {
         exportTask?.cancel()
+        question.dismiss()
         checkRequest?.stop()
     }
 

@@ -383,4 +383,33 @@ final class UITests: XCTestCase {
         XCTAssertFalse(state.press(title: "Cancel"))
         XCTAssertEqual(answers, [false, true])
     }
+
+    func testTheChoicesOfAProofAreRemembered() throws {
+        let name = "proof-choices-" + UUID().uuidString, store = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        var choices = ProofChoices(store)
+        XCTAssertEqual([choices.spreadsPerSheet, choices.includesCover ? 1 : 0], [4, 1])
+        choices.choose(spreadsPerSheet: 12)
+        choices.choose(spreadsPerSheet: 5)
+        choices.includesCover = false
+        choices.save(to: store)
+        XCTAssertEqual(ProofChoices(store), choices)
+        XCTAssertEqual(ProofChoices(store).spreadsPerSheet, 12)
+        // A book without a cover has none in its proof, whatever is chosen.
+        choices.includesCover = true
+        XCTAssertFalse(ProofOptionsState(choices, hasCover: false).includesCover)
+        XCTAssertTrue(ProofOptionsState(choices, hasCover: true).includesCover)
+    }
+
+    func testTheQuestionBeforeAnExportSaysWhatItIsAbout() {
+        let previews = ExportQuestionState(problems: "Lightroom is not running: 2 photos", isPreviewsOnly: true), errors = ExportQuestionState(problems: "", isPreviewsOnly: false)
+        XCTAssertEqual(previews.title, "Export PDF with cached previews?")
+        XCTAssertTrue(previews.consequence.contains("ORIGINAL UNAVAILABLE"))
+        XCTAssertEqual(errors.title, "Export PDF with errors?")
+        var answers: [Bool] = []
+        errors.onAnswer = { answers.append($0) }
+        errors.answer(false)
+        errors.answer(true)
+        XCTAssertEqual(answers, [false, true])
+    }
 }

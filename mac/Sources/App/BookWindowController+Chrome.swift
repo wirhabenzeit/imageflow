@@ -53,6 +53,9 @@ extension BookWindowController {
         content.target = self
         let cover = file.addItem(withTitle: "Export Cover PDF…", action: #selector(exportCoverPDF), keyEquivalent: "")
         cover.target = self
+        let proof = file.addItem(withTitle: "Export Proof…", action: #selector(exportProofPDF), keyEquivalent: "e")
+        proof.keyEquivalentModifierMask = [.command, .option]
+        proof.target = self
         let item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         item.submenu = file
         menu.insertItem(item, at: menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? 0)
@@ -60,4 +63,5 @@ extension BookWindowController {
 
     @objc func exportContentPDF() { jobs.export(cover: false) }
     @objc func exportCoverPDF() { jobs.export(cover: true) }
+    @objc func exportProofPDF() { jobs.exportProof() }
 }

@@ -1966,6 +1966,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
+        if menuItem.action == #selector(exportProofPDF) { return jobs.canExportProof }
         if menuItem.action == #selector(runSpreadCommand(_:)) { return canRun(menuItem.representedObject as? String ?? "") }
         if menuItem.action == #selector(checkBook) { return coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
         if menuItem.action == #selector(toggleAssetStrip) { menuItem.title = assetsVisible ? "Hide Assets" : "Show Assets" }

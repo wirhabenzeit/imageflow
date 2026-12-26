@@ -117,8 +117,7 @@ final class SwiftPages {
     }
     /// The book as it is now, for one print: with the originals of its photos that can be had. `end` it when the PDF is made.
     func forPrint(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PrintCopy {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-print-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try Self.printFolder()
         do {
             let changes = changes - pictureChanges
             var content = try await content()
@@ -126,10 +125,7 @@ final class SwiftPages {
             content.originals = await pictures?.printOriginals(of: named, into: folder, progress: progress)
                 .mapValues { PageContent.Original($0.source, width: $0.width, height: $0.height) } ?? [:]
             try Task.checkCancellation()
-            let scope = scope, own = own, all = content
-            let book = try await Task.detached(priority: .userInitiated) { try PageBook(all, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
-            server.add(book)
-            return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes)
+            return try await copy(content, in: folder, changes: changes, Changed())
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -141,7 +137,32 @@ final class SwiftPages {
         return ids.intersection(words.lazy.map { String(decoding: $0, as: UTF8.self) })
     }
 
-    struct Changed: LocalizedError { let errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
+    /// The book as it is now, for one proof: with the pictures that the editor shows. `end` it when the PDF is made.
+    func forProof() async throws -> PrintCopy {
+        let folder = try Self.printFolder()
+        do {
+            let changes = changes - pictureChanges
+            var content = try await content()
+            content.isForCheck = true
+            return try await copy(content, in: folder, changes: changes, Changed(errorDescription: "The book changed while the proof was made. No proof was saved; export it again."))
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+    private static func printFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-print-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+    private func copy(_ content: PageContent, in folder: URL, changes: Int, _ changed: Changed) async throws -> PrintCopy {
+        let scope = scope, own = own
+        let book = try await Task.detached(priority: .userInitiated) { try PageBook(content, id: UUID().uuidString.lowercased(), scope: scope, files: own) }.value
+        server.add(book)
+        return PrintCopy(pages: self, book: book, folder: folder, content, changes: changes, changed)
+    }
+
+    struct Changed: LocalizedError { var errorDescription: String? = "The book changed during export. No PDF was saved; export it again." }
 
     @MainActor
     final class PrintCopy {
@@ -152,15 +173,15 @@ final class SwiftPages {
         let originals: Int
         /// Goes with the copy.
         let folder: URL
-        private let pages: SwiftPages, number: Int, changes: Int
-        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int) {
-            (self.pages, self.book, self.folder, self.changes) = (pages, book, folder, changes)
+        private let pages: SwiftPages, number: Int, changes: Int, changed: Changed
+        fileprivate init(pages: SwiftPages, book: PageBook, folder: URL, _ content: PageContent, changes: Int, _ changed: Changed) {
+            (self.pages, self.book, self.folder, self.changes, self.changed) = (pages, book, folder, changes, changed)
             (number, fontNames, originals) = (content.number, content.template.fontNames, content.originals?.count ?? 0)
         }
         /// Throws when the book was changed since: the PDF would show another one than the window.
         func checkIsCurrent() async throws {
             guard await pages.queue.current().number == number, pages.changes - pages.pictureChanges == changes else {
-                throw Changed()
+                throw changed
             }
         }
         func end() {

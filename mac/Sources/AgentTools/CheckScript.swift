@@ -47,6 +47,8 @@ public final class CheckScript: @unchecked Sendable {
     public func exportFound(errors: Data, warnings: Data, isProof: Bool) async throws -> String {
         try await call("exportFound", JSONPieces([("errors", errors), ("warnings", warnings), ("kind", Data((isProof ? "\"proof\"" : "\"print\"").utf8))]).data).text?.text ?? ""
     }
+    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics`.
+    public func exportCheck(errors: Data, warnings: Data) async throws -> Data { try await call("exportCheck", JSONPieces([("errors", errors), ("warnings", warnings)]).data).data }
 }
 
 /// A JSON object made of parts that are JSON already, some of them megabytes long.

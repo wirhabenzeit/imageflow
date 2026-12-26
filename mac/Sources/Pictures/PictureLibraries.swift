@@ -19,6 +19,7 @@ public final class PictureLibraries: @unchecked Sendable {
 
     let store: PicturePreviewStore
     let renditions: PictureRenditions
+    let originals: PictureOriginalStore
     let providers: [any PictureProvider]
     private let photos: PhotosProvider
     private let photosSource: PhotosSource
@@ -38,6 +39,7 @@ public final class PictureLibraries: @unchecked Sendable {
     init(_ options: Options, photos source: PhotosSource, listener listening: LightroomListener.Options) throws {
         store = try PicturePreviewStore(folder: PicturePreviewStore.folder(userData: options.userData))
         renditions = try PictureRenditions(folder: PictureRenditions.folder(userData: options.userData))
+        originals = try PictureOriginalStore(folder: PictureOriginalStore.folder(userData: options.userData))
         listener = LightroomListener(listening)
         photosSource = source
         photos = PhotosProvider(library: source)
@@ -109,7 +111,7 @@ public final class PictureLibraries: @unchecked Sendable {
     public func open(facts: Data?, mirror: @escaping @Sendable ([LinkedReading], Set<String>) async -> Void = { _, _ in }, record: @escaping @Sendable ([String: Data?]) async -> Void) -> OpenBookPictures {
         let own = PictureFactJournal(PictureFactJournal.read(facts), record: record)
         let pictures = BookPictures(providers: providers, store: store, facts: own, staging: staging)
-        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions)
+        let book = OpenBookPictures(pictures, BookFileSources(store: store, facts: own, mailbox: pictures.mailbox, pace: filePace, mirror: mirror), own, store, renditions, originals)
         lock.withLock {
             books = books.filter { $0.value.book != nil }
             books[ObjectIdentifier(book)] = WeakBook(book: book)
@@ -125,6 +127,7 @@ public final class PictureLibraries: @unchecked Sendable {
             return open.contains { $0.shows(digest) }
         }
         renditions.prune()
+        originals.prune()
     }
 }
 

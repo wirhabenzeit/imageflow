@@ -5,9 +5,9 @@ import ImageIO
 public struct PrintOriginal: Sendable {
     public let source: PictureSource, width: Int, height: Int
 
-    /// Nil when the file is not there or is no picture. Not for the main thread.
-    init?(_ file: URL) {
-        guard let source = PictureSource(original: file), let image = CGImageSourceCreateWithURL(source.file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+    /// Nil when the file is no picture. Not for the main thread.
+    init?(_ source: PictureSource) {
+        guard let image = CGImageSourceCreateWithURL(source.file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let stored = PicturePreview.pixelSize(image) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(image, CGImageSourceGetPrimaryImageIndex(image), nil) as? [CFString: Any]
         let lies = properties?[kCGImagePropertyOrientation] as? Int ?? 1 >= 5
@@ -16,25 +16,42 @@ public struct PrintOriginal: Sendable {
 }
 
 extension OpenBookPictures {
-    /// The full-resolution originals of these pictures that can be had now: a file from its place, a library's picture made by the library into `folder`, which is the
-    /// caller's to delete. The others are left out, and are printed from their previews. `progress`: of those the libraries make.
+    /// The full-resolution originals of these pictures that can be had now: a file from its place, a library's picture from `PictureOriginalStore`, or made by the library
+    /// where it has changed since or was never printed. The others are left out, and are printed from their previews. `folder` is for what is being made, and is the
+    /// caller's to delete when the print is done. `progress`: of those the libraries make.
     public func printOriginals(of ids: Set<String>, into folder: URL, progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async -> [String: PrintOriginal] {
         let reports = await reports(ids).filter { $0.value.state == .available }
         let files = await originals().filter { reports[$0.key] != nil }
-        let found = PrintOriginals()
+        let found = PrintOriginals(), kept = originalStore
         await forEachPicture(Array(files), atOnce: 4) { id, file in
-            await offMainThread { found.add(id, PrintOriginal(file)) }
+            await offMainThread { found.add(id, PictureSource(original: file).flatMap(PrintOriginal.init)) }
         }
-        let provided = await library(reports.keys.filter { files[$0] == nil })
-        guard !provided.isEmpty else { return found.all }
-        progress(0, provided.count)
-        await makeOriginals(of: provided, staging: folder) { id, made in
-            // One that changed while it was made is another picture than the pages show.
-            if case .file(let file) = made, file.before.contentKey == file.after.contentKey { await offMainThread { found.add(id, PrintOriginal(file.file)) } }
-            progress(found.answered(), provided.count)
+        let provided = library(reports.keys.filter { files[$0] == nil }), revisions = await revisions(of: provided)
+        await forEachPicture(provided, atOnce: 4) { picture in
+            guard let revision = revisions[picture.id] else { return }
+            await offMainThread { found.add(picture.id, kept.original(of: picture.locator, revision).flatMap(PrintOriginal.init)) }
+        }
+        var wanted = provided.filter { found.all[$0.id] == nil }
+        let total = wanted.count
+        if total > 0 { progress(0, total) }
+        // One that changed while it was made is another picture than the library has now, and is asked for again (desktop/materialized-photos.ts).
+        for _ in 0..<Self.attempts where !wanted.isEmpty && !Task.isCancelled {
+            let changed = PrintOriginals(), locators = Dictionary(wanted.map { ($0.id, $0.locator) }, uniquingKeysWith: { first, _ in first })
+            await makeOriginals(of: wanted, staging: folder) { id, made in
+                if case .file(let file) = made, let locator = locators[id] {
+                    guard file.before.contentKey == file.after.contentKey else { return changed.mark(id) }
+                    await offMainThread { found.add(id, kept.keep(file.file, of: locator, file.after).flatMap(PrintOriginal.init)) }
+                }
+                found.mark(id)
+                progress(found.marked.count, total)
+            }
+            let again = changed.marked
+            wanted = wanted.filter { again.contains($0.id) }
         }
         return found.all
     }
+    /// How often a picture is asked for that keeps changing.
+    private static let attempts = 3
 }
 
 private func offMainThread(_ body: @escaping @Sendable () -> Void) async { await Task.detached(priority: .userInitiated, operation: body).value }
@@ -42,8 +59,9 @@ private func offMainThread(_ body: @escaping @Sendable () -> Void) async { await
 private final class PrintOriginals: @unchecked Sendable {
     private let lock = NSLock()
     private var found: [String: PrintOriginal] = [:]
-    private var count = 0
+    private var ids: Set<String> = []
     var all: [String: PrintOriginal] { lock.withLock { found } }
+    var marked: Set<String> { lock.withLock { ids } }
     func add(_ id: String, _ original: PrintOriginal?) { lock.withLock { found[id] = original } }
-    func answered() -> Int { lock.withLock { count += 1; return count } }
+    func mark(_ id: String) { lock.withLock { _ = ids.insert(id) } }
 }

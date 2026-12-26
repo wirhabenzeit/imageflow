@@ -60,7 +60,7 @@ final class FullColorJPEGTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: work) }
         let file = work.appendingPathComponent("photo.jpg")
         try testPicture(900, 600).write(to: file)
-        let original = try XCTUnwrap(PrintOriginal(file)), renditions = try PictureRenditions(folder: work.appendingPathComponent("cache"))
+        let original = try XCTUnwrap(PictureSource(original: file).flatMap(PrintOriginal.init)), renditions = try PictureRenditions(folder: work.appendingPathComponent("cache"))
         let made = try await renditions.print(original.source.source, width: 300)
         let frame = try XCTUnwrap(Self.segments(Data(contentsOf: made)).first { $0.marker == 0xc0 }).contents
         XCTAssertEqual([frame[7], frame[10], frame[13]], [0x11, 0x11, 0x11])
