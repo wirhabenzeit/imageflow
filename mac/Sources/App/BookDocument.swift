@@ -80,6 +80,10 @@ final class BookDocument: NSDocument {
     private var titled: BookRevision?, noted: (folder: URL, title: String)?
     /// The question about another program's version, while it is asked.
     var versionQuestion: Task<Void, Never>?
+    /// The sheet that asks it.
+    var versionAlert: NSAlert?
+    /// What it was last asked about.
+    var askedAbout: OutsideChange.ID?
     var isDuplicating = false
     /// What Undo and Redo of the window ask.
     var history: DocumentHistory?
@@ -175,8 +179,9 @@ final class BookDocument: NSDocument {
     }
 
     private func conflictEnded() {
-        guard versionQuestion != nil, let window = book?.window, let sheet = window.attachedSheet else { return }
-        window.endSheet(sheet)
+        // Not whatever sheet is there, which may be a question of another kind that this one waits behind.
+        guard let sheet = versionAlert?.window else { return }
+        book?.window.endSheet(sheet)
     }
 
     /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.

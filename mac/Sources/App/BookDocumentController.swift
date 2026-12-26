@@ -313,9 +313,9 @@ extension SyncQuestion {
         return alert
     }
     /// The number of the button. The last one for a sheet that was taken down, and where the window is gone.
-    @MainActor func ask(on window: NSWindow?) async -> Int {
+    @MainActor func ask(on window: NSWindow?, with own: NSAlert? = nil) async -> Int {
         guard let window else { return buttons.count - 1 }
-        let alert = alert
+        let alert = own ?? alert
         let response = await withCheckedContinuation { answer in alert.beginSheetModal(for: window) { answer.resume(returning: $0) } }
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         return buttons.indices.contains(index) ? index : buttons.count - 1

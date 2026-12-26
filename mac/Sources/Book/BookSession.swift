@@ -1567,6 +1567,17 @@ public actor BookSession {
         }
     }
 
+    /// Has the user decide about what another program changed beside unsaved edits. `asks` puts the question; nil is no answer. Asked again when it was changed once more meanwhile, as the
+    /// answer was about another version. Returns what was kept, once that is so; nil if nothing was decided.
+    public func settleOutsideChange(_ asks: @Sendable (OutsideChange) async -> Side?) async throws -> Side? {
+        while let change = outside?.change {
+            guard let side = await asks(change) else { return nil }
+            do { _ = try await resolve(change.id, keeping: side) } catch BookError.staleRevision { continue }
+            return side
+        }
+        return nil
+    }
+
     /// The same book at another place.
     private func settled(at folder: URL, _ resources: [String: FileStamp]) {
         snapshot = BookSnapshot(revision: snapshot.revision, folder: folder, bookID: snapshot.bookID, documents: snapshot.documents, resources: resources,

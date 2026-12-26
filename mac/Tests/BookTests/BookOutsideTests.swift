@@ -86,6 +86,42 @@ final class BookOutsideTests: BookTestCase {
         await session.close()
     }
 
+    /// The other program writes once more while the user is asked: their answer is about a version that is gone, so they are asked again, and only what was done is said.
+    func testAnAnswerToAnOutdatedQuestionIsAskedForAgain() async throws {
+        for side in [BookSession.Side.mine, .outside] {
+            let folder = try makeBook("\(side).imageflow"), session = try await open(folder), asked = Box<[OutsideChange]>([])
+            try await edit(session, ["project.json": Self.project("Mine"), "texts/intro.md": "Mine"])
+            try write(Self.project("Theirs"), folder, "project.json")
+            await session.checkOutside()
+            let kept = try await session.settleOutsideChange { change in
+                asked.value.append(change)
+                if asked.value.count == 1 {
+                    try? self.write("Theirs", folder, "texts/intro.md")
+                    await session.checkOutside()
+                }
+                return side
+            }
+            XCTAssertEqual(kept, side)
+            XCTAssertEqual(asked.value.map(\.paths), [["photos.json", "project.json"], ["photos.json", "project.json", "texts/intro.md"]])
+            let left = await session.current.outsideChange
+            XCTAssertNil(left)
+            try await session.save()
+            XCTAssertEqual(text(folder, "texts/intro.md"), side == .mine ? "Mine" : "Theirs")
+
+            // No answer leaves both, and nothing to decide is no question.
+            try await edit(session, ["project.json": Self.project("Mine again")])
+            try write(Self.project("Theirs again"), folder, "project.json")
+            await session.checkOutside()
+            var none = try await session.settleOutsideChange { _ in nil }
+            XCTAssertNil(none)
+            let still = await session.current.outsideChange
+            _ = try await session.resolve(try XCTUnwrap(still).id, keeping: .mine)
+            none = try await session.settleOutsideChange { _ in XCTFail("asked"); return .mine }
+            XCTAssertNil(none)
+            await session.close()
+        }
+    }
+
     func testAChangeOfOtherFilesIsTakenInBesideUnsavedEdits() async throws {
         let folder = try makeBook()
         let session = try await open(folder)

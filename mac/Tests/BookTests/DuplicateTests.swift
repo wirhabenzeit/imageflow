@@ -68,6 +68,18 @@ final class DuplicateTests: BookTestCase {
         await session.close()
     }
 
+    /// Another program makes a folder of that name while the copy is written. An empty one would give way to a plain rename.
+    func testACopyTakesNoPlaceThatWasTakenMeanwhile() async throws {
+        let (_, session, _) = try await opened(), copy = work.appendingPathComponent("Copy.imageflow"), before = try contents(work)
+        await BookFiles.$fault.withValue({ _, path in
+            if path.contains("/" + BookCopy.prefix) { try? FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false) }
+            return nil
+        }) { do { try await session.copy(to: copy); XCTFail("it was made") } catch {} }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copy.path), [])
+        XCTAssertEqual(try contents(work), before)
+        await session.close()
+    }
+
     func testTrustCanBeTakenBack() async throws {
         let (folder, session, _) = try await opened()
         try await session.trustTemplate(["https://other.example"], hash: "h")
