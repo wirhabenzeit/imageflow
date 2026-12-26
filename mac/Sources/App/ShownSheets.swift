@@ -12,6 +12,8 @@ struct ShownSheets {
     let pages: PageSteps
     /// The sheets whose pages have a layout each.
     let split: Set<String>
+    /// What several spreads can be done with together.
+    let selections: SpreadSelections
 }
 
 /// Where the pictures of a book's sheets are. It comes later than the sheets, so each is found by the id of its spread: the sheets on show may be others by then.

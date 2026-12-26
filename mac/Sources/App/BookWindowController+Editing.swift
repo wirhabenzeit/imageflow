@@ -398,6 +398,26 @@ extension BookWindowController {
             }
         }
     }
+    /// The same for several selected spreads, as one step of Undo.
+    func editGroup(_ op: String, _ ids: [String]) {
+        guard acceptsEdits, !sidebar.busy, let editing else { return NSSound.beep() }
+        let spreads = ids.map { ExactString($0) }, shown = shownSheets?.revision, count = "\(ids.count) spreads "
+        inspector.commitPending()
+        editing.begin { [self] in
+            switch op {
+            case "delete": await editing.editSheets(spreads.map { .removeSpread($0) }, label: count + "deleted", basedOn: shown, ifStale: .apply)
+            case "duplicate":
+                sidebar.list.selectsNewRows = true
+                if await editing.editSheets(spreads.map { .duplicateSpread($0) }, label: count + "duplicated", basedOn: shown, ifStale: .apply) { return }
+                sidebar.list.selectsNewRows = false
+            default:
+                // The canvas goes along with the sheet on show. Left behind, it would select whatever now stands there, and that one alone.
+                if let ids = sidebar.state?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }
+                if await editing.edit([.moveSpreads(spreads, to: op)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
+                sheetToSelect = nil
+            }
+        }
+    }
     private func move(_ sheet: Int, to target: Int, _ state: SidebarState, _ editing: BookEditing) {
         guard sheet != target else { return sidebar.sync() }
         let id = state.ids[sheet]

@@ -47,6 +47,7 @@ class App {
   log = '';
   async start(name) {
     const folder = await copyOf(name), home = join(work, name);
+    this.folder = folder;
     if (previews) await cp(previews, join(home, 'user'), { recursive: true, mode: constants.COPYFILE_FICLONE });
     // No access to Photos: the real library is never asked, nor the user for it.
     await writeFile(join(home, 'photos.json'), JSON.stringify({ status: 'denied', onRequest: 'denied', assets: [] }));
@@ -160,6 +161,52 @@ async function check(app) {
   assert.ok((await app.checks()).at(-1).replies.some(({ value }) => value), 'an edit does not end a check by hand');
   await app.report(count + 1);
   console.log('ok   a check by hand runs, to its end, and one of the edit follows');
+  if (app.swift) await panel(app);
+}
+
+/** The panel over a window whose book the app edits: its rows, the stepper, one sheet's findings, and a layout that throws. */
+async function panel(app) {
+  const settled = () => until('the report', async () => { const now = await app.state(); return !now.checking && now.ready && now; }, 180);
+  const before = await settled();
+  const opened = await app.tell({ cmd: 'check', op: 'open' });
+  assert.equal(opened.panel, true);
+  assert.equal(opened.heading, opened.badge, 'the panel counts as the badge does');
+  assert.equal(opened.rows.reduce((sum, row) => sum + (row.level === 'info' ? 0 : row.count), 0), before.errors + before.warnings, 'what is only good to know is not counted');
+  assert.ok(opened.rows.length > 0 && opened.rows.every(row => row.title), 'every problem has a title');
+  assert.ok(opened.stops.length >= 2, 'places to step through');
+
+  const first = await app.tell({ cmd: 'check', op: 'next' });
+  assert.equal(first.position, '1 of ' + first.stepCount);
+  await until('the first place', async () => (await app.state()).selected === first.stops[0].sheet);
+  // The finding stays the current one while the book is checked again.
+  await app.tell({ cmd: 'check', op: 'run' });
+  const again = await settled();
+  assert.equal(again.panel, true, 'the panel stays open');
+  assert.equal(again.position, first.position, 'and keeps the finding');
+
+  const stop = first.stops.find(({ sheet }) => typeof sheet === 'number');
+  const scoped = await app.tell({ cmd: 'check', op: 'open', sheet: stop.spread });
+  assert.equal(scoped.heading, stop.spread === '.cover' ? 'This cover' : 'This spread');
+  assert.ok(scoped.stops.length > 0 && scoped.stops.every(({ spread }) => spread === stop.spread), 'only that sheet');
+  assert.equal(scoped.position, '', 'asked for anew, it looks at no finding yet');
+  console.log('ok   the panel counts as the badge does, stays open and keeps its finding, and lists one sheet');
+
+  // A layout that throws: the row names the line of the template.
+  const template = join(app.folder, 'template', 'index.tsx'), code = await readFile(template, 'utf8');
+  const anchor = /label: 'Photo title',[\s\S]*?render: \(ctx\) => \{/.exec(code);
+  assert.ok(anchor, 'the layout of the first spread of the starter');
+  const at = anchor.index + anchor[0].length, line = code.slice(0, at).split('\n').length + 1;
+  await writeFile(template, code.slice(0, at) + "\n        if (Object.keys(ctx).length) throw new Error('Broken on purpose');" + code.slice(at));
+  await app.tell({ cmd: 'check', op: 'close' });
+  await app.tell({ cmd: 'check', op: 'open' });
+  const broken = await until('the report of the broken layout', async () => {
+    const now = await app.tell({ cmd: 'check', op: 'run' }) && await settled();
+    return now.rows.some(row => row.places.some(([, , note]) => note.includes('template/index.tsx'))) && now;
+  }, 180);
+  assert.ok(broken.rows.some(row => row.places.some(([name, , note]) => (name + ' ' + note).includes('template/index.tsx:' + line + ':'))),
+    'the line that threw, ' + line + ': ' + JSON.stringify(broken.rows.map(row => [row.title, row.places])));
+  console.log('ok   a layout that throws is listed with its template line');
+  await app.tell({ cmd: 'check', op: 'close' });
 }
 
 /** CPU seconds of the app and all it started, by kind. A process that has ended keeps what it was last seen with. */

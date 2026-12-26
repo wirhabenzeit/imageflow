@@ -46,6 +46,8 @@ final class SidePane {
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
     var onSettled: (() -> Void)?
+    /// Moves this pane's divider so that the pane is `width` wide.
+    var place: ((CGFloat) -> Void)?
 
     init(_ name: String, in chrome: BookChromeState, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
         self.name = name
@@ -89,18 +91,16 @@ final class SidePane {
 
         // Hold `isSetting` until SwiftUI/AppKit finishes collapsing or expanding so intermediate frames
         // don't see a still-visible subview against `.hidden` and flip `mode` back.
-        let delay: TimeInterval = allowAnimation ? 0.35 : 0
+        let delay: TimeInterval = allowAnimation ? 0.35 : 0.05
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            // SwiftUI only holds a column within its new limits, so one that was a rail opens at its least width.
+            if self.mode == .expanded, abs(self.width - self.savedWidth) > 0.5 { self.place?(self.savedWidth) }
             self.isSetting = false
             self.onSettled?()
         }
         settleWork = work
-        if delay > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-        } else {
-            DispatchQueue.main.async(execute: work)
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Follows a user-driven edge-collapse or reopen of the underlying split-view item.
@@ -117,9 +117,10 @@ final class SidePane {
     }
 
     /// Persists the current expanded width after an explicit divider drag (never on window resize).
-    func noteWidth() {
+    /// `current` is the split view's own width of the column: the content's frame follows it a layout later.
+    func noteWidth(_ current: CGFloat? = nil) {
         guard !isSetting, mode == .expanded else { return }
-        let current = width
+        let current = current ?? width
         guard widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
         savedWidth = current
         if isLeading { chrome.sidebarSavedWidth = current } else { chrome.inspectorSavedWidth = current }
@@ -177,6 +178,11 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         self.sidebar = SidePane("sidebar", in: chrome, content: list, isLeading: true, widths: 180...340, usual: 220)
         self.inspector = SidePane("inspector", in: chrome, content: pane, isLeading: false, widths: 240...360, usual: 280)
         super.init()
+        sidebar.place = { [weak self] width in self?.sidebarSplit?.setPosition(width, ofDividerAt: 0) }
+        inspector.place = { [weak self] width in
+            guard let split = self?.inspectorSplit, split.arrangedSubviews.count > 1 else { return }
+            split.setPosition(split.bounds.width - width - split.dividerThickness, ofDividerAt: split.arrangedSubviews.count - 2)
+        }
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }
@@ -329,12 +335,12 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
             if let collapsed = split.arrangedSubviews.first?.isHidden {
                 sidebar.followSystemCollapse(collapsed: collapsed)
             }
-            if !sidebar.isSetting { sidebar.noteWidth() }
+            sidebar.noteWidth(split.arrangedSubviews.first?.frame.width)
         } else if split === inspectorSplit {
             if let collapsed = split.arrangedSubviews.last?.isHidden {
                 inspector.followSystemCollapse(collapsed: collapsed)
             }
-            if !inspector.isSetting { inspector.noteWidth() }
+            inspector.noteWidth(split.arrangedSubviews.last?.frame.width)
         }
         onDrag?()
     }
@@ -542,6 +548,8 @@ extension BookWindowController {
         endFocusIfBroken()
         windowToolbar.refreshState()
         statusBar.refreshState(from: self)
+        check.refresh()
+        canvasShows.refresh()
         sync?.lookAtWork()
         jobs.checkIfQuiet()
         emptyBook.isEnabled = acceptsEdits

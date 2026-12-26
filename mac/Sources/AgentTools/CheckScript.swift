@@ -47,8 +47,12 @@ public final class CheckScript: @unchecked Sendable {
     public func exportFound(errors: Data, warnings: Data, isProof: Bool) async throws -> String {
         try await call("exportFound", JSONPieces([("errors", errors), ("warnings", warnings), ("kind", Data((isProof ? "\"proof\"" : "\"print\"").utf8))]).data).text?.text ?? ""
     }
-    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics`.
-    public func exportCheck(errors: Data, warnings: Data) async throws -> Data { try await call("exportCheck", JSONPieces([("errors", errors), ("warnings", warnings)]).data).data }
+    /// The Book check it leaves, as `window.imageflowCheckReport()` has its `diagnostics` and `panel`. `book`: what was drawn, as the page takes it.
+    public func exportCheck(errors: Data, warnings: Data, book: Data) async throws -> (diagnostics: Data, panel: Data) {
+        let answer = try await call("exportCheck", JSONPieces([("errors", errors), ("warnings", warnings), ("book", book)]).data).record ?? Record()
+        guard let diagnostics = answer["diagnostics"], let panel = answer["panel"] else { throw AgentFailure("AUTHORING_FAILED", "What the export found could not be read.") }
+        return (diagnostics.data, panel.data)
+    }
 }
 
 /// A JSON object made of parts that are JSON already, some of them megabytes long.

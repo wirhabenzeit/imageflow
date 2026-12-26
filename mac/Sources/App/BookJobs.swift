@@ -30,6 +30,22 @@ extension CheckFinding {
     var places: [FindingPlace] { occurrences ?? location.map { [$0] } ?? [] }
 }
 
+/// A check's report with the rows its panel lists. `report` is what the badge's state, the export and the checks read.
+struct BookReport: Sendable {
+    var report: CheckReport
+    var rows: [BookCheckRow]
+
+    init(report: CheckReport, rows: [BookCheckRow]) { (self.report, self.rows) = (report, rows) }
+
+    /// Of a book that no page has drawn, or of one the document service checked.
+    init(_ report: CheckReport) {
+        self.init(report: report, rows: BookCheckRow.grouped((report.issues ?? []).map { finding in
+            BookCheckRow.Plain(level: BookCheckRow.Level(rawValue: finding.severity) ?? .warning, code: finding.code, message: finding.message, fix: finding.suggestion,
+                               places: finding.places.map { BookCheckRow.Item(key: "", spread: $0.spread, cover: $0.cover, page: $0.page, box: $0.box, path: $0.path, line: $0.line, column: $0.column) })
+        }))
+    }
+}
+
 // MARK: - The jobs
 
 /// The window's two background jobs, both run beside the editor, by the app itself (`SwiftPages+Jobs`) or its document service: the print export
@@ -239,7 +255,7 @@ final class BookJobs {
                     try await copy.checkIsCurrent()
                 }
                 return (pdf, found)
-            }, { [weak self] found in if !cover { await self?.printed(found, of: state, editing) } })
+            }, { [weak self] found in if !cover { await self?.printed(found, of: state, copy.book.data, editing) } })
         }
     }
     /// A design proof. It saves whatever it finds: the notice says how much is missing or wrong in it.
@@ -290,12 +306,13 @@ final class BookJobs {
 
     /// The export has drawn the whole book, with its originals: what it found is the Book check of the book in this state. It says nothing of the cover, nor of the template's
     /// types, which stay as the last check had them; where that was of another book, a check follows.
-    private func printed(_ found: PrintedBook.Finished, of state: String, _ editing: BookEditing) async {
-        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings)),
-              let issues = try? SwiftPages.findings(in: all) else { return }
-        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state)?.issues ?? nil : nil
-        let kept = (before ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
-        checks.printed(CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" }), state: before == nil ? nil : state)
+    private func printed(_ found: PrintedBook.Finished, of state: String, _ book: Data, _ editing: BookEditing) async {
+        guard let all = try? await words.exportCheck(errors: JSONEncoder().encode(found.errors), warnings: JSONEncoder().encode(found.warnings), book: book),
+              let issues = try? SwiftPages.findings(in: all.diagnostics), let rows = try? JSONDecoder().decode([BookCheckRow].self, from: all.panel) else { return }
+        let isSame = await editing.drawings.checkedState() == state, before = isSame ? checks.report(of: state) : nil
+        let kept = (before?.report.issues ?? []).filter { ($0.stage == "template" || $0.location?.cover == true) && !issues.contains($0) }
+        let report = CheckReport(state: "ready", issues: kept.filter { $0.stage == "template" } + issues + kept.filter { $0.stage != "template" })
+        checks.printed(BookReport(report: report, rows: rows.keeping(before?.rows ?? [])), state: before == nil ? nil : state)
     }
 
     private func discard(_ token: String) {
@@ -345,25 +362,25 @@ final class BookJobs {
 
     // MARK: Check
 
-    private var checks = CheckOrder<String, CheckReport>() { didSet { book.chromeChanged() } }
+    private var checks = CheckOrder<String, BookReport>() { didSet { book.chromeChanged() } }
     /// The last finished report; nil until the first check ends.
-    var report: CheckReport? { checks.report }
+    var report: CheckReport? { checks.report?.report }
+    var rows: [BookCheckRow] { checks.report?.rows ?? [] }
     var checking: Bool { checks.running != nil }
-    private typealias CheckRun = CheckOrder<String, CheckReport>.Run
+    private typealias CheckRun = CheckOrder<String, BookReport>.Run
     /// The last check that was begun, until it has answered or was told to stop.
     private var checkRequest: (run: CheckRun, stop: () -> Void)?
     private var latestRevision: String?
     var findings: [CheckFinding] { report?.issues ?? [] }
-    var errorCount: Int { findings.filter { $0.severity == "error" }.reduce(0) { $0 + $1.count } }
-    var warningCount: Int { findings.filter { $0.severity == "warning" }.reduce(0) { $0 + $1.count } }
+    /// Every place of every problem counts. What is only good to know does not (`BookCheckRow.Level.info`).
+    var errorCount: Int { rows.count(.error) }
+    var warningCount: Int { rows.count(.warning) }
 
     /// What the badge says.
     var badgeText: String {
         guard report != nil else { return "Checking book…" }
         if report?.state == "error", errorCount == 0 { return "Check failed" }
-        let parts = [errorCount > 0 ? "\(errorCount) error\(errorCount == 1 ? "" : "s")" : nil,
-                     warningCount > 0 ? "\(warningCount) warning\(warningCount == 1 ? "" : "s")" : nil].compactMap { $0 }
-        return parts.isEmpty ? "No issues" : parts.joined(separator: " · ")
+        return rows.countsText
     }
 
     /// Every reply names the book's revision; a new one means the book changed and wants a check.
@@ -414,26 +431,17 @@ final class BookJobs {
         Task { [book] in await check(run); withExtendedLifetime(book) {} }
     }
 
-    /// Check Book: the findings show when it is done.
-    func checkByHand() {
-        showsFindings = true
+    /// Check Book, and Check This Spread with its sheet's ID: the panel shows, and says how far the check is.
+    func checkByHand(scope: String? = nil) {
         runCheck()
+        book.check.show(scope: scope)
     }
-    private var showsFindings = false
 
     private func check(_ run: CheckRun) async {
-        await look(run)
-        guard showsFindings, !checking, report != nil, !book.coordinator.isClosing else { return }
-        showsFindings = false
-        book.refreshChrome()
-        book.statusBar.presentFindings()
-    }
-
-    private func look(_ run: CheckRun) async {
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
         if let editing = book.editing {
-            if let report = await editing.drawings.templateReport() { return checkEnded(run, report) }
+            if let report = await editing.drawings.templateReport() { return checkEnded(run, BookReport(report)) }
             guard checks.isRunning(run) else { return }
             // The user has begun to edit since.
             if !run.byHand, isHeldBack { return checks.changed(at: ProcessInfo.processInfo.systemUptime, quiet: 0) }
@@ -441,28 +449,28 @@ final class BookJobs {
             // What was still being typed is in the book now.
             if checks.isKnown(run, await checkedState()) { return }
             guard checks.isRunning(run) else { return }
-            let task = Task { () -> CheckReport? in
+            let task = Task { () -> BookReport? in
                 let types = await editing.drawings.templateTypes()
-                guard !Task.isCancelled, let drawn = await editing.pages.check() else { return nil }
-                return CheckReport(state: drawn.state, issues: types + (drawn.issues ?? []))
+                guard !Task.isCancelled else { return nil }
+                return await editing.pages.check(types: types)
             }
             checkRequest = (run, { task.cancel() })
             return checkEnded(run, await task.value)
         }
         guard checks.isRunning(run) else { return }
         guard book.serviceAvailable else { return checkEnded(run, nil) }
-        let id = book.ask(CheckBookRequest()) { [weak self] result in self?.checkEnded(run, try? result.get()) }
+        let id = book.ask(CheckBookRequest()) { [weak self] result in self?.checkEnded(run, (try? result.get()).map(BookReport.init)) }
         checkRequest = (run, { [weak book] in book?.cancelRequest(id) })
     }
     /// A book of the document service has a new revision with each change, and none twice.
     private func checkedState() async -> String? { await book.editing?.drawings.checkedState() ?? latestRevision }
 
     /// `report`: nil if the check could not be made.
-    private func checkEnded(_ run: CheckRun, _ report: CheckReport?) {
+    private func checkEnded(_ run: CheckRun, _ report: BookReport?) {
         // One that was stopped answers too, maybe after the next one has begun.
         guard checks.isRunning(run) else { return }
         checkRequest = nil
-        if let report { checks.finished(run, report, isLasting: report.isLasting) } else { checks.gaveUp(run) }
+        if let report { checks.finished(run, report, isLasting: report.report.isLasting) } else { checks.gaveUp(run) }
         if checks.isAskedAgain { runCheck() }
         book.refreshChrome()
     }
@@ -472,14 +480,6 @@ final class BookJobs {
         guard let checkRequest, !checks.isRunning(checkRequest.run) else { return }
         self.checkRequest = nil
         checkRequest.stop()
-    }
-
-    /// Goes to the spread (or cover) a finding's place names.
-    func go(to place: FindingPlace) {
-        guard let ids = book.sidebar.state?.ids else { return }
-        let id = place.cover == true ? ".cover" : place.spread
-        guard let id, let index = ids.firstIndex(of: id) else { NSSound.beep(); return }
-        book.goToSheet(index)
     }
 
     // MARK: Events from the service

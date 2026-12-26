@@ -25,6 +25,7 @@ const parameterValue = named('ParameterValue', z.union([boolean, number, string,
 
 // ── The edit bar ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+const canvasGuide = named('CanvasGuideShape', z.object({ kind: z.enum(['trim', 'safe', 'fold', 'avoid']), x: number, y: number, width: number, height: number }));
 const editBarButton = named('EditBarButton', z.object({
   /** What the action `format` takes. */
   id: string, label: string,
@@ -119,8 +120,13 @@ export const appAsks = {
     named('PageEditAnswer', z.object({ outcome: z.enum(['applied', 'unchanged', 'refused']), label: string.optional(), code: string.optional(), message: string.optional() }))),
   /** Shows a menu of the system, with its corner at `x`, `y` in the page's CSS pixels, or at the pointer without them. The answer
    * comes when it closes: the entry that was chosen, if there is one. */
-  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional() },
+  showMenu: asks({ items: z.array(pageMenuItem), x: number.optional(), y: number.optional(),
+    /** It is the menu of the selected sheet: the app adds Check This Spread where its Book check found something there. */
+    sheet: z.boolean().optional() },
     named('PageMenuChoice', z.object({ id: string.optional() }))),
+  /** What the window's canvas draws over its sheets and says of the cover, which the page works out from the template
+   * (src/canvas-guides.ts). Sent when it changes. */
+  canvasInfo: asks({ spread: z.array(canvasGuide), cover: z.array(canvasGuide), coverLabel: string }, done),
   /** One of `spreadCommands` (src/desktop.ts), chosen on the page for this spread: the window's own command of that name does it.
    * `ok`: the window has the spread and began. */
   spreadCommand: asks({ command: string, spread: string }, done),
@@ -176,6 +182,8 @@ export const pageAsks = {
   openSheet: asks({ spread: string, /** The page of it to select. */ page: page.optional() }, named('PageOpenedSheet', z.object({ spread: string.optional(), revision: string.optional() }))),
   /** Selects a page of the sheet that is open. */
   selectPage: asks({ spread: string, page }, done),
+  /** Outlines the box of the Book check finding that is looked at, on its sheet (the cover is `.cover`); without one, nothing any more. */
+  showFinding: asks({ spread: string.optional(), box: string.optional(), page: page.optional() }, done),
   /** Of the page of a presentation: one of the zoom commands of the View menu (src/desktop.ts), whose shortcuts reach the menu before the page. */
   presentationZoom: asks({ command: z.enum(['zoom-in', 'zoom-out', 'zoom-fit']) }, done),
 } satisfies Asks;

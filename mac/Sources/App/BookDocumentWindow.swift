@@ -42,7 +42,8 @@ final class BookDocumentWindow: NSWindow {
     /// What the text of a sheet on this window, or of the page, does with `undo:` or `redo:`. False when no text is being typed there.
     private func passOn(_ action: Selector, _ sender: Any?) -> Bool {
         // Only as the main window: a command sent to a book while another book's window has the keys is for this book.
-        if isMainWindow, let key = NSApp.keyWindow, key !== self { return key.tryToPerform(action, with: sender) }
+        // The Book check's panel has no text of its own: there the command stays the book's.
+        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) { return key.tryToPerform(action, with: sender) }
         guard typingInPage else { return false }
         return NSApp.sendAction(action, to: firstResponder, from: sender)
     }
@@ -77,7 +78,7 @@ final class BookDocumentWindow: NSWindow {
         return isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
     }
     private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if NSApp.keyWindow.map({ $0 !== self }) ?? false || typingInPage {
+        if NSApp.keyWindow.map({ $0 !== self && !($0 is BookCheckPanel) }) ?? false || typingInPage {
             (item as? NSMenuItem)?.title = item.action == #selector(undoBook(_:)) ? "Undo" : "Redo"
             return true
         }

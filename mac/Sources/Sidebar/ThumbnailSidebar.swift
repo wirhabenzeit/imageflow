@@ -195,6 +195,39 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// A layout chosen in a sheet's Change Layout menu: the sheet's index and the layout's ID. The menu lists the
     /// same choices as Electron's spread menu and applies one as the inspector's picker does.
     var onChangeLayout: ((Int, String) -> Void)?
+    /// Check This Spread, in the menu of a sheet with findings.
+    var onCheck: ((String) -> Void)?
+    /// What a selection of several spreads can do, by their IDs. Without it one sheet is selected at a time.
+    var groupActions: ((Set<String>) -> SidebarSheetActions)? {
+        didSet { if tableView.allowsMultipleSelection != (groupActions != nil) { tableView.allowsMultipleSelection = groupActions != nil } }
+    }
+    /// "duplicate", "delete", "up", "down", "start" or "end" for the selected spreads, in the book's order.
+    var onGroupAction: ((String, [String]) -> Void)?
+    /// The copies of several spreads become the selection once they are listed.
+    var selectsNewRows = false
+    /// Those copies, until the window shows one of them.
+    private var newRows: [String] = []
+    /// The IDs of the selected rows, in the book's order.
+    var selectedIDs: [String] { tableView.selectedRowIndexes.compactMap { modelIDs.indices.contains($0) ? modelIDs[$0] : nil } }
+    var isGroup: Bool { tableView.selectedRowIndexes.count > 1 }
+    /// "Delete Spread", or with several selected "Delete 12 Spreads", as the Electron app names them.
+    func spreadTitle(_ verb: String) -> String { isGroup ? "\(verb) \(selectedIDs.count) Spreads" : "\(verb) Spread" }
+    /// A sheet chosen on the canvas is meant alone: of several selected spreads, the one on show stays.
+    func selectShownOnly() {
+        guard isGroup else { return }
+        newRows = []
+        selectRowFromKeyboard(lastSyncedSelection)
+    }
+    /// The sheets the Book check found something on, by their IDs: a dot by their pages.
+    var marks: [String: BookCheckRow.Level] = [:] {
+        didSet {
+            guard oldValue != marks else { return }
+            for row in 0..<tableView.numberOfRows {
+                if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarTileCell { cell.mark = mark(of: row) }
+            }
+        }
+    }
+    private func mark(of row: Int) -> BookCheckRow.Level? { modelIDs.indices.contains(row) ? marks[modelIDs[row]] : nil }
 
     private static let tileCellID = NSUserInterfaceItemIdentifier("ThumbnailSidebar.TileCell")
 
@@ -396,6 +429,12 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         let previousIDs = modelIDs
+        let group = isGroup ? selectedIDs : []
+        if selectsNewRows, rowsChanged, ids != previousIDs {
+            selectsNewRows = false
+            let old = Set(previousIDs)
+            newRows = ids.filter { !old.contains($0) }
+        }
         self.items = items
         self.modelIDs = ids
         self.modelItemIDs = newItemIDs
@@ -420,7 +459,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         let sameRowCount = ids.count == previousIDs.count
         let bothUnique = Set(ids).count == ids.count && Set(previousIDs).count == previousIDs.count
         if rowsChanged && ids != previousIDs && sameRowCount && bothUnique && Set(ids) == Set(previousIDs)
-            && tableView.numberOfRows == ids.count {
+            && tableView.numberOfRows == ids.count && group.isEmpty {
+            // Rows that move together are not slid into place: the table can leave one of them where another now is.
             animateRowMoves(from: previousIDs, to: ids, desiredSelection: desiredSelection)
         } else if rowsChanged {
             reloadTablePreservingScroll(desiredSelection: desiredSelection, previousSelection: lastSyncedSelection)
@@ -430,9 +470,43 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
             syncSelection(desiredSelection)
         }
+        if restoreGroup(newRows, desired: desiredSelection) { newRows = [] } else { restoreGroup(group, desired: desiredSelection) }
         lastSyncedSelection = desiredSelection
         updateActions(selection: desiredSelection)
         updateEmptyState()
+    }
+
+    /// For checks: a click on a row with ⌘ or ⇧ makes the selection the table would make, asking as the table asks. The table's own
+    /// tracking of the mouse takes no events that a check makes while the screen is locked.
+    func click(row: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard items.indices.contains(row) else { return false }
+        var rows = IndexSet(integer: row)
+        let selected = tableView.selectedRowIndexes, anchor = tableView.selectedRow
+        if tableView.allowsMultipleSelection, modifiers.contains(.command) {
+            rows = selected
+            if rows.contains(row) { rows.remove(row) } else { rows.insert(row) }
+        } else if tableView.allowsMultipleSelection, modifiers.contains(.shift), anchor >= 0 {
+            rows = selected.union(IndexSet(integersIn: min(anchor, row)...max(anchor, row)))
+        }
+        rows = self.tableView(tableView, selectionIndexesForProposedSelection: rows)
+        // The clicked row last, as it is the one that counts as selected.
+        if rows.contains(row), rows.count > 1 {
+            isSyncingSelection = true
+            tableView.selectRowIndexes(rows.subtracting(IndexSet(integer: row)), byExtendingSelection: false)
+            isSyncingSelection = false
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
+        } else {
+            tableView.selectRowIndexes(rows, byExtendingSelection: false)
+        }
+        return true
+    }
+    func press(code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags) {
+        focusList()
+        guard let window, let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                                        isARepeat: false, keyCode: code) else { return }
+        // ⌘A is the Edit menu's.
+        if modifiers.contains(.command), characters == "a" { tableView.selectAll(nil) } else { tableView.keyDown(with: event) }
     }
 
     func focusList() {
@@ -482,7 +556,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// What can be done with the selected sheet, while the book takes edits.
     private func updateActions(selection: Int) {
-        var actions = !isBusy && modelActions.indices.contains(selection) ? modelActions[selection] : SidebarSheetActions.none
+        var actions = !isBusy && modelActions.indices.contains(selection) ? actions(for: selection) : SidebarSheetActions.none
         if !isBusy && canStartBook {
             actions = SidebarSheetActions(add: true, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
         }
@@ -500,6 +574,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         var working = previous
         var touched = IndexSet()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // The table says that the selection changed also while its rows are on their way, when an index names no sheet.
+        isSyncingSelection = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = reduceMotion ? 0 : 0.3
             context.allowsImplicitAnimation = !reduceMotion
@@ -518,7 +594,6 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
                 if !rows.isEmpty { self.tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
             }
         })
-        isSyncingSelection = true
         if desiredSelection >= 0 {
             tableView.selectRowIndexes(IndexSet(integer: desiredSelection), byExtendingSelection: false)
             tableView.scrollRowToVisible(desiredSelection)
@@ -554,8 +629,33 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
     }
 
+    /// What can be done with the sheet at `row`, or with the selection it is part of.
+    private func actions(for row: Int) -> SidebarSheetActions {
+        let own = modelActions.indices.contains(row) ? modelActions[row] : SidebarSheetActions.none
+        guard isGroup, tableView.selectedRowIndexes.contains(row), let group = groupActions?(Set(selectedIDs)) else { return own }
+        // A new spread goes behind the one sheet that is shown.
+        return SidebarSheetActions(add: own.add, duplicate: group.duplicate, delete: group.delete, up: group.up, down: group.down, start: group.start, end: group.end)
+    }
+
+    /// The spreads that were selected together stay so, while the shown sheet is one of them.
+    @discardableResult
+    private func restoreGroup(_ ids: [String], desired: Int) -> Bool {
+        guard ids.count > 1, tableView.allowsMultipleSelection, modelIDs.indices.contains(desired), ids.contains(modelIDs[desired]) else { return false }
+        let rows = IndexSet(ids.compactMap(modelIDs.firstIndex(of:)))
+        guard rows.count > 1 else { return false }
+        guard rows != tableView.selectedRowIndexes else { return true }
+        isSyncingSelection = true
+        // The shown sheet is the one the selection was last added to.
+        tableView.selectRowIndexes(rows.subtracting(IndexSet(integer: desired)), byExtendingSelection: false)
+        tableView.selectRowIndexes(IndexSet(integer: desired), byExtendingSelection: true)
+        isSyncingSelection = false
+        updateActions(selection: desired)
+        return true
+    }
+
     private func syncSelection(_ desiredSelection: Int) {
-        guard tableView.selectedRow != desiredSelection else { return }
+        // A sheet of the selection that is shown leaves the selection as it is.
+        guard isGroup ? !tableView.selectedRowIndexes.contains(desiredSelection) : tableView.selectedRow != desiredSelection else { return }
         isSyncingSelection = true
         if desiredSelection >= 0 {
             tableView.selectRowIndexes(IndexSet(integer: desiredSelection), byExtendingSelection: false)
@@ -579,19 +679,20 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func selectRowFromKeyboard(_ index: Int) {
         guard items.indices.contains(index) else { return }
-        if tableView.selectedRow != index {
+        if tableView.selectedRowIndexes != IndexSet(integer: index) {
             isSyncingSelection = true
             tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             isSyncingSelection = false
         }
         tableView.scrollRowToVisible(index)
+        updateActions(selection: index)
         onSelect?(index)
     }
 
     private func activateTile(at index: Int, itemID: UUID) {
         guard items.indices.contains(index), items[index].id == itemID else { return }
         tableView.scrollRowToVisible(index)
-        if tableView.selectedRow != index {
+        if tableView.selectedRowIndexes != IndexSet(integer: index) {
             isSyncingSelection = true
             tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             isSyncingSelection = false
@@ -787,9 +888,20 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         rowHeight(for: row)
     }
 
+    /// The cover is no spread: it is selected alone.
+    func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+        proposed.count > 1 ? proposed.filteredIndexSet { !isCover(at: $0) } : proposed
+    }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncingSelection else { return }
-        let row = tableView.selectedRow
+        newRows = []
+        // Select All goes past the question above.
+        if isGroup, let cover = tableView.selectedRowIndexes.first(where: isCover(at:)) { return tableView.deselectRow(cover) }
+        var row = tableView.selectedRow
+        if tableView.selectedRowIndexes.isEmpty, items.indices.contains(lastSyncedSelection) { return syncSelection(lastSyncedSelection) }
+        // After Select All the shown sheet stays.
+        if isGroup, tableView.selectedRowIndexes.contains(lastSyncedSelection), tableView.selectedRowIndexes.count >= items.count - 1 { row = lastSyncedSelection }
         updateActions(selection: row)
         guard items.indices.contains(row) else { return }
         onSelect?(row)
@@ -818,6 +930,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
         let accessibilityHelp = hints.isEmpty ? "Sheet \(row + 1) of \(items.count)." : hints.joined(separator: " ")
 
+        cell.mark = mark(of: row)
         cell.configure(
             index: row,
             item: item,
@@ -887,8 +1000,14 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         guard modifiers.isEmpty || modifiers == [.shift] else { return false }
+        // With Shift the list extends its selection.
+        if modifiers == [.shift], tableView.allowsMultipleSelection { return false }
         // Delete, as the Electron list's Backspace does, and forward Delete.
         if modifiers.isEmpty, keyCode == 51 || keyCode == 117 {
+            if isGroup {
+                runAction("delete")
+                return true
+            }
             if let selected = validSelection(), canDelete(at: selected) {
                 onAction?("delete", selected)
                 return true
@@ -956,26 +1075,33 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Quick actions
 
     /// The selected sheet's quick action (the "Spreads" row's buttons, the context menu, the Delete key).
-    private func runAction(_ op: String) {
+    func runAction(_ op: String) {
         if op == "add", canStartBook, !isBusy { onAction?(op, 0); return }
         guard !isBusy, let selected = validSelection() else { return }
-        let acts = modelActions.indices.contains(selected) ? modelActions[selected] : SidebarSheetActions.none
+        let acts = actions(for: selected)
         let allowed: Bool
         switch op {
         case "add": allowed = acts.add
         case "duplicate": allowed = acts.duplicate
         case "delete": allowed = acts.delete
+        case "up": allowed = acts.up
+        case "down": allowed = acts.down
         case "start": allowed = acts.start
         case "end": allowed = acts.end
         default: allowed = false
         }
         guard allowed else { return }
-        onAction?(op, selected)
+        if isGroup, op != "add" { onGroupAction?(op, selectedIDs) } else { onAction?(op, selected) }
     }
 
     /// Moves the selected sheet one row, the ⌥⌘↑/↓ path the Move Up and Move Down buttons share.
     func moveSelection(by direction: Int) {
         guard !isBusy, let selected = validSelection() else { return }
+        if isGroup {
+            let op = direction < 0 ? "up" : "down", acts = actions(for: selected)
+            if direction < 0 ? acts.up : acts.down { onGroupAction?(op, selectedIDs) } else { NSSound.beep() }
+            return
+        }
         let destination = selected + direction
         guard items.indices.contains(destination) else { NSSound.beep(); return }
         if canMove(from: selected, to: destination) {
@@ -1010,10 +1136,16 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard items.indices.contains(row), !isCover(at: row) else { return nil }
         // A right click selects the row first, as a left click does, so the menu always acts on the sheet
         // under the pointer.
-        if tableView.selectedRow != row {
+        if !tableView.selectedRowIndexes.contains(row) {
             selectRowFromKeyboard(row)
+        } else if tableView.selectedRow != row {
+            // Within a selection the sheet under the pointer is shown, and the selection stays.
+            isSyncingSelection = true
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
+            isSyncingSelection = false
+            onSelect?(row)
         }
-        let acts = modelActions.indices.contains(row) ? modelActions[row] : SidebarSheetActions.none
+        let acts = actions(for: row)
         let menu = NSMenu(title: "Spread")
         menu.autoenablesItems = false
         func item(_ title: String, action: Selector, enabled: Bool, keyEquivalent: String = "") {
@@ -1022,17 +1154,17 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             entry.isEnabled = enabled
         }
         item("New Spread", action: #selector(addButtonPressed), enabled: !isBusy && acts.add)
-        item("Duplicate Spread", action: #selector(duplicateButtonPressed), enabled: !isBusy && acts.duplicate)
+        item(spreadTitle("Duplicate"), action: #selector(duplicateButtonPressed), enabled: !isBusy && acts.duplicate)
         menu.addItem(.separator())
         item("Move Up", action: #selector(upButtonPressed), enabled: !isBusy && acts.up)
         item("Move Down", action: #selector(downButtonPressed), enabled: !isBusy && acts.down)
         item("Move to Start", action: #selector(startMenuPressed), enabled: !isBusy && acts.start)
         item("Move to End", action: #selector(endMenuPressed), enabled: !isBusy && acts.end)
-        if canSwap(at: row) {
+        if canSwap(at: row), !isGroup {
             item("Swap Pages", action: #selector(swapPagesPressed), enabled: true)
         }
         let layouts = modelLayouts.indices.contains(row) ? modelLayouts[row] : SidebarSheetLayouts.none
-        if layouts.choices.count > 1 {
+        if layouts.choices.count > 1, !isGroup {
             menu.addItem(.separator())
             let parent = menu.addItem(withTitle: "Change Layout", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: "Change Layout")
@@ -1046,9 +1178,18 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
             parent.submenu = submenu
         }
+        if mark(of: row) != nil {
+            menu.addItem(.separator())
+            item("Check This Spread", action: #selector(checkSpreadPressed), enabled: true)
+        }
         menu.addItem(.separator())
-        item("Delete Spread", action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
+        item(spreadTitle("Delete"), action: #selector(deleteButtonPressed), enabled: !isBusy && acts.delete)
         return menu
+    }
+
+    @objc private func checkSpreadPressed() {
+        guard let selected = validSelection(), modelIDs.indices.contains(selected) else { return }
+        onCheck?(modelIDs[selected])
     }
 
     @objc private func swapPagesPressed() {
@@ -1059,7 +1200,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Drag source
 
     private func makeDragContext(forRow row: Int) -> DragContext? {
-        guard !isBusy, items.indices.contains(row) else { return nil }
+        // Several selected spreads are not dragged together, as in the Electron app.
+        guard !isBusy, items.indices.contains(row), !(isGroup && tableView.selectedRowIndexes.contains(row)) else { return nil }
         let cover = isCover(at: row)
         let swappable = isSwappable(at: row) && !cover
         let movable = isMovable(at: row) && !cover
@@ -1593,6 +1735,19 @@ private final class SidebarTileCell: NSTableCellView {
     private var artworkSize: NSSize = .zero
     private var itemID: UUID?
     private var onActivate: (() -> Void)?
+    private let dot = NSImageView()
+    private var isCompact = false
+    private var spoken = ""
+    var mark: BookCheckRow.Level? { didSet { if oldValue != mark { showMark() } } }
+
+    /// Before the pages, or on the picture where the rail has no words.
+    private func showMark() {
+        dot.isHidden = mark == nil || isCompact
+        dot.contentTintColor = mark == .error ? .systemRed : .systemOrange
+        thumbnailView.mark = isCompact ? mark : nil
+        let found = mark.map { $0 == .error ? ", has errors" : ", has warnings" } ?? ""
+        setAccessibilityLabel(spoken + found)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1624,6 +1779,10 @@ private final class SidebarTileCell: NSTableCellView {
             label.usesSingleLineMode = true
             labelStack.addArrangedSubview(label)
         }
+        dot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 7, weight: .regular))
+        dot.setContentHuggingPriority(.required, for: .horizontal)
+        dot.isHidden = true
+        labelStack.insertArrangedSubview(dot, at: 0)
         labelStack.orientation = .horizontal
         labelStack.alignment = .firstBaseline
         labelStack.spacing = 5
@@ -1659,7 +1818,8 @@ private final class SidebarTileCell: NSTableCellView {
         subtitleLabel.stringValue = subtitle ?? ""
         subtitleLabel.isHidden = (subtitle ?? "").isEmpty
 
-        setAccessibilityLabel(accessibilityLabel)
+        (isCompact, spoken) = (compact, accessibilityLabel)
+        showMark()
         setAccessibilityHelp(accessibilityHelp)
         setAccessibilityIdentifier("sidebar.sheet.\(index)")
         // The rail has no labels: there the tooltip names the sheet.
@@ -1720,6 +1880,9 @@ private final class SidebarThumbnailView: NSView {
     }
     var swapSide: SidebarPageSide? {
         didSet { if oldValue != swapSide { needsDisplay = true } }
+    }
+    var mark: BookCheckRow.Level? {
+        didSet { if oldValue != mark { needsDisplay = true } }
     }
     var isDraggingSource = false {
         didSet { if oldValue != isDraggingSource { needsDisplay = true } }
@@ -1794,6 +1957,14 @@ private final class SidebarThumbnailView: NSView {
             if let icon = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil) {
                 drawSymbol(icon, pointSize: 11, weight: .semibold, color: .controlAccentColor, in: circle.insetBy(dx: 4, dy: 4))
             }
+        }
+
+        if let mark {
+            let circle = NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 10, y: 3, width: 7, height: 7))
+            (mark == .error ? NSColor.systemRed : .systemOrange).setFill()
+            circle.fill()
+            NSColor.white.withAlphaComponent(0.8).setStroke()
+            circle.stroke(width: 1)
         }
 
         // A page may be as light, or as dark, as what is behind it.

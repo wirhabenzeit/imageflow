@@ -1,0 +1,143 @@
+import AppKit
+
+/// A guide over a sheet, in parts of it, as the page works them out (src/canvas-guides.ts).
+struct SheetGuide: Equatable {
+    enum Kind: String { case trim, safe, fold, avoid }
+    let kind: Kind, rect: CGRect
+}
+
+/// The guides of one sheet, over its picture and over the live editor alike.
+final class SheetGuidesView: NSView {
+    var guides: [SheetGuide] = [] { didSet { if oldValue != guides { needsDisplay = true } } }
+    /// How much the canvas is magnified: the lines keep their width on screen.
+    var magnification: CGFloat = 1 { didSet { if oldValue != magnification { needsDisplay = true } } }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// As `.trim-guide`, `.safe-guide` and `.cover-fold-avoidance` of src/styles.css.
+    private static let trim = NSColor(srgbRed: 0xe3 / 255, green: 0x55 / 255, blue: 0x63 / 255, alpha: 1)
+    private static let safe = NSColor(srgbRed: 0x1d / 255, green: 0x98 / 255, blue: 0x7d / 255, alpha: 1)
+    private static let avoid = NSColor(srgbRed: 0xd9 / 255, green: 0xae / 255, blue: 0x19 / 255, alpha: 0.17)
+
+    override func draw(_ dirtyRect: NSRect) {
+        let line = 1 / max(magnification, 0.01)
+        for guide in guides {
+            let rect = NSRect(x: guide.rect.minX * bounds.width, y: guide.rect.minY * bounds.height, width: guide.rect.width * bounds.width, height: guide.rect.height * bounds.height)
+            switch guide.kind {
+            case .avoid:
+                Self.avoid.setFill()
+                rect.fill(using: .sourceOver)
+            case .fold:
+                Self.trim.setFill()
+                NSRect(x: rect.minX - line / 2, y: rect.minY, width: line, height: rect.height).fill()
+            case .trim, .safe:
+                let path = NSBezierPath(rect: rect)
+                path.lineWidth = line
+                if guide.kind == .safe { path.setLineDash([4 * line, 3 * line], count: 2, phase: 0) }
+                (guide.kind == .safe ? Self.safe : Self.trim).setStroke()
+                path.stroke()
+            }
+        }
+    }
+}
+
+/// What the pointer is over on a sheet that is not being edited: the sheet or its page, and the box.
+final class SheetHoverView: NSView {
+    struct Hover: Equatable {
+        /// In the document's coordinates.
+        var sheet: CGRect
+        var box: CGRect?
+    }
+    static let outset: CGFloat = 4
+    var hover: Hover? {
+        didSet {
+            guard oldValue != hover else { return }
+            isHidden = hover == nil
+            guard let hover else { return }
+            frame = hover.sheet.insetBy(dx: -Self.outset, dy: -Self.outset)
+            needsDisplay = true
+        }
+    }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let hover else { return }
+        let accent = NSColor.controlAccentColor
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+        outline.lineWidth = 1.5
+        accent.withAlphaComponent(0.45).setStroke()
+        outline.stroke()
+        if let box = hover.box {
+            let path = NSBezierPath(rect: box.offsetBy(dx: -frame.minX, dy: -frame.minY))
+            path.lineWidth = 1.5
+            accent.withAlphaComponent(0.7).setStroke()
+            path.stroke()
+        }
+    }
+}
+
+extension SheetDocumentView {
+    /// Gives each sheet that is in or near view its guides. Views come and go only as sheets do, so a scroll draws nothing.
+    func placeGuides() {
+        let magnification = enclosingScrollView?.magnification ?? 1
+        var wanted: [Int: [SheetGuide]] = [:]
+        if showsGuides, !sheetFrames.isEmpty, !isAnimatingReorder {
+            let near = visibleRect.insetBy(dx: 0, dy: -visibleRect.height / 2)
+            for index in sheetFrames.indices where sheetFrames[index].width > 0 && sheetFrames[index].intersects(near) {
+                let guides = index == coverIndex ? coverGuides : spreadGuides
+                if !guides.isEmpty { wanted[index] = guides }
+            }
+        }
+        for (index, view) in guideViews where wanted[index] == nil {
+            view.removeFromSuperview()
+            guideViews[index] = nil
+        }
+        for (index, guides) in wanted {
+            let view = guideViews[index] ?? SheetGuidesView()
+            guideViews[index] = view
+            view.guides = guides
+            view.magnification = magnification
+            if view.frame != sheetFrames[index] {
+                view.frame = sheetFrames[index]
+                view.needsDisplay = true
+            }
+        }
+        orderOverlays()
+    }
+
+    /// Over the live editor, which may have come since: the guides, the hover, the selected page, a drop.
+    func orderOverlays() {
+        let overlays: [NSView] = guideViews.keys.sorted().compactMap { guideViews[$0] } + [hoverView, pageOutlineView, dropOutline].compactMap { $0 }
+        guard !overlays.isEmpty, subviews.suffix(overlays.count).map(ObjectIdentifier.init) != overlays.map(ObjectIdentifier.init) else { return }
+        for view in overlays { addSubview(view, positioned: .above, relativeTo: nil) }
+    }
+
+    /// The sheet under a point, or none.
+    func sheetIndex(at point: CGPoint) -> Int? {
+        sheetFrames.firstIndex { $0.contains(point) }.flatMap { $0 < sheets.count ? $0 : nil }
+    }
+
+    /// The outline follows the pointer over the sheets other than the selected one, which its editor marks itself.
+    func hover(at point: CGPoint?) {
+        guard let point, let index = sheetIndex(at: point), index != selection else {
+            hoverView?.hover = nil
+            return
+        }
+        var sheet = sheetFrames[index]
+        let at = CGPoint(x: (point.x - sheet.minX) / sheet.width, y: (point.y - sheet.minY) / sheet.height)
+        let box = boxUnder?(index, at).map { CGRect(x: sheet.minX + $0.minX * sheet.width, y: sheet.minY + $0.minY * sheet.height, width: $0.width * sheet.width, height: $0.height * sheet.height) }
+        // Each page with a layout of its own is what a click selects.
+        if isSplit?(index) == true {
+            sheet.size.width /= 2
+            if at.x >= 0.5 { sheet.origin.x += sheet.width }
+        }
+        let view = hoverView ?? SheetHoverView()
+        if hoverView == nil {
+            hoverView = view
+            addSubview(view)
+        }
+        view.hover = .init(sheet: sheet, box: box)
+        orderOverlays()
+    }
+}

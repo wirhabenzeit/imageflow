@@ -7,47 +7,6 @@ import XCTest
 @MainActor
 final class UITests: XCTestCase {
 
-    func testFindingsStateStepperAndSummary() {
-        let p1 = BookFindingPlace(spread: "s1", place: "Pages 2–3")
-        let p2 = BookFindingPlace(spread: "s2", page: "right", place: "Pages 4–5")
-        let findings = [
-            BookFinding(severity: .error, message: "Missing photo", count: 2, places: [p1, p2]),
-            BookFinding(severity: .warning, message: "Low resolution", count: 1, places: []),
-        ]
-        var visited: [(BookFindingPlace, Bool)] = []
-        let state = FindingsState(findings: findings) { visited.append(($0, $1)) }
-
-        XCTAssertEqual(state.summary, "2 errors · 1 warning")
-        XCTAssertEqual(state.stepCount, 3)
-        XCTAssertEqual(state.positionText, "")
-
-        state.step(forward: true)
-        XCTAssertEqual(state.positionText, "1 of 3")
-        XCTAssertEqual(visited.last?.0, p1)
-        XCTAssertEqual(visited.last?.1, false)
-
-        state.step(forward: true)
-        XCTAssertEqual(state.positionText, "2 of 3")
-        XCTAssertEqual(visited.last?.0, p2)
-
-        state.step(forward: false)
-        XCTAssertEqual(state.positionText, "1 of 3")
-
-        // It stops at both ends.
-        XCTAssertFalse(state.canStepBack)
-        let before = visited.count
-        state.step(forward: false)
-        XCTAssertEqual(state.positionText, "1 of 3")
-        XCTAssertEqual(visited.count, before)
-        for _ in 0..<5 { state.step(forward: true) }
-        XCTAssertEqual(state.positionText, "3 of 3")
-        XCTAssertFalse(state.canStepForward)
-
-        state.goToFirstPlace()
-        XCTAssertEqual(visited.last?.0, p1)
-        XCTAssertEqual(visited.last?.1, true)
-    }
-
     func testEditBarControllerCropTextAndSchemaOverflow() {
         let controller = EditBarController()
         var commands: [EditBarCommand] = []

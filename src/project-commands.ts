@@ -973,7 +973,7 @@ function inBookOrder(ids: ReadonlySet<string>, before: SpreadState[], after: Spr
 }
 
 // The spreads kept by the batch whose page numbers changed while their content did not.
-function renumberedSpreads(before: SpreadState[], beforeFormat: Pick<PrintFormat, 'label' | 'structure'>, after: SpreadState[],
+export function renumberedSpreads(before: SpreadState[], beforeFormat: Pick<PrintFormat, 'label' | 'structure'>, after: SpreadState[],
   afterFormat: Pick<PrintFormat, 'label' | 'structure'>, layouts: TemplateInfo['spreads'], affected: ReadonlySet<string>) {
   const pagesOf = (spreads: SpreadState[], format: Pick<PrintFormat, 'label' | 'structure'>) => {
     const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, layouts)), format).spreads;

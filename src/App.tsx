@@ -13,6 +13,7 @@ import { coverLayoutsFor, coverPlaceholderHeight, resolveCover } from './cover';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from './default-cover';
 import { sheetTemplate } from './cover-sheet';
 import { CoverGuides } from './CoverGuides';
+import { coverGuides, spreadGuides } from './canvas-guides';
 import type { PageSide } from './project';
 import { layoutFootprint, shownLayoutStates } from './layouts';
 import { CanvasHover } from './CanvasHover';
@@ -550,6 +551,10 @@ export function App() {
   const coverLabel = coverGeometry ? 'Cover' + (coverDefinition ? ' · ' + coverDefinition.label : ' · Choose a layout') + ' · ' +
     [coverGeometry.geometry.sheet.width, coverGeometry.geometry.sheet.height].map((mm) => Number(mm.toFixed(1))).join(' × ') + ' mm' +
     (coverGeometry.status === 'provisional' ? ' · draft size for ' + coverGeometry.previewPages + ' pages' : '') : 'Cover';
+  // The native app draws the guides itself, over every sheet of its canvas.
+  useEffect(() => {
+    if (format) api?.hostWindow?.canvasInfo({ spread: spreadGuides(format), cover: coverGeometry && coverDefinition ? coverGuides(coverGeometry.geometry) : [], coverLabel });
+  }, [format, coverGeometry, coverDefinition, coverLabel]);
   const selectionSide = pageSelectionSide(sequence?.spreads[index]?.page ?? {}, selectedSide ?? selectedPage);
   const pageLabels = spreads.map((_, i) => pageLabel(sequence?.spreads[i]?.page ?? {}));
   const reloadBlocks = !!reload && !(quietReload && typeof reload !== 'object');
@@ -3114,6 +3119,7 @@ export function App() {
       select(spread, false, page);
       return true;
     },
+    showFinding: (finding) => { setFound(finding); return true; },
     dispose: disposeEmbeddedEditor,
   };
   useEffect(() => { notifyEmbeddedWaiters(); });
@@ -3131,6 +3137,7 @@ export function App() {
       reload: (revision) => embeddedActionsRef.current!.reload(revision),
       openEditor: (request) => embeddedActionsRef.current!.openEditor(request),
       selectPage: (spread, page) => embeddedActionsRef.current!.selectPage(spread, page),
+      showFinding: (finding) => embeddedActionsRef.current!.showFinding(finding),
       dispose: () => embeddedActionsRef.current!.dispose(),
     };
     embeddedGlobalRef.current = editor;
