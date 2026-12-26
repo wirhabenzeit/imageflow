@@ -93,7 +93,7 @@ extension SyncEngine {
 
     /// Takes a merge with the one version of the remote into the book, which has last synced that version then; what else is in it counts as edits since.
     private func take(_ merged: BookVersion, joinedWith tip: CommitHeader, _ blob: StateBlob, _ local: LocalBook, _ synced: SyncedRecord, _ outcome: inout SyncOutcome) async throws -> Bool {
-        let photos = merged.photos, changedHere = changedHere(local, synced, photos: photos)
+        let photos = merged.photos, changedHere = changedHere(local, synced, blob, photos: photos)
         var version = StagedVersion(try SyncedSnapshot(merged), basedOn: local.revision,
                                     record: SyncedRecord(tip, revision: try blob.revision(for: tip), facts: blob.facts, local: local, before: synced, photos: photos, ahead: changedHere))
         version.stateRevision = try merged.revision()

@@ -321,6 +321,10 @@ public actor SyncEngine {
             }
         }
 
+        if let last = synced, let caughtUp = await caughtUp(local, last) {
+            synced = caughtUp
+            if !isLook { try await session.change(syncRecord: .synced(caughtUp)) }
+        }
         let knowsMore = synced.map { local.observed.areAhead(of: $0.synced) } ?? false
         let decision = SyncDecision.make(isPullInProgress: false, tips: tips, commits: commits, lastSynced: synced?.synced, revision: local.revision,
                                          betaMergeRevision: local.state.betaMergeRevision, isAhead: knowsMore)

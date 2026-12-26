@@ -354,6 +354,10 @@ extension SyncEngine {
         guard let synced else { return }
         var noted = synced
         for (id, file) in local.pictures.files where synced.photoDigests[id] == file.digest && synced.localDigests[id] != nil { noted.localDigests[id] = file.digest }
+        // A photo of a library is compared from here on with what this Mac sees of it now, where it sees it for the first time, or as the version has it: without that the first edit in
+        // the library here would not count as one.
+        let observed = local.observed
+        for (id, key) in observed.keys where synced.localKeys[id.text] == nil || synced.photoDigests[id.text] == observed.digests[id] { noted.localKeys[id.text] = key }
         if noted != synced { try await session.change(syncRecord: .synced(noted)) }
     }
 }

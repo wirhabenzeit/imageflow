@@ -650,8 +650,8 @@ from a stored file. Whether a picture changed is told by its library's content r
 So the first time an updated Mac opens a book whose previews Electron made, nothing is fetched, recorded or uploaded for
 them; only edits from then on make previews with ImageIO. When two updated Macs sync that book, both hold the same
 digests and there is nothing to send. An edit in a shared library reaches both, each makes its own preview, and their
-digests may differ. **Sync must call `PictureDigest.sameContent` before the native app syncs**, to see that both facts are
-of the same content and take the other Mac's. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
+digests may differ. Sync compares the content revisions (`PushedFacts.haveSameContent`): if both facts are of the same content of the same
+picture, the version that is on the remote keeps its fact and its preview, this Mac takes them, and nothing goes up. Without a content revision on both sides the digests are compared. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
 
 Two costs. A preview remade under rule 2 does not have the bytes a snapshot recorded: should the remote lose that
 preview, this Mac cannot put it back as it was, and its next push uploads its own. And an edit that moves the content
@@ -1938,12 +1938,11 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - An older original is replaced only once it is on the remote. Electron removes it without looking. It also compares the file again after moving it aside.
 - The sync record of a downloaded book is there before the book has its name. Electron writes it after; a crash in between leaves a book that does not sync.
 - A cover that is out of date is not sent, also when the remote has none. Electron notes which covers it has offered; here nothing is noted.
+- Two Macs that each made a preview of the same edit in a library send one (#587). Electron compares the digests, and sends both, one after the other.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
 **Not here:** when to sync ([the scheduler](#when-books-sync)); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
-A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. Copies of linked files (`mirror`) are sent, and not taken in, also not for a downloaded book. Previews of one picture made by the two apps
-differ, and are not matched.
-
+A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals. 
 One engine per book and session: two would send the same edits twice.
 
 For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last

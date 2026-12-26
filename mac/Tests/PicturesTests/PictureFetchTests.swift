@@ -174,17 +174,6 @@ final class PictureDigestTests: LibraryTestCase {
         XCTAssertEqual(refreshed.change, .content)
         XCTAssertEqual(refreshed.fact.digest, PictureHash.sha256(try XCTUnwrap(previews.bytes(refreshed.fact.digest))))
     }
-
-    func testTwoMacsAgreeByContentNotByDigest() throws {
-        func fact(_ digest: String, _ content: String?) -> PictureFact {
-            PictureFact(digest: String(repeating: digest, count: 64), facts: .init(width: 3, height: 2), revisions: content.map { .init(revision: "r" + digest, contentRevision: $0) }, verified: "")
-        }
-        XCTAssertTrue(PictureDigest.sameContent(fact("a", "c1"), fact("b", "c1")))
-        XCTAssertFalse(PictureDigest.sameContent(fact("a", "c1"), fact("b", "c2")))
-        // A file photo's digest is its content.
-        XCTAssertTrue(PictureDigest.sameContent(fact("a", nil), fact("a", nil)))
-        XCTAssertFalse(PictureDigest.sameContent(fact("a", nil), fact("b", nil)))
-    }
 }
 
 final class PictureFetchTests: LibraryTestCase {
