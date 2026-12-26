@@ -12,7 +12,8 @@ struct BookCopy {
     /// A hidden folder beside its place, in which the copy is made. Electron names its own so, too.
     static let prefix = ".imageflow-create-"
 
-    func write(to url: URL, approvals: Data?, _ locations: BookLocations) throws {
+    /// `sync`: what the record of its sync begins with (`SyncRecord.ofCopy`).
+    func write(to url: URL, approvals: Data?, sync: Data? = nil, _ locations: BookLocations) throws {
         let parent = try BookFiles.realPath(url.deletingLastPathComponent().path)
         let target = parent + "/" + url.lastPathComponent
         if let source, (parent + "/").hasPrefix(source + "/") { throw BookError.invalidChange("A book cannot be copied into itself.") }
@@ -21,7 +22,7 @@ struct BookCopy {
         try BookFiles.makeNewFolder(staged, mode: 0o755)
         var state: StateFolder?
         do {
-            let (made, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: approvals, locations)
+            let (made, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: approvals, sync: sync, locations)
             defer { withExtendedLifetime(lock) {} }
             state = made
             if let source {

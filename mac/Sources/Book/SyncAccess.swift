@@ -56,12 +56,22 @@ public struct SyncRecord: Equatable, Sendable {
         /// The user has not been told yet.
         public let atOpen: Bool?
     }
+    /// The book that this one is a copy of, and the originals it had last synced: they need not be uploaded again for the copy, only copied on the remote.
+    public struct CopySource: Codable, Equatable, Sendable {
+        public struct Original: Codable, Equatable, Sendable { public let digest: String, ext: String }
+        public let bookId: String, remoteId: String
+        /// By photo.
+        public let originals: [String: Original]
+    }
     public var remoteID: String?, isEnabled: Bool?
     /// Whose remote it is, where the storage has accounts (`SyncStorage.ready`). Electron does not write it.
     public var account: String?
     public var startsWith: String?
     public var lastSynced: SyncedRecord?
     public var abandoned: Abandoned?
+    /// Only for the remote it names (`copySource`). It goes once the copy has these originals.
+    public var copiedFrom: CopySource?
+    public var copySource: CopySource? { copiedFrom.flatMap { $0.remoteId == remoteID ? $0 : nil } }
 
     public enum Change: Sendable {
         /// The book syncs with this remote from now on, which is this account's.
@@ -74,6 +84,8 @@ public struct SyncRecord: Equatable, Sendable {
         case synced(SyncedRecord)
         /// The user was told of the pull that was given up.
         case toldOfAbandoned
+        /// The remote has the originals of `copiedFrom` for this book, too.
+        case tookOriginals
     }
 
     /// nil when there is none. Throws for one that is damaged, or of a newer version: the book does not sync then.
@@ -88,13 +100,30 @@ public struct SyncRecord: Equatable, Sendable {
         if let version = JSONObject(bytes)?.number("version"), version > 1 {
             throw BookError.unreadable(file: "sync.json", reason: "A newer version of ImageFlow wrote this book’s sync record.")
         }
+        // Without it the originals are uploaded: a damaged one is no reason not to sync.
+        struct Copied: Decodable { let copiedFrom: CopySource? }
+        let copied = (try? JSONDecoder().decode(Copied.self, from: bytes))?.copiedFrom
         guard let file = try? JSONDecoder().decode(File.self, from: bytes), file.version == 1 else { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
         let synced = file.lastSynced.map {
             SyncedRecord(commitId: $0.commitId, bookId: $0.bookId, bookStateRevision: $0.bookStateRevision, stateDigest: $0.stateDigest, photoDigests: $0.photoDigests,
                          localDigests: $0.localDigests ?? [:], localKeys: $0.localKeys ?? [:], localProps: PullPlan.marks(of: bytes, in: state))
         }
         if let synced, !synced.isWellFormed { throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.") }
-        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, account: file.account, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned)
+        return SyncRecord(remoteID: file.remoteId, isEnabled: file.enabled, account: file.account, startsWith: file.startWith, lastSynced: synced, abandoned: file.abandoned, copiedFrom: copied)
+    }
+
+    /// What the record of a copy of this book begins with, as this Mac knows it without the remote; nil for a book that does not sync, or has synced no originals.
+    static func ofCopy(of documents: [String: Data], in state: StateFolder) -> Data? {
+        guard let record = try? read(state), record.isEnabled != false, let remoteID = record.remoteID, let synced = record.lastSynced,
+              let bookID = synced.bookId ?? documents[BookPath.project].flatMap(BookFormat.id), let photos = documents[BookPath.photos].flatMap(JSONObject.init) else { return nil }
+        var originals: [String: CopySource.Original] = [:]
+        for (id, digest) in synced.photoDigests {
+            guard let photo = photos.object(id), !photo.isTrue("linked"), let path = photo.string("path"), path.hasPrefix("photos/") else { continue }
+            let name = path.split(separator: "/").last ?? "", ext = name.lastIndex(of: ".").map { name[$0...].lowercased() } ?? ""
+            originals[id] = CopySource.Original(digest: digest, ext: ext)
+        }
+        guard !originals.isEmpty, let source = try? JSONEncoder().encode(CopySource(bookId: bookID, remoteId: remoteID, originals: originals)) else { return nil }
+        return try? PullPlan.changing(nil, setting: ("copiedFrom", source), removing: [])
     }
 
     /// The disk has the change when this returns; when it throws, there is the old record or the new one.
@@ -122,6 +151,9 @@ public struct SyncRecord: Equatable, Sendable {
             guard let abandoned = file.flatMap(JSONObject.init)?.object("abandoned"), abandoned.has("atOpen") else { return }
             let told = PullPlan.object(abandoned.ordered.filter { $0.key != "atOpen" })
             try PullPlan.store(PullPlan.changing(file, setting: ("abandoned", told), removing: []), marks: PullPlan.marks(of: file, in: state), in: state)
+        case .tookOriginals:
+            guard let file, let record = JSONObject(file), record.has("copiedFrom") else { return }
+            try PullPlan.store(PullPlan.changing(file, setting: ("version", Data("1".utf8)), removing: ["copiedFrom"]), marks: PullPlan.marks(of: file, in: state), in: state)
         }
     }
 }

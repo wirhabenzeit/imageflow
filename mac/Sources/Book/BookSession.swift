@@ -1361,6 +1361,7 @@ public actor BookSession {
 
     /// Writes a copy of the book, with its unsaved edits, to a place where nothing is yet: Duplicate and Save As. The copy
     /// is a book of its own, with a new `bookId`. It keeps what the user allowed this one, and does not sync.
+    /// Its record says where the originals are that this one has synced (`SyncRecord.CopySource`).
     public func copy(to url: URL) async throws {
         await editsAskedFor()
         try await withFiles { try await writeCopy(to: url) }
@@ -1377,10 +1378,11 @@ public actor BookSession {
         let (folder, documents, coordination, locations, state) = (try await locate(), snapshot.documents, self.coordination, self.locations, self.state)
         let approvals = try await currentApprovals()
         try await offMain {
+            let sync = state.flatMap { SyncRecord.ofCopy(of: documents, in: $0) }
             try coordination.read(folder) { source in
                 // A reader does not take part in the pull of the session that edits the book.
                 try PullSign.check(source.path, state: state, locations)
-                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, locations)
+                try BookCopy(source: source.path, documents: documents).write(to: url, approvals: approvals, sync: sync, locations)
             }
         }
     }

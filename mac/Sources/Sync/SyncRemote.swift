@@ -254,9 +254,12 @@ public actor SyncRemote {
     /// have it or cannot copy: the caller then uploads it.
     public func copy(_ blob: BlobKey, toBook bookID: String) async throws -> Bool {
         let target = try blob.inBook(bookID)
-        if try await has(target) { return true }
+        if lists(target) { return true }
         try refuseDeleted(bookID)
-        return store.features.contains(.copies) ? try await store.copy(blob.key, to: target.key) : false
+        // Before it is asked for the target: iCloud cannot copy, and to ask it for what is not there has a price (`lists`).
+        guard store.features.contains(.copies) else { return false }
+        if try await store.head(target.key) != nil { return true }
+        return try await store.copy(blob.key, to: target.key)
     }
 
     /// Deletes blobs that Clean Up found unused: originals, previews and covers only. The key index forgets them, so a later push uploads them again.

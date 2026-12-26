@@ -1297,7 +1297,8 @@ disk is not connected, it cannot be known and does not count.
 
 Limits: a clone of a whole disk has the same volume UUID, inodes and birth times, so its books count as the same folders. Only a
 clone or restore with an *older* version is noticed, and reported (`olderBook`); it uses the state all the same. A copy that was cut short by a crash is removed when the next
-book is opened. A copy made by `copy(to:)` does not yet note where its originals are in the sync store (1.0's `copiedFrom`).
+book is opened. A copy made by `copy(to:)` of a book that syncs begins with a `sync.json` that says where its originals
+are in the sync store (1.0's `copiedFrom`, `SyncRecord.CopySource`), and nothing else: it does not sync by itself.
 
 ### Changes from outside, and Undo
 
@@ -1867,6 +1868,10 @@ the outcome names the photos (`missingInCopies`). The Mac that sent the version 
 *Sending* (after each sync): the first original alone, then six at a time, each compared with its digest by the store. An error about one goes on with the others; a full store, a lost network or a deleted book ends it, and the outcome counts what is left.
 An older version than the one named is not sent. The listing is made anew each time, so what a clean-up removed goes up again; so do the previews and the cover that the latest version names, if this Mac has the very same. If it has others in their place, as pictures drawn again have other bytes, it notes that in memory, and the next sync sends a version that names its own. While one sync sends, another only counts what is left: whoever sees `originalsLeft` syncs again.
 
+*A duplicate.* The originals of a copy have keys of their own, but the remote has them already, under the book it was made from. The copy's `copiedFrom` names that book, its remote, and the originals that were last synced there. While the copy syncs with
+that same remote, its first version also names those that are not on this Mac, if they are the ones its facts are of, and `moveOriginals` has the store copy them. If it cannot (iCloud), a file that is here is uploaded, and one that is not is downloaded from the
+one book and uploaded to the other. One that the other book does not have (yet) waits for a later sync; it does not count as left, as this Mac has nothing to send. When all are there, `copiedFrom` goes; if that is cut off, the next sync finds them there.
+
 *If that sync is cut off* after it has stored its preview and before its commit, the latest version names other bytes than there are. A Mac that needs this preview goes without, counts it in `previewsLeft` and syncs on; *keep both* makes its copy without it.
 A Mac that has the picture finds it: it reads the previews that were stored after the version it had when it looked last, and its next version names what is there. **What remains:** until such a Mac syncs, the others lack the preview. One that gets the original only later, or that ends in the moment
 between taking in a version and looking, does not look back; if no other does, it stays so. The original is not affected, and `fetchOriginals` gets it.
@@ -1953,7 +1958,7 @@ It counts that week by `createdAt`, which is the clock of the Mac that sent the 
 - Two Macs that each made a preview of the same edit in a library send one (#587). Electron compares the digests, and sends both, one after the other.
 - A closed book also joins versions that have no conflict. Electron only sends or takes in.
 
-**Not here:** when to sync ([the scheduler](#when-books-sync)); copying originals inside the store for a duplicated book; how much a clean-up could free later; the template library.
+**Not here:** when to sync ([the scheduler](#when-books-sync)); how much a clean-up could free later; the template library.
 A commit does not say which Mac sent it, and the format stays: `SyncDivergence.Version.mac` and `mac(of:)` are known only when the version brought new originals.
 
 One engine per book and session: two would send the same edits twice.
@@ -1961,7 +1966,7 @@ One engine per book and session: two would send the same edits twice.
 For the scheduler: with `Options.movesOriginals` off, a sync returns once the book is there, and `moveOriginals()` does the rest beside the next syncs. `hasEdits()` compares the book with the version last synced without asking the remote. A `sync()` that meets the divergence it found last
 returns it without reading or merging anything again; the ID names all it was made of. `leftError` says why originals were left, as an error and not only as text.
 
-`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
+`SyncEngineTests`, `SyncEngineCrashTests`, `SyncOriginalsTests`, `SyncCopiedBookTests`, `BookDownloadTests`, `ClosedBookTests` and `CleanUpTests` have one to four Macs, each with its own session, state and `SyncRemote`, over one store; `WatchedStore` cuts them off at any request. `ElectronBookTests` takes turns with Electron's own engine over a folder
 (`Fixtures/electron-book`, made by `node mac/Tests/SyncTests/Fixtures/make-electron-book.mjs`); its second half needs node and `node_modules`.
 
 ## When books sync

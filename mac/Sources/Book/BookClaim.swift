@@ -328,11 +328,12 @@ struct BookClaim: Sendable {
 
     /// State for a copy that `BookCopy` begins in the hidden folder `staged`, and the lock that says it is still at it. With
     /// its home known from the start, a copy of the copy cannot take its place, and what a crash leaves can be found.
-    static func begin(_ id: String, at target: String, in staged: String, approvals: Data?, _ locations: BookLocations) throws -> (StateFolder, FileLock) {
+    static func begin(_ id: String, at target: String, in staged: String, approvals: Data?, sync: Data? = nil, _ locations: BookLocations) throws -> (StateFolder, FileLock) {
         let turn = try turn(locations)
         defer { withExtendedLifetime(turn) {} }
         try BookClaim(target, locations).build(id) { folder in
             if let approvals { try put(approvals, folder, Self.approvals) }
+            if let sync { try put(sync, folder, PullPlan.recordName) }
             var home = BookHome(path: target, folder: try FolderIdentity(staged))
             home.creating = staged
             return home

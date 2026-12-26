@@ -145,18 +145,20 @@ extension SyncEngine {
         let observed = local.observed, marksChanged = observed.changedMarks(since: synced?.synced)
         let marks = Dictionary(local.pictures.marks.map { (ExactString($0.key), $0.value) }) { one, _ in one }
         let facts = PushedFacts.merged(photos: state.photos, here: local.facts, before: before?.facts ?? JObject(), changed: local.changedOriginals(since: synced), marks: marks, changedMarks: marksChanged)
-        let (originals, named) = names(local, facts, before)
+        let (originals, named) = names(local, facts, before, before == nil ? try await copiedOriginals(local.id) : nil)
         let snapshot = try state.snapshot(following: parents, assetsMeta: JObject([("version", .number(1)), ("assets", .object(facts))]), originals: originals, named: named.isEmpty ? nil : named,
                                           previews: try await sendPreviews(local, facts, before), mirror: MirrorReadings.merged(local.mirror, before: before?.mirror, keys: keys, mine: mine))
         return MadeSnapshot(blob: snapshot.blob, bytes: Data(snapshot.bytes), digest: snapshot.digest, marksSent: Set(facts.keys.map(ExactString.init)))
     }
 
     /// The originals that sync with the book. They are named, not sent: they follow the commit, and until one has arrived another Mac shows its preview.
-    private func names(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?) -> (OrderedMap<OriginalBlob>, OrderedMap<NamedOriginal>) {
+    /// The first version of a copy also names those that are only on the remote, in the book it is a copy of (`copied`): `moveOriginals` gets them from there.
+    private func names(_ local: LocalBook, _ facts: JObject, _ before: StateBlob?, _ copied: CopiedOriginals?) -> (OrderedMap<OriginalBlob>, OrderedMap<NamedOriginal>) {
         var originals = OrderedMap<OriginalBlob>(), named = OrderedMap<NamedOriginal>()
         for (id, ext) in PushedFacts.ownOriginals(local.state.photos) {
             let id = id.text, digest = facts.object(id)?.string("digest"), isHere = digest != nil && local.pictures.files[id]?.digest == digest
-            guard let original = isHere ? digest.map({ OriginalBlob(digest: $0, ext: ext) }) : before?.originals[id] else { continue }
+            let elsewhere = copied?.photos[id].flatMap { $0.digest == digest ? $0 : nil }
+            guard let original = isHere ? digest.map({ OriginalBlob(digest: $0, ext: ext) }) : before?.originals[id] ?? elsewhere else { continue }
             originals[id] = original
             // The version that was named before keeps when and where it was first.
             if let earlier = before?.named?[id], earlier.digest == original.digest { named[id] = earlier }
