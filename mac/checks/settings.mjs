@@ -23,7 +23,12 @@ const app = await launch({ source: null, env: { get IMAGEFLOW_FAKE_PHOTOS() { re
 } });
 try {
   const settings = (more = {}) => app.ask({ cmd: 'settings', ...more });
-  const says = (pane, text) => app.until(pane + ' says ' + text, async () => { const now = await settings(); assert.equal(now.pane, pane); return now.texts.some((one) => one.includes(text)) && now; }, 20);
+  const says = async (pane, text) => {
+    let now;
+    const said = async () => { now = await settings(); assert.equal(now.pane, pane); return now.texts.some((one) => one.includes(text)); };
+    await app.until(pane + ' says ' + text, said, 20).catch((error) => { throw new Error(error.message + '\nIt says: ' + now?.texts.join(' | ')); });
+    return now;
+  };
   const picture = async (name) => { if (out) { await new Promise((done) => setTimeout(done, 400)); await settings({ path: join(out, 'settings-' + name + '.png') }); } };
   await app.until('the app answers', () => settings().catch(() => undefined));
 
