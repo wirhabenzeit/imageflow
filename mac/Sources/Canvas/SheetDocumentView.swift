@@ -71,29 +71,33 @@ final class SheetDocumentView: NSView {
         return ensureRectVisible(rect)
     }
 
-    /// Scrolls `rect` minimally into view if no part of it is visible. Returns whether the viewport moves.
+    /// Scrolls `rect` minimally into view if no part of it is visible, or, with `whole`, if any part is not. What
+    /// lies under the toolbar is not visible. Returns whether the viewport moves.
     @discardableResult
-    func ensureRectVisible(_ rect: NSRect, padding: CGFloat = 0, animated: Bool = false) -> Bool {
+    func ensureRectVisible(_ rect: NSRect, padding: CGFloat = 0, whole: Bool = false, animated: Bool = false) -> Bool {
         guard let scrollView = enclosingScrollView else { return false }
         let clipView = scrollView.contentView
-        let visible = clipView.documentVisibleRect
+        let covered = clipView.documentVisibleRect
+        let visible = (scrollView as? CanvasScrollView)?.uncoveredRect ?? covered
         let target = rect.insetBy(dx: -padding, dy: -padding)
-        guard visible.width > 0, visible.height > 0, !target.isEmpty, !visible.intersects(target) else { return false }
+        guard visible.width > 0, visible.height > 0, !target.isEmpty,
+              whole ? !visible.contains(target) : !visible.intersects(target) else { return false }
         var origin = visible.origin
-        if target.minY >= visible.maxY {
+        if target.maxY > visible.maxY {
             origin.y = target.height >= visible.height ? target.minY : target.maxY - visible.height
-        } else if target.maxY <= visible.minY {
+        } else if target.minY < visible.minY {
             origin.y = target.height >= visible.height ? target.maxY - visible.height : target.minY
         }
-        if target.minX >= visible.maxX {
+        if target.maxX > visible.maxX {
             origin.x = target.width >= visible.width ? target.minX : target.maxX - visible.width
-        } else if target.maxX <= visible.minX {
+        } else if target.minX < visible.minX {
             origin.x = target.width >= visible.width ? target.maxX - visible.width : target.minX
         }
-        let constrained = clipView.constrainBoundsRect(CGRect(origin: origin, size: visible.size)).origin
-        guard abs(constrained.x - visible.origin.x) > 0.5 || abs(constrained.y - visible.origin.y) > 0.5 else { return false }
+        origin.y -= visible.minY - covered.minY
+        let constrained = clipView.constrainBoundsRect(CGRect(origin: origin, size: covered.size)).origin
+        guard abs(constrained.x - covered.origin.x) > 0.5 || abs(constrained.y - covered.origin.y) > 0.5 else { return false }
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            animateScroll(to: constrained, from: visible, clipView: clipView, scrollView: scrollView)
+            animateScroll(to: constrained, from: covered, clipView: clipView, scrollView: scrollView)
         } else {
             clipView.scroll(to: constrained)
             scrollView.reflectScrolledClipView(clipView)

@@ -253,8 +253,18 @@ final class CanvasScrollView: NSScrollView {
         minMagnification = Self.defaultMinMagnification
     }
 
-    /// Makes the sheet ready to edit. A sheet that fits at the current zoom never changes the zoom: when partly
-    /// visible the viewport stays put, otherwise it scrolls only as far as needed. A larger sheet is zoomed to fit.
+    /// The part of the document that can be seen and clicked: the canvas reaches under the toolbar.
+    var uncoveredRect: CGRect {
+        var rect = documentVisibleRect
+        let covered = min(max(safeAreaInsets.top, 0) / max(magnification, 0.01), rect.height)
+        rect.origin.y += covered
+        rect.size.height -= covered
+        return rect
+    }
+
+    /// Makes the sheet ready to edit. A sheet that fits at the current zoom never changes the zoom: when at least a
+    /// third of it is visible the viewport stays put, otherwise it scrolls only as far as needed. A larger sheet is
+    /// zoomed to fit.
     func focusSheetForEditing(_ index: Int, animated: Bool = false) {
         document.stopScroll()
         updateDocumentLayout(preservingViewport: true)
@@ -270,7 +280,10 @@ final class CanvasScrollView: NSScrollView {
         guard frame.width > 0, frame.height > 0, viewport.width > 0, viewport.height > 0,
               visible.width > 0, visible.height > 0 else { return }
         if frame.width <= visible.width && frame.height <= visible.height {
-            if !visible.intersects(frame) { document.ensureRectVisible(frame, animated: animated) }
+            let shown = uncoveredRect.intersection(frame)
+            if shown.isNull || shown.width * shown.height * 3 < frame.width * frame.height {
+                document.ensureRectVisible(frame, whole: true, animated: animated)
+            }
             return
         }
         let fit = min(1, viewport.width / frame.width, viewport.height / frame.height)
