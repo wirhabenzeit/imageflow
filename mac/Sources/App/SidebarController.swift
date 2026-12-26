@@ -11,7 +11,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
     let list = ThumbnailSidebar(frame: .zero)
     /// The panes of the window: this one, the canvas and the inspector's.
-    let split: WindowSplit
+    let split: WorkspaceShell
     private var pane: SidePane { split.sidebar }
     private(set) var state: SidebarState? { didSet { book.chromeChanged() } }
 
@@ -30,7 +30,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
 
     init(_ book: BookWindowController) {
         self.book = book
-        split = WindowSplit(sidebar: list, content: book.canvasColumn, statusBar: book.statusBar, inspector: book.inspector.pane)
+        split = WorkspaceShell(book: book, sidebar: list, content: book.canvasColumn, statusBar: book.statusBar, inspector: book.inspector.pane)
         super.init()
         pane.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
@@ -138,16 +138,16 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         let focusItem = view.addItem(withTitle: "Focus Sidebar", action: #selector(focus), keyEquivalent: "1")
         focusItem.target = self
         view.addItem(.separator())
-        let zoomOutItem = view.addItem(withTitle: "Zoom Out", action: #selector(WindowToolbar.zoomOut),
+        let zoomOutItem = view.addItem(withTitle: "Zoom Out", action: #selector(WorkspaceShell.zoomOut),
                                        keyEquivalent: "-")
         zoomOutItem.keyEquivalentModifierMask = [.command]
         zoomOutItem.target = book.windowToolbar
-        let zoomInItem = view.addItem(withTitle: "Zoom In", action: #selector(WindowToolbar.zoomIn),
+        let zoomInItem = view.addItem(withTitle: "Zoom In", action: #selector(WorkspaceShell.zoomIn),
                                       keyEquivalent: "=")
         zoomInItem.keyEquivalentModifierMask = [.command]
         zoomInItem.target = book.windowToolbar
         // 100% is the book's printed size on this display (⌘0); Zoom to Fit is ⌘9, as in the Electron app.
-        let actualItem = view.addItem(withTitle: "Actual Size", action: #selector(WindowToolbar.zoomActualSize),
+        let actualItem = view.addItem(withTitle: "Actual Size", action: #selector(WorkspaceShell.zoomActualSize),
                                       keyEquivalent: "0")
         actualItem.keyEquivalentModifierMask = [.command]
         actualItem.target = book.windowToolbar

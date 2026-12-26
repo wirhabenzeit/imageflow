@@ -108,8 +108,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     lazy var statusBar = StatusBarView(chrome: chrome)
     /// The status text the window currently displays.
     var statusText: String { chrome.displayedStatus }
-    /// The window's real toolbar: the side panes' toggles, the book's history and its zoom, in the title bar beside the sidebar.
-    lazy var windowToolbar = WindowToolbar(book: self)
+    /// The SwiftUI workspace shell (`NavigationSplitView`, `.inspector`, `.toolbar`) hosting the panes.
+    var windowToolbar: WorkspaceShell { sidebar.split }
     /// The print export and the book check, which the document service runs beside the editor.
     lazy var jobs = BookJobs(book: self)
     /// The panels' modes before Focus Mode hid them; nil outside Focus Mode.
@@ -1170,32 +1170,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let split = sidebar.split
         window.minSize = NSSize(width: split.minimumWidth, height: 440)
         window.delegate = self
-        let content = FileDropView(frame: window.contentView!.frame)
-        window.contentView = content
-        content.assets = { [weak self] in self?.assets }
-        content.takesFiles = { [weak self] in self?.acceptsEdits == true }
-        content.onDrop = { [weak self] files, mode in self?.importDropped(files, mode: mode) }
         // The Assets menu lands between Edit and View, where the Electron app's does. The panels build the
         // View menu; their toggles live in the toolbar from here on.
         installAssetControls(menu: menu)
         installFileMenu(menu: menu)
         sidebar.installControls(menu: menu)
-        #if IMAGEFLOW_WEBKIT
-        // The preview views sit below the panes at 0.01 alpha so WebKit keeps painting them; an opaque backing stops that 1% ghost
-        // from showing through dark backgrounds.
-        split.view.wantsLayer = true
-        split.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        #endif
-        split.view.frame = content.bounds
-        split.view.autoresizingMask = [.width, .height]
-        content.addSubview(split.view)
         statusBar.begin(of: self)
+        split.attach(to: window)
         // The panels open as those of the last window did, sized against the window's real width.
-        content.layoutSubtreeIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
         sidebar.restoreModes()
-        // The toolbar goes on once the split view is laid out: its tracking separator latches the divider's
-        // position as it is then, and follows it from there.
-        windowToolbar.attach(to: window)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

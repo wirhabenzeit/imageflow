@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowUI
 
 /// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
 /// (`EditBarReport`, the `editBar` event; mac/service/live-editor.mjs), with what it left out filled in.
@@ -99,6 +100,37 @@ struct EditBarState: Decodable, Equatable {
         var copy = other
         copy.version = version
         return self == copy
+    }
+
+    var uiSnapshot: EditBarSnapshot {
+        let mappedKind: EditBarKind = switch kind {
+        case .none: .none
+        case .crop: .crop
+        case .text: .text
+        case .element: .element
+        case .popover: .popover
+        }
+        let mappedStatus: EditBarResolutionStatus = switch resolutionStatus {
+        case .ok: .ok
+        case .warn: .warn
+        case .low: .low
+        }
+        return EditBarSnapshot(
+            kind: mappedKind,
+            label: label,
+            zoom: zoom,
+            minZoom: minZoom,
+            maxZoom: maxZoom,
+            ppi: ppi,
+            resolutionStatus: mappedStatus,
+            canReset: canReset,
+            canTurn: canTurn,
+            canRemove: canRemove,
+            buttons: buttons.map {
+                EditBarFormatButton(id: $0.id, label: $0.label, symbol: $0.symbol, active: $0.active, isDisabled: $0.isDisabled)
+            },
+            bar: bar
+        )
     }
 }
 

@@ -333,16 +333,16 @@ final class TestControl {
     /// show, what it says and which sites it names. `answer` clicks Trust This Book or Not Now, and waits for the sheet to go.
     private func trust(_ command: [String: Any], _ book: BookWindowController) async {
         if command["op"] as? String == "answer" {
-            guard book.trustQuestion.alert != nil else { return reply(["error": "no trust question is on show"]) }
+            guard book.trustQuestion.isAsking else { return reply(["error": "no trust question is on show"]) }
             book.trustQuestion.choose(trust: command["trust"] as? Bool ?? false)
-            for _ in 0..<50 where book.trustQuestion.alert != nil || book.window.attachedSheet != nil {
+            for _ in 0..<50 where book.trustQuestion.isAsking || book.window.attachedSheet != nil {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
-        let alert = book.trustQuestion.alert
-        reply(["asking": alert != nil, "sheet": book.window.attachedSheet != nil,
-               "message": alert?.messageText ?? "", "detail": alert?.informativeText ?? "",
-               "buttons": alert?.buttons.map(\.title) ?? [], "origins": book.trustQuestion.origins ?? []])
+        let state = book.trustQuestion.state
+        reply(["asking": state != nil, "sheet": book.window.attachedSheet != nil,
+               "message": state?.message ?? "", "detail": state?.detail ?? "",
+               "buttons": state?.buttonTitles ?? [], "origins": state?.origins ?? []])
     }
 
     /// `{"cmd":"service", …}`: the state of the window's document service and its restart, for the restart check.
@@ -865,7 +865,11 @@ final class TestControl {
             if let format = command["format"] as? String { section.onChangeFormat?(format) }
         case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
         case "toggle": sidebar.toggle()
-        case "divider": if let width = command["width"] as? Double { sidebar.split.sidebarSplit.setPosition(width, ofDividerAt: 0); sidebar.split.sidebar.noteWidth() }
+        case "divider":
+            if let width = command["width"] as? Double, let split = sidebar.split.sidebarSplit {
+                split.setPosition(width, ofDividerAt: 0)
+                sidebar.split.sidebar.noteWidth()
+            }
         case "key":
             sidebar.focus()
             if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
@@ -1599,7 +1603,7 @@ final class TestControl {
                 break
             }
             let index = panel == "inspector" ? 1 : 0
-            let split = index == 0 ? sidebar.split.sidebarSplit : sidebar.split.inspectorSplit
+            guard let split = index == 0 ? sidebar.split.sidebarSplit : sidebar.split.inspectorSplit else { break }
             let thickness = split.dividerThickness
             let from = index == 0 ? sidebar.occupiedWidth + thickness / 2
                 : split.bounds.width - inspector.occupiedWidth - thickness / 2
@@ -1675,7 +1679,7 @@ final class TestControl {
             "assets": ["mode": book.assetsMode.rawValue, "height": book.assetStrip.isHidden ? 0 : book.assetStrip.frame.height,
                        "compact": book.assetStrip.compact],
             "canvasWidth": book.canvas.frame.width, "canvasHeight": book.canvas.frame.height,
-            "assetsWidth": book.assetStrip.frame.width, "inspectorHeight": inspector.pane.frame.height, "sidebarHeight": sidebar.split.sidebar.item.viewController.view.frame.height,
+            "assetsWidth": book.assetStrip.frame.width, "inspectorHeight": inspector.pane.frame.height, "sidebarHeight": sidebar.split.sidebarColumnHeight,
             "windowNumber": book.window.windowNumber,
             "aligned": book.canvas.document.sheetFrames.indices.contains(book.requested)
                 && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),

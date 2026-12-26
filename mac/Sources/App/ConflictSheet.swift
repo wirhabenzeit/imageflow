@@ -44,7 +44,8 @@ final class ConflictSheet: NSObject {
         Self.active[ObjectIdentifier(sheet)] = nil
         guard let answer else { return }
         self.answer = nil
-        if let parent, sheet.sheetParent === parent { parent.endSheet(sheet) }
+        if let parent { parent.endSheet(sheet) }
+        if sheet.isVisible && sheet.sheetParent == nil { sheet.orderOut(nil) }
         answer.resume(returning: given)
     }
 

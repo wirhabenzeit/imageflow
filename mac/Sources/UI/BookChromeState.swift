@@ -86,10 +86,19 @@ public final class BookChromeState {
     public var assetsMode: PanelMode = .expanded
     public var isFocusMode = false
 
+    public var sidebarSavedWidth: CGFloat = 220
+    public var inspectorSavedWidth: CGFloat = 280
+    public var sidebarLastVisibleMode: PanelMode = .expanded
+    public var inspectorLastVisibleMode: PanelMode = .expanded
+    /// Whether split-view/inspector visibility transitions should animate (disabled on occluded windows or Reduce Motion).
+    public var animatePanelTransitions = false
+
     public var canUndo = false
     public var canRedo = false
     public var zoomLabel = "Fit"
     public var isZoomFitted = true
+    public var zoomTooltip = "The book fits the view"
+    public var zoomApproximate = false
     public var canZoomOut = true
     public var canZoomIn = true
     public var isExporting = false
@@ -102,8 +111,21 @@ public final class BookChromeState {
 
     // MARK: - Actions
 
+    @ObservationIgnored public var onToggleSidebar: () -> Void = {}
+    @ObservationIgnored public var onChooseSidebarMode: (PanelMode) -> Void = { _ in }
+    @ObservationIgnored public var onToggleInspector: () -> Void = {}
+    @ObservationIgnored public var onChooseInspectorMode: (PanelMode) -> Void = { _ in }
     @ObservationIgnored public var onToggleAssets: () -> Void = {}
     @ObservationIgnored public var onChooseAssetsMode: (PanelMode) -> Void = { _ in }
+    @ObservationIgnored public var onUndo: () -> Void = {}
+    @ObservationIgnored public var onRedo: () -> Void = {}
+    @ObservationIgnored public var onZoomOut: () -> Void = {}
+    @ObservationIgnored public var onZoomFit: () -> Void = {}
+    @ObservationIgnored public var onZoomIn: () -> Void = {}
+    @ObservationIgnored public var onExportClick: () -> Void = {}
+    @ObservationIgnored public var onExportContent: () -> Void = {}
+    @ObservationIgnored public var onExportCover: () -> Void = {}
+    @ObservationIgnored public var onToggleFocusMode: () -> Void = {}
     @ObservationIgnored public var onCancelTask: () -> Void = {}
     @ObservationIgnored public var onShowFindings: () -> Void = {}
     @ObservationIgnored public var onClickSync: () -> Void = {}
@@ -114,10 +136,20 @@ public final class BookChromeState {
 
     public init() {}
 
+    // MARK: - Derived strings & availability
+
     public var assetsVisible: Bool { assetsMode != .hidden }
     public var assetsTooltip: String { (assetsVisible ? "Hide" : "Show") + " the photos, texts and files of the book (⌃⌘A)" }
     public var displayedStatus: String { problem ?? activeTask?.text ?? reportedStatus }
     public var showsSpinner: Bool { isBusy && activeTask == nil }
+
+    public var canExport: Bool { isExporting || canExportContent }
+    public var sidebarTooltip: String { "Sidebar: \(sidebarMode.title) (⌃⌘S)" }
+    public var inspectorTooltip: String { "Inspector: \(inspectorMode.title) (⌃⌘I)" }
+    public var undoTooltip: String { canUndo ? "Undo (⌘Z)" : "Nothing to Undo" }
+    public var redoTooltip: String { canRedo ? "Redo (⇧⌘Z)" : "Nothing to Redo" }
+    public var exportTooltip: String { isExporting ? "Export: cancel" : "Export PDF (⌘E)" }
+    public var focusTooltip: String { isFocusMode ? "Leave Focus Mode (⌥⌘0)" : "Focus Mode (⌥⌘0)" }
 
     public func report(_ message: String) {
         if reportedStatus != message { reportedStatus = message }
@@ -130,5 +162,18 @@ public final class BookChromeState {
         } else if !visible, reportedStatus == Self.selectionHint {
             report("")
         }
+    }
+
+    public static func makeZoomTooltip(fitted: Bool, hasSheetWidth: Bool, approximate: Bool) -> String {
+        var tip = fitted ? "The book fits the view" : "Return to Fit (⌘9)"
+        if hasSheetWidth {
+            tip += "\n100% is the printed size on this display"
+            if approximate {
+                tip += " (approximate: the display reports no size, so 72 points per inch is assumed)"
+            }
+        } else {
+            tip += "\nPercentages are relative to Fit until the book's print size is known"
+        }
+        return tip
     }
 }

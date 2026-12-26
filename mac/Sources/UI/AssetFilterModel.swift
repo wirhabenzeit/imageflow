@@ -108,8 +108,9 @@ public struct AssetFilter: Equatable, Codable, Sendable {
     }
 
     /// One removable chip of the bar, the native counterpart of a photo-filter.ts `FilterChip`.
-    public struct Chip: Equatable, Sendable {
+    public struct Chip: Equatable, Identifiable, Sendable {
         public let key: String
+        public var id: String { key }
         public let label: String
         public let title: String
         /// The sources the chip's mark belongs to, for the leading badges; nil for the chip itself.

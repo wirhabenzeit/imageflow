@@ -2,13 +2,38 @@ import Foundation
 import ImageFlowBookCore
 
 /// The bar of an element's editor or of a popover, as the page describes it (`EditBar` of src/edit-bar.ts, ADR 0017).
-struct EditBarDescription: Equatable {
-    struct Option: Equatable {
-        let id: String, label: String, isEnabled: Bool, hint: String?, startsGroup: Bool
-        let options: [Option]?
+public struct EditBarDescription: Equatable {
+    public struct Option: Equatable {
+        public let id: String
+        public let label: String
+        public let isEnabled: Bool
+        public let hint: String?
+        public let startsGroup: Bool
+        public let options: [Option]?
+
+        public init(id: String, label: String, isEnabled: Bool, hint: String?, startsGroup: Bool, options: [Option]?) {
+            self.id = id
+            self.label = label
+            self.isEnabled = isEnabled
+            self.hint = hint
+            self.startsGroup = startsGroup
+            self.options = options
+        }
     }
-    struct Field: Equatable { let id: String, isEnabled: Bool, field: InspectorModel.Field }
-    indirect enum Item: Equatable {
+
+    public struct Field: Equatable {
+        public let id: String
+        public let isEnabled: Bool
+        public let field: InspectorModel.Field
+
+        public init(id: String, isEnabled: Bool, field: InspectorModel.Field) {
+            self.id = id
+            self.isEnabled = isEnabled
+            self.field = field
+        }
+    }
+
+    public indirect enum Item: Equatable {
         case label(id: String, String, tone: String?, hint: String?)
         case button(id: String, String, isEnabled: Bool, hint: String?)
         case menu(id: String, String, isEnabled: Bool, hint: String?, [Option])
@@ -17,11 +42,21 @@ struct EditBarDescription: Equatable {
         case group(String, description: String?, [Item])
     }
 
-    let owner: String, revision: Int, hint: String?
-    let items: [Item]
+    public let owner: String
+    public let revision: Int
+    public let hint: String?
+    public let items: [Item]
 
-    init?(_ text: String) {
-        guard let bar = try? JSONParser.parse(text).object, bar.number("schema") == 1, let owner = bar.object("owner"), let kind = owner.string("kind"), let id = owner.string("id"),
+    public init(owner: String, revision: Int, hint: String?, items: [Item]) {
+        self.owner = owner
+        self.revision = revision
+        self.hint = hint
+        self.items = items
+    }
+
+    public init?(_ text: String) {
+        guard let bar = try? JSONParser.parse(text).object, bar.number("schema") == 1,
+              let owner = bar.object("owner"), let kind = owner.string("kind"), let id = owner.string("id"),
               let revision = bar.number("revision"), let groups = bar.array("groups") else { return nil }
         self.owner = kind + ":" + id
         self.revision = Int(revision)
@@ -50,14 +85,17 @@ struct EditBarDescription: Equatable {
         }
         return items
     }
+
     private static func options(_ list: JArray?) -> [Option]? {
         list?.items.compactMap(\.object).map { one in
             Option(id: one.string("id") ?? "", label: one.string("label") ?? "", isEnabled: one["enabled"]?.bool ?? true, hint: one.string("hint"),
                    startsGroup: one["separatorBefore"]?.bool ?? false, options: options(one.array("options")))
         }
     }
+
     private static func field(_ item: JObject) -> InspectorModel.Field? {
-        guard let node = item.object("field"), let target = node.object("target"), let key = target.string("key"), let declared = node["param"], let parameter = try? Parameter(declared) else { return nil }
+        guard let node = item.object("field"), let target = node.object("target"), let key = target.string("key"),
+              let declared = node["param"], let parameter = try? Parameter(declared) else { return nil }
         let owner: ParameterAddress.Owner = switch (target.string("scope"), target.string("owner")) {
         case ("box", let id?): .box(ExactString(id))
         case ("element", let id?): .element(ExactString(id))
@@ -65,18 +103,20 @@ struct EditBarDescription: Equatable {
         }
         // `scope` "document" has neither; the sheet is only there to tell the two apart.
         let sheet = target.string("scope") == "document" ? nil : ExactString(target.string("spread") ?? "cover")
-        return .init(target: ParameterAddress(sheet: sheet, page: target.string("page").flatMap(PageSide.init), owner: owner, key: ExactString(key)), parameter: parameter,
-                     label: node.string("label") ?? parameter.label, description: node.string("description"), value: node["value"].map(Value.init) ?? parameter.defaultValue)
+        return .init(target: ParameterAddress(sheet: sheet, page: target.string("page").flatMap(PageSide.init), owner: owner, key: ExactString(key)),
+                     parameter: parameter, label: node.string("label") ?? parameter.label,
+                     description: node.string("description"), value: node["value"].map(Value.init) ?? parameter.defaultValue)
     }
 }
 
 private extension InspectorModel.Field {
     func described(_ note: String) -> Self {
-        .init(target: target, parameter: parameter, label: label, description: [description, note].compactMap { $0 }.joined(separator: " "), value: value, when: when, bar: bar)
+        .init(target: target, parameter: parameter, label: label,
+              description: [description, note].compactMap { $0 }.joined(separator: " "), value: value, when: when, bar: bar)
     }
 }
 
-extension EditBarDescription.Item {
+public extension EditBarDescription.Item {
     /// The settings in it, those of groups and flyouts too.
     var fields: [EditBarDescription.Field] {
         switch self {
@@ -85,6 +125,7 @@ extension EditBarDescription.Item {
         default: return []
         }
     }
+
     /// For the box that shows the settings which are not in the row.
     var settings: [InspectorModel.Item] {
         switch self {
@@ -94,6 +135,7 @@ extension EditBarDescription.Item {
         default: return []
         }
     }
+
     /// A setting that fits in one line.
     var row: EditBarDescription.Field? {
         guard case .field(let field) = self else { return nil }
