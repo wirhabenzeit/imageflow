@@ -607,8 +607,20 @@ Without `--document-service` the strip is made in the app, and the service is as
 whole reason. Its thumbnail stays if there is one. Missing thumbnails are made in the background and come in groups. Retry in a tile's menu looks at the files and asks the libraries again; a photo of Lightroom that is offline also offers to open
 Lightroom Classic, and a file Locate… and Locate Folder….
 
-A tile that is dragged has a pasteboard type of its own (`AssetKind.pasteboardType`), and the canvas takes it (`CanvasDrops.swift`), as the view of the live editor registers for no drag. On the sheet that is edited the page says what is under the
-pointer and places it (`AssetDragBridge`); on another sheet the drop waits until that sheet is in the editor (`BookWindowController+Drops.swift`).
+### Drags
+
+The canvas (`CanvasDrops.swift`) takes three kinds of drags, over the live editor too, as that view registers for none. `BookWindowController+Drops.swift` says where one lands and makes one edit of it, on the live sheet and on a preview alike.
+No page is asked: the page that draws a sheet says where its boxes are (`SheetPlaces`, event `places`; `measureSheetMetadata` of `src/render.tsx`), and that is kept as an attribute of the preview's file, so it goes with every link and copy of it.
+
+- **Tiles of the strip.** A selected tile takes the whole selection along, any other goes alone and leaves the selection as it was. The first one goes into the box under the pointer, whatever that holds, the others into empty boxes of their kind in
+  the layout's order, and photos that are left over to the first photo set with room (`LiveBook.plan`, after `sourcePlan` of `src/source-placement.ts`). Beside the boxes they fill the empty ones.
+- **Files** of the Finder, and those that another app has yet to write (`NSFilePromiseReceiver`). On a box they are imported and the first that fits is placed; a photo set gets all photos. Beside the boxes, on the strip and anywhere else in the
+  window (`FileDropView`) they are only imported. A drag with nothing the book takes is refused, and Option turns copying into linking and back.
+- **The photo or text of a box.** On its sheet the page moves it. Where the drag leaves the sheet, or comes within 48 points of the canvas' upper or lower edge, the app begins a drag of the system with it (event `carrying`), which goes to
+  any sheet; the canvas scrolls at these edges. It moves into an empty box, swaps with a filled one, and joins a photo set at its end (`drag_content`).
+
+What would get the drop is outlined: the box, or the sheet if its empty boxes would be filled. Where nothing is outlined, tiles and the content of a box are refused. A preview that was drawn before the app kept the places has none: its sheet
+takes tiles as if they were dropped beside its boxes. With `--document-service` only tiles are placed, one at a time: by the page on the live sheet (`AssetDragBridge`), and on another once that is in the editor.
 
 Its top edge is dragged to make it taller, from 120 points to half the canvas column (at most 600). The tiles have no size of their own: photos fill the height in one row, text cards show more lines, and files get more rows. The height
 is kept for each book. In a narrow window the header first shortens the search, then shows its buttons as symbols with tooltips, then leaves out the filter chips and the counts (`AssetStripView.fitBar`). `checks/asset-panel.mjs` holds all of this.

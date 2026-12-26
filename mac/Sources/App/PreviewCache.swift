@@ -54,9 +54,9 @@ struct PreviewCache {
 
     func url(index: Int, spread: String?, identity: Identity) -> URL {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        // v2: the CEF build's pictures are sRGB; v1's held the display's colour values.
+        // v2: the CEF build's pictures are sRGB; v1's held the display's colour values. v3: a preview has with it where a drop can land (`SheetPlaces`).
         let parts: [String: Any] = [
-            "format": "imageflow-preview-v2", "engine": engine, "build": build,
+            "format": "imageflow-preview-v3", "engine": engine, "build": build,
             "template": identity.templateHash ?? "none", "content": identity.contentKey,
             "index": index, "spread": spread ?? "", "width": Self.width,
         ]
@@ -85,12 +85,13 @@ struct PreviewCache {
 
     /// Stores a preview and removes older ones of the same sheet.
     @discardableResult
-    func store(_ png: Data, index: Int, spread: String?, identity: Identity) -> Bool {
+    func store(_ png: Data, places: SheetPlaces?, index: Int, spread: String?, identity: Identity) -> Bool {
         let folder = directory(identity)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = url(index: index, spread: spread, identity: identity)
             try png.write(to: file, options: .atomic)
+            places?.keep(with: file)
             removeOthers(of: [file], in: folder)
             return true
         } catch {
@@ -134,6 +135,7 @@ struct PreviewCache {
                 // The picture of a sheet that left the editor is as wide as it was on the display.
                 else if let png = try? Data(contentsOf: sheet.file), let canonical = try? PreviewImage.png(png, pixelWidth: Self.width) {
                     try? canonical.write(to: place, options: .atomic)
+                    SheetPlaces.kept(with: sheet.file)?.keep(with: place)
                 }
             }
             if FileManager.default.fileExists(atPath: place.path) { kept.append(place) }
@@ -163,6 +165,7 @@ struct PreviewCache {
         if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
         do { try manager.linkItem(at: source, to: destination) } catch {
             try Data(contentsOf: source).write(to: destination, options: .atomic)
+            SheetPlaces.kept(with: source)?.keep(with: destination)
         }
     }
 

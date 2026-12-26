@@ -113,6 +113,21 @@ struct PageMarks: Codable, Equatable {
     let places: [PageMarkedPlace]
 }
 
+struct SheetPlace: Codable, Equatable {
+    let kind: String
+    let id: String
+    var page: String? = nil
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
+struct SheetPlaces: Codable, Equatable {
+    let spread: String
+    let places: [SheetPlace]
+}
+
 struct PageEditAnswer: Codable, Equatable {
     let outcome: String
     var label: String? = nil
@@ -180,6 +195,15 @@ struct PagePending: Codable, Equatable {
 
 struct PageTyping: Codable, Equatable {
     let active: Bool
+}
+
+struct PageCarrying: Codable, Equatable {
+    let active: Bool
+    var kind: String? = nil
+    var source: String? = nil
+    var spread: String? = nil
+    var page: String? = nil
+    var box: String? = nil
 }
 
 struct PageNames: Codable, Equatable {
@@ -366,6 +390,16 @@ enum PageEventTyping: PageEvent {
 enum PageEventMarks: PageEvent {
     typealias State = PageMarks
     static let operation = "marks"
+}
+
+enum PageEventPlaces: PageEvent {
+    typealias State = SheetPlaces
+    static let operation = "places"
+}
+
+enum PageEventCarrying: PageEvent {
+    typealias State = PageCarrying
+    static let operation = "carrying"
 }
 
 enum PageEventNames: PageEvent {

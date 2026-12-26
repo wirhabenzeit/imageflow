@@ -73,7 +73,7 @@ type Service = {
 };
 
 /** `service`: how the page asks the document service, whose answers for the book it loaded hold for every change of it. */
-export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer'>, service: Service) {
+export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' | 'event'>, service: Service) {
   /** What the page shows: `revision` is the app's name of the book, `shown.id` the one of its drawing. */
   let shown: ProjectSummary | undefined, revision: string | undefined, order = -1;
   /** The last book that came whole. */
@@ -134,6 +134,7 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer'>
     },
     isBehind,
     hasShown: (id) => seen.has(id),
+    carrying: (item) => channel.event('carrying', { active: !!item, ...item }),
   };
 
   return {

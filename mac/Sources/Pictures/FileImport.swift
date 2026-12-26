@@ -24,6 +24,9 @@ public struct FileImport: Equatable, Sendable {
     public private(set) var existing = 0, skipped = 0, failed = 0
     /// The source that each file is or becomes in the book, by the path it was given or found under; none for one that cannot be taken.
     public private(set) var ids: [String: String] = [:]
+    /// The same in the order the files were found, each once.
+    public private(set) var taken: [Taken] = []
+    public struct Taken: Equatable, Sendable { public let kind: FileSource.Kind, id: String }
 
     /// The extensions of the photos this app reads.
     public static let photoTypes: Set<String> = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif"]
@@ -53,6 +56,7 @@ public struct FileImport: Equatable, Sendable {
                 if let known = held.id(kind, path, original, size: size, digest: digest, linked: isExplicit && !path.hasPrefix(folder + "/") ? links : nil) {
                     own.existing += 1
                     own.ids[path] = known
+                    if !own.taken.contains(where: { $0.id == known }) { own.taken.append(Taken(kind: kind, id: known)) }
                     continue
                 }
                 let id = kind.prefix + UUID().uuidString.lowercased().prefix(12), name = FileName.last(path)
@@ -60,6 +64,7 @@ public struct FileImport: Equatable, Sendable {
                                 title: FileName.stem(name), dialect: kind == .markdown && isOutside ? dialect(of: original) : nil)
                 own.files.append(file)
                 own.ids[path] = id
+                own.taken.append(Taken(kind: kind, id: id))
                 held.add(file, copiedFrom: original)
             }
             return own

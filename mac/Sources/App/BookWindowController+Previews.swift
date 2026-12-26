@@ -24,13 +24,13 @@ extension BookWindowController {
     /// Keeps a capture for the next launch, under the new content revision. Fire-and-forget on purpose: the
     /// summary POST, the 2400-pixel resize and the disk write run on a background task of their own, off the
     /// main actor, so they never block the sheet handoff that goes on without it.
-    func storeInCache(_ png: Data, index: Int, previewURL: String) {
+    func storeInCache(_ png: Data, places: SheetPlaces?, index: Int, previewURL: String) {
         let cache = previewCache
         guard let summary = summary(of: previewURL) else { return }
         Task.detached(priority: .utility) {
             guard let identity = await cache.identity(summary),
                   let canonical = try? PreviewImage.png(png, pixelWidth: PreviewCache.width) else { return }
-            cache.store(canonical, index: index, spread: ServiceURL.spread(previewURL), identity: identity)
+            cache.store(canonical, places: places, index: index, spread: ServiceURL.spread(previewURL), identity: identity)
         }
     }
 
@@ -156,6 +156,7 @@ extension BookWindowController {
         try Task.checkCancellation()
         let file = previewFile(first)
         try preview.png.write(to: file, options: .atomic)
+        preview.places?.keep(with: file)
         let item = SheetItem(url: file)
         guard item.isReadable else { throw EditorError("The first preview is unreadable.") }
         if preview.pictures == .drawing { pass.incomplete.insert(first) }
@@ -293,6 +294,7 @@ extension BookWindowController {
         let document = canvas.document
         let file = previewFile(index)
         try preview.png.write(to: file, options: .atomic)
+        preview.places?.keep(with: file)
         keep(preview, index, pass)
         let item = SheetItem(url: file)
         capturedSheet = nil
@@ -312,7 +314,7 @@ extension BookWindowController {
     /// Only a preview with all its pictures is kept for the next launch.
     private func keep(_ preview: SheetPreview, _ index: Int, _ pass: PreviewPass) {
         guard let identity = pass.identity, preview.pictures == .drawn else { return }
-        previewCache.store(preview.png, index: index, spread: ServiceURL.spread(pass.urls[index]), identity: identity)
+        previewCache.store(preview.png, places: preview.places, index: index, spread: ServiceURL.spread(pass.urls[index]), identity: identity)
     }
 
     /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the

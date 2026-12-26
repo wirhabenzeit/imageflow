@@ -57,7 +57,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The page has edits the app has not answered, or has not even been asked for.
     private(set) var pageHasEdits = false { didSet { sync?.lookAtWork() } }
     /// A sheet of the sidebar or a tile of the strip is being dragged.
-    private(set) var isDraggingInList = false { didSet { sync?.lookAtWork() } }
+    var isDraggingInList = false { didSet { sync?.lookAtWork() } }
     /// Of a book that the app edits: its sync.
     weak var sync: DocumentSync?
     /// The book on the whole screen, while it is shown there.
@@ -93,6 +93,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private(set) var assets: AssetState?
     /// Drags from the strip, bridged into the editor's own drop targets (`dragMove`, `dragDrop`).
     private(set) lazy var dragBridge = AssetDragBridge(self)
+    /// Where a drop can land on the sheets that the page showed last, by spread (`BookWindowController+Drops.swift`).
+    var livePlaces: [String: SheetPlaces] = [:]
+    var dropSession: DropSession?
+    /// What was just dropped and imported, until the strip shows it.
+    var importedSources: [String] = [] { didSet { showImported() } }
+    /// What the user is dragging out of a box of the live page, until the drag leaves the sheet.
+    var carried: DraggedContent?
+    var carryMonitor: Any?
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
     /// position, and the disposable-copy notice.
     let statusBar = StatusBarView()
@@ -330,6 +338,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.applyEditBar()
         }
         next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
+        next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
+        next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
         editing?.connect(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
@@ -490,7 +500,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// through the queued book-change path (runBookChange), the dialogs — the Import… panel, the locate
     /// pickers, the Photos picker, the Lightroom questions — shown here.
     private func connectAssetStrip() {
-        canvas.document.dropTarget = self
+        canvas.dropTarget = self
+        canvas.onContentDragEnded = { [weak self] in self?.isDraggingInList = false }
         assetStrip.onDragging = { [weak self] dragging in
             guard let self else { return }
             guard !dragging else { return self.isDraggingInList = true }
@@ -504,9 +515,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.canPlace = { [weak self] in self?.editorShowsSheet ?? false }
         assetStrip.onGoTo = { [weak self] sheet in self?.goToSheet(sheet) }
         assetStrip.onImport = { [weak self] in self?.runImportPanel() }
-        assetStrip.onImportFiles = { [weak self] files, mode in
-            self?.importFiles(paths: files.map(\.path), mode: mode)
-        }
+        assetStrip.onImportFiles = { [weak self] files, mode in self?.importDropped(files, mode: mode) }
         assetStrip.onLocate = { [weak self] kind, id in self?.locateAsset(kind: kind, id: id) }
         assetStrip.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
         assetStrip.onRetry = { [weak self] in self?.retrySources() }
@@ -831,7 +840,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if editing != nil {
             // Read before anything else is dragged.
             let dragged = paths.contains(where: PhotosDrop.isInLibrary) ? PhotosLibraries.shared.dragged() : []
-            return changeSources { try await $0.importFiles(paths, mode: mode, dragged: dragged) }
+            return changeSources { try await $0.importFiles(paths, mode: mode, dragged: dragged).words }
         }
         runBookChange(.importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) }
     }
@@ -1162,7 +1171,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let split = sidebar.split
         window.minSize = NSSize(width: split.minimumWidth, height: 440)
         window.delegate = self
-        let content = window.contentView!
+        let content = FileDropView(frame: window.contentView!.frame)
+        window.contentView = content
+        content.assets = { [weak self] in self?.assets }
+        content.takesFiles = { [weak self] in self?.acceptsEdits == true }
+        content.onDrop = { [weak self] files, mode in self?.importDropped(files, mode: mode) }
         // The Assets menu lands between Edit and View, where the Electron app's does. The panels build the
         // View menu; their toggles live in the toolbar from here on.
         installAssetControls(menu: menu)
@@ -1654,6 +1667,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func apply(assets next: AssetState) {
         assets = next
         assetStrip.apply(next)
+        showImported()
         askForPhotosAccessIfNeeded(next)
         inspector?.refreshPhotoChoices()
     }
@@ -1869,6 +1883,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self else { return }
             var cancelled = false
             do {
+                let places = spread.flatMap { self.livePlaces[$0] }
                 let live = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision, spread: spread)
                 try Task.checkCancellation()
                 guard !self.coordinator.isClosing else { cancelled = true; return }
@@ -1876,6 +1891,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 if live.pictures != .drawing || self.sidebar.isPreviewOwed(index) {
                     let file = self.previewFile(index)
                     try live.png.write(to: file, options: .atomic)
+                    places?.keep(with: file)
                     self.capturedSheet = index
                     let item = SheetItem(url: file)
                     await self.prepareReplacement(item, at: index)
@@ -1890,7 +1906,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
                 // sheet, so the handoff completes without waiting for them.
                 // Not under a book that is older than the picture.
-                if live.pictures == .drawn, self.changesToShow.isEmpty { self.storeInCache(live.png, index: index, previewURL: preview) }
+                if live.pictures == .drawn, self.changesToShow.isEmpty { self.storeInCache(live.png, places: places, index: index, previewURL: preview) }
             } catch {
                 if !Task.isCancelled && !self.coordinator.isClosing {
                     fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
@@ -2426,10 +2442,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Takes down the wheel and pinch monitors; the two paths that end the window's life both run this.
     private func removeEventMonitors() {
-        for monitor in [wheelMonitor, pinchMonitor] {
+        for monitor in [wheelMonitor, pinchMonitor, carryMonitor] {
             if let monitor { NSEvent.removeMonitor(monitor) }
         }
         wheelMonitor = nil
+        carryMonitor = nil
         pinchMonitor = nil
     }
 }

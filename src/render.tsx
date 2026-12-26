@@ -3329,6 +3329,8 @@ export async function startRender(root: HTMLElement) {
         applyFitScale();
         if (!root.clientWidth || !targetSheet.offsetWidth) return;
         const metadata = measureSheetMetadata(currentLaid, format);
+        // For the native app, which keeps it beside the picture of the sheet.
+        window.imageflowSheetMetadata = [metadata];
         post({ type: 'sheet-geometry', spread: targetId, revision: renderedRevision, metadata });
       };
       const remeasure = () => {

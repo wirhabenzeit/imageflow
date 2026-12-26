@@ -25,11 +25,9 @@ final class SheetDocumentView: NSView {
     /// A smaller decoded image for jumps beyond the canvas cache. Match the exact
     /// item ID so an edited or reordered sheet never borrows another revision.
     var fallbackImage: ((UUID) -> CGImage?)?
-    /// Who takes the drags of the strip (CanvasDrops.swift).
-    weak var dropTarget: CanvasDropTarget? { didSet { registerForDraggedTypes(dropTarget == nil ? [] : [AssetKind.pasteboardType]) } }
-    /// A sheet that would get what is dragged over it.
-    var dropSheet: Int? { didSet { needsDisplay = true } }
-    var edgeScroll: (direction: CGFloat, entered: TimeInterval, last: TimeInterval)?
+    /// What would get what is dragged over the canvas (CanvasDrops.swift).
+    var drop: DropHighlight? { didSet { if oldValue != drop || drop != nil { showDrop() } } }
+    var dropOutline: DropOutlineView?
     private var clickStart: (index: Int, point: CGPoint)?
 
     private(set) var sheetFrames: [CGRect] = []
@@ -404,7 +402,7 @@ final class SheetDocumentView: NSView {
             let sheet = sheets[index]
             let frame = displayFrame(index)
             let highlight = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
-            guard (index == selection || index == dropSheet ? highlight : frame).intersects(dirty) else { continue }
+            guard (index == selection ? highlight : frame).intersects(dirty) else { continue }
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
             if let image = cache.image(for: key)
@@ -417,7 +415,7 @@ final class SheetDocumentView: NSView {
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }
-            if index == selection || index == dropSheet {
+            if index == selection {
                 let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
                 path.lineWidth = 3
                 NSColor.controlAccentColor.setStroke()

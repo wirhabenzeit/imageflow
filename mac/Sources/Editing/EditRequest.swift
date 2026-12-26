@@ -120,10 +120,11 @@ public struct EditOperation: Equatable, Sendable {
     }
     /// Puts what an import found on the book's lists: photos of a library, then files that are copied into the book or approved already. `existing`, `skipped` and `failed`
     /// are how many files the book had, cannot take and cannot read, for the words of the import.
-    public static func add(_ files: [ImportedFile], _ photos: [LibraryPhoto] = [], existing: Int = 0, skipped: Int = 0, failed: Int = 0) -> EditOperation {
+    /// `ids`: those that the photos of the library get, one for each.
+    public static func add(_ files: [ImportedFile], _ photos: [LibraryPhoto] = [], ids: [String]? = nil, existing: Int = 0, skipped: Int = 0, failed: Int = 0) -> EditOperation {
         var counts = Record()
         for (key, count) in [("existing", existing), ("skipped", skipped), ("failed", failed)] as [(ExactString, Int)] where count > 0 { counts.set(key, .number(Double(count))) }
-        return EditOperation("add_sources", (photos.isEmpty ? [] : [("sources", .list(photos.map(\.entry)))]) + [("files", .list(files.map(\.entry))), ("passedOver", .record(counts))])
+        return EditOperation("add_sources", (photos.isEmpty ? [] : [("sources", .list(photos.map(\.entry)))]) + (ids.map { [("ids", .list($0.map { .text(ExactString($0)) }))] } ?? []) + [("files", .list(files.map(\.entry))), ("passedOver", .record(counts))])
     }
     /// Takes sources of one kind off the book's lists, and out of every place they are in. The files stay, for Undo.
     public static func removeSources(_ kind: SourceListKind, _ ids: [String]) -> EditOperation {
@@ -161,6 +162,26 @@ public struct EditOperation: Equatable, Sendable {
     /// Puts a photo into a box, or in the place of an item of a photo set. The crops of the one before go, the settings of the box stay.
     public static func placePhoto(_ photo: ExactString, in box: ExactString, of sheet: ExactString, page: PageSide?) -> EditOperation {
         EditOperation("assign_source", place(sheet, page) + [("box", .text(box)), ("kind", .text("photo")), ("source", .text(photo))])
+    }
+    /// Carries out what `LiveBook.plan(dropping:on:page:box:)` says.
+    public static func place(_ plan: DropPlan, on sheet: ExactString, page: PageSide?) -> [EditOperation] {
+        plan.boxes.map { placed in
+            EditOperation("assign_source", place(sheet, page) + [("box", .text(placed.box)), ("kind", .text(placed.source.isPhoto ? "photo" : "text")), ("source", .text(placed.source.id))])
+        } + (plan.set.map { set in
+            // One operation takes 100.
+            stride(from: 0, to: plan.photos.count, by: 100).map { start in
+                EditOperation("add_set_items", place(sheet, page) + [("box", .text(set)), ("sources", .list(plan.photos[start..<min(start + 100, plan.photos.count)].map(Value.text)))])
+            }
+        } ?? [])
+    }
+    /// Moves what a box holds to another one, which gives what it had in return, or to the end of a photo set (`toSet`).
+    public static func drag(from box: ExactString, of sheet: ExactString, page: PageSide?, to target: ExactString, isSet: Bool, of other: ExactString, page side: PageSide?) -> EditOperation {
+        func address(_ fields: [(ExactString, Value)]) -> Value {
+            var record = Record()
+            for (key, value) in fields { record.set(key, value) }
+            return .record(record)
+        }
+        return EditOperation("drag_content", [("from", address(place(sheet, page) + [("box", .text(box))])), ("to", address(place(other, side) + [(isSet ? "set" : "box", .text(target))]))])
     }
     /// Gives a spread, one of its pages or the cover (`coverID`) another layout.
     public static func switchLayout(_ sheet: ExactString, page: PageSide? = nil, to definition: ExactString) -> EditOperation {

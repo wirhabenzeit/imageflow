@@ -18,6 +18,14 @@ final class CenteringClipView: NSClipView {
 final class CanvasScrollView: NSScrollView {
     let document = SheetDocumentView(frame: .zero)
 
+    /// Who takes the drags (CanvasDrops.swift).
+    weak var dropTarget: CanvasDropTarget? {
+        didSet { registerForDraggedTypes(dropTarget == nil ? [] : [AssetKind.pasteboardType, DraggedContent.pasteboardType] + DroppedFiles.types) }
+    }
+    let drops = DropReader<CanvasDrag>()
+    var onContentDragEnded: (() -> Void)?
+    var edgeScroll: (direction: CGFloat, entered: TimeInterval, last: TimeInterval)?
+
     /// After every scroll, zoom, resize or window move.
     var onViewportChange: (() -> Void)?
 
