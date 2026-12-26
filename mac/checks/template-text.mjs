@@ -9,7 +9,9 @@ const RIGHT = '\uF703';
 
 await withApp({}, async (app) => {
   const surface = (args) => app.request({ cmd: 'surface', ...args });
-  const draft = () => app.evaluate(`window.__imageflowEditBar.getState().draft?.text`);
+  const heading = 'Along the coast';
+  /** As the app keeps what is typed, which is nothing while the text is as it was. */
+  const draft = async () => Object.values(JSON.parse((await app.request({ cmd: 'drafts' })).drafts)).flat()[0]?.text ?? heading;
   const input = () => surface({ inputState: true, before: 5 });
   /** Waits until the heading has this text and the input method is told this state; answers with that state. */
   async function becomes(what, text, caret, before, extra = () => true) {
@@ -27,7 +29,6 @@ await withApp({}, async (app) => {
   await app.settled();
   // The heading is near the foot of the right page.
   await surface({ click: true, x: 0.73, y: 0.83 });
-  const heading = 'Along the coast';
   await app.until('the heading selected in its editor', input, (now) => now.selectedText === heading, 10_000);
   assert.equal(await app.evaluate('document.activeElement?.tagName'), 'IFRAME', 'the heading is edited in a frame');
 

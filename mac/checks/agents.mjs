@@ -247,7 +247,7 @@ try {
     await window.select(ids.indexOf('title'));
     await window.click(0.73, 0.83);
     await until('typing', async () => await window.bar() === 'text' && (await shown()).typing, 10);
-    const typed = async () => (await window.evaluate('JSON.stringify(window.__imageflowEditBar.getState())')).draft?.text;
+    const typed = async () => Object.values(JSON.parse((await window.tell({ cmd: 'drafts' })).drafts)).flat().sort((a, b) => b.at - a.at)[0]?.text;
     await window.tell({ cmd: 'surface', text: 'typed ' });
     await until('typed', async () => (await typed())?.includes('typed '), 5);
     const before = await shown();
