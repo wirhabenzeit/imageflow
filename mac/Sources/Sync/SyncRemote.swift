@@ -59,7 +59,7 @@ public actor SyncRemote {
     }
 
     /// The same, asked of the store each time.
-    func readIdentityIfAny() async throws -> String? { try await readIdentity().map(know) }
+    public func readIdentityIfAny() async throws -> String? { try await readIdentity().map(know) }
 
     // MARK: - Commits
 
