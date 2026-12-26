@@ -346,9 +346,9 @@ the document service (`editor-bridge.js`), which is not a channel to the app.
 
 | Path | What it is |
 | --- | --- |
-| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `ServiceBannerContentView`, `FindingsContentView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.sh`). |
-| `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
-| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
+| `Sources/UI` | `ImageFlowUI`: the cross-platform SwiftUI views and `@Observable` models shared with a future iPad app (`BookChromeState`, `BookWorkspaceView`/`BookWorkspaceToolbar`, `StatusBarContentView`, `EmptyBookContentView`, `ServiceBannerContentView`, `BookCheckState`/`BookCheckPanelView`, `AssetHeaderModel`/`AssetHeaderContentView`, `AssetFilterModel`/`AssetFilterContentView`, `EditBarDescription`/`EditBarContentView`, `BookTrustSheetView`, `AppSettingsState`/`SettingsPaneView`, `SyncedBooksContentView`, `ConflictSheetContentView`, `SidebarView`, `BookSettings`, `InspectorView`, `SpreadContents`, `KeptContents`, `ParameterInspector`, `SelectedPhoto`, `SettingsModel`, `SettingViews`, `PanelMode`, `PanelPreferences`, `PanelSection`). Compiles for both macOS 15 and iPadOS 18 (`bash mac/check-ios.sh`). |
+| `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets in a column or grid of a native scroll view, with captions, guides and hover outlines, pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
+| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, selection of several sheets, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll, hosted inside `ImageFlowUI`'s `SidebarView` beside `PanelMenu` (`NSMenu` mode builders). |
 | `Sources/Inspector` | macOS AppKit host and specialised controls for the Inspector: `InspectorPane` (hosts `ImageFlowUI`'s `InspectorView` with the `NSCollectionView` `LayoutPickerView`), `EditBarView` (hosts `ImageFlowUI`'s `EditBarContentView`), `PageMarkMemory`, and legacy `--document-service` bridges (`InspectorForm+Service`). |
 | `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. Likewise `PageChannel` and `src/page-protocol.ts` for the channel to the editor page. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WorkspaceShell` hosts `ImageFlowUI`'s SwiftUI `BookWorkspaceView` (`NavigationSplitView` + `.inspector` + `.toolbar`) and `StatusBarView` with macOS `PanelPreferences`, file drops, and live split-resize hooks; `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
@@ -746,7 +746,7 @@ larger than they show there. `SwiftPages.proof` draws the spreads, then the cove
 notice says. The choices are SwiftUI (`ProofOptionsView`) in the accessory view of an `NSSavePanel`, since SwiftUI's `fileExporter` has no place for choices; `ProofChoices` remembers them.
 
 **The question before an export with problems** (`ExportQuestionView`, a sheet) and the notice after it use Electron's own words: `CheckScript` runs `src/export-errors.ts`. Originals that cannot be had are
-one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book; what the last check said of the cover and of the template's types
+one line for each cause. After the export of the content its findings, those about the PDF itself included, are the Book check of that state of the book, with rows for its panel made in JavaScriptCore (`exportCheck` of `service/agent-checks.ts`; a text is named after its file there); what the last check said of the cover and of the template's types
 stays (`BookJobs.printed`). If the book was not checked in that state, a check follows. In UI checks nobody is asked, unless `export` is told `"asks": true`.
 
 ## Compiling templates in Swift
@@ -887,8 +887,8 @@ saves, previews, checks and exports a book, and nothing runs but the app and mac
 
 The Book check and the print come from the page that drew the book, in place of a second program that reads its status:
 
-- `window.imageflowCheckReport()` (`src/check-report.ts`) gives the findings as `desktop/check.ts` does, which calls the same functions. The lines of the template are missing: the
-  Electron app finds them with a source map in Node.
+- `window.imageflowCheckReport()` (`src/check-report.ts`) gives the findings as `desktop/check.ts` does, which calls the same functions. The line of the template that a layout threw at
+  comes from the bundle's source map, which the page reads (`src/template-location.ts`; the Electron app does it in Node).
 - `window.imageflowPreparePrint()` (`src/print-plan.ts`) marks the pages with unavailable originals and says what the PDF has to be. `PrintedBook.finish` then checks the pages'
   number and size, the fonts and the transparency, and sets the boxes; `PrintedBook.save` puts the PDF in place in one step. `desktop/export-pdf.ts` goes by the same plan. The mark is
   a picture without transparency, so that it brings neither a font nor anything a format forbids.
@@ -1114,8 +1114,27 @@ Without `--document-service` the rows, their labels, what may be done to each, t
     or template. Until then the sheets keep the names they had.
 - **A sheet that is gone while it opens** (Duplicate and at once Undo) is given up by the page (`gone`), and the one that is then selected opens (`DocumentCoordinator.openOvertaken`).
 
+- **Issue dots.** A sheet on which the Book check found an error or a warning has a dot by its pages, in the list and above the sheet on the canvas, and Check This Spread in its menu.
+- **Several spreads** are selected with ⌘-click, ⇧-click, ⇧-arrows and ⌘A, and deleted, duplicated or moved together, each as one step of Undo. The cover is selected alone, and the sheet on show is one of the selection.
+  What a selection can do is worked out from the book (`SheetList.selections`, `spreadCommandState` of `src/spread-commands.ts`). A move is the command `move_spreads`, which orders the book as `spreadSelectionOrder` of
+  `src/spread-order.ts` does. A window with `--document-service` selects one sheet at a time.
+
 `node mac/checks/swift-document.mjs --only panels` makes every edit of the sheets and its Undo, and checks the list and what is on disk.
 `--only names` (`checks/swift-names.mjs`, also part of `panels`) reads the names in the three samples, renames sheets, and prints how long a name takes.
+
+### The canvas
+
+`SheetDocumentView` draws the sheets and what stands above them; `CanvasController` says what, and holds the choices of the View menu.
+
+- **Captions**: the pages and the name of each sheet, the issue dot, and for the selected one how its pages are laid out.
+- **Guides** (View → Show Guides, off in a new window): bleed, safe area, and on the cover the spine and flaps. The page works them out from the template's format with the geometry the Electron app draws them with
+  (`src/canvas-guides.ts`) and hands them to the app (`canvasInfo`), which draws them over the previews and the live editor alike.
+- **Hover** outlines the sheet, page and box under the pointer, but for the selected sheet, which its editor marks itself. The boxes are those kept with each picture.
+- **Canvas Layout** is one column or a grid of 1–4 (`SheetLayout`, pure); in a grid the up and down arrows go by rows. **Show Cover** hides the cover on the canvas only; choosing it in the list shows it again.
+  Both are kept: the layout for all windows, the hidden cover by the book's path.
+- **Space-drag** moves a canvas that is zoomed in, unless text is being typed.
+
+`checks/canvas.mjs` runs all of this in the app.
 
 ### The layout picker and the Inspector
 
@@ -1154,6 +1173,12 @@ an export, which closes the page.
 - **A report is not kept** if something could not be loaded or drawn (a code that ends in `-failed`: a map without a network, but not one from a site the user has not allowed), or if the book changed while a check by hand ran.
 - A window with `--document-service` has a new revision after each change, also Undo, so there a check is ended but never answered from an earlier one.
 
+**The panel** (`BookCheckController`; `BookCheckPanelView` and `BookCheckState` in `Sources/UI`) is a utility window of its book that stays open while the book is edited. It opens from the status bar's badge,
+Book → Check Book (⇧⌘K) and Check This Spread, which lists that sheet's findings alone. Findings are grouped by problem, with the titles and words of `src/issue-groups.ts`: the page makes the rows
+(`src/check-panel.ts`) with its report, with names for IDs and what tells each place from the others, and the app adds page numbers and pictures. A row's places are shown as pictures of their photos;
+a place takes the window to its sheet and outlines its box. ‹ › step through the places and keep their position when the report is made again. Findings the app makes without a page (a template that does not
+compile) are grouped by their code. Notes that are only good to know are listed last and counted nowhere.
+
 `checks/book-check.mjs` runs this in the app; with `--measure --book PATH` it prints the CPU of all processes while a copy of that book is edited; `--previews PATH` gives it a copy of that state folder, so that photos whose originals are not there are shown.
 
 ### Edits from the page
@@ -1168,7 +1193,7 @@ carried out only if everything it changes is still as the page showed it (`ifSta
 The page has the entries of its menus and their words, the app shows them: `popupMenu` and `showContextMenu` ask it with `showMenu` (`service/page-menus.ts`, `PageMenu`). That goes for every menu of the page, with
 `--document-service` or without: the text of a story, the context menus of a photo, a text and a sheet. The choice is then an edit from the page. New Spread, Duplicate, Delete, Move and Swap Pages are not: the page
 passes them on (`spreadCommand`), and the window does what the sidebar does for them. What is about the file of a box (choosing or replacing it,
-Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). Left out, as the app cannot do it for the page yet (`missing`): Check This Spread. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
+Edit Text…, Quick Look, Show in Finder, in Assets, in Lightroom Classic or in Photos, Open in Obsidian) the page hands to the app, too (`BookWindowController+Page.swift`). The app itself adds Check This Spread to the menu of a sheet with findings. In a run under test control a menu waits unseen for `{"cmd":"pageMenu"}`.
 
 ### The presentation
 
