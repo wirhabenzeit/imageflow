@@ -2240,7 +2240,7 @@ whole book, so any open editor refuses them.
 - One check at a time for each book. If the book changes while it is drawn, `superseded` names the new revision.
 - `typescript` is the template's own type check, which the Book check uses too.
 
-For the starter with one more sheet, every answer of the two apps was the same but for its revision and for places within 0.35 mm, over 18 calls. It takes about 0.3 to 0.6 s for a call.
+For the starter with one more sheet, 19 of 20 answers of the two apps were the same but for their revision and for places within 0.02 mm. The other is `view: elements` of the cover, which Electron’s tool refuses to send. It takes about 0.3 to 0.6 s for a call.
 
 **Sync** (`AgentSync`, `AgentSyncState`). `list_books` and the summary of `inspect_book` have `sync` for each book that syncs here; `resolve_sync_conflicts` looks at conflicts (`dryRun`) and decides them:
 
@@ -2270,7 +2270,8 @@ For the starter with one more sheet, every answer of the two apps was the same b
 - *The window says* what an agent's decision has done to the book, and where the copy is, as soon as the book has it (`ConflictResolver.Decision.words`), also if the sync fails after that.
 - With nothing in conflict it is Sync Now.
 - `changed` is about the book on this Mac, and is false if that already was what was decided. Electron always says true after a merge.
-- *Not there:* what a sync took in before an agent's write (`sync`, `pulled` and `notice` of the results of writes), as this app does not sync before one. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
+- *A write* of a book that has changes to fetch, or that differs on two Macs, answers with `sync` and its `notice`, in Electron's words (`AgentSync.told`).
+- *Not there:* a sync before an agent's write, and so `pulled`: the scheduler takes changes as soon as it hears of them. `SYNC_UNTRUSTED` does not occur, as trust is asked for at Start Syncing.
 
 `Tests/AgentToolsTests/Generator/sync.ts` has the Electron app's own code answer for two Macs over a folder; `AgentSyncTests` (in `SyncTests`) expects the same.
 

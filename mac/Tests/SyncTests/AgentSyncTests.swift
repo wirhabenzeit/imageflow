@@ -130,6 +130,29 @@ final class AgentSyncTests: ScheduleTestCase {
     // MARK: What a decision is about
 
     /// The contract names a conflict by its place. What was shown there is what the decision is about.
+    /// Electron's words, and the conflicts with them, which the agent then knows.
+    func testAWriteToABookThatDiffersOnTwoMacsSaysSo() async throws {
+        try await start()
+        let quiet = await tool.noticeForWrite()
+        XCTAssertNil(quiet)
+        try await other.title("Theirs")
+        try await inSync(other.engine.sync())
+        clock.wait(1)
+        try await app.mac.title("Mine")
+        try await app.save()
+        await eventually("the conflict is known") { await self.pass(10, self.app); return await self.state() == "diverged" }
+        let said = await tool.noticeForWrite(), notice = try XCTUnwrap(said)
+        XCTAssertTrue(notice.hasPrefix("This book has conflicting edits on two Macs, so it does not sync by itself. Call resolve_sync_conflicts"), notice)
+        let written = AgentValue(.record(AgentFailure.record([("state", .text("ready"))]))), failed = AgentValue(.record(AgentFailure.record([("state", .text("error"))])))
+        let untold = await tool.told(notice, in: failed, to: agent)
+        XCTAssertNil(field("sync", of: untold))
+        let answer = await tool.told(notice, in: written, to: agent), sync = field("sync", of: answer)?.record
+        XCTAssertEqual(sync?["notice"]?.text?.text, notice)
+        XCTAssertEqual(sync?["state"]?.text?.text, "diverged")
+        let decided = try await resolve(.local)
+        XCTAssertEqual(decided.action, .merged)
+    }
+
     func testADecisionIsRefusedOnceTheConflictIsAnother() async throws {
         try await diverge()
         let shown = try await resolve(dryRun: true)

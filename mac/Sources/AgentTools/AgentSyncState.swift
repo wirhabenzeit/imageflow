@@ -66,6 +66,16 @@ struct AgentSyncState {
         guard name == .diverged, case .diverged(let divergence) = status.state else { return nil }
         return divergence
     }
+    /// What to tell an agent that writes now, in Electron's words; nil when there is nothing to say.
+    var noticeForWrite: String? {
+        let toFetch = "This book has changes to fetch from another Mac."
+        switch name {
+        case .diverged: return "This book has conflicting edits on two Macs, so it does not sync by itself. Call resolve_sync_conflicts (start with dryRun: true) or ask the user to choose File → Sync → Sync Now to merge changes and resolve the conflicts."
+        case .toFetch where !isAutomatic: return toFetch + " Sync automatically is off, so ImageFlow did not take them. Saving now makes the book differ on two Macs; ask the user to sync first (File → Sync → Sync Now)."
+        case .toFetch: return toFetch + " ImageFlow could not take them now; it takes them once it can."
+        default: return nil
+        }
+    }
     var value: AgentValue {
         var fields: [(ExactString, Value)] = [("state", .text(ExactString(name.rawValue))), ("automatic", .bool(isAutomatic))]
         for (key, date) in [("checked", status.lastLooked), ("lastPull", status.lastTook), ("lastPush", status.lastSent)] {
