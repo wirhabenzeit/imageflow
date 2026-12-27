@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { appOfTag } from './release-app.mjs';
 import { buildNumber } from './mac-identity.mjs';
-import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast } from '../src/update-feed.ts';
+import { buildDownloads, buildHandoverFeed, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast } from '../src/update-feed.ts';
 
 export async function publishedReleases(repo, request = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid repository.');
@@ -65,6 +65,7 @@ export async function generateUpdateFeeds(releases, destination, repo = 'wirhabe
   const ofNative = join(destination, 'updates/native');
   const write = async (path, text) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, text); };
   for (const feed of [native.stable, native.beta]) await write(join(ofNative, feed.channel, feed.platform, 'RELEASES.json'), JSON.stringify(feed, null, 2) + '\n');
+  for (const channel of ['stable', 'beta']) await write(join(ofNative, channel, 'darwin-arm64', 'HANDOVER.json'), JSON.stringify(buildHandoverFeed(native.releases, channel), null, 2) + '\n');
   for (const release of native.releases) {
     const folder = join(ofNative, 'releases', release.version, 'darwin-arm64');
     await write(join(folder, 'update.json'), JSON.stringify(release, null, 2) + '\n');

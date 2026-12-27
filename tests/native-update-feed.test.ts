@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import semver from 'semver';
-import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, nativeUpdateURL, parseNativeUpdate, releaseChannel, selectNativeUpdate, selectUpdate, systemIsAtLeast } from '../src/update-feed';
+import { buildDownloads, buildHandoverFeed, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast, nativeUpdateURL, parseNativeUpdate, releaseChannel, selectHandover, selectNativeUpdate, selectUpdate, systemIsAtLeast } from '../src/update-feed';
 import type { NativeUpdateAsset, PublishedRelease } from '../src/update-feed';
 
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
@@ -60,6 +60,21 @@ test('a native build is only in the native feed, so a released Electron app on m
   assert.throws(() => buildNativeUpdateFeeds(releases, new Map(assets).set('1.2.0', signed('1.2.0', { edSignature: '' }))), /Invalid native update/);
 });
 
+test('the file for the bridge has the newest native release that macOS 15.0 runs, whatever comes later', () => {
+  const heads = (...versions: [string, string][]) => {
+    const { releases, stable, beta } = buildNativeUpdateFeeds(versions.map(([version]) => nativeOf(version)), new Map(versions.map(([version, minimumSystemVersion]) => [version, signed(version, { minimumSystemVersion })])));
+    return [stable, beta, buildHandoverFeed(releases, 'stable'), buildHandoverFeed(releases, 'beta')].map((feed) => feed.release?.version);
+  };
+  assert.deepEqual(heads(['1.2.0', '15.0'], ['1.10.0', '15.0'], ['1.9.0', '15.0'], ['2.0.0-beta.1', '26.0'], ['1.11.0', '26.0'], ['1.12.0', '15.1']), ['1.12.0', '2.0.0-beta.1', '1.10.0', '1.10.0']);
+  assert.deepEqual(heads(['1.2.0-beta.1', '15.0']), [undefined, '1.2.0-beta.1', undefined, '1.2.0-beta.1'], 'the stable channel gets no beta');
+  assert.deepEqual(heads(['1.2.0', '14.0'], ['1.3.0-beta.2', '15.0']), ['1.2.0', '1.3.0-beta.2', '1.2.0', '1.3.0-beta.2']);
+  assert.deepEqual(heads(['1.2.0', '26.0']), ['1.2.0', '1.2.0', undefined, undefined]);
+  assert.deepEqual(buildHandoverFeed([], 'beta'), { schemaVersion: 1, channel: 'beta', platform: 'darwin-arm64', release: null });
+  // It has the shape that the bridge reads, and the release is one whose update.json is published.
+  const { releases } = buildNativeUpdateFeeds([nativeOf('1.2.0')], new Map([['1.2.0', signed('1.2.0')]]));
+  assert.deepEqual(selectHandover(buildHandoverFeed(releases, 'stable'), 'stable', 'darwin-arm64', '1.1.0', '15.0'), releases[0]);
+});
+
 test('the appcast says what the JSON says, whatever is in it', () => {
   const text = nativeAppcast(parseNativeUpdate({ ...vectors.release, url: 'https://example.invalid/a?b=1&c="><item>' }));
   assert.equal(text.match(/<item>/g)?.length, 1);
@@ -86,6 +101,8 @@ test('the generator writes the native feed below a path of its own, from what ea
       const { release } = await json('native/stable/darwin-arm64/RELEASES.json');
       assert.deepEqual([release.version, release.build, release.minimumSystemVersion], ['1.2.0', '1.2.999', '15.0']);
       assert.deepEqual(await json('native/releases/1.2.0/darwin-arm64/update.json'), release);
+      assert.deepEqual((await json('native/stable/darwin-arm64/HANDOVER.json')).release, release);
+      assert.deepEqual((await json('native/beta/darwin-arm64/HANDOVER.json')).channel, 'beta');
       assert.match(await readFile(join(folder, 'updates/native/releases/1.2.0/darwin-arm64/appcast.xml'), 'utf8'), /<sparkle:version>1\\.2\\.999</);
       assert.equal((await json('native/downloads.json')).stable.version, '1.2.0');
       await assert.rejects(nativeUpdateAssets(releases, repo, answer('{}')), /Not the file that was released/);

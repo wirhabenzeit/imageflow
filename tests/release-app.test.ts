@@ -84,31 +84,33 @@ const repo = 'wirhabenzeit/imageflow', signature = JSON.parse(await readFile('ma
 const release = (version: string, published: string, names: string[] = releaseAssets(version)): PublishedRelease => ({ tag_name: 'v' + version, draft: false, prerelease: version.includes('-'), published_at: published, name: version, body: '',
   assets: names.map((name) => ({ name, size: 1000, state: 'uploaded', digest: 'sha256:' + 'a'.repeat(64), browser_download_url: `https://github.com/${repo}/releases/download/v${version}/${name}` })) });
 const signed = (...versions: string[]) => new Map(versions.map((version) => [version, { version, build: buildNumber(version), minimumSystemVersion: '15.0', size: 1000, sha256: 'a'.repeat(64), edSignature: signature }]));
-/** The versions that the generated files name: [stable, beta] of each feed, and the disk images of the website. */
+/** The versions that the generated files name: [stable, beta] of each feed and of what the bridge hands over to, and the disk images of the website. */
 async function heads(releases: PublishedRelease[], native: ReturnType<typeof signed>) {
   const folder = await mkdtemp(join(tmpdir(), 'if-feeds-'));
   try {
     await generateUpdateFeeds(releases, folder, repo, native);
     const json = async (path: string) => JSON.parse(await readFile(join(folder, 'updates', path), 'utf8'));
-    const of = async (base: string) => Promise.all(['stable', 'beta'].map(async (channel) => (await json(`${base}${channel}/darwin-arm64/RELEASES.json`)).release?.version ?? null));
+    const of = async (base: string, file = 'RELEASES.json') => Promise.all(['stable', 'beta'].map(async (channel) => (await json(`${base}${channel}/darwin-arm64/${file}`)).release?.version ?? null));
     const { stable, beta } = await json('downloads.json');
-    return { electron: await of(''), native: await of('native/'), downloads: [stable?.version ?? null, beta?.version ?? null] };
+    return { electron: await of(''), native: await of('native/'), handover: await of('native/', 'HANDOVER.json'), downloads: [stable?.version ?? null, beta?.version ?? null] };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 
 test('each feed names the newest release of its own app, in whichever order they were published', async () => {
   const bridge = [release('1.1.0-beta.8', '2027-01-01T00:00:00Z'), release('1.1.0', '2027-01-02T00:00:00Z')];
-  assert.deepEqual(await heads(bridge, signed()), { electron: ['1.1.0', '1.1.0'], native: [null, null], downloads: ['1.1.0', '1.1.0'] });
+  assert.deepEqual(await heads(bridge, signed()), { electron: ['1.1.0', '1.1.0'], native: [null, null], handover: [null, null], downloads: ['1.1.0', '1.1.0'] });
   const beta = [release('1.2.0-beta.1', '2027-01-03T00:00:00Z'), ...bridge];
-  assert.deepEqual(await heads(beta, signed('1.2.0-beta.1')), { electron: ['1.1.0', '1.1.0'], native: [null, '1.2.0-beta.1'], downloads: ['1.1.0', '1.1.0'] });
+  assert.deepEqual(await heads(beta, signed('1.2.0-beta.1')), { electron: ['1.1.0', '1.1.0'], native: [null, '1.2.0-beta.1'], handover: [null, '1.2.0-beta.1'], downloads: ['1.1.0', '1.1.0'] });
   // GitHub lists the newest first: here a fix for macOS 13 and 14, after the native app was final.
   const all = [release('1.1.2-beta.1', '2027-03-02T00:00:00Z'), release('1.1.1', '2027-03-01T00:00:00Z'), release('1.2.0', '2027-02-01T00:00:00Z'), ...beta], both = signed('1.2.0-beta.1', '1.2.0');
-  const wanted = { electron: ['1.1.1', '1.1.2-beta.1'], native: ['1.2.0', '1.2.0'], downloads: ['1.1.1', '1.1.2-beta.1'] };
+  const wanted = { electron: ['1.1.1', '1.1.2-beta.1'], native: ['1.2.0', '1.2.0'], handover: ['1.2.0', '1.2.0'], downloads: ['1.1.1', '1.1.2-beta.1'] };
   assert.deepEqual(await heads(all, both), wanted);
   assert.deepEqual(await heads([...all].reverse(), both), wanted);
   // Files that someone put into a release of the other app by hand, and a tag that is no version.
   const mixed = [release('1.3.0', '2027-04-01T00:00:00Z', releaseAssets('1.3.0', 'electron')), release('1.1.3', '2027-04-02T00:00:00Z', releaseAssets('1.1.3', 'native')), { ...release('1.0.0', '2027-04-03T00:00:00Z'), tag_name: 'docs' }, ...all];
   assert.deepEqual(await heads(mixed, new Map([...both, ...signed('1.1.3')])), wanted);
+  // With no other native release, there is none to hand over to.
+  assert.deepEqual((await heads([release('1.1.3', '2027-04-02T00:00:00Z', releaseAssets('1.1.3', 'native')), ...bridge], signed('1.1.3'))).handover, [null, null]);
 });
 
 test('what the release jobs run before or without `npm ci` needs no package', async () => {

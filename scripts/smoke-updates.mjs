@@ -76,6 +76,14 @@ try {
   await settings.getByText('You’re up to date.', { exact: true }).waitFor();
   await instance.evaluate(({ autoUpdater }) => { autoUpdater.emit('error', new Error('offline')); });
   await settings.getByText('Could not check for updates. Check your internet connection and try again.', { exact: true }).waitFor();
+  // A hand-over that failed offers the page to download from, here with the state alone and without a browser.
+  await instance.evaluate(({ BrowserWindow, shell }) => {
+    shell.openExternal = async (url) => { globalThis.openedPage = url; };
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('app:update-changed', { status: 'error', message: 'Not installed.', byHand: true });
+  });
+  await settings.getByText('Not installed.', { exact: true }).waitFor();
+  await settings.getByRole('button', { name: 'Open Download Page', exact: true }).click();
+  assert.equal(await instance.evaluate(() => globalThis.openedPage), 'https://github.com/wirhabenzeit/imageflow/releases');
   await instance.evaluate(({ autoUpdater }) => { autoUpdater.emit('update-available'); });
   await settings.getByText('Downloading update…', { exact: true }).waitFor();
   await instance.evaluate(({ autoUpdater }) => { autoUpdater.emit('update-downloaded', {}, '', '1.0.1'); });
