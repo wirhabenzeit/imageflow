@@ -7,6 +7,10 @@ public struct SheetList: Equatable, Sendable {
     public struct LayoutChoice: Equatable, Sendable { public let id: String, label: String }
     /// What the commands for a single sheet can do with it.
     public struct Actions: Equatable, Sendable {
+        public init() {}
+        init(add: Bool, duplicate: Bool, delete: Bool, up: Bool, down: Bool, start: Bool, end: Bool) {
+            (self.add, self.duplicate, self.delete, self.up, self.down, self.start, self.end) = (add, duplicate, delete, up, down, start, end)
+        }
         /// Whether a new spread can go behind it.
         public fileprivate(set) var add = false
         public fileprivate(set) var duplicate = false, delete = false
@@ -40,6 +44,24 @@ public struct SheetList: Equatable, Sendable {
     /// The label of the cover's layout. A cover saved in one of the format's layouts has it even if the format has no cover to list.
     public let coverLabel: String?
     public var listsCover: Bool { rows.first?.id == coverID }
+    /// What a selection of several spreads can do.
+    public let selections: SpreadSelections
+}
+
+/// What the commands for several spreads can do, `spreadCommandState` of src/spread-commands.ts. The cover is no spread.
+public struct SpreadSelections: Equatable, Sendable {
+    let ids: [ExactString]
+    let footprints: [Sheet.Footprint]
+    let rule: PositionRule
+
+    public func actions(for selected: Set<String>) -> SheetList.Actions {
+        let chosen = Set(ids.indices.filter { selected.contains(ids[$0].text) })
+        guard !chosen.isEmpty, chosen.count == selected.count else { return .init() }
+        func canMove(_ direction: MoveSpreads.Direction) -> Bool { MoveSpreads.order(footprints, selected: chosen, direction, rule) != nil }
+        // The book has one opening and one closing page.
+        let isFixed = rule.hasSingleEnds && chosen.contains { if case .end = rule.position($0, of: ids.count) { return true }; return false }
+        return .init(add: false, duplicate: !isFixed, delete: true, up: canMove(.up), down: canMove(.down), start: canMove(.start), end: canMove(.end))
+    }
 }
 
 extension LiveBook {
@@ -67,7 +89,8 @@ extension LiveBook {
                               canSwapPages: entry.shown == .spread && template.canSwapPages(of: sheet), actions: actions,
                               layout: layout, layoutChoices: menu.choices(at: format.position(at, of: spreads.count), current: layout)))
         }
-        return SheetList(rows: rows, title: title.text, pageCount: sequence.count, spreadCount: spreads.count, coverLabel: coverLabel)
+        return SheetList(rows: rows, title: title.text, pageCount: sequence.count, spreadCount: spreads.count, coverLabel: coverLabel,
+                         selections: SpreadSelections(ids: spreads.map(\.id), footprints: spreads.map(\.footprint), rule: format.positionRule))
     }
 
     /// `sheetIds`: the sheets in the order of the list, by which an index names one.

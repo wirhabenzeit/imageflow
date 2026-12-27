@@ -144,15 +144,24 @@ enum Position: Equatable {
 
 extension PrintFormat {
     /// `spanRequiredAt`: with single ends, the first unit is a single right page and the last a single left one.
+    func position(_ index: Int, of count: Int) -> Position { positionRule.position(index, of: count) }
+    /// What of the format says which span a place takes.
+    var positionRule: PositionRule { PositionRule(hasFacingPages: hasFacingPages, hasSingleEnds: hasSingleEnds) }
+    /// `spanFits`: page layouts fit both kinds of format, spread layouts only facing pages.
+    func fits(_ span: Span) -> Bool { span == .page || hasFacingPages }
+
+    /// `spanAllowedAt`
+    func allows(_ span: Span, sides: [PageSide]?, at index: Int, of count: Int) -> Bool { positionRule.allows(span, sides: sides, at: index, of: count) }
+}
+
+struct PositionRule: Equatable, Sendable {
+    let hasFacingPages: Bool, hasSingleEnds: Bool
+
     func position(_ index: Int, of count: Int) -> Position {
         if !hasFacingPages { return .page }
         if !hasSingleEnds { return .spread }
         return index == 0 ? .end(.right) : index == count - 1 ? .end(.left) : .spread
     }
-    /// `spanFits`: page layouts fit both kinds of format, spread layouts only facing pages.
-    func fits(_ span: Span) -> Bool { span == .page || hasFacingPages }
-
-    /// `spanAllowedAt`
     func allows(_ span: Span, sides: [PageSide]?, at index: Int, of count: Int) -> Bool {
         switch position(index, of: count) {
         case .spread: return span == .spread

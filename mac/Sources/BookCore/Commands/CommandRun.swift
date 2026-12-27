@@ -195,6 +195,8 @@ struct CommandRun {
 
     /// Any order can be made of several of these: whether the format allows it is for the command to check.
     mutating func moveSpread(from: Int, to: Int) { book.spreads.insert(book.spreads.remove(at: from), at: to) }
+    /// `order`: the former positions, in the new order.
+    mutating func reorderSpreads(_ order: [Int]) { book.spreads = order.map { book.spreads[$0] } }
 
     // MARK: Reporting
 

@@ -34,6 +34,8 @@ final class SwiftPages {
     private var pictureChanges = 0
 
     private let queue: EditQueue, pictures: DocumentPictures?, template: BookTemplate
+    /// What this Mac's sync record says of the book's photos.
+    var synced: (() async -> PageContent.Synced?)?
     private let own = OwnFiles()
     private var compiled: (file: URL, template: PageTemplate)?
     /// The revisions the book has had since pages were made last, for whose pages an editor may ask.
@@ -102,8 +104,11 @@ final class SwiftPages {
         let pictures = await pictures?.forPages() ?? [:], linked = await self.pictures?.linked() ?? [:]
         // Of the same book or a later one: an edit in between has everything made again.
         let sheets = try await queue.sheets().list.rows.map(\.id.text)
-        return PageContent(book: follower.snapshot, pictures: pictures, linked: linked, template: template, network: network, sheets: sheets, number: follower.number,
-                           undo: follower.history.undo, redo: follower.history.redo)
+        var content = PageContent(book: follower.snapshot, pictures: pictures, linked: linked, template: template, network: network, sheets: sheets, number: follower.number,
+                                  undo: follower.history.undo, redo: follower.history.redo)
+        // Asked only where a photo is not here: the record names every photo of the book.
+        if pictures.values.contains(where: { $0.report.state == .missing }) { content.synced = await synced?() }
+        return content
     }
     /// The book as it is now, for one Book check. `end` it when that is done.
     /// `other`: this book instead, with the pictures and the template of the open one. `fixture` marks a synthetic one, which has photos of its own.

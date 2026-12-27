@@ -44,7 +44,7 @@ export function emptyBoxes(diagnostics: AuthoringDiagnostic[]): AuthoringDiagnos
 }
 
 /** Placed photos drawn as empty frames because their previews are still being fetched: one finding for all of them. */
-function loadingPreviews({ project, sources = {} }: Rendered): AuthoringDiagnostic[] {
+export function loadingPreviews({ project, sources = {} }: Rendered): AuthoringDiagnostic[] {
   // Which IDs are photos is all the usage asks of the index.
   const photoIndex = Object.fromEntries(Object.values(sources).flatMap(({ kind, id }) => kind === 'photo' ? [[id, {}]] : []));
   const photos = Object.keys(assetUsage({ project, photoIndex }, []).photo).filter((id) => sources['photo:' + id]?.pending);

@@ -48,6 +48,8 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.onMove = { [weak self] from, to in self?.perform("move", sheet: from, target: to) }
         list.onSwap = { [weak self] index in self?.perform("swap", sheet: index) }
         list.onAction = { [weak self] op, sheet in self?.perform(op, sheet: sheet) }
+        list.onCheck = { [weak self] sheet in self?.book.jobs.checkByHand(scope: sheet) }
+        list.onGroupAction = { [weak self] op, ids in self?.book.editGroup(op, ids) }
         list.onChangeLayout = { [weak self] sheet, definition in
             self?.book.inspector.perform(definition: definition, sheet: sheet)
         }
@@ -138,6 +140,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         let focusItem = view.addItem(withTitle: "Focus Sidebar", action: #selector(focus), keyEquivalent: "1")
         focusItem.target = self
         view.addItem(.separator())
+        book.canvasShows.installItems(in: view)
         let zoomOutItem = view.addItem(withTitle: "Zoom Out", action: #selector(WorkspaceShell.zoomOut),
                                        keyEquivalent: "-")
         zoomOutItem.keyEquivalentModifierMask = [.command]
@@ -226,6 +229,11 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     func sync() {
         guard let state, state.ids.count == book.canvas.document.sheets.count else { return }
         list.canStartBook = book.editing != nil && state.isWithoutSpreads
+        // Several spreads are selected only where the app edits the book itself.
+        list.groupActions = book.editing == nil ? nil : { [weak self] ids in
+            guard let actions = self?.book.shownSheets?.selections.actions(for: ids) else { return .none }
+            return SidebarSheetActions(add: false, duplicate: actions.duplicate, delete: actions.delete, up: actions.up, down: actions.down, start: actions.start, end: actions.end)
+        }
         list.update(items: book.canvas.document.sheets, state: state, selection: book.requested, busy: busy)
     }
 

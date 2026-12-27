@@ -71,7 +71,7 @@ try {
   console.log('ok   View says what it does, and stops at the limits of the zoom');
 
   await choose('Book', 'Check Book');
-  await app.until('the findings of the check are shown', async () => (await app.inWindow({ cmd: 'check' })).popover, 60);
+  await app.until('the findings of the check are shown', async () => (await app.inWindow({ cmd: 'check' })).panel, 60);
   console.log('ok   Book › Check Book shows what it found');
 
   for (const title of ['ImageFlow Help', 'Keyboard Shortcuts', 'Template Authoring Guide', 'Report an Issue…', 'Acknowledgements']) await choose('Help', title);

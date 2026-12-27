@@ -214,7 +214,8 @@ final class LocalDrawings {
         switch await template.current() {
         case .fault(let error):
             return CheckReport(state: "error", issues: error.problems.map {
-                CheckFinding(code: "template-compile-error", stage: "template", severity: "error", message: $0.message, suggestion: $0.suggestion)
+                CheckFinding(code: "template-compile-error", stage: "template", severity: "error", message: $0.message, suggestion: $0.suggestion,
+                             location: $0.location.map { FindingPlace(path: $0.path, line: $0.line, column: $0.column) })
             })
         case .failure(let failure):
             return CheckReport(state: "error", issues: [CheckFinding(code: "template-compiler-failed", stage: "template", severity: "error",

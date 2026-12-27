@@ -85,6 +85,26 @@ final class BookPagesTests: XCTestCase {
         return (book, server, content, drawn.key)
     }
 
+    /// `awayOriginal` (src/away-originals.ts): a photo the sync record names and this Mac never had in that version.
+    func testAPhotoNotDownloadedYetIsToldFromOneThatWentMissing() throws {
+        var content = try open().content
+        // `ph-gone` is one of the package's own, whose file is gone; it gets a preview.
+        let id = "ph-gone", drawn = try XCTUnwrap(content.pictures.values.first { $0.preview != nil })
+        var report = try XCTUnwrap(content.pictures[id]).report
+        report.state = .missing
+        content.pictures[id] = PagePicture(report: report, digest: nil, preview: drawn.preview, original: nil, marks: nil)
+        func status(_ synced: PageContent.Synced?) throws -> [String?] {
+            content.synced = synced
+            let data = try XCTUnwrap(JSONParser.parse(PageBook(content, id: "a", scope: "b", files: OwnFiles()).data).object)
+            let status = data.object("sources")?.object("photo:" + id)
+            return [status?.string("away"), status?.string("problem")]
+        }
+        XCTAssertEqual(try status(PageContent.Synced(photos: [id: "other"], local: [:])), ["not-downloaded", "Original not downloaded yet"])
+        XCTAssertNil(try status(PageContent.Synced(photos: [id: "other"], local: [id: "other"]))[0], "it was here: it went missing")
+        XCTAssertNil(try status(PageContent.Synced(photos: [:], local: [:]))[0])
+        XCTAssertNil(try status(nil)[0])
+    }
+
     /// Where two values differ. Numbers and texts count, the order of keys does not.
     private func differences(_ a: JSON?, _ b: JSON?, _ path: String = "") -> [String] {
         if let x = a?.object, let y = b?.object { return Set(x.keys + y.keys).sorted().flatMap { differences(x[$0], y[$0], path + "/" + $0) } }

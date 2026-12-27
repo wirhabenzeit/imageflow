@@ -53,6 +53,7 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<De
   const hostWindow: HostWindow & { show(source: { kind: 'photo' | 'text'; id: string }, action: Action): void } = {
     arrowKey: (key) => { channel.request('arrowKey', { key }).catch(() => undefined); },
     showLayouts: () => { channel.request('showLayouts', {}).catch(() => undefined); },
+    canvasInfo: (info) => { channel.request('canvasInfo', info).catch(() => undefined); },
     // In a message's size: words of a template can be any length.
     notice: (text, isError) => { channel.request('showNotice', { text: text.slice(0, 2000), isError }).catch(() => undefined); },
     quickLook: (source) => hostWindow.show(source, 'quick-look'),
@@ -80,16 +81,16 @@ export function createHostWindow(channel: Pick<PageChannel, 'request'>): Pick<De
 
 /** `hasWindow`: whether the page has a `createHostWindow` too. */
 export function createPageMenus(channel: Pick<PageChannel, 'request'>, hasWindow = false): Required<Pick<DesktopApi, 'popupMenu' | 'showContextMenu' | 'spreadCommand'>> {
-  async function show(items: Item[], point?: Point) {
+  async function show(items: Item[], point?: Point, sheet?: boolean) {
     if (!items.length) return null;
     // An app that is closing the window, or gone, shows no menu, and nothing was chosen.
-    try { return (await channel.request('showMenu', { items, ...point }, { timeoutMs: patience })).id ?? null; } catch { return null; }
+    try { return (await channel.request('showMenu', { items, ...point, ...(sheet ? { sheet } : {}) }, { timeoutMs: patience })).id ?? null; } catch { return null; }
   }
   return {
     popupMenu: (items, point) => show(tidy(items.map(popupItem)), point),
     async showContextMenu(input, snapshot, point) {
       const { items, results } = commandItems(input, snapshot, hasWindow);
-      const id = await show(items, point);
+      const id = await show(items, point, results.some(({ command }) => command === 'delete-spread'));
       return id === null ? null : results[Number(id)] ?? null;
     },
     // The window says itself what it could not do; one that is gone has nothing to do it with.

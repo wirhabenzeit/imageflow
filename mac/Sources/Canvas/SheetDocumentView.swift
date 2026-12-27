@@ -11,12 +11,32 @@ final class SheetDocumentView: NSView {
     }
 
     var sheets: [SheetItem] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            hoverView?.hover = nil
+            needsDisplay = true
+        }
     }
+    /// What stands above each sheet.
+    var captions: [SheetCaption] = [] { didSet { if oldValue != captions { needsDisplay = true } } }
+    /// The guides of a spread and of the cover, whether they show, and which sheet the cover is.
+    var spreadGuides: [SheetGuide] = [], coverGuides: [SheetGuide] = []
+    var showsGuides = false
+    var coverIndex: Int?
+    var guideViews: [Int: SheetGuidesView] = [:]
+    var hoverView: SheetHoverView?
+    /// Of a sheet: the box at a point of it, in parts of it; and whether its pages have layouts of their own.
+    var boxUnder: ((Int, CGPoint) -> CGRect?)?
+    var isSplit: ((Int) -> Bool)?
+    /// The menu of a sheet other than the one being edited.
+    var onMenu: ((Int) -> NSMenu?)?
+    /// Sheets with no place on the canvas: a hidden cover.
+    var hiddenSheets: Set<Int> = []
+    var columns = 1
 
     var selection = 0 {
         didSet {
             guard oldValue != selection else { return }
+            hoverView?.hover = nil
             needsDisplay = true
             showPageOutline()
         }
@@ -49,9 +69,6 @@ final class SheetDocumentView: NSView {
     /// Placeholders drawn to the screen so far. Tests check that replacing or moving previews adds none.
     private(set) var placeholderDraws = 0
 
-    private let horizontalPadding: CGFloat = 24
-    private let verticalPadding: CGFloat = 24
-    private let sheetSpacing: CGFloat = 20
     private let selectionOutset: CGFloat = 4
     /// Chromium lays out its viewport in whole CSS pixels; the editor view covering a sheet must match it.
     var integralSheetFrames = false
@@ -272,6 +289,7 @@ final class SheetDocumentView: NSView {
         guard !reorderOffsets.isEmpty else { return }
         reorderStarted = CACurrentMediaTime()
         showPageOutline()
+        placeGuides()
         let timer = Timer(timeInterval: 1.0 / 120.0, target: self, selector: #selector(reorderTick), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         reorderTimer = timer
@@ -283,6 +301,7 @@ final class SheetDocumentView: NSView {
             reorderTimer = nil
             reorderOffsets = [:]
             showPageOutline()
+            placeGuides()
         }
         needsDisplay = true
     }
@@ -301,21 +320,14 @@ final class SheetDocumentView: NSView {
     @discardableResult
     func layoutSheets(width: CGFloat) -> Bool {
         guard width >= 1 else { return false }
-        let available = max(width - horizontalPadding * 2, 1)
-        var frames: [CGRect] = []
-        var y = verticalPadding
-        for sheet in sheets {
-            let natural = available / sheet.aspectRatio
-            let height = integralSheetFrames ? natural.rounded() : natural
-            frames.append(CGRect(x: horizontalPadding, y: y, width: available, height: height))
-            y += height + sheetSpacing
-        }
-        if !sheets.isEmpty { y -= sheetSpacing }
-        let size = CGSize(width: width, height: max(y + verticalPadding, 1))
+        let (frames, height) = SheetLayout.frames(aspects: sheets.map(\.aspectRatio), hidden: hiddenSheets, columns: columns, width: width, integral: integralSheetFrames)
+        let size = CGSize(width: width, height: height)
         guard frames != sheetFrames || bounds.size != size else { return false }
         sheetFrames = frames
+        hoverView?.hover = nil
         showPageOutline()
         if bounds.size != size { setFrameSize(size) }
+        placeGuides()
         needsDisplay = true
         return true
     }
@@ -357,6 +369,21 @@ final class SheetDocumentView: NSView {
     }
 
     // MARK: - Mouse
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { hover(at: nil) }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let index = sheetIndex(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
+        window?.makeFirstResponder(self)
+        hover(at: nil)
+        return onMenu?(index)
+    }
 
     override func mouseDown(with event: NSEvent) {
         clickStart = nil
@@ -426,7 +453,9 @@ final class SheetDocumentView: NSView {
 
         // The edges first, so that no sheet's shadow falls on another sheet. The live sheet lies over its own place, inside its edge.
         let magnification = enclosingScrollView?.magnification ?? 1
-        for index in 0..<count { SheetEdge.draw(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
+        for index in 0..<count where sheetFrames[index].width > 0 { SheetEdge.draw(around: displayFrame(index), magnification: magnification, dirty: dirty, of: self) }
+
+        drawCaptions(dirtyRect)
 
         // Sliding sheets draw last, the farthest-travelling on top.
         let order = (0..<count).sorted { a, b in
@@ -452,7 +481,7 @@ final class SheetDocumentView: NSView {
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }
             // The outline of one of its pages lies over it.
-            if index == selection, pageOutline?.isSplit != true || pageOutlineView?.isHidden != false {
+            if index == selection, frame.width > 0, pageOutline?.isSplit != true || pageOutlineView?.isHidden != false {
                 let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
                 path.lineWidth = 3
                 NSColor.controlAccentColor.setStroke()

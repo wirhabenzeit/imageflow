@@ -72,14 +72,18 @@ extension BookWindowController {
     @discardableResult
     func step(_ key: String) -> Bool {
         guard !sidebar.busy, !inspector.busy, !coordinator.isClosing, let count = sidebar.state?.ids.count else { return false }
+        sidebar.list.selectShownOnly()
         let pages = shownSheets?.pages ?? PageSteps(halves: Array(repeating: [], count: count))
         let next: PageSteps.Place?
         switch key {
         case "left", "right": next = pages.page(from: .init(sheet: requested, side: selectedPage ?? selectedSide), forward: key == "right")
-        case "up", "down": next = pages.sheet(from: requested, down: key == "down")
+        case "up", "down":
+            // In a grid, the sheet above or below in the same column.
+            let columns = canvas.document.columns, to = requested + (key == "down" ? columns : -columns)
+            next = columns == 1 ? pages.sheet(from: requested, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
         default: return false
         }
-        guard let next, canvas.document.sheetFrames.indices.contains(next.sheet) else { return false }
+        guard let next, canvas.document.sheetFrames.indices.contains(next.sheet), !canvas.document.hiddenSheets.contains(next.sheet) else { return false }
         let isOther = next.sheet != requested
         select(next.sheet, side: next.side)
         if isOther, requested == next.sheet { canvas.focusSheetForEditing(next.sheet, animated: true) }

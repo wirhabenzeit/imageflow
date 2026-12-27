@@ -247,7 +247,12 @@ final class CheckBookTests: AgentToolsTestCase {
         XCTAssertEqual(printed, " 2 warnings in Book check. 1 photo prints from a preview, on a marked page.")
         XCTAssertEqual(proof, " 1 photo prints from a preview, on a marked page.")
         // The empty boxes are one finding with its places, and the original that is elsewhere is no error.
-        let check = try JSONSerialization.jsonObject(with: await script.exportCheck(errors: away, warnings: boxes)) as? [[String: Any]]
+        let book = Data(#"{"project":{"spreads":[],"files":{},"texts":{}},"photos":{}}"#.utf8)
+        let made = try await script.exportCheck(errors: away, warnings: boxes, book: book)
+        let check = try JSONSerialization.jsonObject(with: made.diagnostics) as? [[String: Any]]
+        // The same findings as the rows of the app's panel.
+        let rows = try JSONSerialization.jsonObject(with: made.panel) as? [[String: Any]]
+        XCTAssertEqual(rows?.compactMap { ($0["items"] as? [Any])?.count }.reduce(0, +), 3)
         XCTAssertEqual(check?.compactMap { $0["severity"] as? String }.contains("error"), false)
         XCTAssertEqual((check?.first { $0["code"] as? String == "photo-box-empty" }?["occurrences"] as? [Any])?.count, 2)
         XCTAssertEqual(check?.count, 2)

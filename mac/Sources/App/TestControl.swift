@@ -107,6 +107,7 @@ final class TestControl {
         guard let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "sidebar": sidebar(command, book)
+        case "canvas": canvasShows(command, book)
         case "emptyBook":
             if let choice = command["press"] as? String, !book.emptyBook.press(choice) { return reply(["error": "no choice " + choice]) }
             reply(["text": book.emptyBook.text, "choices": book.emptyBook.choices])
@@ -766,41 +767,47 @@ final class TestControl {
                "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.statusText])
     }
 
-    /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"}`: the book check's report and badge;
-    /// `open` shows the findings popover, `go` clicks the first place in it, and `next`/`previous` click its ‹ ›
-    /// stepper, which keeps the popover open and goes to the next place on the canvas.
+    /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"|"toggle"|"snapshot"}`: the
+    /// book check's report, badge and panel. `run` checks again, `open` shows the panel of the book (or of the sheet
+    /// `"sheet"`), `go` clicks the first place in it, `next`/`previous` click its ‹ ›, `toggle` opens or closes the row
+    /// `"row"`.
     private func checkJob(_ command: [String: Any], _ book: BookWindowController) {
-        let jobs = book.jobs
+        let jobs = book.jobs, check = book.check, state = check.state
         switch command["op"] as? String {
         case "run": jobs.runCheck()
-        case "open": book.statusBar.showFindings()
-        case "close": book.statusBar.closeFindings()
-        case "go": book.statusBar.clickFirstFinding()
-        case "next": book.statusBar.stepFinding(forward: true)
-        case "previous": book.statusBar.stepFinding(forward: false)
+        case "open": check.show(scope: command["sheet"] as? String)
+        case "close": check.close()
+        case "go":
+            if let item = state.visibleRows.flatMap(\.items).first(where: { $0.target != nil }) { state.visit(item) }
+        case "next": state.step(forward: true)
+        case "previous": state.step(forward: false)
+        case "toggle": if let row = command["row"] as? String { state.toggle(row) }
         case "snapshot":
-            guard let path = command["path"] as? String, book.statusBar.captureFindingsPopover(to: path) else {
-                return reply(["error": "could not capture the findings popover"])
+            guard let path = command["path"] as? String, let view = check.panel?.contentView?.superview, check.isShown,
+                  let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                return reply(["error": "could not capture the Book check panel"])
             }
-            return reply(["saved": path])
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let data = bitmap.representation(using: .png, properties: [:]), (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else {
+                return reply(["error": "could not write the picture of the panel"])
+            }
+            return reply(["saved": path, "window": check.panel?.windowNumber ?? 0])
         default: break
         }
         let ids = book.sidebar.state?.ids ?? []
-        var stops: [[String: Any]] = []
-        for finding in jobs.findings {
-            if finding.places.isEmpty { stops.append(["spread": NSNull(), "sheet": NSNull()]); continue }
-            for place in finding.places {
-                let id = place.cover == true ? ".cover" : place.spread
-                let sheet = id.flatMap { ids.firstIndex(of: $0) }
-                stops.append(["spread": id ?? NSNull(), "sheet": sheet.map { $0 as Any } ?? NSNull()])
-            }
+        let stops: [[String: Any]] = state.stops.map { item in
+            ["spread": item.target ?? NSNull(), "sheet": item.target.flatMap { ids.firstIndex(of: $0) }.map { $0 as Any } ?? NSNull()]
+        }
+        let rows: [[String: Any]] = state.visibleRows.map { row in
+            ["key": row.key, "level": row.level.rawValue, "title": row.title, "sentence": row.sentence, "count": row.items.count,
+             "places": row.items.map { item in [state.name(of: item), state.pageText(of: item) ?? "", state.note(of: item) ?? ""] }]
         }
         reply(["ready": jobs.report != nil, "checking": jobs.checking, "state": jobs.report?.state ?? "",
                "errors": jobs.errorCount, "warnings": jobs.warningCount, "badge": jobs.badgeText,
                "findings": jobs.findings.map { ["code": $0.code ?? "", "message": $0.message, "severity": $0.severity, "places": $0.places.map(\.text), "file": $0.fileText ?? ""] },
-               "stops": stops,
-               "popover": book.statusBar.popoverShown, "position": book.statusBar.findingsPosition,
-               "stepCount": book.statusBar.findingsStepCount, "selected": book.requested,
+               "stops": stops, "rows": rows, "heading": state.heading, "scope": state.scope ?? "",
+               "panel": check.isShown, "position": state.positionText,
+               "stepCount": state.stops.count, "selected": book.requested,
                "canvasSelection": book.canvas.document.selection,
                "ids": ids])
     }
@@ -826,6 +833,68 @@ final class TestControl {
                "label": book.windowToolbar.testState.first { $0["id"] as? String == "zoom" }?["value"] as? String ?? ""])
     }
 
+    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"click"|"pan"}`: what the canvas shows over and around its sheets.
+    private func canvasShows(_ command: [String: Any], _ book: BookWindowController) {
+        let canvas = book.canvas, document = canvas.document, shows = book.canvasShows
+        func numbers(_ rect: CGRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height] }
+        let sheet = command["sheet"] as? Int ?? book.requested
+        func point() -> CGPoint? {
+            guard document.sheetFrames.indices.contains(sheet) else { return nil }
+            let frame = document.sheetFrames[sheet]
+            return CGPoint(x: frame.minX + frame.width * (command["x"] as? Double ?? 0.5), y: frame.minY + frame.height * (command["y"] as? Double ?? 0.5))
+        }
+        switch command["op"] as? String {
+        case "hover": document.hover(at: point())
+        case "key": _ = book.step(command["key"] as? String ?? "")
+        case "menu":
+            guard let menu = document.onMenu?(sheet) else { return reply(["titles": [String]()]) }
+            if let title = command["press"] as? String {
+                guard let item = menu.items.first(where: { $0.title == title }), let action = item.action else { return reply(["error": "no item " + title]) }
+                return reply(["done": NSApp.sendAction(action, to: item.target, from: item)])
+            }
+            return reply(["titles": menu.items.filter { !$0.isSeparatorItem }.map(\.title)])
+        case "click":
+            // By the way of real events, on a sheet's preview or in its live editor.
+            guard let point = point() else { return reply(["error": "no sheet"]) }
+            document.ensureRectVisible(NSRect(origin: point, size: CGSize(width: 1, height: 1)), padding: 5)
+            let location = document.convert(point, to: nil)
+            guard book.window.contentView?.hitTest(location)?.isDescendant(of: document) == true else { return reply(["error": "the click would miss the canvas"]) }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: book.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+            }
+        case "pan":
+            // Space, a drag of `by` points over the canvas, and the key up, by the way of real events.
+            guard let by = command["by"] as? [Double], by.count == 2 else { return reply(["error": "pan needs by"]) }
+            book.window.makeFirstResponder(document)
+            let before = canvas.contentView.bounds.origin
+            let start = canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: nil)
+            func key(_ type: NSEvent.EventType) {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49).map(NSApp.sendEvent)
+            }
+            func mouse(_ type: NSEvent.EventType, _ at: NSPoint) {
+                NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+            }
+            let end = NSPoint(x: start.x + by[0], y: start.y + by[1])
+            key(.keyDown); mouse(.leftMouseDown, start); mouse(.leftMouseDragged, end); mouse(.leftMouseUp, end); key(.keyUp)
+            let after = canvas.contentView.bounds.origin
+            return reply(["moved": [after.x - before.x, after.y - before.y], "magnification": canvas.magnification])
+        default: break
+        }
+        let hover = document.hoverView?.hover.map { hover in ["sheet": numbers(hover.sheet), "box": hover.box.map(numbers) ?? []] }
+        let overlays = document.guideViews.sorted { $0.key < $1.key }.map { index, view in
+            ["sheet": index, "frame": numbers(view.frame), "kinds": view.guides.map(\.kind.rawValue)] as [String: Any]
+        }
+        let topmost = document.subviews.last
+        reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
+               "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
+               "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
+               "shown": overlays, "hover": hover ?? NSNull(), "width": document.bounds.width,
+               "guidesOnTop": document.guideViews.values.contains { $0 === topmost }])
+    }
+
     private func sidebar(_ command: [String: Any], _ book: BookWindowController) {
         let sidebar = book.sidebar!
         guard let state = sidebar.state else { return reply(["ready": false]) }
@@ -833,6 +902,23 @@ final class TestControl {
         let sheet = command["sheet"] as? Int ?? book.requested
         switch command["op"] as? String {
         case "select": list.onSelect?(sheet)
+        case "press", "click":
+            // A key to the list, or a click on a row with ⌘ or ⇧, by the way of real events.
+            var flags: NSEvent.ModifierFlags = []
+            if command["command"] as? Bool == true { flags.insert(.command) }
+            if command["shift"] as? Bool == true { flags.insert(.shift) }
+            if command["op"] as? String == "click" {
+                guard list.click(row: sheet, modifiers: flags) else { return reply(["error": "no row"]) }
+            } else {
+                guard let code = command["code"] as? Int, let characters = command["characters"] as? String else { return reply(["error": "key needs code and characters"]) }
+                list.press(code: UInt16(code), characters: characters, modifiers: flags)
+            }
+            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing?.undoLabel ?? NSNull()])
+        case "selection":
+            let can = list.groupActions?(Set(list.selectedIDs))
+            return reply(["selected": list.selectedIDs, "requested": book.requested, "ids": state.ids, "undo": book.editing?.undoLabel ?? NSNull(),
+                          "can": can.map { ["duplicate": $0.duplicate, "delete": $0.delete, "up": $0.up, "down": $0.down, "start": $0.start, "end": $0.end] } ?? NSNull(),
+                          "menu": list.contextMenu(forRow: sheet)?.items.filter { !$0.isSeparatorItem }.map { ["title": $0.title, "enabled": $0.isEnabled] as [String: Any] } ?? []])
         case "previewClick":
             let document = book.canvas.document
             guard document.sheetFrames.indices.contains(sheet) else { return reply(["error": "no sheet"]) }

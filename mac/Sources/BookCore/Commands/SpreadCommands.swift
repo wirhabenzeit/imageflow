@@ -5,6 +5,7 @@ let spreadCommands: [any BookCommand.Type] = [
     InsertPagePair.self,
     InsertSpread.self,
     MoveSpread.self,
+    MoveSpreads.self,
     RemoveSpread.self,
     SwapPages.self,
     SwitchLayout.self,

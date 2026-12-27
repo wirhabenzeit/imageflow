@@ -4,7 +4,7 @@ import ImageFlowUI
 import SwiftUI
 
 /// Hosts the cross-platform SwiftUI `StatusBarContentView` inside the macOS book window, bridging
-/// `BookChromeState` updates, AppKit responder actions, findings popovers and `TestControl` geometry hooks.
+/// `BookChromeState` updates, AppKit responder actions, the Book check's badge and `TestControl` geometry hooks.
 @MainActor
 final class StatusBarView: NSView {
     /// The bar's height.
@@ -12,7 +12,6 @@ final class StatusBarView: NSView {
 
     let chrome: BookChromeState
     private let host: NSHostingView<StatusBarContentView>
-    private var popover: NSPopover?
     private weak var book: BookWindowController?
 
     /// What the user has to know as long as it is so: it stands in front of every report.
@@ -91,7 +90,6 @@ final class StatusBarView: NSView {
     var positionText: String { chrome.spreadPosition }
     /// The badge's text, for the test control.
     var badgeText: String { chrome.checkBadge?.text ?? "" }
-    var popoverShown: Bool { popover?.isShown ?? false }
     /// Where the bar's pieces sit, for the test control.
     var fieldRect: NSRect { localRect(from: chrome.statusGeometry.statusField) }
     var spinnerRect: NSRect { chrome.showsSpinner ? localRect(from: chrome.statusGeometry.spinner) : .zero }
@@ -151,55 +149,11 @@ final class StatusBarView: NSView {
         chrome.spreadPosition = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
     }
 
-    /// The findings of the check that the user asked for, also when they were on show already: they may be others.
-    func presentFindings() {
-        closeFindings()
-        showFindings()
-    }
-
-    /// Opens (or closes) the findings popover above the badge.
-    @objc func showFindings() {
-        if let popover, popover.isShown { popover.close(); return }
-        guard let book, book.jobs.report != nil else { return }
-        let next = NSPopover()
-        next.behavior = .transient
-        let controller = FindingsViewController(findings: book.jobs.findings) { [weak self, weak book] place, close in
-            if close { self?.closeFindings() }
-            book?.jobs.go(to: place)
-        }
-        next.contentViewController = controller
-        let anchor = localRect(from: chrome.statusGeometry.badge)
-        let target = anchor.width > 0 ? anchor : NSRect(x: max(0, bounds.width - 120), y: 0, width: 80, height: bounds.height)
-        next.show(relativeTo: target, of: self, preferredEdge: .maxY)
-        popover = next
-    }
+    /// Opens (or closes) the Book check's panel.
+    @objc func showFindings() { book?.check.toggle() }
 
     /// The window is gone, whatever was under way in it.
     func end(of book: BookWindowController) {
         for task in ["export", "import", "originals"] { DockProgress.show("\(ObjectIdentifier(book)) " + task, nil) }
-    }
-
-    func closeFindings() {
-        popover?.performClose(nil)
-        popover?.close()
-        popover = nil
-    }
-    /// A stand-in for a pointer in checks: the first place of the shown findings.
-    func clickFirstFinding() { (popover?.contentViewController as? FindingsViewController)?.clickFirstPlace() }
-    /// The shown findings' stepper position, for checks.
-    var findingsPosition: String { (popover?.contentViewController as? FindingsViewController)?.positionText ?? "" }
-    var findingsStepCount: Int { (popover?.contentViewController as? FindingsViewController)?.stepCount ?? 0 }
-    /// A stand-in for a pointer on ‹ or ›, for checks.
-    func stepFinding(forward: Bool) {
-        (popover?.contentViewController as? FindingsViewController)?.clickStep(forward: forward)
-    }
-
-    /// The open findings popover's own view, drawn into a PNG for visual checks.
-    func captureFindingsPopover(to path: String) -> Bool {
-        guard let view = popover?.contentViewController?.view,
-              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        guard let data = bitmap.representation(using: .png, properties: [:]) else { return false }
-        return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
     }
 }

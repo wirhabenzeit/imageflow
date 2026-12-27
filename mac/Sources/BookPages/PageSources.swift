@@ -28,15 +28,19 @@ struct PageSources {
         case .pending:
             return [("state", .string("unreadable")), ("pending", .bool(true)), ("problem", .string("The preview is still loading.")), ("repairs", .list())]
         default:
-            let isDrawn = picture.preview != nil, away = isDrawn ? away(source, report.state) : nil
+            let isDrawn = picture.preview != nil, away = isDrawn ? away(source, report.state, picture.digest, content.synced) : nil
             // `awayProblem` (src/away-originals.ts)
-            let problem = away == "other-mac" ? "Original on another Mac" : report.problem ?? "Original unavailable."
+            let problem = away == "other-mac" ? "Original on another Mac" : away == "not-downloaded" ? "Original not downloaded yet" : report.problem ?? "Original unavailable."
             return failed(report.state, problem, source) + [("cached", .bool(isDrawn))] + (away.map { [("away", .string($0))] } ?? [])
         }
     }
     /// `awayOriginal`: why it is no fault that the original is not here; nil when it is one.
-    private static func away(_ source: SourceEntry, _ state: PictureReport.State) -> String? {
+    private static func away(_ source: SourceEntry, _ state: PictureReport.State, _ digest: String?, _ synced: PageContent.Synced?) -> String? {
         switch source.provider {
+        // One the sync record names that this Mac never had in that version. One it had, and that is gone, went missing here.
+        case "package":
+            guard state == .missing, let named = synced?.photos[source.id], synced?.local[source.id] == nil, digest != named else { return nil }
+            return "not-downloaded"
         // The place that a synced book gives a photo it cannot find on this Mac (src/source-locator.ts).
         case "linked": return state == .unapproved && source.path?.hasPrefix("/imageflow-unlocated/") == true ? "other-mac" : nil
         case "lightroom": return state == .offline ? "catalog" : nil

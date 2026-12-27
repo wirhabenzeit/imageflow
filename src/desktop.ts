@@ -379,6 +379,8 @@ export type HostWindow = {
   arrowKey(key: 'up' | 'down' | 'left' | 'right'): void;
   /** The layouts of the selected sheet. */
   showLayouts(): void;
+  /** The guides of the spreads and of the cover, and what the cover's sheet is called, for the window's canvas. */
+  canvasInfo(info: { spread: import('./canvas-guides').CanvasGuide[]; cover: import('./canvas-guides').CanvasGuide[]; coverLabel: string }): void;
   notice(text: string, isError: boolean): void;
   quickLook(source: { kind: 'photo' | 'text'; id: string }): void;
   /** Shows it in the asset panel or its library, or opens it in the app it is linked from. */
@@ -717,7 +719,7 @@ declare global {
     // Set with it: the template's default format, whichever format the book is in.
     imageflowDefaultFormat?: string;
     /** The Book check's findings of this render, once it has a status (view=check). */
-    imageflowCheckReport?: () => import('./check-report').CheckReport | undefined;
+    imageflowCheckReport?: (found?: readonly import('./check-panel').PanelIssue[]) => Promise<(import('./check-report').CheckReport & { panel: import('./check-panel').CheckPanelRow[] }) | undefined>;
     imageflowPreparePrint?: () => Promise<import('./print-plan').PrintPlan>;
     // Set by the `view=sheet` frame, which is ready before its `<RenderedImage>` pictures are drawn: whether one still
     // is, and how many failed once all are done. The native app's sheet previews ask it, and by a

@@ -10,7 +10,7 @@ public final class Sheet: Sendable {
         static let sets = Traits(rawValue: 1), turned = Traits(rawValue: 2), pages = Traits(rawValue: 4)
     }
     /// What the sheet shows, as far as its place in the book is concerned.
-    struct Footprint: Equatable { let span: Span; let sides: [PageSide]? }
+    struct Footprint: Equatable, Sendable { let span: Span; let sides: [PageSide]? }
 
     public let id: ExactString
     public let record: Record

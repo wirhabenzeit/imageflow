@@ -26,7 +26,10 @@ import { waitForLayoutWidth } from './laid-out';
 import type { BookGeometry, BookView, Issue, Rect, RenderStatus, SheetMetadata, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
+import { statusPanel } from './check-panel';
+import { excerpt } from './source-items';
 import { checkReport } from './check-report';
+import { templateLocator } from './template-location';
 import { printPlan, unavailableMark } from './print-plan';
 import type { PrintPlan } from './print-plan';
 import { coverLayoutsFor, resolveCover } from './cover';
@@ -2921,7 +2924,14 @@ export async function startRender(root: HTMLElement) {
     let book: RenderProject = await response.json();
     // For the native app, whose Book check is this page alone; the Electron app makes the report itself (desktop/check.ts).
     if (new URLSearchParams(location.search).get('view') === 'check') {
-      window.imageflowCheckReport = () => window.imageflowRenderStatus && checkReport(window.imageflowRenderStatus, book);
+      window.imageflowCheckReport = async (found) => {
+        const status = window.imageflowRenderStatus;
+        if (!status) return undefined;
+        // Where a layout threw, from the bundle's source map: read only when there is something to find.
+        const map = status.state === 'error' ? await fetch(book.template.script + '.map').then((answer) => answer.ok ? answer.text() : undefined, () => undefined) : undefined;
+        const locate = map ? templateLocator(map) : undefined;
+        return { ...checkReport(status, book, locate), panel: statusPanel(book, status, locate, found, (id, contents) => excerpt(contents, textDialect(book.project.texts, id)).heading) };
+      };
     }
     // Likewise for its export: called once before the page is printed.
     if (book.mode === 'export') {

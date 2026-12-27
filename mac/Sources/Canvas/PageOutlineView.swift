@@ -47,9 +47,9 @@ final class PageOutlineView: NSView {
 extension SheetDocumentView {
     /// After the sheets were laid out, selected or moved, and once a live editor came.
     func showPageOutline() {
-        guard let pageOutline, sheetFrames.indices.contains(selection), !isAnimatingReorder else {
+        guard let pageOutline, sheetFrames.indices.contains(selection), sheetFrames[selection].width > 0, !isAnimatingReorder else {
             pageOutlineView?.isHidden = true
-            return
+            return orderOverlays()
         }
         let view = pageOutlineView ?? PageOutlineView()
         pageOutlineView = view
@@ -60,6 +60,7 @@ extension SheetDocumentView {
             view.frame = frame
             view.needsDisplay = true
         }
-        if subviews.last(where: { $0 !== dropOutline }) !== view { addSubview(view, positioned: .above, relativeTo: nil) }
+        if view.superview == nil { addSubview(view) }
+        orderOverlays()
     }
 }

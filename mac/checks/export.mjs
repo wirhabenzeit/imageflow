@@ -62,6 +62,9 @@ await withApp({}, async ({ book, request, until, settled, log, quit }) => {
   assert.ok((await pages(print)).length > spreads, 'spreads of two pages each');
   assert.equal(after.checking, false);
   assert.ok(after.findings.some(({ code, severity }) => severity === 'error' && code === 'source-unavailable'), JSON.stringify(after.findings));
+  // The panel lists them as it lists a check's: a problem by its title, its places by name and page.
+  const missing = after.rows.find(row => row.level === 'error' && row.places.some(([name, page]) => name && page));
+  assert.ok(missing && missing.title !== 'Source unavailable', JSON.stringify(after.rows));
   console.log('ok   the question: ' + question[1] + '\n     ' + done.status);
   await quit();
 });

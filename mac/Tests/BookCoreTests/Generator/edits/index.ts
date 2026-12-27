@@ -11,6 +11,7 @@ import { duplicate_spread } from './duplicate_spread';
 import { insert_page_pair } from './insert_page_pair';
 import { insert_spread } from './insert_spread';
 import { move_spread } from './move_spread';
+import { move_spreads } from './move_spreads';
 import { remove_spread } from './remove_spread';
 import { swap_pages } from './swap_pages';
 import { switch_layout } from './switch_layout';
@@ -52,6 +53,7 @@ export const editFiles: Record<string, MakeCases> = {
   insert_page_pair,
   insert_spread,
   move_spread,
+  move_spreads,
   remove_spread,
   swap_pages,
   switch_layout,
