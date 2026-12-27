@@ -102,11 +102,11 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 
 The native app needs macOS 15. **Released Electron apps cannot be kept from it by anything in their feed:** they compare versions only (`selectUpdate`), and drop fields they do not know (`parseUpdateRelease`). So native builds have names and a feed of their own, which those apps do not read. `updates/{stable,beta}/…` never names one.
 
-One more Electron release, 1.1.0-beta.8 and then 1.1.0, makes the bridge. It looks in the native feed first, if the Mac has macOS 15:
+One more Electron release makes the bridge. It looks in the native feed first, if the Mac has macOS 15:
 
 - On macOS 15 and later it finds the native app there, and Squirrel installs it.
 - On macOS 13 and 14 it stays what it is, and is the last one there.
-- A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the newest release of the old feed has to be the bridge, or a later 1.1.x that has it too**, in both channels.
+- A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the bridge has to stay the newest release of the old feed**, in both channels.
 
 The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
 
@@ -145,7 +145,7 @@ It needs a test that macOS 14 and a broken native feed lead to the old one.
 The version in `package.json` on `main` decides, and a tag has to be on `main`. So set it back to `1.1.1` in a pull request, wait for **Packaged app**, which then tests the Electron app, tag that commit, and set it forward again in the next pull request. Nothing else has to change:
 
 - The old feed names it, and never a native release; the native feed names no Electron release. `scripts/generate-update-feeds.mjs` goes by the version as well as by the names of the files.
-- A Mac with macOS 15 that still has the Electron app looks in the native feed first, if the fix has the bridge too.
+- A Mac with macOS 15 that still has the Electron app looks in the native feed first only if the fix has the bridge too, and the fix is now the newest release of the old feed. So release it from a commit that has the bridge.
 - It does not become GitHub's *Latest* release while a later final version is published.
 
 Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
