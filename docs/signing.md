@@ -61,6 +61,8 @@ In Keychain Access, export only the Developer ID Application identity, including
 | `APPLE_API_ISSUER` | Issuer ID |
 | `APPLE_PROVISIONING_PROFILE_BASE64` | Base64-encoded Developer ID provisioning profile; see [iCloud](#icloud) |
 
+Releases of the native app also need `SPARKLE_ED_PRIVATE_KEY` there ([The key of the updates](development/native-release.md#the-key-of-the-updates)).
+
 Configure `release` to allow only **tags matching `v*`**, require approval from `wirhabenzeit`, and disable administrator bypass. Self-review is allowed so the sole maintainer can approve their own release tags; an explicit approval is still required. Remove all repository-level copies of these secrets. Adding `environment: release` to YAML does not configure those GitHub protection settings by itself.
 
 The [release workflow](../.github/workflows/release.yml) checks that the tagged commit belongs to `origin/main` before the protected job is scheduled, then checks it again after approval. The reviewer should inspect the tagged commit and workflow before approving credential access.
