@@ -7,6 +7,7 @@ npm ci && npm run build
 bash mac/build.sh --release          # .build/mac-release/ImageFlow.app, not signed; needs the key of the updates (below)
 node mac/sign.mjs                    # signs, verifies and prints a report; ad hoc without APPLE_SIGNING_IDENTITY
 node mac/release.mjs                 # notarizes, and writes the ZIP and the DMG into out/
+node mac/sign-update.mjs             # signs that ZIP for updates and writes its JSON; mac/release.mjs does this itself if it has the key
 node mac/release.mjs --rehearsal     # a ZIP and a DMG of what is there, not notarized, into .build/mac-release/rehearsal/out/
 node mac/checks/upgrade.mjs          # updates one throwaway app to the next with the real Sparkle; also in mac/checks/run.mjs
 node mac/checks/release.mjs          # launches copies with an ID of their own under the hardened runtime; also in mac/checks/run.mjs
@@ -80,7 +81,7 @@ gh secret set SPARKLE_ED_PRIVATE_KEY --env release < <private folder>/imageflow-
 
 Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and commit it, store the exported file in your password manager and delete it from the disk. Until then `mac/build.sh --release` fails at once, and a Developer ID build with another key is refused by `mac/sign.mjs`.
 
-`mac/release.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY`, and stops before it sends anything to Apple if that is missing or does not belong to the key in the app. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
+`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY` and writes the JSON file beside it. It loads no npm package, so none runs in a process that has the key. With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
 
 ## What a release publishes
 
@@ -181,7 +182,9 @@ For the native app only `-test.N` tags work now, which stay drafts: `mac/credent
 | `draft`, `publish`, `refresh-feeds` | run | run |
 
 - GitHub skips a job if one above it was skipped. So `draft` has a condition that names the jobs which must have succeeded for this app: a build that failed, was cancelled, or was skipped by mistake makes no draft. `publish` and `refresh-feeds` have conditions for the same reason.
-- `mac-native` validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`) before it builds, builds without any, signs, launches the signed app without credentials (`mac/checks/release.mjs --signed`), and notarizes. The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
+- `mac-native` validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`) before it builds, builds without any, signs, launches the signed app without credentials (`mac/checks/release.mjs --signed`), notarizes, and only then signs the ZIP for updates (`node mac/sign-update.mjs`), in a step that has this key and no Apple credentials. The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
+- **What remains open:** the install scripts of `npm ci` and the build run earlier on the same runner, so a malicious package could change what later steps run, and so get at their secrets. Only a signing job of its own, without `npm ci`, that takes the ZIP as an artifact would close that for the key of the updates. It would need a second approval of the `release` environment, and is not built.
+- `version` fails unless its output `app` is one of the two, or both builds would be skipped and the run would end green without a release. `tests/release-workflow.test.ts` tries the conditions of the later jobs with every combination of results.
 - `scripts/release-draft.mjs` takes exactly the files of the app that the version is, and `scripts/release-publish.mjs` publishes only a release that has all of them and none of the other app.
 - `draft` and `publish` run without `npm ci`, so their scripts must import no package. `tests/release-app.test.ts` holds them to it.
 - `upgrade-test` updates one Electron version to another. The native app has `mac/checks/upgrade.mjs` in **Packaged app** instead, with ad-hoc signatures; [what only a signed build proves](#what-only-a-signed-build-proves) is not in the workflow.
