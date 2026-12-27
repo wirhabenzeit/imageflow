@@ -1161,6 +1161,11 @@ The questions of `session.question` are about which book a folder is; none was n
   a book that is opened there before it was opened again here loses the file.
 - A program that had the file open may write into the displaced one. It is read again when all files are in place (a change takes the whole save back) and
   once more just before it is deleted (a change takes back that file). What such a program writes after that instant is lost; nothing can tell.
+- A program may also *replace* the displaced file under its hidden name. On macOS 26 `Data.write` with `.atomic` first asks the system where the file it replaces is.
+  When that falls into the instant of the save's rename, the answer is the staging name, and the new version goes there when it is written, perhaps after the last look.
+  So the displaced file gets another name before that look, and is deleted under that one. What comes to the old name before the look goes in place; what comes later is kept
+  (`.imageflow-write-kept-….tmp`) and reported at the next save or look. The store remembers such names until the app quits. **Not covered:** a version that arrives when the app has quit
+  already, or that no save or look has found before, is swept by the next opening.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
   (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between
   the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. Where the record

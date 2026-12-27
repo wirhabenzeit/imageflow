@@ -419,10 +419,66 @@ final class BookSafetyTests: BookTestCase {
         XCTAssertEqual(text(folder, "texts/intro.md"), "Newer")
     }
 
-    /// Another program replaces a file again and again while it is saved without a pause. Each of its versions is seen by a save, or still there.
-    /// `IMAGEFLOW_BOOK_STRESS` is how many it writes; otherwise 50, or 200 in the full run.
+    /// `Data.write` with `.atomic` may take the name of the displaced file for that of the file it replaces, and put its version there at any
+    /// time later: before that file is renamed or removed, or when the save is over.
+    func testAWriteThatLandsOnTheDisplacedFileIsNotLost() async throws {
+        let path = "texts/a.md", outside = work.appendingPathComponent("outside")
+        for way in [BookSaver.Way.exchange, .aside] where try way != .exchange || exchanges(work) {
+            for after in ["Mine", nil] {
+                for fails in [false, true] {
+                    for moment in ["rename", "remove", "end"] {
+                        let there = "\(way), \(after ?? "removed"), \(fails), \(moment)", folder = work.appendingPathComponent(there)
+                        let shared = Box<String?>(nil), isLate = Box(false), made = Box(0)
+                        try FileManager.default.createDirectory(at: folder.appendingPathComponent("texts"), withIntermediateDirectories: true)
+                        try write("Before", folder, path)
+                        let hidden = { @Sendable in Set((try? BookFiles.names(in: folder.path).filter { $0.hasPrefix(BookPath.stagingPrefix) }) ?? []) }
+                        let land = { @Sendable in
+                            guard made.value == 0, let name = shared.value else { return }
+                            made.value = 1
+                            do { try Data("Theirs".utf8).write(to: outside) } catch { XCTFail("\(error)") }
+                            XCTAssertEqual(rename(outside.path, folder.path + "/" + name), 0, there)
+                        }
+                        var saver = BookSaver(folder: folder.path, state: nil, way: way)
+                        saver.probe = {
+                            if $0 == .exchanged(path) { shared.value = hidden().first }
+                            guard $0 == .synced else { return }
+                            isLate.value = true
+                            if fails { throw noSpace }
+                        }
+                        BookFiles.$fault.withValue({ call, _ in
+                            if isLate.value && (call == .rename && moment == "rename" || call == .remove && moment == "remove") { land() }
+                            return nil
+                        }) { _ = try? saver.save([FileChange(path: path, before: Data("Before".utf8), after: after.map { Data($0.utf8) })]) }
+                        land()
+                        XCTAssertEqual(made.value, 1, there)
+                        try saver.endAsides()
+                        let names = hidden()
+                        let found = ([path] + names).filter { text(folder, $0) == "Theirs" }
+                        XCTAssertEqual(found.count, 1, there)
+                        XCTAssertEqual(names.filter { !$0.contains("-kept-") }, [], there)
+                        XCTAssertEqual(saver.found.all.isEmpty, found == [path], there)
+                    }
+                }
+            }
+        }
+        // The next look at an open book finds it.
+        let home = try makeBook(), book = try await opened(home), session = book.session, folder = home, shared = Box<String?>(nil)
+        await session.setProbe {
+            if $0 == .exchanged("texts/intro.md") { shared.value = try BookFiles.names(in: folder.path).first { $0.hasPrefix(BookPath.stagingPrefix) } }
+        }
+        try await edit(session, ["texts/intro.md": "Mine"])
+        try await session.save()
+        try write("Theirs", folder, try XCTUnwrap(shared.value))
+        await session.checkOutside()
+        _ = try await book.events.first { if case .notice(.kept("texts/intro.md", _)) = $0 { return true } else { return false } }
+        await session.close()
+    }
+
+    /// Another program replaces a file again and again while it is saved without a pause. Each of its versions is seen by a save, or still there:
+    /// in its place, or kept. On macOS 26, 14 of 2,000 were lost before a displaced file got another name for the last look.
+    /// `IMAGEFLOW_BOOK_STRESS` is how many it writes; otherwise 1,000, or 200 in the full run, which waits for the disk.
     func testNoOutsideWriteIsLostBesideConstantSaves() throws {
-        let given = ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_STRESS"].flatMap(Int.init) ?? (isFullRun ? 200 : 50)
+        let given = ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_STRESS"].flatMap(Int.init) ?? (isFullRun ? 200 : 1000)
         for way in [nil, BookSaver.Way.aside] {
             let lost = try stress(work.appendingPathComponent("Stress \(way == nil)", isDirectory: true), given, way)
             print("Outside writes beside saves: \(lost.count) of \(given) lost, \(way.map { "\($0)" } ?? "as the volume can")")
@@ -460,7 +516,7 @@ final class BookSafetyTests: BookTestCase {
         var lost: [String] = []
         var dice = SystemRandomNumberGenerator()
         for number in 1...count where problem.value == nil {
-            usleep(UInt32.random(in: 0..<3000, using: &dice))
+            usleep(UInt32.random(in: 0..<500, using: &dice))
             let theirs = "theirs \(number)"
             try write(theirs, folder, "texts/a.md")
             // The round that runs now may have read the file before; the next one has to find it.
@@ -469,7 +525,7 @@ final class BookSafetyTests: BookTestCase {
                 usleep(100)
                 if Date() > end { problem.value = BookError.stillSaving }
             }
-            if !seen.value.contains(theirs) { lost.append(theirs) }
+            if !seen.value.contains(theirs), try !BookFiles.names(in: folder.path).contains(where: { $0.contains("-kept-") && text(folder, $0) == theirs }) { lost.append(theirs) }
         }
         stop.value = true
         ended.wait()

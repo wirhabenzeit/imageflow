@@ -1718,11 +1718,11 @@ public actor BookSession {
                     }
                     // Nor between the beginning and the end of a pull: of another session, for a reader, or of another Mac in a shared folder.
                     try PullSign.check(url.path, state: state, locations)
-                    if try isEditable && BookFiles.names(in: url.path).contains(where: BookPath.isAside) { return nil }
+                    if try isEditable && BookFiles.names(in: url.path).contains(where: { BookPath.isAside($0) || BookSaver.isUnsettled($0) }) { return nil }
                     return try BookDisk.read(url, aside: !isEditable)
                 }
                 if let found { return found }
-                // A save on another Mac was cut off. A file that is aside is not deleted.
+                // A save on another Mac was cut off, or another program wrote where a save here had a file. What is aside is not deleted.
                 return try coordination.write(folder) { url in
                     do { try BookSaver(folder: url.path, state: state, found: told).endAsides() } catch where !BookFiles.isTransient(error) {}
                     return try BookDisk.read(url, aside: true)
