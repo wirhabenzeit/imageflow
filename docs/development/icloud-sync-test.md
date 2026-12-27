@@ -239,6 +239,6 @@ Zones and subscriptions are data, not schema. So **nothing new has to be deploye
 
 - Every start lists each book's zone in full, as the list of keys is kept only in memory (`MemoryRemoteCache`). iCloud lists some 260 records a second, 200 in a page: 2.4 s for 620, against 0.2 s with a token (seen).
 - If saving the subscription fails, it is tried again only with the next connection (start, or change of account). Until then only regular looking finds changes.
-- If the app is killed during an upload, a clone `.imageflow-upload-….tmp` stays beside the original (seen). The first sync of the book after the next launch removes it.
+- If the app is killed during an upload, a clone `.imageflow-upload-….tmp` stays beside the original (seen). The first sync of the book after a launch removes it once it is a day old: a younger one may be on its way up from the Electron app, or from another Mac with the same folder. One below a `photos` folder that is itself a symbolic link stays.
 - iCloud refuses a request with more than 400 records, and a record with more than about 1 MB beside its asset (seen, `limitExceeded`). The store sends neither: batches have at most 400 records and 1 MB, larger ones are split, and deletions go in parts of 400.
 - Requests that write small records into one zone take over half a second each, also when several are sent at once (seen). Previews are sent one by one, so the first sync of a book with 600 photos spends some five minutes on them. Deleting 620 records took 25 s.

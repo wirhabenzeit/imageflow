@@ -56,8 +56,8 @@ public actor SyncEngine {
     /// The originals that versions of the book name, as far as these snapshots say.
     var namedOriginals: Set<String> = [], searched: Set<String> = []
     let originalTurns = Turns()
-    /// Clones older than this are of an app that ended, and go once (`UploadClones`).
-    var sweepsClonesBefore: Date? = UploadClones.launch
+    /// Done once, before the first originals are sent: what an app that ended has left goes.
+    var sweepsClones: (@Sendable (_ book: URL) -> Void)? = { UploadClones.sweep($0) }
     /// How often a long upload makes sure that the book still syncs with this remote.
     var looksEvery = Duration.seconds(30)
     /// During one sync: what versions have in common that are the past of both sides of a merge, by their IDs; and texts that merges have joined, by digest.

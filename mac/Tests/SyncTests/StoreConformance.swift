@@ -9,6 +9,8 @@ class StoreConformance: XCTestCase {
     func makeStore() throws -> any SyncStore { fatalError("A subclass makes the store.") }
     /// How many objects the test of a long listing stores: more than a page, for a store that lists in pages.
     var many: Int { 40 }
+    /// Whether an upload that says that it was cancelled may be there all the same, whole, as its request had ended before the answer came.
+    var mayLandWhenCancelled: Bool { false }
     /// How often a transfer is cancelled, each time so many nanoseconds later than the last.
     var cancelled: (rounds: Int, step: UInt64) { (12, 150_000) }
 
@@ -194,8 +196,7 @@ class StoreConformance: XCTestCase {
             download.cancel()
             let (isPut, isDownloaded) = (try await finished(put), try await finished(download))
             let size = try await store.head(key)?.size
-            // One that was cancelled may be there, as the request had ended before its answer came.
-            if isPut || size != nil { XCTAssertEqual(size, content.count) }
+            if isPut || !mayLandWhenCancelled || size != nil { XCTAssertEqual(size, isPut || mayLandWhenCancelled ? content.count : nil) }
             XCTAssertEqual(try files(in: folder), isDownloaded ? ["download", "source.bin"] : ["source.bin"], "no temporary file")
             if isDownloaded { XCTAssertEqual(try Data(contentsOf: target), content) }
             try? FileManager.default.removeItem(at: target)

@@ -103,12 +103,39 @@ import XCTest
             guard name.range(of: form, options: .regularExpression) != nil else { return false }
             return name.hasPrefix(namespace) || Int(name.dropFirst(6).prefix(10)).map { $0 < old } == true
         }
-        let zones = try await database.zones(), subscriptions = try await database.database.allSubscriptions().map(\.subscriptionID)
-        for zone in zones where isOurs(zone) { try await database.deleteZone(zone) }
-        for id in subscriptions where isOurs(id) { _ = try await database.database.deleteSubscription(withID: id) }
-        let left = try await database.zones(), leftSubscriptions = try await database.database.allSubscriptions().map(\.subscriptionID)
-        let answer: [String: Any] = ["zones": zones.filter(isOurs).count, "subscriptions": subscriptions.filter(isOurs).count, "left": (left + leftSubscriptions).filter(isOurs),
-                                     "otherZones": left.filter { !isOurs($0) }.sorted(), "otherSubscriptions": leftSubscriptions.filter { !isOurs($0) }.sorted()]
+        func subscriptions() async throws -> [String] { try await database.database.allSubscriptions().map(\.subscriptionID) }
+        let zones = try await Patiently.ask { try await database.zones() }, subscribed = try await Patiently.ask(subscriptions)
+        // One that fails keeps none of the others.
+        var failures = await Patiently.each(zones.filter(isOurs)) { try await database.deleteZone($0) }
+        failures += await Patiently.each(subscribed.filter(isOurs)) { _ = try await database.database.deleteSubscription(withID: $0) }
+        var left = failures.map(\.name), others: ([String], [String]) = ([], []), isKnown = false
+        do {
+            let (zones, subscribed) = (try await Patiently.ask { try await database.zones() }, try await Patiently.ask(subscriptions))
+            (left, others, isKnown) = ((zones + subscribed).filter(isOurs), (zones.filter { !isOurs($0) }.sorted(), subscribed.filter { !isOurs($0) }.sorted()), true)
+        } catch { failures.append(("What is left could not be listed", CloudKitFailure(error))) }
+        let answer: [String: Any] = ["zones": zones.filter(isOurs).count, "subscriptions": subscribed.filter(isOurs).count, "left": left, "isKnown": isKnown,
+                                     "failures": failures.map { "\($0.name): \($0.failure.code) \($0.failure.message)" }, "otherZones": others.0, "otherSubscriptions": others.1]
         print("CLEAN " + String(decoding: try JSONSerialization.data(withJSONObject: answer), as: UTF8.self))
+    }
+}
+
+/// Requests to clean up with, each sent again while CloudKit asks for that. Its own time to wait counts, up to a minute.
+enum Patiently {
+    static func ask<Answer>(attempts: Int = 6, wait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }, _ request: () async throws -> Answer) async throws -> Answer {
+        var attempt = 1
+        while true {
+            do { return try await request() } catch {
+                let failure = CloudKitFailure(error)
+                guard failure.isRetryable, attempt < attempts else { throw failure }
+                try await wait(min(60, failure.retryAfter ?? pow(2, Double(attempt))))
+                attempt += 1
+            }
+        }
+    }
+    /// Does it with all of them, and says which failed.
+    static func each(_ names: [String], wait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }, _ request: (String) async throws -> Void) async -> [(name: String, failure: CloudKitFailure)] {
+        var failures: [(name: String, failure: CloudKitFailure)] = []
+        for name in names { do { try await ask(wait: wait) { try await request(name) } } catch { failures.append((name, CloudKitFailure(error))) } }
+        return failures
     }
 }

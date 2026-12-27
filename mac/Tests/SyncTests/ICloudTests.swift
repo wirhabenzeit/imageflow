@@ -219,12 +219,9 @@ final class ICloudStoreTests: EngineTestCase {
         let head = try await store.head(name)
         XCTAssertNil(head)
 
-        // One made since this process began may be of an upload that runs.
-        UploadClones.sweep(one.folder, madeBefore: UploadClones.launch)
-        XCTAssertEqual(try clones().count, 1)
-        try await Task.sleep(for: .milliseconds(20))
         try await one.open()
-        await one.engine.swept(before: Date())
+        // A day later, in another launch.
+        await one.engine.sweeps { UploadClones.sweep($0, launch: Date(), now: Date(timeIntervalSinceNow: UploadClones.grace + 1)) }
         try await TestStorage.timed("the sync after it, with 16 MB up") { _ = try await inSync(one.engine.sync()) }
         XCTAssertEqual(try clones(), [])
         try await inSync(other.engine.sync())
@@ -253,4 +250,35 @@ final class ICloudStoreTests: EngineTestCase {
         try await database.deleteZone(namespace + "never")
     }
 }
-private extension SyncEngine { func swept(before launch: Date) { sweepsClonesBefore = launch } }
+private extension SyncEngine { func sweeps(_ body: @escaping @Sendable (URL) -> Void) { sweepsClones = body } }
+
+final class UploadClonesTests: XCTestCase {
+    func testOnlyOldOnesOfAnEarlierLaunchGo() throws {
+        let work = try scratch(), book = work.appendingPathComponent("Book.imageflow"), elsewhere = work.appendingPathComponent("elsewhere"), day = UploadClones.grace
+        let name = ".imageflow-upload-0f8fad5b-d9cb-469f-a165-70867728950e.tmp", others = ["photos/.imageflow-upload-mine.tmp", "photos/segla.jpg", ".hidden/\(name)", "linked/\(name)"]
+        for folder in ["photos/deeper", "files", ".hidden"] { try FileManager.default.createDirectory(at: book.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: book.appendingPathComponent("linked"), withDestinationURL: elsewhere)
+        let clones = ["photos/\(name)", "photos/deeper/\(name)", "files/\(name)"]
+        for path in clones + others { try Data().write(to: book.appendingPathComponent(path)) }
+        let isThere = { (paths: [String]) in paths.map { FileManager.default.fileExists(atPath: book.appendingPathComponent($0).path) } }
+        let later = Date(timeIntervalSinceNow: 1)
+
+        UploadClones.sweep(book)
+        XCTAssertEqual(isThere(clones), [true, true, true], "as the app does it, now")
+        UploadClones.sweep(book, now: later.addingTimeInterval(2 * day))
+        XCTAssertEqual(isThere(clones), [true, true, true], "old, but made since this process began")
+        UploadClones.sweep(book, launch: later)
+        XCTAssertEqual(isThere(clones), [true, true, true], "of an earlier launch, but another app may be sending it")
+        UploadClones.sweep(book, launch: later, now: Date(timeIntervalSinceNow: day - 60))
+        XCTAssertEqual(isThere(clones), [true, true, true], "not quite a day old")
+        UploadClones.sweep(book, launch: later, now: later.addingTimeInterval(day))
+        XCTAssertEqual(isThere(clones), [false, false, false])
+        XCTAssertEqual(isThere(others), [true, true, true, true])
+    }
+    /// Without the time of the launch nothing would ever go.
+    func testTheTimeOfTheLaunchIsKnown() {
+        XCTAssertLessThanOrEqual(UploadClones.launch, Date())
+        XCTAssertGreaterThan(UploadClones.launch, Date(timeIntervalSinceNow: -60 * 60))
+    }
+}

@@ -16,6 +16,7 @@ private func makeCloudKit(pageSize: Int = 25, _ change: (inout CloudKitSyncStore
 final class CloudKitConformanceTests: StoreConformance {
     /// The real one takes over half a second for each in one zone, however many are sent at once.
     override var many: Int { TestStorage.isReal ? 24 : 120 }
+    override var mayLandWhenCancelled: Bool { true }
     override var cancelled: (rounds: Int, step: UInt64) { TestStorage.isReal ? (3, 300_000_000) : super.cancelled }
     override func makeStore() throws -> any SyncStore { TestStorage.iCloud().connect() }
 }
@@ -138,6 +139,35 @@ final class CloudKitSyncStoreTests: XCTestCase {
         try await remote.put(sent, state: Data("state".utf8))
         let tips = try await remote.tips(book)
         XCTAssertEqual(tips, [sent])
+    }
+
+    /// The real CloudKit says nothing of a record that is not there. Should it say so again, that is no error either.
+    func testARecordThatIsNotThereIsNoErrorToDelete() async throws {
+        let (fake, store) = makeCloudKit(), names = ["content/one", "content/two", "content/three"]
+        for name in names { try await store.putIfAbsent(key(name), bytes(name)) }
+        await fake.fail(.delete, "unknownItem", name: "content/one")
+        try await store.delete([key("content/one"), key("content/two")])
+        let left = try await listed(store)
+        XCTAssertEqual(left, [key("content/one"), key("content/three")], "the others are deleted")
+        await fake.fail(.delete, "permissionFailure", name: "content/three")
+        await assertThrows(.failed(code: "permissionFailure")) { try await store.delete([self.key("content/three")]) }
+    }
+
+    /// How mac/checks/icloud.mjs cleans up.
+    func testCleaningUpWaitsAndGoesOnAfterAFailure() async throws {
+        let fake = FakeCloudKit(), waits = Locked<[TimeInterval]>([])
+        for zone in ["a", "b", "c"] { try await fake.saveZone(zone) }
+        await fake.fail(.deleteZone, "zoneBusy", retryAfter: 7)
+        await fake.fail(.deleteZone, "permissionFailure")
+        let failures = await Patiently.each(["a", "b", "c"], wait: { seconds in waits.change { $0.append(seconds) } }) { try await fake.deleteZone($0) }
+        XCTAssertEqual(waits.value, [7])
+        XCTAssertEqual(failures.map(\.name), ["a"], "it was tried again, and failed for another reason")
+        let left = await fake.database.keys.sorted()
+        XCTAssertEqual(left, ["a"])
+        await fake.fail(.deleteZone, "requestRateLimited", times: 6, retryAfter: 3600)
+        let still = await Patiently.each(["a"], wait: { seconds in waits.change { $0.append(seconds) } }) { try await fake.deleteZone($0) }
+        XCTAssertEqual(still.map(\.failure.code), ["requestRateLimited"])
+        XCTAssertEqual(waits.value, [7, 60, 60, 60, 60, 60])
     }
 
     // MARK: Zones

@@ -110,13 +110,14 @@ async function verify() {
   assert.ok(profile.ProvisionedDevices?.includes(device), 'This Mac is not in the provisioning profile.');
 }
 
+/** Those that a signal kills. */
 const children = new Set();
 let isVerified = false, isStopped = false;
-/** Runs the program itself, never by Launch Services. Its lines go to `each`. */
-async function start(args, each) {
+/** Runs the program itself, never by Launch Services. Its lines go to `each`. One that is to be `spared` goes on after Ctrl-C. */
+async function start(args, { each, spared = false } = {}) {
   assert.ok(isVerified);
   const child = spawn(program, [tests, namespace, ...args], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { PATH: '/usr/bin:/bin', CFFIXED_USER_HOME: home, HOME: home, TMPDIR: temporary + '/' } });
-  children.add(child);
+  if (!spared) children.add(child);
   const said = [];
   for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', (line) => { said.push(line); each?.(line); });
   const code = await new Promise((done) => child.once('close', (code, signal) => done(code ?? signal)));
@@ -131,14 +132,14 @@ const results = [], notes = [];
 const words = (name) => name.replace(/^-\[(?:SyncTests\.)?(\w+?)Tests test(.*)\]$/, (_, group, test) => group.replace('ICloud', '') + ': ' + test.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).join(' ').toLowerCase());
 async function runGroup(names) {
   let said = [];
-  const { code, said: all } = await start(['run', ...names], (line) => {
+  const { code, said: all } = await start(['run', ...names], { each: (line) => {
     if (line.startsWith('NOTE ')) said.push(line.slice(5));
     if (!line.startsWith('RESULT ')) return;
     const { name, seconds, failures } = JSON.parse(line.slice(7));
     results.push({ name, passed: !failures.length });
     console.log([`${failures.length ? 'FAIL' : 'ok  '} ${seconds.toFixed(1).padStart(5)} s  ${words(name)}`, ...failures.map((text) => '       ! ' + text), ...said.map((text) => '         ' + text)].join('\n'));
     said = [];
-  });
+  } });
   if (code === 0 || code === 1 || isStopped) return;
   results.push({ name: names.join(), passed: false });
   console.log(`FAIL ${names.join(', ')} ended with ${code}:\n` + all.filter((line) => !/^(RESULT|Test (Suite|Case))/.test(line)).slice(-15).join('\n'));
@@ -149,9 +150,10 @@ let cleaning;
 const cleanUp = () => cleaning ??= (async () => {
   const problems = [];
   if (isVerified) {
-    const { said } = await start(['clean']), line = said.find((line) => line.startsWith('CLEAN '));
+    console.log('Deleting what the check made in iCloud…');
+    const { said } = await start(['clean'], { spared: true }), line = said.find((line) => line.startsWith('CLEAN '));
     const answer = line ? JSON.parse(line.slice(6)) : undefined;
-    if (!answer || answer.left.length) problems.push(`Test data is left in iCloud's Development environment, with names that begin with ${namespace}. The next run deletes it if that is over an hour from now.\n` + (answer?.left.join('\n') ?? said.slice(-5).join('\n')));
+    if (!answer?.isKnown || answer.left.length) problems.push(`Test data is left in iCloud's Development environment, with names that begin with ${namespace}. The next run deletes it if that is over an hour from now.\n` + (answer ? [...answer.left, ...answer.failures].join('\n') : said.slice(-5).join('\n')));
     else console.log(`Deleted ${answer.zones} zones and ${answer.subscriptions} subscriptions of the check; none is left. Else there is in Development: ${[...answer.otherZones, ...answer.otherSubscriptions].join(', ') || 'nothing'}`);
   }
   await rm(work, { recursive: true, force: true });
