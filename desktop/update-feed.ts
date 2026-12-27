@@ -1,3 +1,4 @@
+import semver from 'semver';
 import { nativeUpdateURL, parseNativeUpdate, parseUpdateRelease, runsNativeApp, selectHandover, selectUpdate } from '../src/update-feed';
 import type { UpdateChannel } from '../src/update-feed';
 
@@ -23,44 +24,47 @@ export async function readUpdateJSON(url: string, request: typeof fetch = fetch)
 }
 type FeedCheck = { baseURL: string; channel: UpdateChannel; platform: string; installed: string;
   request?: typeof fetch; current: () => void; native: { setFeedURL(options: { url: string; serverType: 'default' }): void; checkForUpdates(): void } };
-export async function checkUpdateFeed(options: FeedCheck) {
-  const { baseURL, channel, platform, installed, native, request } = options;
+/** The Electron release to update to, if there is one, and where Squirrel finds it. */
+async function electronRelease({ baseURL, channel, platform, installed, request }: FeedCheck) {
   const release = selectUpdate(await readUpdateJSON(`${baseURL}/${channel}/${platform}/RELEASES.json`, request), channel, platform, installed);
-  if (!release) { options.current(); return; }
+  if (!release) return;
   const url = nativeUpdateURL(baseURL, platform, release.version);
   const payload = parseUpdateRelease(await readUpdateJSON(url, request));
   if (JSON.stringify(payload) !== JSON.stringify(release)) throw new Error('Update release metadata changed during the check.');
-  // Server mode avoids Squirrel's numeric-string comparison, which orders 1.0.0-beta above 1.0.0.
-  // SemVer/channel checks above decide eligibility; Squirrel verifies and installs the signed ZIP.
-  native.setFeedURL({ url, serverType: 'default' });
-  native.checkForUpdates();
+  return { version: release.version, url };
 }
-/** Where Squirrel finds the native release to hand over to, if there is one. Its `update.json` has what Squirrel reads (`url`, `name`, `notes`, `pub_date`), and more that it ignores. */
-async function handoverURL({ baseURL, channel, platform, installed, request }: FeedCheck, system: string) {
+/** The native release to hand over to, if there is one. Its `update.json` has what Squirrel reads (`url`, `name`, `notes`, `pub_date`), and more that it ignores. */
+async function nativeRelease({ baseURL, channel, platform, installed, request }: FeedCheck, system: string) {
   const base = baseURL + '/native';
-  const release = selectHandover(await readUpdateJSON(`${base}/${channel}/${platform}/RELEASES.json`, request), channel, platform, installed, system);
+  const release = selectHandover(await readUpdateJSON(`${base}/${channel}/${platform}/HANDOVER.json`, request), channel, platform, installed, system);
   if (!release) return;
   const url = nativeUpdateURL(base, platform, release.version);
   if (JSON.stringify(parseNativeUpdate(await readUpdateJSON(url, request))) !== JSON.stringify(release)) throw new Error('Native release metadata changed during the check.');
-  return url;
+  return { version: release.version, url };
 }
 /**
- * The bridge to the native app (docs/development/native-release.md, The macOS cut-off): where that runs, its feed comes first. Whatever is wrong with that feed, or takes longer
- * than `patience` in all, leaves the check to the Electron app's own feed.
+ * One check for updates, and the bridge to the native app (docs/development/native-release.md, The macOS cut-off). Where the native app runs, both feeds are read, and Squirrel gets
+ * the earlier of the two releases that are later than this app: a repaired bridge comes before the hand-over, as Squirrel's failures arrive long after this and the next check would
+ * only repeat them. An Electron release above the native one does not count. Whatever is wrong with one feed, or takes longer than `patience`, leaves the check to the other.
  */
-export async function checkFeeds(options: FeedCheck & { system: string; patience?: number }) {
-  const { platform, system, native, patience = 10000 } = options;
+export async function checkUpdateFeed(options: FeedCheck & { system: string; patience?: number;
+  /** Squirrel is about to be given a native release. */ handingOver?: () => void; log?: (text: string, error: unknown) => void }) {
+  const { platform, system, native, current, handingOver, log, patience = 10000 } = options;
+  // Server mode avoids Squirrel's numeric-string comparison, which orders 1.0.0-beta above 1.0.0.
+  // SemVer/channel checks above decide eligibility; Squirrel verifies and installs the signed ZIP.
+  const install = (url: string) => { native.setFeedURL({ url, serverType: 'default' }); native.checkForUpdates(); };
+  const own = electronRelease(options);
   if (runsNativeApp(platform, system)) {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The native feed took too long.')), patience); });
-      const url = await Promise.race([handoverURL(options, system), late]);
-      if (url) {
-        native.setFeedURL({ url, serverType: 'default' });
-        native.checkForUpdates();
-        return;
-      }
-    } catch (error) { console.warn('ImageFlow could not use the native feed', error); } finally { clearTimeout(timer); }
+    // One limit for all that is read before a hand-over.
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The update feeds took too long.')), patience); });
+    late.catch(() => {});
+    own.catch(() => {});
+    const next = await Promise.race([nativeRelease(options, system), late]).catch((error) => { log?.('the native feed', error); });
+    const before = next && await Promise.race([own, late]).catch((error) => { log?.('the feed, before the hand-over', error); });
+    clearTimeout(timer);
+    if (next && !(before && semver.lt(before.version, next.version))) { handingOver?.(); install(next.url); return; }
   }
-  return checkUpdateFeed(options);
+  const release = await own;
+  if (release) install(release.url); else current();
 }

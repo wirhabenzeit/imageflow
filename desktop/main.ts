@@ -2,10 +2,10 @@ import { bookFormatOf, coverInstance, sheetIn } from '../src/project';
 import { placeImported } from '../src/source-placement';
 import { parseOrientation, upright } from '../src/spread';
 import { hidden } from './background-mode';
-import { AppUpdater } from './updates';
+import { AppUpdater, downloadPage } from './updates';
 import { copySample } from './sample-book.mjs';
 import { updateUnavailable } from './update-environment';
-import { checkFeeds, updateTestConfiguration } from './update-feed';
+import { checkUpdateFeed, updateTestConfiguration } from './update-feed';
 import { updateBaseURL, releaseChannel } from '../src/update-feed';
 import { defaultSettings } from '../src/settings';
 import { MarkdownWindows } from './markdown-windows';
@@ -2762,9 +2762,10 @@ void app.whenReady().then(async () => {
   lightroom.onSend((sent) => void receiveLightroomPhotos(sent).catch((error) => report(lastDocument?.window ?? startWindow, error)));
   void lightroom.start().catch((error) => console.warn('ImageFlow could not start the Lightroom bridge:', errorMessage(error)));
   nativeTheme.themeSource = settings.value.appearance;
-  const checkFeed = () => checkFeeds({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
+  const checkFeed = () => checkUpdateFeed({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
     channel: settings.value.updateChannel, platform: process.platform + '-' + process.arch, installed: app.getVersion(), system: process.getSystemVersion(),
-    request: ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch, current: () => updates.current(), native: autoUpdater });
+    request: ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch, current: () => updates.current(), native: autoUpdater,
+    handingOver: () => updates.handingOver(), log: (text, error) => appLog('update: ' + text + ' ' + describeFailure(error)) });
   updates = new AppUpdater({
     pending: true,
     driver: {
@@ -3516,6 +3517,7 @@ void app.whenReady().then(async () => {
     assetsWindows.get(assetsOwner(event)!)?.window ?? markdownWindows.owner(event)?.window;
   ipcMain.handle(channels.updateState, (event) => { const owner = updateOwner(event); return owner ? updateStateFor(owner) : { status: 'unavailable' }; });
   ipcMain.handle(channels.dismissUpdate, (event) => { if (updateOwner(event)) updates.dismissNotice(); });
+  ipcMain.handle(channels.downloadUpdate, async (event) => { if (updateOwner(event)) await shell.openExternal(downloadPage); });
   ipcMain.handle(channels.checkUpdates, (event) => { if (updateOwner(event) && !preparingQuit && !quitting) updates.check(); });
   ipcMain.handle(channels.restartUpdate, (event) => { if (updateOwner(event) && !preparingQuit && !quitting) updates.restart(); });
   // Sync settings are saved in Settings → Sync; every open book then looks at the remote again.

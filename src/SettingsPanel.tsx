@@ -119,6 +119,7 @@ export function SettingsPanel({ api }: { api?: DesktopApi }) {
               {/* Not where a check would do nothing: one is running, an update is ready, or this copy cannot update. */}
               <button disabled={!api || (!!update && ['initializing', 'checking', 'downloading', 'ready', 'unavailable'].includes(update.status))} onClick={() => void api?.checkUpdates()}>Check Now</button>
               {update?.status === 'ready' && <button className="primary" onClick={() => void api?.restartUpdate()}>Restart to Update</button>}
+              {update?.byHand && <button onClick={() => void api?.downloadUpdate()}>Open Download Page</button>}
             </div>
             <p className="settings-note update-status" role="status">{update?.status === 'current' ? "You’re up to date." :
               update?.status === 'initializing' ? 'Preparing update checks…' : update?.status === 'checking' ? 'Checking for updates…' : update?.status === 'downloading' ? 'Downloading update…' :

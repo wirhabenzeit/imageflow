@@ -199,6 +199,7 @@
     checkUpdates: asyncNoop,
     restartUpdate: asyncNoop,
     dismissUpdate: asyncNoop,
+    downloadUpdate: asyncNoop,
     setAssetsTextEditing: asyncNoop,
     // Of a page of the app: what its window does (mac/web/page-menus.ts).
     ...window.__imageflowWindow(),
