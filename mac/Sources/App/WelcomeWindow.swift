@@ -40,10 +40,12 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
             guard let self, let folder = book.folder else { return }
             attempt { try await self.books.retitle(folder, title) }
         }
-        let host = NSHostingView(rootView: WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) })
+        let host = NSHostingController(rootView: WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) })
         host.sizingOptions = []
-        window.contentView = host
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 800, height: 470))
         window.center()
+        if !BookJobs.automated { windowFrameAutosaveName = "WelcomeWindow" }
         QuietChecks.keepBack(window)
         recents.onChange = { [weak self] in self?.look() }
         synced.onChange { [weak self] in self?.show() }

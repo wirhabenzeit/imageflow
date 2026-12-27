@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowUI
+import QuartzCore
 import SwiftUI
 import Foundation
 import ImageIO
@@ -292,7 +293,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private var draggingSession: NSDraggingSession?
     private var currentDropTarget: SidebarDropTarget?
     private var dragPointerWindow: NSPoint?
-    private var autoscrollTimer: Timer?
+    private var autoscrollLink: CADisplayLink?
     private var lastAutoscrollTime: TimeInterval = 0
     private weak var highlightedSwapCell: SidebarTileCell?
     private weak var draggingSourceCell: SidebarTileCell?
@@ -736,6 +737,9 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     /// The picture with what is around it and, expanded, the line of words below.
     private func rowHeight(for index: Int) -> CGFloat { artworkSize(for: index).height + (compact ? 12 : 34) }
+
+    /// Where the picture of the first sheet is in the window, for checks.
+    var firstTile: NSRect { items.isEmpty ? .zero : tableView.convert(artworkRect(forRow: 0), to: nil) }
 
     /// A row's artwork in global top-left screen points, scrolled into view first (UI tests post real drags at it).
     func artworkScreenRect(row: Int) -> [Double]? {
@@ -1493,19 +1497,23 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func startAutoscrollTimerIfNeeded() {
-        guard autoscrollTimer == nil else { return }
+        guard autoscrollLink == nil else { return }
         lastAutoscrollTime = ProcessInfo.processInfo.systemUptime
-        let timer = Timer(timeInterval: 1.0 / 60.0, target: self, selector: #selector(autoscrollTick), userInfo: nil, repeats: true)
-        RunLoop.main.add(timer, forMode: .common)
-        autoscrollTimer = timer
+        let proxy = DisplayLinkTarget { [weak self] link in
+            guard let self else { return link.invalidate() }
+            self.autoscrollTick()
+        }
+        let link = displayLink(target: proxy, selector: #selector(DisplayLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        autoscrollLink = link
     }
 
     private func stopAutoscrollTimer() {
-        autoscrollTimer?.invalidate()
-        autoscrollTimer = nil
+        autoscrollLink?.invalidate()
+        autoscrollLink = nil
     }
 
-    @objc private func autoscrollTick() {
+    private func autoscrollTick() {
         guard let drag = activeDrag, drag.revision == dragRevision, let window = window else {
             stopAutoscrollTimer()
             return

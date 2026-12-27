@@ -81,6 +81,17 @@ try {
     await picture('day', 'markdown-editor');
     assert.equal((await text('day', 'find')).findBar, true);
   });
+  await step('the menus act on the book of the text', async () => {
+    const actions = ['exportContentPDF', 'manageAssets', 'runImportPanel', 'checkBook', 'zoomInAction:', 'resetZoomToFit', 'toggleSidebarAction:', 'toggleInspectorAction:', 'toggleAssetStrip', 'showBookInFinder:'];
+    const { offers } = await request({ cmd: 'validate', book: 'Texts', text: 'day', actions });
+    assert.deepEqual(actions.filter(action => !offers[action].enabled), []);
+    assert.equal(offers['toggleSidebarAction:'].title, 'Hide Sidebar');
+    const sidebar = async () => (await tell({ cmd: 'panels' })).sidebar.mode;
+    await request({ cmd: 'action', book: 'Texts', text: 'day', action: 'toggleSidebarAction:' });
+    assert.equal(await sidebar(), 'hidden');
+    await request({ cmd: 'action', book: 'Texts', text: 'day', action: 'toggleSidebarAction:' });
+    assert.equal(await sidebar(), 'expanded');
+  });
   await step('typing is saved by itself, as one step of Undo in the book', async () => {
     const before = await onDisk();
     await text('day', 'type', { words: '\nThen' });
@@ -131,6 +142,12 @@ try {
     await text(id, 'type', { words: 'More.' });
     await until('the words in the original', async () => (await readFile(note, 'utf8')) === 'A [[Lake|lake]] and ==light==.\nMore.');
     assert.equal((await stat(note)).ino, ino);
+
+    // Another program writes several times in a row, also while the window looks: it shows the last.
+    await when(id, 'the save', now => now.status === 'Saved' && !now.isEdited);
+    for (let turn = 0; turn < 40; turn += 1) { await writeFile(note, `Turn ${turn}.\n`); await sleep(15); }
+    await writeFile(note, 'A [[Lake|lake]] and ==light==.\nAgain.\nMore.');
+    await when(id, 'the last of many changes', now => now.contents.endsWith('Again.\nMore.') && now.status === 'Saved');
 
     // Something else is there by the time it would be saved.
     await writeFile(note, 'Theirs');

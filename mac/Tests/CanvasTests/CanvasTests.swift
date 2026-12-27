@@ -53,6 +53,70 @@ class CanvasTests: XCTestCase {
         XCTAssertEqual(view.magnification, 1)
     }
 
+    /// The live editor waits for the end of a scroll, and nobody draws a window that is hidden or minimised.
+    func testAScrollInAWindowThatIsOutEndsAtOnce() {
+        let (window, view) = makeCanvas(NSRect(x: 0, y: 0, width: 700, height: 500), sheets: 6)
+        XCTAssertFalse(window.isVisible)
+        var ended = false
+        view.focusSheetForEditing(4, animated: true)
+        view.document.whenScrollEnds { ended = true }
+        XCTAssertTrue(ended)
+        XCTAssertFalse(view.document.isAnimatingScroll)
+        XCTAssertTrue(view.uncoveredRect.intersects(view.document.sheetFrames[4]))
+    }
+
+    /// The window goes, or the Mac is locked, once the scroll or the reorder has begun: the display link never fires.
+    func testAMotionWhoseDisplayLinkStandsStillEnds() {
+        for mode in [RunLoop.Mode.default, .eventTracking] {
+            let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 700, height: 500), sheets: 6)
+            let document = view.document
+            // Nothing here depends on the Mac's display, on its settings or on whether it is locked.
+            document.isSeen = { _ in true }
+            document.reducesMotion = { false }
+            var links = 0
+            document.startDisplayLink = { _ in links += 1; return nil }
+
+            var ended = false
+            view.focusSheetForEditing(4, animated: true)
+            XCTAssertTrue(document.isAnimatingScroll)
+            document.whenScrollEnds { ended = true }
+            XCTAssertFalse(ended)
+            spin(mode) { ended }
+            XCTAssertTrue(ended, "the scroll ends, \(mode.rawValue)")
+            XCTAssertFalse(document.isAnimatingScroll)
+            XCTAssertTrue(view.uncoveredRect.intersects(document.sheetFrames[4]))
+            XCTAssertEqual(links, 1)
+
+            let before = document.sheets.map(\.id)
+            document.sheets.swapAt(0, 1)
+            document.animateReorder(from: before)
+            XCTAssertTrue(document.isAnimatingReorder)
+            spin(mode) { !document.isAnimatingReorder }
+            XCTAssertFalse(document.isAnimatingReorder, "the reorder ends, \(mode.rawValue)")
+            XCTAssertEqual(links, 2)
+        }
+    }
+
+    /// Runs the main run loop in one of its common modes, for 5 s at the most.
+    private func spin(_ mode: RunLoop.Mode, until isDone: () -> Bool) {
+        let limit = Date() + 5
+        while !isDone(), Date() < limit { RunLoop.main.run(mode: mode, before: Date() + 0.02) }
+    }
+
+    func testReduceMotionScrollsAndReordersAtOnce() {
+        let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 700, height: 500), sheets: 6)
+        let document = view.document
+        document.isSeen = { _ in true }
+        document.reducesMotion = { true }
+        view.focusSheetForEditing(4, animated: true)
+        XCTAssertFalse(document.isAnimatingScroll)
+        XCTAssertTrue(view.uncoveredRect.intersects(document.sheetFrames[4]))
+        let before = document.sheets.map(\.id)
+        document.sheets.swapAt(0, 1)
+        document.animateReorder(from: before)
+        XCTAssertFalse(document.isAnimatingReorder)
+    }
+
     func testClickOnAVisibleSheetNeverScrolls() {
         let (_, view) = makeCanvas(NSRect(x: 0, y: 0, width: 800, height: 500), sheets: 6)
         view.contentView.scroll(to: CGPoint(x: 0, y: view.document.sheetFrames[1].minY - 300))

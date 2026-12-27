@@ -39,7 +39,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         state.open(scope: scope)
         refresh()
         let panel = self.panel ?? make()
-        if panel.parent == nil { book.window.addChildWindow(panel, ordered: .above) }
+        if panel.parent == nil { book.bookWindow.addChildWindow(panel, ordered: .above) }
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -53,7 +53,7 @@ final class BookCheckController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         state.close()
-        if let panel { book.window.removeChildWindow(panel) }
+        if let panel { book.bookWindow.removeChildWindow(panel) }
     }
 
     private var selectedSheet: String? {
@@ -84,14 +84,15 @@ final class BookCheckController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.delegate = self
-        let host = NSHostingView(rootView: BookCheckPanelView(state: state))
+        let host = NSHostingController(rootView: BookCheckPanelView(state: state))
         // The panel has the size the user gives it, not the list's.
         host.sizingOptions = [.minSize]
-        panel.contentView = host
+        panel.contentViewController = host
         panel.setContentSize(NSSize(width: 420, height: 480))
         // Above the badge that opens it, at the window's lower right.
-        let window = book.window.frame
+        let window = book.bookWindow.frame
         panel.setFrameOrigin(NSPoint(x: window.maxX - panel.frame.width - 16, y: window.minY + 44))
+        if !BookJobs.automated { panel.setFrameAutosaveName("BookCheckPanel") }
         self.panel = panel
         return panel
     }

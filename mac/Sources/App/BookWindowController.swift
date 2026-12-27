@@ -13,13 +13,15 @@ import UniformTypeIdentifiers
 /// capture of it), then opens the next. `DocumentCoordinator` owns the transition rules; every command to the page
 /// waits for the previous reply, so selection changes coalesce: only the latest request opens.
 @MainActor
-final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
+final class BookWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
     let engine: EditorEngine
     let previewCache: PreviewCache
     /// Where the canvas reads its previews from. Removed with the app's temporary folder.
     let directory: URL
 
-    let window: NSWindow
+    /// The typed document window owned by this window controller (also exposed via `NSWindowController.window`).
+    let bookWindow: BookDocumentWindow
+    private var isTornDown = false
     /// Edits the book. The `NSDocument` that owns the window saves it.
     let editing: BookEditing
     /// The changes that are not drawn yet, by the number of the book they led to (`BookWindowController+Editing.swift`).
@@ -114,7 +116,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetManager?.showWindow(nil)
     }
     /// The window that a command came from, which is to ask what it needs to know: Manage Assets or the book's own.
-    var askingWindow: NSWindow { assetManager.flatMap { $0.asks ? $0.window : nil } ?? window }
+    var askingWindow: NSWindow { assetManager.flatMap { $0.asks ? $0.window : nil } ?? bookWindow }
     /// Observable workspace chrome state shared between the status bar and toolbar.
     let chrome = BookChromeState()
     /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
@@ -225,13 +227,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// `directory` is the window's own, and goes with it.
     init(engine: EditorEngine, directory: URL, editing: BookEditing) {
         self.editing = editing
-        window = BookDocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 892),
-                                    styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-                                    backing: .buffered, defer: false)
+        let bookWindow = BookDocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 892),
+                                            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                                            backing: .buffered, defer: false)
+        self.bookWindow = bookWindow
         self.engine = engine
         self.directory = directory
         previewCache = PreviewCache(engine: engine.name)
-        super.init()
+        super.init(window: bookWindow)
         buildCanvasColumn()
         connectAssetStrip()
         connectEditBar()
@@ -240,6 +243,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         sidebar = SidebarController(self)
         sidebar.list.onDragging = { [weak self] in self?.isDraggingInList = $0 }
         connectEditing()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Shows the dot as the session has it, also when AppKit sets it to what it believes itself.
+    override func setDocumentEdited(_ edited: Bool) {
+        super.setDocumentEdited((document as? BookDocument)?.hasUnsavedEdits ?? edited)
+    }
+
+    /// The book's title. The menu below it, with Rename and Move To, is about the file.
+    override func windowTitle(forDocumentDisplayName name: String) -> String {
+        (document as? BookDocument)?.shownTitle ?? name
     }
 
     /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps its height
@@ -421,9 +436,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The page gets the keys back from a field of the bar that goes.
     private func applyToEditBar(_ state: EditBarState) {
-        let hadKeys = (window.firstResponder as? NSView)?.isDescendant(of: editBar) == true
+        let hadKeys = (bookWindow.firstResponder as? NSView)?.isDescendant(of: editBar) == true
         editBar.apply(state)
-        if hadKeys, state.kind == .none, let browser { window.makeFirstResponder(browser) }
+        if hadKeys, state.kind == .none, let browser { bookWindow.makeFirstResponder(browser) }
     }
 
     /// Tells what draws the book whether the user is editing in the page (an open editor, typing, a drag): it holds back the
@@ -701,14 +716,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
         let sheet = NSWindow(contentViewController: picker)
-        sheet.setContentSize(NSSize(width: min(980, max(640, window.frame.width - 120)),
-                                     height: min(720, max(480, window.frame.height - 120))))
-        window.beginSheet(sheet)
+        sheet.setContentSize(NSSize(width: min(980, max(640, bookWindow.frame.width - 120)),
+                                     height: min(720, max(480, bookWindow.frame.height - 120))))
+        bookWindow.beginSheet(sheet)
     }
 
     /// The photos picked, named by their local identifiers.
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        if let sheet = picker.view.window { window.endSheet(sheet) }
+        if let sheet = picker.view.window { bookWindow.endSheet(sheet) }
         let locals = results.compactMap(\.assetIdentifier)
         guard !locals.isEmpty else { return }
         importPicked(locals)
@@ -820,32 +835,21 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                    }), open])
     }
 
-    /// The Assets menu (Electron's, minus what the native shell has no window for): the imports, then the
-    /// repair items, enabled by `validateMenuItem` as the book's sources are.
-    func installAssetControls(menu: NSMenu) {
-        let assets = NSMenu(title: "Assets")
-        let importItem = assets.addItem(withTitle: "Import…", action: #selector(runImportPanel), keyEquivalent: "i")
-        importItem.keyEquivalentModifierMask = [.command, .shift]
-        importItem.target = self
-        let photosItem = assets.addItem(withTitle: "Import from Photos…", action: #selector(importFromPhotos), keyEquivalent: "")
-        photosItem.target = self
-        let lightroomItem = assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(importSelectedFromLightroom), keyEquivalent: "")
-        lightroomItem.target = self
-        MainMenu.add("Copy Imported Files into Book", #selector(toggleCopiesImports), to: assets).target = self
-        assets.addItem(.separator())
-        let retryItem = assets.addItem(withTitle: "Retry", action: #selector(retrySources), keyEquivalent: "")
-        retryItem.target = self
-        let locateItem = assets.addItem(withTitle: "Locate…", action: #selector(locateChosenAsset), keyEquivalent: "")
-        locateItem.target = self
-        let folderItem = assets.addItem(withTitle: "Locate Folder…", action: #selector(locateMissingAssets), keyEquivalent: "")
-        folderItem.target = self
-        assets.addItem(.separator())
-        MainMenu.add("Copy into Book…", #selector(copyChosenIntoBook), to: assets).target = self
-        MainMenu.add("Copy All into Book…", #selector(copyAllIntoBook), to: assets).target = self
-        assets.addItem(.separator())
-        MainMenu.add("Manage Assets…", #selector(manageAssets), to: assets).target = self
-        menu.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu = assets
-    }
+    // MARK: - Responder-chain menu actions
+
+    @objc func toggleSidebarAction(_ sender: Any?) { sidebar.toggle() }
+    @objc func chooseSidebarModeAction(_ sender: NSMenuItem) { sidebar.chooseMode(sender) }
+    @objc func focusSidebarAction(_ sender: Any?) { sidebar.focus() }
+    @objc func toggleInspectorAction(_ sender: Any?) { inspector.toggle() }
+    @objc func chooseInspectorModeAction(_ sender: NSMenuItem) { inspector.chooseMode(sender) }
+    @objc func chooseCanvasVertical(_ sender: Any?) { canvasShows.chooseVertical(sender) }
+    @objc func chooseCanvasGrid(_ sender: Any?) { canvasShows.chooseGrid(sender) }
+    @objc func chooseCanvasColumns(_ sender: NSMenuItem) { canvasShows.chooseColumns(sender) }
+    @objc func toggleCanvasGuides(_ sender: Any?) { canvasShows.toggleGuides(sender) }
+    @objc func toggleCanvasCover(_ sender: Any?) { canvasShows.toggleCover(sender) }
+    @objc func zoomInAction(_ sender: Any?) { windowToolbar.zoomIn() }
+    @objc func zoomOutAction(_ sender: Any?) { windowToolbar.zoomOut() }
+    @objc func zoomActualSizeAction(_ sender: Any?) { windowToolbar.zoomActualSize() }
 
     /// The menu's Locate…, for the strip's selection: one asset, or none to disable the item.
     @objc func locateChosenAsset() {
@@ -876,25 +880,20 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     // MARK: - Window
 
-    func show(menu: NSMenu) {
-        window.isReleasedWhenClosed = false
-        window.title = "ImageFlow"
+    func show() {
+        bookWindow.isReleasedWhenClosed = false
+        bookWindow.title = "ImageFlow"
         let split = sidebar.split
-        window.minSize = NSSize(width: split.minimumWidth, height: 440)
-        window.delegate = self
-        // The Assets menu lands between Edit and View, where the Electron app's does. The panels build the
-        // View menu; their toggles live in the toolbar from here on.
-        installAssetControls(menu: menu)
-        installFileMenu(menu: menu)
-        sidebar.installControls(menu: menu)
+        bookWindow.minSize = NSSize(width: split.minimumWidth, height: 440)
+        bookWindow.delegate = self
         statusBar.begin(of: self)
-        split.attach(to: window)
+        split.attach(to: bookWindow)
         // The panels open as those of the last window did, sized against the window's real width.
-        window.contentView?.layoutSubtreeIfNeeded()
+        bookWindow.contentView?.layoutSubtreeIfNeeded()
         sidebar.restoreModes()
-        window.center()
-        QuietChecks.keepBack(window)
-        window.makeKeyAndOrderFront(nil)
+        bookWindow.center()
+        QuietChecks.keepBack(bookWindow)
+        bookWindow.makeKeyAndOrderFront(nil)
         QuietChecks.activate()
 
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
@@ -917,7 +916,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // Scrolling and Ctrl+scroll zoom over the editor go straight to the canvas, except Ctrl+scroll
         // over an open CropEditor's photo box, which zooms the photo inside its frame via the edit bar bridge.
         wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === self.window, let browser = self.browser else { return event }
+            guard let self, event.window === self.bookWindow, let browser = self.browser else { return event }
             if self.presentation.handlePopupWheel(browser, event) { return nil }
             guard self.isOverEditor(event.locationInWindow) else { return event }
             if event.modifierFlags.contains(.control), let point = self.cropPhotoPoint(for: event.locationInWindow) {
@@ -933,7 +932,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         // Trackpad pinching over the editor zooms the canvas, except over an open CropEditor's photo box.
         pinchMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
-            guard let self, event.window === self.window, let browser = self.browser else { return event }
+            guard let self, event.window === self.bookWindow, let browser = self.browser else { return event }
             if event.phase.contains(.began) || event.phase.isEmpty { self.presentation.dismissPopup(browser) }
             if let point = self.cropPhotoPoint(for: event.locationInWindow) {
                 let factor = max(0.05, 1 + event.magnification)
@@ -961,7 +960,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func showItems(_ items: [SheetItem]) {
         canvas.document.sheets = items
         sidebar.sync()
-        window.contentView!.layoutSubtreeIfNeeded()
+        bookWindow.contentView!.layoutSubtreeIfNeeded()
         canvas.updateDocumentLayout(preservingViewport: false)
     }
 
@@ -1032,12 +1031,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Whether a key goes no further because it would act on the selected sheet while that is out of view, as Delete does, and every key of an open
     /// photo or element. It only shows the sheet; pressed again, it acts. What is typed into an open text is not held back (`onInput`).
     func holdsBack(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, event.window === window else { return false }
+        guard event.type == .keyDown, event.window === bookWindow else { return false }
         if event.isARepeat, event.keyCode == heldBackKey { return true }
         heldBackKey = nil
         guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
         let isDelete = [.delete, .deleteForward, .backspace].contains(event.specialKey)
-        if let browser, (window.firstResponder as? NSView)?.isDescendant(of: browser) == true {
+        if let browser, (bookWindow.firstResponder as? NSView)?.isDescendant(of: browser) == true {
             guard !pageTyping, pageHasEditor || isDelete, revealSelection() else { return false }
         } else {
             // In the list the tile is enough to see.
@@ -1078,7 +1077,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// While the strip's edge is dragged the canvas stays where it was scrolled to, also when the edited sheet leaves it: jumping back
     /// to that sheet in the middle of a drag would lose the place.
     func panelsResized() {
-        window.contentView?.layoutSubtreeIfNeeded()
+        bookWindow.contentView?.layoutSubtreeIfNeeded()
         let frames = canvas.document.sheetFrames
         if assetStripBeforeDrag == nil, selectionInView, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
             _ = canvas.document.ensureRectVisible(frames[requested], padding: 10)
@@ -1428,7 +1427,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func finishEndedUI() {
         stopEditBar()
         hideEditor()
-        if !sidebar.hasFocus { window.makeFirstResponder(canvas) }
+        if !sidebar.hasFocus { bookWindow.makeFirstResponder(canvas) }
     }
 
     private func finishEnded(_ command: DocumentCoordinator.Command) {
@@ -1456,6 +1455,18 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             #selector(copyChosenIntoBook), #selector(copyAllIntoBook),
         ].contains(action) { return false }
         if let offered = offersPresentation(menuItem) { return offered }
+        switch menuItem.action {
+        case #selector(toggleSidebarAction(_:)), #selector(chooseSidebarModeAction(_:)), #selector(focusSidebarAction(_:)):
+            return sidebar.validateMenuItem(menuItem)
+        case #selector(toggleInspectorAction(_:)), #selector(chooseInspectorModeAction(_:)):
+            return inspector.validateMenuItem(menuItem)
+        case #selector(chooseCanvasVertical(_:)), #selector(chooseCanvasGrid(_:)), #selector(chooseCanvasColumns(_:)),
+             #selector(toggleCanvasGuides(_:)), #selector(toggleCanvasCover(_:)):
+            return canvasShows.validateMenuItem(menuItem)
+        case #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)):
+            return windowToolbar.validateMenuItem(menuItem)
+        default: break
+        }
         if menuItem.action == #selector(toggleCopiesImports) {
             menuItem.state = assets?.importPolicy == "link" ? .off : .on
             return assets != nil
@@ -1513,7 +1524,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
     func setAssetsMode(_ mode: PanelMode, animated: Bool = false) {
         let shown = assetStrip.isHidden ? 0 : max(0, assetStrip.frame.height - assetStripBottom.constant)
-        let isSliding = animated && mode != assetsMode && PanelMotion.isOn(in: window)
+        let isSliding = animated && mode != assetsMode && PanelMotion.isOn(in: bookWindow)
         if mode != .hidden { assetsLastVisibleMode = mode }
         assetsMode = mode
         assetStripMoves += 1
@@ -1521,8 +1532,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // One that slides out keeps its look until it is gone.
         if mode != .hidden || !isSliding { assetStrip.compact = mode == .compact }
         // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
-        if mode == .hidden, let responder = window.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
-            window.makeFirstResponder(canvas)
+        if mode == .hidden, let responder = bookWindow.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
+            bookWindow.makeFirstResponder(canvas)
         }
         PanelPreferences.save("assets", mode: mode)
         if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
@@ -1552,7 +1563,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStripHeight.constant = max(height, shown)
         assetStripBottom.constant = max(height, shown) - shown
         assetStripHeight.isActive = true
-        window.contentView?.layoutSubtreeIfNeeded()
+        bookWindow.contentView?.layoutSubtreeIfNeeded()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = PanelMotion.duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -1689,7 +1700,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let renderer = layoutPreviewRenderer {
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth, waitForPictures: waitForPictures)
         }
-        let renderer = try await engine.makePreviewRenderer(window: window, source: editing.pages)
+        let renderer = try await engine.makePreviewRenderer(window: bookWindow, source: editing.pages)
         if Task.isCancelled || coordinator.isClosing {
             await renderer.close()
             throw CancellationError()
@@ -1751,10 +1762,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         alert.messageText = "The book could not be opened."
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
-        alert.beginSheetModal(for: window)
+        alert.beginSheetModal(for: bookWindow)
     }
 
-    func close() {
+    func tearDown() {
+        guard !isTornDown else { return }
+        isTornDown = true
         statusBar.end(of: self)
         bookPresentation?.end()
         trustQuestion.dismiss()
@@ -1779,7 +1792,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         previewsDue?.cancel()
         assetsDue?.cancel()
         closePageChannel()
-        close()
+        tearDown()
         if let browser { engine.closeEditorView(browser) }
         browser = nil
         let sheetIDs = Set(canvas.document.sheets.map(\.id))

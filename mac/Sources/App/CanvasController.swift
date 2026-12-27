@@ -51,7 +51,7 @@ final class CanvasController: NSObject, NSMenuItemValidation {
             },
         ].compactMap { $0 }
         // The key comes up in another window, or in another app.
-        resigned = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: book.window, queue: .main) { [weak self] _ in
+        resigned = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: book.bookWindow, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.release() }
         }
     }
@@ -170,33 +170,15 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         canvas.document.scrollToVisible(canvas.document.sheetFrames.indices.contains(book.requested) ? canvas.document.sheetFrames[book.requested] : .zero)
     }
 
-    /// Canvas Layout, Show Guides and Show Cover of the View menu.
-    func installItems(in view: NSMenu) {
-        let layout = NSMenu(title: "Canvas Layout"), count = NSMenu(title: "Columns")
-        func add(_ menu: NSMenu, _ title: String, _ action: Selector, tag: Int = 0) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            (item.target, item.tag) = (self, tag)
-        }
-        add(layout, "Vertical", #selector(chooseVertical))
-        add(layout, "Grid", #selector(chooseGrid))
-        layout.addItem(.separator())
-        for columns in 1...4 { add(count, columns == 1 ? "1 Column" : "\(columns) Columns", #selector(chooseColumns(_:)), tag: columns) }
-        layout.addItem(withTitle: "Columns", action: nil, keyEquivalent: "").submenu = count
-        view.addItem(withTitle: "Canvas Layout", action: nil, keyEquivalent: "").submenu = layout
-        add(view, "Show Guides", #selector(toggleGuides))
-        add(view, "Show Cover", #selector(toggleCover))
-        view.addItem(.separator())
-    }
-
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(chooseVertical): item.state = isGrid ? .off : .on
-        case #selector(chooseGrid): item.state = isGrid ? .on : .off
-        case #selector(chooseColumns(_:)):
+        case #selector(chooseVertical), #selector(BookWindowController.chooseCanvasVertical(_:)): item.state = isGrid ? .off : .on
+        case #selector(chooseGrid), #selector(BookWindowController.chooseCanvasGrid(_:)): item.state = isGrid ? .on : .off
+        case #selector(chooseColumns(_:)), #selector(BookWindowController.chooseCanvasColumns(_:)):
             item.state = isGrid && columns == item.tag ? .on : .off
             return isGrid
-        case #selector(toggleGuides): item.state = canvas.document.showsGuides ? .on : .off
-        case #selector(toggleCover):
+        case #selector(toggleGuides), #selector(BookWindowController.toggleCanvasGuides(_:)): item.state = canvas.document.showsGuides ? .on : .off
+        case #selector(toggleCover), #selector(BookWindowController.toggleCanvasCover(_:)):
             item.state = hasCover && canvas.document.hiddenSheets.isEmpty ? .on : .off
             return hasCover
         default: break
@@ -219,10 +201,10 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     /// A sheet clicked on the canvas, on its preview or in its live editor, is meant alone and not with the spreads selected in the list.
     private func chooseAlone(_ event: NSEvent) {
-        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.window, book.sidebar.list.isGroup else { return }
+        guard event.type == .leftMouseDown || event.type == .rightMouseDown, event.window === book.bookWindow, book.sidebar.list.isGroup else { return }
         let document = canvas.document, point = document.convert(event.locationInWindow, from: nil)
         guard document.sheetFrames.contains(where: { $0.contains(point) }),
-              book.window.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
+              book.bookWindow.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: document) == true else { return }
         book.sidebar.list.selectShownOnly()
     }
 
@@ -240,14 +222,14 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     /// Space held with the canvas zoomed in: a drag moves it. Not while text is typed, and not at fit, where there is nowhere to go sideways.
     private func space(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 49, event.window === book.window else { return false }
+        guard event.keyCode == 49, event.window === book.bookWindow else { return false }
         if event.type == .keyUp {
             guard isSpaceHeld else { return false }
             release()
             return true
         }
         if isSpaceHeld { return true }
-        let focus = book.window.firstResponder
+        let focus = book.bookWindow.firstResponder
         guard !book.pageTyping, !(focus is NSText), !(focus is NSButton), canvas.magnification > 1.01,
               event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return false }
         isSpaceHeld = true

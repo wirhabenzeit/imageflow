@@ -25,11 +25,13 @@ final class NewBookWindow: NSWindowController, NSWindowDelegate {
         state.onCancel = { [weak self] in self?.window?.performClose(nil) }
         state.onManage = { NSApp.sendAction(#selector(DocumentAppDelegate.showTemplates(_:)), to: nil, from: nil) }
         templates.onChange { [weak self] in self?.show() }
-        let host = NSHostingView(rootView: NewBookContentView(state: state))
+        let host = NSHostingController(rootView: NewBookContentView(state: state))
         host.sizingOptions = []
-        window.contentView = host
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 720, height: 500))
         window.delegate = self
         window.center()
+        if !BookJobs.automated { windowFrameAutosaveName = "NewBookWindow" }
         QuietChecks.keepBack(window)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

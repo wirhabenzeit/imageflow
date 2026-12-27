@@ -53,8 +53,7 @@ final class AssetMenuItem: NSMenuItem {
     @objc func fire() { handler() }
 }
 
-/// A button action that runs a closure: the strip's bar buttons are rebuilt from state, so their actions
-/// capture what they change instead of routing through tags.
+/// A button action that runs a closure.
 @MainActor
 private final class AssetButtonRunner: NSObject {
     let handler: () -> Void
@@ -77,13 +76,10 @@ enum AssetButtonRunnerAssociation {
     nonisolated(unsafe) static var key: UInt8 = 0
 }
 
-/// A non-selectable heading inside a menu: AppKit's section header where available.
+/// A non-selectable heading inside a menu.
 @MainActor
 private func assetMenuHeader(_ title: String) -> NSMenuItem {
-    if #available(macOS 14, *) { return NSMenuItem.sectionHeader(title: title) }
-    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-    item.isEnabled = false
-    return item
+    NSMenuItem.sectionHeader(title: title)
 }
 
 // MARK: - Asset strip

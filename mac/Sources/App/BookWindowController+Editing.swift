@@ -43,9 +43,9 @@ extension BookWindowController {
         }
         editing.sites.ask = { [weak self] sites in
             // The template can be read before the window is there.
-            while let self, !self.window.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
+            while let self, !self.bookWindow.isVisible, !self.coordinator.isClosing { try? await Task.sleep(for: .milliseconds(100)) }
             guard let self, !self.coordinator.isClosing else { return false }
-            return await self.trustQuestion.ask(sites, in: self.window)
+            return await self.trustQuestion.ask(sites, in: self.bookWindow)
         }
         editing.sites.onNotice = { [weak self] in self?.report($0) }
         // What was being written into an original outside the book when the app ended.
@@ -78,7 +78,7 @@ extension BookWindowController {
         if acceptsEdits {
             if let problem = await inspector.enterPending() { return problem }
             // Leaving a field of another panel enters it. The page's own view is no text of the window.
-            if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+            if bookWindow.firstResponder is NSTextView { bookWindow.makeFirstResponder(nil) }
         } else if let notice = inspector.uncommittedNotice, !toldNotTaken.contains(notice) {
             // The user is told once.
             toldNotTaken.insert(notice)
@@ -128,7 +128,7 @@ extension BookWindowController {
         statusBar.problem = text
         fputs(text + "\n", stderr)
         NSSound.beep()
-        NSAccessibility.post(element: window, notification: .announcementRequested,
+        NSAccessibility.post(element: bookWindow, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
@@ -292,7 +292,7 @@ extension BookWindowController {
         panel.canChooseDirectories = false
         panel.resolvesAliases = true
         panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: String($0.dropFirst())) }
-        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
+        guard await panel.beginSheetModal(for: bookWindow) == .OK, let url = panel.url else { return nil }
         do { return try await editing.importFile(url.path, mode: assets?.importPolicy ?? "copy") } catch {
             editing.refuse(error.localizedDescription)
             return nil

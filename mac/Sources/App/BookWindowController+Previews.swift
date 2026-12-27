@@ -19,7 +19,7 @@ extension BookWindowController {
         }
         let document = canvas.document
         guard document.sheetFrames.indices.contains(index), document.sheetFrames[index].intersects(document.visibleRect) else { return }
-        let pixels = document.sheetFrames[index].width * window.backingScaleFactor * canvas.magnification
+        let pixels = document.sheetFrames[index].width * bookWindow.backingScaleFactor * canvas.magnification
         await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
     }
 
@@ -128,8 +128,8 @@ extension BookWindowController {
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine, window] in
-            try await engine.makePreviewRenderer(window: window, source: source)
+        let newRenderer: @MainActor @Sendable () async throws -> PreviewRenderer = { [engine, bookWindow] in
+            try await engine.makePreviewRenderer(window: bookWindow, source: source)
         }
         let renderer = try await newRenderer()
         do {

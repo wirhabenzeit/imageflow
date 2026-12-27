@@ -124,17 +124,6 @@ final class PresentationWindow: NSWindow {
 }
 
 extension BookWindowController {
-    /// At the end of the View menu, as in the Electron app.
-    func installPresentation(menu: NSMenu) {
-        menu.addItem(.separator())
-        for (title, action, keys) in [("Presentation", #selector(togglePresentation), NSEvent.ModifierFlags.shift),
-                                      ("Present from Beginning", #selector(presentFromBeginning), [.option, .shift])] {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "w")
-            item.keyEquivalentModifierMask = keys
-            item.target = self
-        }
-    }
-
     @objc func togglePresentation() {
         if let bookPresentation { return bookPresentation.end() }
         guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return NSSound.beep() }
@@ -151,7 +140,7 @@ extension BookWindowController {
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
         sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
-            && !pageHasEditor && window.attachedSheet == nil
+            && !pageHasEditor && bookWindow.attachedSheet == nil
     }
 
     /// Shows the book from this sheet on. False if it cannot now.
@@ -162,21 +151,21 @@ extension BookWindowController {
             return true
         }
         guard canPresent, sidebar.state?.ids.contains(sheet) == true,
-              let screen = window.screen ?? NSScreen.main else { return false }
+              let screen = bookWindow.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
-        window.makeFirstResponder(nil)
-        bookPresentation = BookPresentation(editing, engine: engine, from: sheet, title: "Presentation — " + window.title, on: screen) { [weak self] in self?.presentationEnded($0, $1) }
+        bookWindow.makeFirstResponder(nil)
+        bookPresentation = BookPresentation(editing, engine: engine, from: sheet, title: "Presentation — " + bookWindow.title, on: screen) { [weak self] in self?.presentationEnded($0, $1) }
         return bookPresentation != nil
     }
 
     /// The window is as it was, on the sheet that was shown last.
     private func presentationEnded(_ sheet: String, _ problem: String?) {
         bookPresentation = nil
-        guard !coordinator.isClosing, window.isVisible else { return }
+        guard !coordinator.isClosing, bookWindow.isVisible else { return }
         if let problem { report(problem) }
         if let index = sidebar.state?.ids.firstIndex(of: sheet), index != requested { goToSheet(index) }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(canvas.document)
+        bookWindow.makeKeyAndOrderFront(nil)
+        bookWindow.makeFirstResponder(canvas.document)
     }
 
     /// ⇧W and ⌥⇧W, where no text takes them.
@@ -194,7 +183,7 @@ extension BookWindowController {
             item.title = bookPresentation == nil ? "Presentation" : "End Presentation"
             return bookPresentation != nil || canPresent
         case #selector(presentFromBeginning): return bookPresentation == nil && canPresent
-        case #selector(resetZoomToFit): return nil
+        case #selector(resetZoomToFit), #selector(zoomInAction(_:)), #selector(zoomOutAction(_:)), #selector(zoomActualSizeAction(_:)): return nil
         default: return bookPresentation?.window.isKeyWindow == true ? false : nil
         }
     }

@@ -81,9 +81,9 @@ final class TestControl {
             // A window with a sheet on it cannot be closed with its close button, as for a user. The question about trusting
             // the book's template appears by itself when a check edits the template, so a close takes it down first.
             book.trustQuestion.dismiss()
-            for _ in 0..<50 where book.window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(20)) }
+            for _ in 0..<50 where book.bookWindow.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(20)) }
             reply(["closing": true])
-            book.window.performClose(nil)
+            book.bookWindow.performClose(nil)
         case "refusals":
             reply(["refusals": (try? JSONSerialization.jsonObject(with: Data(IFCEFRefusals().utf8))) ?? []])
         case "surface":
@@ -125,7 +125,7 @@ final class TestControl {
                   let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(command["dy"] as? Double ?? 0),
                                      wheel2: Int32(command["dx"] as? Double ?? 0), wheel3: 0) else { return reply(["error": "wheel needs x and y"]) }
             guard let event = NSEvent(cgEvent: turn) else { return reply(["error": "no event"]) }
-            NSApp.sendEvent(TestWheel(event, at: NSPoint(x: x, y: y), in: book.window))
+            NSApp.sendEvent(TestWheel(event, at: NSPoint(x: x, y: y), in: book.bookWindow))
             reply([:])
         case "editBar":
             let bar = book.editBar
@@ -152,7 +152,7 @@ final class TestControl {
                 return reply(["typed": control.beginTyping(command["text"] as? String ?? "")])
             default: break
             }
-            book.window.contentView?.layoutSubtreeIfNeeded()
+            book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             let frame = bar.convert(bar.bounds, to: nil), canvas = book.canvas.convert(book.canvas.bounds, to: nil)
             reply(["kind": book.editBarState.kind.rawValue, "zoom": book.editBarState.zoom, "center": book.editBarState.center.map { [$0.x, $0.y] } ?? NSNull(), "panel": bar.settings.cropPanel?.rawValue ?? NSNull(),
                    "choices": bar.settings.photo?.choices.map(\.id) ?? [], "showsSettings": bar.settings.showsPhotoSettings, "hidden": bar.isHidden, "frame": [frame.minX, frame.minY, frame.width, frame.height],
@@ -165,7 +165,7 @@ final class TestControl {
                 said += [view.toolTip, view.accessibilityLabel(), view.accessibilityHelp(), (view as? NSImageView)?.image?.accessibilityDescription].compactMap { $0 }.filter { !$0.isEmpty }
                 view.subviews.forEach(look)
             }
-            book.window.contentView.map(look)
+            book.bookWindow.contentView.map(look)
             reply(["descriptions": said])
         case "page": await page(command, book)
         case "presentation": await presentation(command, book)
@@ -195,14 +195,14 @@ final class TestControl {
     /// `{"cmd":"presentation"}`: whether the book is presented, and how. `choose` takes that item of the menu bar, as a click does; `key` with its `code`, or a click at
     /// `click` (parts of the width and height), goes to the presentation's window, or with `"in": "book"` to the book's; `script` is evaluated in its page, and a picture of that saved to `path`.
     private func presentation(_ command: [String: Any], _ book: BookWindowController) async {
-        let menus = (book.window as? BookDocumentWindow)?.menuBar?.items.compactMap(\.submenu) ?? []
-        for menu in menus where menu.title == "View" { menu.update() }
+        let menus = NSApp.mainMenu?.items.compactMap(\.submenu) ?? []
         if let title = command["choose"] as? String {
-            guard let menu = menus.first(where: { $0.indexOfItem(withTitle: title) >= 0 }), menu.item(withTitle: title)!.isEnabled else { return reply(["error": "no enabled menu item " + title]) }
-            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+            guard let item = menus.flatMap(\.items).first(where: { $0.title == title }),
+                  let action = item.action, book.validateMenuItem(item) else { return reply(["error": "no enabled menu item " + title]) }
+            _ = NSApp.sendAction(action, to: book, from: item)
         }
         if let key = command["key"] as? String, let code = command["code"] as? Int {
-            guard let window = command["in"] as? String == "book" ? book.window : book.bookPresentation?.window else { return reply(["error": "no presentation"]) }
+            guard let window = command["in"] as? String == "book" ? book.bookWindow : book.bookPresentation?.window else { return reply(["error": "no presentation"]) }
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 // The first may have closed it.
                 guard window.isVisible, let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: command["shift"] as? Bool == true ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -219,9 +219,9 @@ final class TestControl {
                 if type == .leftMouseDown { view?.mouseDown(with: event) } else { view?.mouseUp(with: event) }
             }
         }
-        for menu in menus where menu.title == "View" { menu.update() }
         let item = menus.flatMap(\.items).first { $0.action == #selector(BookWindowController.togglePresentation) }
-        var state: [String: Any] = ["open": book.bookPresentation != nil, "title": item?.title ?? "", "enabled": item?.isEnabled ?? false, "windows": NSApp.windows.filter { $0 is PresentationWindow }.count]
+        let enabled = item.map { book.validateMenuItem($0) } ?? false
+        var state: [String: Any] = ["open": book.bookPresentation != nil, "title": item?.title ?? "", "enabled": enabled, "windows": NSApp.windows.filter { $0 is PresentationWindow }.count]
         if let shown = book.bookPresentation {
             state["sheet"] = shown.sheet
             state["connected"] = shown.page.isConnected
@@ -309,12 +309,12 @@ final class TestControl {
         if command["op"] as? String == "answer" {
             guard book.trustQuestion.isAsking else { return reply(["error": "no trust question is on show"]) }
             book.trustQuestion.choose(trust: command["trust"] as? Bool ?? false)
-            for _ in 0..<50 where book.trustQuestion.isAsking || book.window.attachedSheet != nil {
+            for _ in 0..<50 where book.trustQuestion.isAsking || book.bookWindow.attachedSheet != nil {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
         let state = book.trustQuestion.state
-        reply(["asking": state != nil, "sheet": book.window.attachedSheet != nil,
+        reply(["asking": state != nil, "sheet": book.bookWindow.attachedSheet != nil,
                "message": state?.message ?? "", "detail": state?.detail ?? "",
                "buttons": state?.buttonTitles ?? [], "origins": state?.origins ?? []])
     }
@@ -376,7 +376,7 @@ final class TestControl {
         record["printMessage"] = printed?.message
         // What the app shows: a page must not be able to add to it, say with a print dialog.
         record["windows"] = NSApp.windows.filter(\.isVisible).count
-        record["modal"] = NSApp.modalWindow != nil || book.window.attachedSheet != nil
+        record["modal"] = NSApp.modalWindow != nil || book.bookWindow.attachedSheet != nil
         record["page"] = request.page
         record["value"] = result.value
         record["failure"] = result.failure
@@ -390,8 +390,8 @@ final class TestControl {
             return reply(["error": "no editor"])
         }
         if let size = command["window"] as? [Double], size.count == 2 {
-            book.window.setFrame(NSRect(x: 0, y: 0, width: size[0], height: size[1]), display: true)
-            book.window.contentView?.layoutSubtreeIfNeeded()
+            book.bookWindow.setFrame(NSRect(x: 0, y: 0, width: size[0], height: size[1]), display: true)
+            book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         }
         let x = (command["x"] as? Double ?? 0.5) * view.bounds.width
         let y = (command["y"] as? Double ?? 0.5) * view.bounds.height
@@ -419,7 +419,7 @@ final class TestControl {
             let point = book.statusBar.convert(.zero as NSPoint, to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(event) }
             }
         }
@@ -434,7 +434,7 @@ final class TestControl {
             }
         }
         if let mouse = command["mouse"] as? String ?? (command["click"] as? Bool == true ? "click" : nil) {
-            let hit = book.window.contentView?.hitTest(center)
+            let hit = book.bookWindow.contentView?.hitTest(center)
             guard hit === view || mouse == "drag" || mouse == "up" else {
                 return reply(["error": "Surface point \(center) hit \(String(describing: hit)), visible \(view.visibleRect)"])
             }
@@ -450,7 +450,7 @@ final class TestControl {
             }
             for type in types {
                 guard let event = NSEvent.mouseEvent(with: type, location: center, modifierFlags: flags,
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber, context: nil,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber, context: nil,
                     eventNumber: 0, clickCount: command["count"] as? Int ?? 1, pressure: 1) else { continue }
                 switch type {
                 case .leftMouseDown: view.mouseDown(with: event)
@@ -466,7 +466,7 @@ final class TestControl {
         if let key = command["key"] as? String, let code = command["code"] as? UInt16 {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                     context: nil, characters: key, charactersIgnoringModifiers: command["unmodified"] as? String ?? key, isARepeat: false,
                     keyCode: code) else { continue }
                 if type == .keyDown {
@@ -474,18 +474,18 @@ final class TestControl {
                         if view.performKeyEquivalent(with: event) { continue }
                         if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { continue }
                     }
-                    book.window.firstResponder?.keyDown(with: event)
-                } else { book.window.firstResponder?.keyUp(with: event) }
+                    book.bookWindow.firstResponder?.keyDown(with: event)
+                } else { book.bookWindow.firstResponder?.keyUp(with: event) }
             }
         }
         if command["inputState"] as? Bool == true {
-            guard let client = book.window.firstResponder as? NSTextInputClient else {
+            guard let client = book.bookWindow.firstResponder as? NSTextInputClient else {
                 return reply(["error": "no active text input client"])
             }
             let selected = client.selectedRange()
             let marked = client.markedRange()
             let caret = client.firstRect(forCharacterRange: selected, actualRange: nil)
-            let screen = book.window.convertToScreen(view.convert(view.bounds, to: nil))
+            let screen = book.bookWindow.convertToScreen(view.convert(view.bounds, to: nil))
             let selectedText = client.attributedSubstring(forProposedRange: selected, actualRange: nil)?.string ?? ""
             let length = min(512, max(0, command["before"] as? Int ?? 0), selected.location)
             let range = NSRange(location: selected.location - length, length: length)
@@ -496,17 +496,17 @@ final class TestControl {
                           "caret": [caret.minX, caret.minY, caret.width, caret.height]])
         }
         if let marked = command["marked"] as? String {
-            (book.window.firstResponder as? NSTextInputClient)?.setMarkedText(marked,
+            (book.bookWindow.firstResponder as? NSTextInputClient)?.setMarkedText(marked,
                 selectedRange: NSRange(location: marked.utf16.count, length: 0),
                 replacementRange: NSRange(location: NSNotFound, length: 0))
         }
         if let text = command["text"] as? String {
             // `replace` is what an accent menu or a correction gives: the range of the text that goes.
             if let replace = command["replace"] as? [Int], replace.count == 2 {
-                (book.window.firstResponder as? NSTextInputClient)?.insertText(text,
+                (book.bookWindow.firstResponder as? NSTextInputClient)?.insertText(text,
                     replacementRange: NSRange(location: replace[0], length: replace[1]))
             } else {
-                book.window.firstResponder?.insertText(text)
+                book.bookWindow.firstResponder?.insertText(text)
             }
         }
         let contents = view.layer?.contents
@@ -539,8 +539,8 @@ final class TestControl {
         if let values = command["rect"] as? [Double], values.count == 4 {
             rect = NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
         }
-        let png = (command["cache"] as? Bool == true ? nil : await Self.windowServerCapture(book.window, rect: rect))
-            ?? Self.cacheCapture(book.window)
+        let png = (command["cache"] as? Bool == true ? nil : await Self.windowServerCapture(book.bookWindow, rect: rect))
+            ?? Self.cacheCapture(book.bookWindow)
         guard let png else { return reply(["error": "could not capture the window"]) }
         do {
             try png.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -587,24 +587,29 @@ final class TestControl {
     /// cropped `screenshot` wants: the toolbar band between the content area and the window frame's top, the
     /// status bar at the bottom, and the zoom group within the toolbar.
     private func chrome(_ command: [String: Any], _ book: BookWindowController) {
-        let content = book.window.contentView!.bounds
-        let below = book.window.contentLayoutRect
-        let toolbar = NSRect(x: 0, y: below.maxY, width: content.width, height: book.window.frame.height - below.maxY)
+        let content = book.bookWindow.contentView!.bounds
+        let below = book.bookWindow.contentLayoutRect
+        let toolbar = NSRect(x: 0, y: below.maxY, width: content.width, height: book.bookWindow.frame.height - below.maxY)
         let bar = book.statusBar.convert(book.statusBar.bounds, to: nil)
         let zoom = book.windowToolbar.zoomRect
         func rect(_ value: NSRect) -> [Double] { [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)] }
-        reply(["status": book.statusText,
+        // From the lower left of the window, as all of them.
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { book.bookWindow.standardWindowButton($0) }
+            .map { $0.convert($0.bounds, to: nil) }.reduce(NSRect.null) { $0.union($1) }
+        let sidebar = book.sidebar.list
+        reply(["windowButtonsRect": rect(buttons), "sidebarRect": rect(sidebar.convert(sidebar.bounds, to: nil)), "firstTileRect": rect(sidebar.firstTile), "inspectorTop": Double(book.inspector.pane.contentTop),
+               "status": book.statusText,
                "position": book.statusBar.positionText,
                "busy": StatusBarView.workInProgress(book),
                "items": book.windowToolbar.testState, "assetsToggle": book.statusBar.assetsToggleState,
-               "window": [Double(book.window.frame.width), Double(book.window.frame.height)],
+               "window": [Double(book.bookWindow.frame.width), Double(book.bookWindow.frame.height)],
                "toolbarRect": rect(toolbar), "statusBarRect": rect(bar), "zoomRect": rect(zoom),
                "statusFieldRect": rect(book.statusBar.fieldRect), "spinnerRect": rect(book.statusBar.spinnerRect),
                "badge": book.statusBar.badgeText, "badgeRect": rect(book.statusBar.badgeRect),
                "task": book.statusBar.taskVisible, "cancelVisible": book.statusBar.cancelVisible,
                "focus": book.isFocusMode,
-               "screenFrame": [Double(book.window.frame.minX), Double((NSScreen.screens.first?.frame.maxY ?? 0) - book.window.frame.maxY),
-                               Double(book.window.frame.width), Double(book.window.frame.height)],
+               "screenFrame": [Double(book.bookWindow.frame.minX), Double((NSScreen.screens.first?.frame.maxY ?? 0) - book.bookWindow.frame.maxY),
+                               Double(book.bookWindow.frame.width), Double(book.bookWindow.frame.height)],
                "sidebarMode": book.sidebar.mode.rawValue,
                "inspectorMode": book.inspector.mode.rawValue,
                "assetsMode": book.assetsMode.rawValue])
@@ -725,7 +730,7 @@ final class TestControl {
             // A key by the way of real events, past what takes some of them before any view.
             guard let code = command["code"] as? Int, let characters = command["characters"] as? String else { return reply(["error": "press needs code and characters"]) }
             for type in [NSEvent.EventType.keyDown, .keyUp] {
-                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                                  context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)).map(NSApp.sendEvent)
             }
         case "menu":
@@ -740,23 +745,23 @@ final class TestControl {
             guard let point = point() else { return reply(["error": "no sheet"]) }
             document.ensureRectVisible(NSRect(origin: point, size: CGSize(width: 1, height: 1)), padding: 5)
             let location = document.convert(point, to: nil)
-            guard book.window.contentView?.hitTest(location)?.isDescendant(of: document) == true else { return reply(["error": "the click would miss the canvas"]) }
+            guard book.bookWindow.contentView?.hitTest(location)?.isDescendant(of: document) == true else { return reply(["error": "the click would miss the canvas"]) }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                   windowNumber: book.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+                                   windowNumber: book.bookWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
             }
         case "pan":
             // Space, a drag of `by` points over the canvas, and the key up, by the way of real events.
             guard let by = command["by"] as? [Double], by.count == 2 else { return reply(["error": "pan needs by"]) }
-            book.window.makeFirstResponder(document)
+            book.bookWindow.makeFirstResponder(document)
             let before = canvas.contentView.bounds.origin
             let start = canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: nil)
             func key(_ type: NSEvent.EventType) {
-                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                                  context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49).map(NSApp.sendEvent)
             }
             func mouse(_ type: NSEvent.EventType, _ at: NSPoint) {
-                NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber,
                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
             }
             let end = NSPoint(x: start.x + by[0], y: start.y + by[1])
@@ -776,8 +781,8 @@ final class TestControl {
             let sheet = document.sheetFrames[book.requested], outset = BoxOutlineView.editedOutset / canvas.magnification, box = view.frame.insetBy(dx: outset, dy: outset)
             return [(box.minX - sheet.minX) / sheet.width, (box.minY - sheet.minY) / sheet.height, box.width / sheet.width, box.height / sheet.height]
         }
-        let responder = book.window.firstResponder as? NSView
-        let keys = [("page", book.browser), ("bar", book.editBar), ("list", book.sidebar.list)].first { responder?.isDescendant(of: $0.1 ?? NSView()) == true }?.0 ?? String(describing: type(of: book.window.firstResponder))
+        let responder = book.bookWindow.firstResponder as? NSView
+        let keys = [("page", book.browser), ("bar", book.editBar), ("list", book.sidebar.list)].first { responder?.isDescendant(of: $0.1 ?? NSView()) == true }?.0 ?? String(describing: type(of: book.bookWindow.firstResponder))
         reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
                "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
                "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
@@ -817,12 +822,12 @@ final class TestControl {
                                 y: frame.minY + frame.height * (command["y"] as? Double ?? 0.5))
             document.ensureRectVisible(NSRect(origin: point, size: CGSize(width: 1, height: 1)), padding: 5)
             let location = document.convert(point, to: nil)
-            guard book.window.contentView?.hitTest(location) === document else {
+            guard book.bookWindow.contentView?.hitTest(location) === document else {
                 return reply(["error": "click did not hit a preview"])
             }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber, context: nil,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.bookWindow.windowNumber, context: nil,
                     eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                 if type == .leftMouseDown { document.mouseDown(with: event) }
                 else { document.mouseUp(with: event) }
@@ -831,7 +836,7 @@ final class TestControl {
         case "swap":
             list.onSwap?(sheet)
             // The window as it is at once.
-            if let path = command["path"] as? String { try? Self.cacheCapture(book.window)?.write(to: URL(fileURLWithPath: path)) }
+            if let path = command["path"] as? String { try? Self.cacheCapture(book.bookWindow)?.write(to: URL(fileURLWithPath: path)) }
         case let op? where op == "undo" || op == "redo": list.onHistory?(op)
         case let op? where op == "add" || op == "duplicate" || op == "delete" || op == "start" || op == "end":
             list.onAction?(op, sheet)
@@ -880,13 +885,13 @@ final class TestControl {
             sidebar.focus()
             if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: book.window.windowNumber, context: nil, characters: "\u{F701}",
+                windowNumber: book.bookWindow.windowNumber, context: nil, characters: "\u{F701}",
                 charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: code) {
-                book.window.firstResponder?.keyDown(with: event)
+                book.bookWindow.firstResponder?.keyDown(with: event)
             }
         default: break
         }
-        book.window.contentView?.layoutSubtreeIfNeeded()
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let document = book.canvas.document
         let ready = book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
         let hasFrame = book.browser?.layer?.contents != nil
@@ -910,7 +915,7 @@ final class TestControl {
             bookInfo = ["title": known.title, "pages": known.pages, "spreads": known.spreads,
                         "cover": known.cover, "coverLabel": known.coverLabel.map { $0 as Any } ?? NSNull()]
         }
-        reply(["editorFocus": book.window.firstResponder === book.browser,
+        reply(["editorFocus": book.bookWindow.firstResponder === book.browser,
                "ready": ready && hasFrame,
                "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
                "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
@@ -1024,7 +1029,7 @@ final class TestControl {
         default:
             return reply(["error": "unknown assets op"])
         }
-        book.window.contentView?.layoutSubtreeIfNeeded()
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let state = book.assets
         // What an import or repair changed, for the import check: each source's provider and state, and the
         // book's own copy-or-link policy a drop follows. Built apart from the big literal, so the dictionary
@@ -1133,13 +1138,13 @@ final class TestControl {
             reply(["status": book.statusText])
         case "sheet":
             // The question on the window, and with `press` the answer.
-            guard let sheet = book.window.attachedSheet, let content = sheet.contentView else { return reply(["buttons": [String](), "texts": [String]()]) }
+            guard let sheet = book.bookWindow.attachedSheet, let content = sheet.contentView else { return reply(["buttons": [String](), "texts": [String]()]) }
             func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
             let views = all(content), buttons = views.compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty }
             if let title = command["press"] as? String {
                 guard let button = buttons.first(where: { $0.title == title }) else { return reply(["error": "the sheet has no button " + title]) }
                 button.performClick(nil)
-                for _ in 0..<100 where book.window.attachedSheet === sheet { try? await Task.sleep(for: .milliseconds(20)) }
+                for _ in 0..<100 where book.bookWindow.attachedSheet === sheet { try? await Task.sleep(for: .milliseconds(20)) }
                 await book.editing.whenDone()
             }
             reply(["buttons": buttons.map(\.title), "texts": views.compactMap { ($0 as? NSTextField)?.stringValue }, "status": book.statusText])
@@ -1291,7 +1296,7 @@ final class TestControl {
         default:
             return reply(["error": "unknown layouts op"])
         }
-        book.window.contentView?.layoutSubtreeIfNeeded()
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let state = picker.state
         var value: [String: Any] = [
             "visible": inspector.isShown,
@@ -1465,7 +1470,7 @@ final class TestControl {
         default:
             return reply(["error": "unknown inspector op"])
         }
-        book.window.contentView?.layoutSubtreeIfNeeded()
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let state = form.state
         var value: [String: Any] = [
             "visible": inspector.isShown,
@@ -1567,7 +1572,7 @@ final class TestControl {
                 let edge = book.canvasColumn.convert(NSPoint(x: book.canvasColumn.bounds.midX, y: 0), to: nil)
                 let location = NSPoint(x: edge.x, y: edge.y + extent)
                 for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
-                    guard let event = Self.mouse(type, at: location, in: book.window) else { continue }
+                    guard let event = Self.mouse(type, at: location, in: book.bookWindow) else { continue }
                     let view = book.canvasColumn.subviews.compactMap { $0 as? PanelEdgeView }.first
                     if type == .leftMouseUp { view?.mouseUp(with: event) } else { view?.mouseDragged(with: event) }
                 }
@@ -1583,15 +1588,15 @@ final class TestControl {
             let start = split.convert(NSPoint(x: from, y: y), to: nil)
             // The split view tracks the drag in a loop inside mouseDown, taking the events from there as they come.
             var events = (1 ... 6).compactMap { step in
-                Self.mouse(.leftMouseDragged, at: split.convert(NSPoint(x: from + (to - from) * Double(step) / 6, y: y), to: nil), in: book.window)
-            } + [Self.mouse(.leftMouseUp, at: split.convert(NSPoint(x: to, y: y), to: nil), in: book.window)].compactMap { $0 }
+                Self.mouse(.leftMouseDragged, at: split.convert(NSPoint(x: from + (to - from) * Double(step) / 6, y: y), to: nil), in: book.bookWindow)
+            } + [Self.mouse(.leftMouseUp, at: split.convert(NSPoint(x: to, y: y), to: nil), in: book.bookWindow)].compactMap { $0 }
             let hand = Timer(timeInterval: 0.02, repeats: true) { timer in
                 MainActor.assumeIsolated {
                     if events.isEmpty { timer.invalidate() } else { NSApp.postEvent(events.removeFirst(), atStart: false) }
                 }
             }
             RunLoop.main.add(hand, forMode: .common)
-            guard let down = Self.mouse(.leftMouseDown, at: start, in: book.window) else { break }
+            guard let down = Self.mouse(.leftMouseDown, at: start, in: book.bookWindow) else { break }
             split.mouseDown(with: down)
         case "snapshot":
             // A PNG of one panel (or the window's content) as AppKit draws it, for visual comparisons; it
@@ -1602,9 +1607,9 @@ final class TestControl {
             case "sidebar": view = sidebar.list
             case "inspector": view = inspector.pane
             case "assets": view = book.assetStrip
-            default: view = book.window.contentView!
+            default: view = book.bookWindow.contentView!
             }
-            book.window.contentView?.layoutSubtreeIfNeeded()
+            book.bookWindow.contentView?.layoutSubtreeIfNeeded()
             guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                 return reply(["error": "no bitmap for " + panel])
             }
@@ -1633,7 +1638,7 @@ final class TestControl {
         default:
             return reply(["error": "unknown panels op"])
         }
-        book.window.contentView?.layoutSubtreeIfNeeded()
+        book.bookWindow.contentView?.layoutSubtreeIfNeeded()
         let picker = inspector.layoutPicker, showsPicker = picker.window != nil
         reply([
             "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.mode == .hidden,
@@ -1651,7 +1656,7 @@ final class TestControl {
                        "compact": book.assetStrip.compact],
             "canvasWidth": book.canvas.frame.width, "canvasHeight": book.canvas.frame.height,
             "assetsWidth": book.assetStrip.frame.width, "inspectorHeight": inspector.pane.frame.height, "sidebarHeight": sidebar.split.sidebarColumnHeight,
-            "windowNumber": book.window.windowNumber,
+            "windowNumber": book.bookWindow.windowNumber,
             "aligned": book.canvas.document.sheetFrames.indices.contains(book.requested)
                 && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
         ])

@@ -100,7 +100,7 @@ final class BookJobs {
         let panel = savePanel("Export Proof", " - Proof"), accessory = NSHostingView(rootView: ProofOptionsView(state: options))
         accessory.setFrameSize(accessory.fittingSize)
         panel.accessoryView = accessory
-        panel.beginSheetModal(for: book.window) { [weak self] response in
+        panel.beginSheetModal(for: book.bookWindow) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.begin(proof: options, url: url) }
         }
@@ -142,7 +142,7 @@ final class BookJobs {
         guard canExport(cover: cover) else { NSSound.beep(); return }
         if let preset { begin(cover: cover, url: preset); return }
         let panel = savePanel(cover ? "Export Cover PDF" : "Export PDF", cover ? " - Cover" : "")
-        panel.beginSheetModal(for: book.window) { [weak self] response in
+        panel.beginSheetModal(for: book.bookWindow) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.begin(cover: cover, url: url) }
         }
@@ -190,7 +190,7 @@ final class BookJobs {
         progress = nil
         let list: String
         do { list = try await words.exportErrors(JSONEncoder().encode(errors)) } catch { list = errors.map(\.message).joined(separator: "\n") }
-        return await question.ask(ExportQuestionState(problems: list, isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.window)
+        return await question.ask(ExportQuestionState(problems: list, isPreviewsOnly: errors.allSatisfy { $0.code == "source-unavailable" }), in: book.bookWindow)
     }
 
     /// The whole export, up to the saved PDF.
@@ -290,7 +290,7 @@ final class BookJobs {
             alert.alertStyle = .warning
             alert.messageText = "The PDF could not be exported"
             alert.informativeText = message
-            alert.beginSheetModal(for: book.window)
+            alert.beginSheetModal(for: book.bookWindow)
         }
     }
 

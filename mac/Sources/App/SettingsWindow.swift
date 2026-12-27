@@ -14,8 +14,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let userData: URL, pictures: PictureLibraries?
     let state: AppSettingsState
     private let tabs = SettingsTabs()
-    /// While the Sources pane is shown: Lightroom says when its plugin connects, and not when it opens or quits.
-    private var looking: Timer?
+    /// Observes app launches/quits via NSWorkspace while the Sources pane is visible so Lightroom status updates without polling.
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var plugin: PictureWatch?, photos: PhotosSubscription?
     private static let lastPane = "SettingsPane"
     /// Checks choose the folder without the panel.
@@ -57,14 +57,27 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     /// Other apps may have changed what they have, and System Settings what is allowed.
     func windowDidBecomeKey(_ notification: Notification) { look() }
     func windowWillClose(_ notification: Notification) {
-        looking?.invalidate()
-        looking = nil
+        stopWorkspaceObservers()
+    }
+
+    private func stopWorkspaceObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+        workspaceObservers = []
     }
 
     private func shown(_ pane: SettingsPane) {
         if !BookJobs.automated { UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPane) }
-        looking?.invalidate()
-        looking = pane != .sources || window?.isVisible != true ? nil : Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        stopWorkspaceObservers()
+        if pane == .sources, window?.isVisible == true {
+            let center = NSWorkspace.shared.notificationCenter
+            let names: [Notification.Name] = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification]
+            workspaceObservers = names.map { name in
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.look() }
+                }
+            }
+        }
         look()
     }
     private func look() {

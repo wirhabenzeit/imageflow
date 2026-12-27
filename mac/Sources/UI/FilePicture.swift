@@ -23,8 +23,7 @@ struct FilePicture<Placeholder: View>: View {
     private static func read(_ file: URL?, _ edge: Int) async -> CGImage? {
         guard let file else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary
-            return CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options) }
+            ThumbnailLoader.load(contentsOfFile: file.path, maxPixelSize: edge)
         }.value
     }
 }

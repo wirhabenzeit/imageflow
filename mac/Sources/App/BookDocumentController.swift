@@ -27,7 +27,7 @@ final class BookDocumentController: NSDocumentController {
     var books: [BookDocument] { documents.compactMap { $0 as? BookDocument } }
     /// The book that the user worked in last, also while another app is in front.
     var frontBook: BookDocument? {
-        currentDocument as? BookDocument ?? NSApp.orderedWindows.lazy.compactMap { window in self.books.first { $0.book?.window === window } }.first ?? books.last
+        currentDocument as? BookDocument ?? NSApp.orderedWindows.lazy.compactMap { window in self.books.first { $0.book?.bookWindow === window } }.first ?? books.last
     }
 
     /// The app is ready: opens what was asked for.
@@ -146,6 +146,7 @@ final class BookDocumentController: NSDocumentController {
         let document = await BookDocument.make(session, parts, setup, opening)
         LaunchClock.note("document")
         addDocument(document)
+        MainMenu.setBookMenusVisible(true)
         document.note(isOpening: true)
         noteNewRecentDocumentURL(folder)
         return document
@@ -168,9 +169,7 @@ final class BookDocumentController: NSDocumentController {
 
     override func removeDocument(_ document: NSDocument) {
         super.removeDocument(document)
-        if NSApp.mainMenu === (document as? BookDocument)?.menuBar || documents.isEmpty {
-            MainMenu.show(books.compactMap(\.menuBar).last ?? DocumentMenu.withoutBook())
-        }
+        MainMenu.setBookMenusVisible(!books.isEmpty)
     }
 
     /// The app's own list is `RecentBooks`. The system's is for the Dock's menu: trials work on copies in temporary folders, which are no use there.
@@ -226,9 +225,7 @@ final class BookDocumentController: NSDocumentController {
     /// AppKit's, though not in its headers: it closes every document without asking.
     @objc func closeAllDocuments() { AppKitRefusals.note() }
     private func goOn(_ delegate: Any?, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
-        guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
-        typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
-        unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(true), contextInfo)
+        IFInvokeBoolDelegateCallback(delegate, selector, self, true, contextInfo)
     }
 
     /// Closes every book, and asks about each that cannot be saved. False when the user cancels. Until then no book is opened; afterwards those are that
@@ -236,7 +233,7 @@ final class BookDocumentController: NSDocumentController {
     func quit() async -> Bool {
         for document in books {
             guard document.closing == nil, let book = document.book, book.jobs.exporting else { continue }
-            if await SyncQuestion.exporting(document.shownTitle, quits: true).ask(on: book.window) != 0, book.jobs.exporting { return false }
+            if await SyncQuestion.exporting(document.shownTitle, quits: true).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
         }
         await keepCovers()
         isQuitting = true
@@ -327,8 +324,4 @@ extension SyncQuestion {
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         return buttons.indices.contains(index) ? index : buttons.count - 1
     }
-}
-
-extension BookDocument {
-    var menuBar: NSMenu? { (book?.window as? BookDocumentWindow)?.menuBar }
 }

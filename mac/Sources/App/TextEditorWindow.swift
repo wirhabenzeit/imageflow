@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import ImageFlowUI
 import SwiftUI
 
@@ -47,7 +48,7 @@ final class TextEditors {
             alert.informativeText = path + "\n\nThis file is outside the book, and other programs may use it. Edit Original changes the file itself. Copy into Book First edits a copy in this book, which no longer follows the original."
             for title in ["Edit Original", "Copy into Book First", "Cancel"] { alert.addButton(withTitle: title) }
         }
-        let answer = await withCheckedContinuation { continuation in alert.beginSheetModal(for: book.window) { continuation.resume(returning: $0) } }
+        let answer = await withCheckedContinuation { continuation in alert.beginSheetModal(for: book.bookWindow) { continuation.resume(returning: $0) } }
         switch (isAway, answer) {
         case (false, .alertFirstButtonReturn): allowed.insert(text.id)
         case (true, .alertFirstButtonReturn), (false, .alertSecondButtonReturn):
@@ -62,7 +63,7 @@ final class TextEditors {
                                         storage: .init(read: { try await text.read() }, write: { try await text.write($1, over: $0) }))
         let window = TextEditorWindow(model, text, of: book)
         window.onClose = { [weak self] in self?.windows[text.id] = nil }
-        window.window?.cascadeTopLeft(from: book.map { NSPoint(x: $0.window.frame.minX + 60 + CGFloat(windows.count % 6) * 24, y: $0.window.frame.maxY - 60 - CGFloat(windows.count % 6) * 24) } ?? .zero)
+        window.window?.cascadeTopLeft(from: book.map { NSPoint(x: $0.bookWindow.frame.minX + 60 + CGFloat(windows.count % 6) * 24, y: $0.bookWindow.frame.maxY - 60 - CGFloat(windows.count % 6) * 24) } ?? .zero)
         windows[text.id] = window
         if held.contains(text.id) { model.hold(.copying) }
         window.showWindow(nil)
@@ -112,13 +113,15 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     private let text: BookText
     private weak var book: BookWindowController?
-    private var polling: Timer?
+    /// Watches the parent folder of an external linked file so outside edits show without polling.
+    private var fileWatch: LinkedFileWatcher?
+    /// Looks every few seconds where the file is on a volume of another computer: FSEvents tells nothing of what is changed there.
+    private var slowLook: Timer?
     private var isAsking = false, isDone = false
 
     init(_ model: MarkdownEditorModel, _ text: BookText, of book: BookWindowController?) {
         (self.model, self.text, self.book) = (model, text, book)
         let window = EditorPanelWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
-        window.menuBar = (book?.window as? BookDocumentWindow)?.menuBar
         textView = MarkdownTextView(model)
         super.init(window: window)
         (window.isReleasedWhenClosed, window.isRestorable, window.minSize, window.delegate) = (false, false, NSSize(width: 680, height: 420), self)
@@ -132,10 +135,35 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
         model.onChange = { [weak self] in self?.showState() }
         model.onFollow = { [weak textView] in textView?.follow() }
         showState()
-        // An original outside the book is watched by nobody else as soon as this.
-        polling = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        updateFileWatch()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func updateFileWatch() {
+        let folder = model.linkedPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
+        guard folder != fileWatch?.folder else { return }
+        stopWatching()
+        guard let folder else { return }
+        fileWatch = LinkedFileWatcher(folder: folder) { [weak self] in Task { @MainActor in self?.look() } }
+        Task { [weak self] in
+            // Not on the main thread, which would wait for a server that does not answer. A folder that cannot be asked may be on a volume that is away.
+            let isLocal = await Task.detached { (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? false }.value
+            guard let self, !isLocal, !isDone, fileWatch?.folder == folder, slowLook == nil else { return }
+            slowLook = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        }
+    }
+    private func stopWatching() {
+        fileWatch?.stop()
+        fileWatch = nil
+        slowLook?.invalidate()
+        slowLook = nil
+    }
+
+    /// The menus act on the book of the text as they do in the book's own window: export, assets, panels, zoom, and what the document itself does.
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        for one in [book, book?.document as? NSDocument] as [NSObject?] { if let one, one.responds(to: action) { return one } }
+        return super.supplementalTarget(forAction: action, sender: sender)
+    }
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
@@ -145,25 +173,33 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     private func showState() {
         guard let window else { return }
         window.title = model.name
-        window.subtitle = book?.window.title ?? ""
+        window.subtitle = book?.bookWindow.title ?? ""
         window.isDocumentEdited = model.isEdited
     }
     /// Whether the text is another one outside, or has another name.
     func look() {
-        guard !isLooking, !isDone else { return }
+        guard !isDone else { return }
+        // What changes during a look may be too late for it, and nothing tells of it again.
+        guard !isLooking else { return looksAgain = true }
         isLooking = true
         Task {
             defer { isLooking = false }
-            if let place = try? await text.place(), !isDone {
-                if model.name != place.name { model.name = place.name }
-                if model.linkedPath != place.linkedPath { model.linkedPath = place.linkedPath }
-                if model.dialect != place.dialect { model.dialect = place.dialect }
-            }
-            // It may be closed by now, and its book too.
-            if !isDone { await model.refresh() }
+            repeat {
+                looksAgain = false
+                if let place = try? await text.place(), !isDone {
+                    if model.name != place.name { model.name = place.name }
+                    if model.linkedPath != place.linkedPath {
+                        model.linkedPath = place.linkedPath
+                        updateFileWatch()
+                    }
+                    if model.dialect != place.dialect { model.dialect = place.dialect }
+                }
+                // It may be closed by now, and its book too.
+                if !isDone { await model.refresh() }
+            } while looksAgain && !isDone
         }
     }
-    private var isLooking = false
+    private var isLooking = false, looksAgain = false
 
     /// ⌘S.
     @objc func saveDocument(_ sender: Any?) { Task { await model.save() } }
@@ -195,7 +231,7 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     func endAndClose() {
         guard !isDone else { return }
         isDone = true
-        polling?.invalidate()
+        stopWatching()
         model.end()
         if let window { for sheet in window.sheets { window.endSheet(sheet) } }
         close()
@@ -204,13 +240,8 @@ final class TextEditorWindow: NSWindowController, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) { look() }
 }
 
-/// The menu bar of its book, whose Undo asks the window: here it is about the text.
+/// The text editor window: its Undo/Redo acts on the text view's undo manager via the responder chain.
 private final class EditorPanelWindow: NSWindow {
-    var menuBar: NSMenu?
-    override func becomeMain() {
-        super.becomeMain()
-        if let menuBar { MainMenu.show(menuBar) }
-    }
     @objc func undoBook(_ sender: Any?) { undoManager?.undo() }
     @objc func redoBook(_ sender: Any?) { undoManager?.redo() }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool { offers(item) ?? super.validateMenuItem(item) }
@@ -296,4 +327,46 @@ private struct MarkdownSource: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {}
+}
+
+/// Watches the parent folder of an external linked text via FSEvents instead of polling on a timer.
+private final class LinkedFileWatcher {
+    let folder: String
+    private final class Callback { let run: () -> Void; init(_ run: @escaping () -> Void) { self.run = run } }
+    private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.text-editor-watch", qos: .utility)
+    private var stream: FSEventStreamRef?
+
+    init(folder: String, onChange: @escaping () -> Void) {
+        self.folder = folder
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passRetained(Callback(onChange)).toOpaque(),
+            retain: nil,
+            release: { Unmanaged<Callback>.fromOpaque($0!).release() },
+            copyDescription: nil
+        )
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)
+        stream = FSEventStreamCreate(
+            nil,
+            { _, info, _, _, _, _ in Unmanaged<Callback>.fromOpaque(info!).takeUnretainedValue().run() },
+            &context,
+            [folder] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.2,
+            flags
+        )
+        guard let stream else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+    }
+
+    func stop() {
+        guard let stream else { return }
+        self.stream = nil
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    deinit { stop() }
 }

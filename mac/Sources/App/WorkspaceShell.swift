@@ -1,29 +1,6 @@
 import AppKit
 import ImageFlowUI
-import SwiftUI
-
-/// Hosts a native AppKit view inside a `FileDropView` without imposing Auto Layout constraints back onto
-/// SwiftUI's split-view column sizing, while accepting Finder/Photos file drops anywhere in the window.
-struct HostedAppKitPane: NSViewRepresentable {
-    let view: NSView
-    let onSetupDrop: (FileDropView) -> Void
-
-    func makeNSView(context: Context) -> FileDropView {
-        let host = FileDropView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.translatesAutoresizingMaskIntoConstraints = true
-        view.autoresizingMask = [.width, .height]
-        view.frame = host.bounds
-        host.addSubview(view)
-        onSetupDrop(host)
-        return host
-    }
-
-    func updateNSView(_ nsView: FileDropView, context: Context) {
-        if view.superview === nsView, view.frame != nsView.bounds {
-            view.frame = nsView.bounds
-        }
-    }
-}
+import QuartzCore
 
 /// How the sidebar, the assets and the Inspector open, close and change their mode: alike, with the time and curve that the system's
 /// own Inspector takes. Nothing moves in a window that nobody sees, with Reduce Motion, or in the checks, which read the
@@ -31,15 +8,14 @@ struct HostedAppKitPane: NSViewRepresentable {
 @MainActor
 enum PanelMotion {
     static let duration: TimeInterval = 0.25
-    static var animation: Animation { .easeInOut(duration: duration) }
 
     static func isOn(in window: NSWindow?) -> Bool {
         window?.occlusionState.contains(.visible) == true && !BookJobs.automated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
 
-/// One side pane ("sidebar" or "inspector") coordinated between `PanelPreferences`, `BookChromeState`,
-/// and the SwiftUI `NavigationSplitView` / `.inspector` shell.
+/// One side pane ("sidebar" or "inspector") backed directly by an AppKit `NSSplitViewItem` and coordinated with
+/// `PanelPreferences` and `BookChromeState`.
 @MainActor
 final class SidePane {
     let widths: ClosedRange<CGFloat>
@@ -47,20 +23,22 @@ final class SidePane {
     private let isLeading: Bool
     private let chrome: BookChromeState
     private weak var contentView: NSView?
+    weak var splitItem: NSSplitViewItem?
+    weak var splitView: NSSplitView?
 
     private(set) var mode = PanelMode.expanded
     private var lastVisibleMode = PanelMode.expanded
     private(set) var savedWidth: CGFloat
     /// True while a programmatic mode/visibility change (including its animation) is in flight,
-    /// so intermediate split-view resize notifications never undo the target mode.
+    /// so intermediate split-view resize notifications never overwrite the target mode or saved width.
     private(set) var isSetting = false
-    private var settleWork: DispatchWorkItem?
+    private var transitionGeneration = 0
+    /// The width of the column while it slides from one mode to another.
+    private var slide: NSLayoutConstraint?
 
     var willChange: ((PanelMode) -> Void)?
     var onMode: ((PanelMode) -> Void)?
     var onSettled: (() -> Void)?
-    /// Moves this pane's divider so that the pane is `width` wide.
-    var place: ((CGFloat) -> Void)?
 
     init(_ name: String, in chrome: BookChromeState, content: NSView, isLeading: Bool, widths: ClosedRange<CGFloat>, usual: CGFloat) {
         self.name = name
@@ -70,7 +48,7 @@ final class SidePane {
         self.widths = widths
         let initialWidth = PanelPreferences.size(name).map { min(max($0, widths.lowerBound), widths.upperBound) } ?? usual
         savedWidth = initialWidth
-        pushToChrome(animated: false)
+        syncChrome()
     }
 
     var width: CGFloat { contentView?.frame.width ?? (mode == .compact ? PanelMode.compactExtent : savedWidth) }
@@ -87,32 +65,86 @@ final class SidePane {
     }
 
     func set(_ next: PanelMode, animated: Bool = false) {
-        settleWork?.cancel()
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
         willChange?(next)
         isSetting = true
         let isOther = mode != next
         if next != .hidden { lastVisibleMode = next }
         mode = next
         PanelPreferences.save(name, mode: next, size: savedWidth)
+        syncChrome()
 
         let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
-        pushToChrome(animated: allowAnimation)
+        applyToSplitView(next, animated: allowAnimation, generation: generation)
 
         if isOther { onMode?(next) }
-        onSettled?()
-
-        // Hold `isSetting` until SwiftUI/AppKit finishes collapsing or expanding so intermediate frames
-        // don't see a still-visible subview against `.hidden` and flip `mode` back.
-        let delay: TimeInterval = allowAnimation ? PanelMotion.duration + 0.1 : 0.05
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            // SwiftUI only holds a column within its new limits, so one that was a rail opens at its least width.
-            if self.mode == .expanded, abs(self.width - self.savedWidth) > 0.5 { self.place?(self.savedWidth) }
-            self.isSetting = false
-            self.onSettled?()
+        if !allowAnimation {
+            isSetting = false
+            onSettled?()
         }
-        settleWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Applies thickness bounds, collapse state, and target divider position directly to the owned `NSSplitViewItem`.
+    private func applyToSplitView(_ next: PanelMode, animated: Bool, generation: Int) {
+        guard let item = splitItem else { return }
+        // A slide on its way ends where it is.
+        let column = item.viewController.view, from = column.frame.width
+        slide?.isActive = false
+        slide = nil
+
+        let settle: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.slide?.isActive = false
+            self.slide = nil
+            if next == .hidden { return item.isCollapsed = true }
+            let limits = next == .compact ? PanelMode.compactExtent...PanelMode.compactExtent : self.widths
+            (item.minimumThickness, item.maximumThickness) = (limits.lowerBound, limits.upperBound)
+            if item.isCollapsed { item.isCollapsed = false }
+            self.placeDivider(width: next == .compact ? PanelMode.compactExtent : self.savedWidth)
+        }
+        guard animated else { return settle() }
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = PanelMotion.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            if next == .hidden {
+                item.animator().isCollapsed = true
+            } else if item.isCollapsed {
+                // Its width is that of the new mode from the start, and AppKit slides it in as a whole.
+                let width = next == .compact ? PanelMode.compactExtent : savedWidth
+                (item.minimumThickness, item.maximumThickness) = (width, width)
+                item.animator().isCollapsed = false
+            } else {
+                // The limits of the new mode would hold at once, and the pane jump to them: until it is there it may have every width between.
+                let to = next == .compact ? PanelMode.compactExtent : savedWidth
+                (item.minimumThickness, item.maximumThickness) = (min(from, to), max(from, to))
+                let width = column.widthAnchor.constraint(equalToConstant: from)
+                width.priority = NSLayoutConstraint.Priority(999)
+                width.isActive = true
+                slide = width
+                width.animator().constant = to
+            }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.transitionGeneration == generation else { return }
+                settle()
+                self.isSetting = false
+                self.onSettled?()
+            }
+        })
+    }
+
+    func placeDivider(width: CGFloat) {
+        guard let splitView, splitView.arrangedSubviews.count > 1 else { return }
+        let dividerIndex = isLeading ? 0 : splitView.arrangedSubviews.count - 2
+        let position = isLeading ? width : splitView.bounds.width - width - splitView.dividerThickness
+        guard position.isFinite, position >= 0 else { return }
+        splitView.setPosition(position, ofDividerAt: dividerIndex)
+        // The divider beside a sidebar or an Inspector may take no room, whatever thickness the split view gives: the pane would be wider each time it opens.
+        splitView.layoutSubtreeIfNeeded()
+        guard !isLeading, let actual = splitView.arrangedSubviews.last?.frame.width, abs(actual - width) > 0.1, abs(actual - width) <= splitView.dividerThickness + 0.1 else { return }
+        splitView.setPosition(position + actual - width, ofDividerAt: dividerIndex)
     }
 
     /// Follows a user-driven edge-collapse or reopen of the underlying split-view item.
@@ -123,47 +155,57 @@ final class SidePane {
         if next != .hidden { lastVisibleMode = next }
         mode = next
         PanelPreferences.save(name, mode: next, size: savedWidth)
-        pushToChrome(animated: false)
+        syncChrome()
         onMode?(next)
         onSettled?()
     }
 
     /// Persists the current expanded width after an explicit divider drag (never on window resize).
-    /// `current` is the split view's own width of the column: the content's frame follows it a layout later.
     func noteWidth(_ current: CGFloat? = nil) {
         guard !isSetting, mode == .expanded else { return }
         let current = current ?? width
         guard widths.contains(current.rounded()), abs(current - savedWidth) > 0.5 else { return }
         savedWidth = current
-        if isLeading { chrome.sidebarSavedWidth = current } else { chrome.inspectorSavedWidth = current }
+        syncChrome()
         PanelPreferences.save(name, mode: mode, size: current)
     }
 
-    private func pushToChrome(animated: Bool) {
-        chrome.animatePanelTransitions = animated
-        // The Inspector's column slides by itself, the sidebar's only within an animation, and neither one's width without it.
-        withAnimation(animated ? PanelMotion.animation : nil) {
-            if isLeading {
-                chrome.sidebarLastVisibleMode = lastVisibleMode
-                chrome.sidebarSavedWidth = savedWidth
-                chrome.sidebarMode = mode
-            } else {
-                chrome.inspectorLastVisibleMode = lastVisibleMode
-                chrome.inspectorSavedWidth = savedWidth
-                chrome.inspectorMode = mode
-            }
+    private func syncChrome() {
+        if isLeading {
+            chrome.sidebarLastVisibleMode = lastVisibleMode
+            chrome.sidebarSavedWidth = savedWidth
+            chrome.sidebarMode = mode
+        } else {
+            chrome.inspectorLastVisibleMode = lastVisibleMode
+            chrome.inspectorSavedWidth = savedWidth
+            chrome.inspectorMode = mode
         }
     }
 }
 
-/// Thin macOS host for the cross-platform SwiftUI `BookWorkspaceView` + `BookWorkspaceToolbar`.
-/// Replaces `WindowSplit` and `WindowToolbar` while preserving `BookWindowController` actions,
-/// `PanelPreferences` persistence, live divider drag notifications, and `TestControl` inspection.
+/// Native macOS AppKit workspace shell: full-height sidebar `NSSplitViewController` paired with an inner
+/// canvas + trailing inspector `NSSplitViewController` above the status bar, plus a native `NSToolbar` with
+/// divider-aligned tracking separators. Cross-platform iPadOS builds continue to use `BookWorkspaceView`.
 @MainActor
-final class WorkspaceShell: NSObject, NSMenuItemValidation {
-    typealias RootView = BookWorkspaceView<HostedAppKitPane, HostedAppKitPane, HostedAppKitPane, HostedAppKitPane>
+final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
+    static let minimumCanvasWidth: CGFloat = 400
+    /// Above the canvas (250), so that a window that is resized takes from it and gives to it first; below what drags a divider and resizes a window (490, 500),
+    /// or the panes could not be dragged and would keep the window from its least size.
+    private static let paneHolding = NSLayoutConstraint.Priority(260)
 
-    static let minimumCanvasWidth: CGFloat = BookWorkspaceView<EmptyView, EmptyView, EmptyView, EmptyView>.minimumCanvasWidth
+    private enum ToolbarID {
+        static let toolbar = NSToolbar.Identifier("imageflow.book.toolbar")
+        static let sidebar = NSToolbarItem.Identifier("imageflow.sidebar")
+        static let sidebarTracking = NSToolbarItem.Identifier("imageflow.sidebar.tracking")
+        static let undo = NSToolbarItem.Identifier("imageflow.undo")
+        static let redo = NSToolbarItem.Identifier("imageflow.redo")
+        static let zoom = NSToolbarItem.Identifier("imageflow.zoom")
+        static let presentation = NSToolbarItem.Identifier("imageflow.presentation")
+        static let export = NSToolbarItem.Identifier("imageflow.export")
+        static let focus = NSToolbarItem.Identifier("imageflow.focus")
+        static let inspectorTracking = NSToolbarItem.Identifier("imageflow.inspector.tracking")
+        static let inspector = NSToolbarItem.Identifier("imageflow.inspector")
+    }
 
     private unowned let book: BookWindowController
     let sidebar: SidePane
@@ -172,15 +214,31 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     private let canvasContent: NSView
     private let inspectorContent: NSView
     private let statusBarContent: NSView
-    private(set) var hostingController: NSHostingController<RootView>!
 
-    var view: NSView { hostingController.view }
+    private let outerSplit: ObservedSplitViewController
+    private let innerSplit: ObservedSplitViewController
+    private let sidebarItem: NSSplitViewItem
+    private let inspectorItem: NSSplitViewItem
+    private let toolbar = NSToolbar(identifier: ToolbarID.toolbar)
+
+    private var sidebarToolbarItem: NSMenuToolbarItem?
+    private var undoToolbarItem: NSToolbarItem?
+    private var redoToolbarItem: NSToolbarItem?
+    private var zoomToolbarItem: NSToolbarItem?
+    private var zoomControl = ToolbarZoomControl()
+    private var presentationToolbarItem: NSToolbarItem?
+    private var exportToolbarItem: NSMenuToolbarItem?
+    private var focusToolbarItem: NSToolbarItem?
+    private var inspectorToolbarItem: NSMenuToolbarItem?
+
+    var view: NSView { outerSplit.view }
     var onDrag: (() -> Void)?
     private var openMenu: NSMenu?
     /// Tracks window size so split-view resizes caused by narrowing/widening the window do not
     /// overwrite the user's saved pane widths in `PanelPreferences`.
     private var lastWindowSize: NSSize = .zero
     private var isResizingWindow = false
+    private var isAttaching = false
 
     init(book: BookWindowController, sidebar list: NSView, content: NSView, statusBar: NSView, inspector pane: NSView) {
         self.book = book
@@ -192,12 +250,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         let chrome = book.chrome
         self.sidebar = SidePane("sidebar", in: chrome, content: list, isLeading: true, widths: 180...340, usual: 220)
         self.inspector = SidePane("inspector", in: chrome, content: pane, isLeading: false, widths: 240...360, usual: 280)
-        super.init()
-        sidebar.place = { [weak self] width in self?.sidebarSplit?.setPosition(width, ofDividerAt: 0) }
-        inspector.place = { [weak self] width in
-            guard let split = self?.inspectorSplit, split.arrangedSubviews.count > 1 else { return }
-            split.setPosition(split.bounds.width - width - split.dividerThickness, ofDividerAt: split.arrangedSubviews.count - 2)
-        }
 
         let setupDrop: (FileDropView) -> Void = { [weak book] dropView in
             dropView.assets = { [weak book] in book?.assets }
@@ -205,23 +257,69 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
             dropView.onDrop = { [weak book] files, mode in book?.importDropped(files, mode: mode) }
         }
 
-        let root = BookWorkspaceView(
-            chrome: chrome,
-            onCanvasSizeChanged: { [weak self] _ in
-                self?.onDrag?()
-            },
-            sidebar: { HostedAppKitPane(view: list, onSetupDrop: setupDrop) },
-            canvasColumn: { HostedAppKitPane(view: content, onSetupDrop: setupDrop) },
-            inspector: { HostedAppKitPane(view: pane, onSetupDrop: setupDrop) },
-            statusBar: { HostedAppKitPane(view: statusBar, onSetupDrop: setupDrop) }
-        )
-        hostingController = NSHostingController(rootView: root)
-        // The window has its size and its least size from AppKit (`show(menu:)`). Told by SwiftUI too, the two change each other until AppKit gives up with an exception.
-        hostingController.sizingOptions = []
+        let sidebarVC = DropPaneViewController(content: list, width: self.sidebar.savedWidth, isBelowToolbar: true, setupDrop: setupDrop)
+        let canvasVC = DropPaneViewController(content: content, width: Self.minimumCanvasWidth, setupDrop: setupDrop)
+        let inspectorVC = DropPaneViewController(content: pane, width: self.inspector.savedWidth, setupDrop: setupDrop)
+        let statusBarHost = FileDropView(frame: .zero)
+        statusBar.translatesAutoresizingMaskIntoConstraints = true
+        statusBar.autoresizingMask = [.width, .height]
+        statusBar.frame = statusBarHost.bounds
+        statusBarHost.addSubview(statusBar)
+        setupDrop(statusBarHost)
 
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(splitViewDidResize(_:)),
-                           name: NSSplitView.didResizeSubviewsNotification, object: nil)
+        innerSplit = ObservedSplitViewController()
+        let canvasSplitItem = NSSplitViewItem(viewController: canvasVC)
+        canvasSplitItem.canCollapse = false
+        canvasSplitItem.holdingPriority = .defaultLow
+        canvasSplitItem.minimumThickness = Self.minimumCanvasWidth
+
+        inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorVC)
+        inspectorItem.canCollapse = true
+        inspectorItem.holdingPriority = Self.paneHolding
+        inspectorItem.minimumThickness = self.inspector.widths.lowerBound
+        inspectorItem.maximumThickness = self.inspector.widths.upperBound
+        inspectorItem.titlebarSeparatorStyle = .automatic
+
+        innerSplit.addSplitViewItem(canvasSplitItem)
+        innerSplit.addSplitViewItem(inspectorItem)
+
+        let detailVC = DetailContainerViewController(contentController: innerSplit, statusBar: statusBarHost)
+
+        outerSplit = ObservedSplitViewController()
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
+        sidebarItem.allowsFullHeightLayout = true
+        sidebarItem.canCollapse = true
+        sidebarItem.holdingPriority = Self.paneHolding
+        sidebarItem.minimumThickness = self.sidebar.widths.lowerBound
+        sidebarItem.maximumThickness = self.sidebar.widths.upperBound
+        sidebarItem.titlebarSeparatorStyle = .automatic
+
+        let detailItem = NSSplitViewItem(viewController: detailVC)
+        detailItem.canCollapse = false
+        detailItem.holdingPriority = .defaultLow
+        detailItem.minimumThickness = Self.minimumCanvasWidth
+
+        outerSplit.addSplitViewItem(sidebarItem)
+        outerSplit.addSplitViewItem(detailItem)
+
+        super.init()
+
+        self.sidebar.splitItem = sidebarItem
+        self.sidebar.splitView = outerSplit.splitView
+        self.inspector.splitItem = inspectorItem
+        self.inspector.splitView = innerSplit.splitView
+
+        outerSplit.onResize = { [weak self] split in self?.handleSplitResize(split) }
+        innerSplit.onResize = { [weak self] split in self?.handleSplitResize(split) }
+
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+
+        zoomControl.onOut = { [weak self] in self?.zoomOut() }
+        zoomControl.onFit = { [weak book] in book?.resetZoomToFit() }
+        zoomControl.onIn = { [weak self] in self?.zoomIn() }
     }
 
     deinit {
@@ -232,18 +330,22 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         sidebar.widths.lowerBound + Self.minimumCanvasWidth + inspector.widths.lowerBound + 2
     }
 
-    /// Attaches the SwiftUI workspace shell and toolbar to `window`, preserving `window`'s initial content size.
+    /// Attaches the native split-view hierarchy and toolbar to `window`, preserving `window`'s initial content size.
     func attach(to window: NSWindow) {
+        isAttaching = true
+        defer { isAttaching = false }
         wireChromeActions()
         let preservedSize = window.contentRect(forFrameRect: window.frame).size
         window.toolbarStyle = .unifiedCompact
-        window.titleVisibility = .hidden
-        window.contentViewController = hostingController
-        // Assigning `contentViewController` makes AppKit resize the window to the hosting view's fitting size;
-        // restore the requested book window size before centering and showing.
+        window.contentViewController = outerSplit
+        window.toolbar = toolbar
         if preservedSize.width > 0 && preservedSize.height > 0 {
             window.setContentSize(preservedSize)
         }
+        outerSplit.view.layoutSubtreeIfNeeded()
+        sidebar.placeDivider(width: sidebar.savedWidth)
+        inspector.placeDivider(width: inspector.savedWidth)
+        outerSplit.view.layoutSubtreeIfNeeded()
         lastWindowSize = window.frame.size
 
         let center = NotificationCenter.default
@@ -254,7 +356,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         center.addObserver(self, selector: #selector(windowDidResize(_:)),
                            name: NSWindow.didResizeNotification, object: window)
 
-        window.toolbar?.displayMode = .iconOnly
         refreshState()
     }
 
@@ -277,40 +378,15 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.onToggleFocusMode = { [weak self] in self?.toggleFocusMode() }
     }
 
-    // MARK: - Split-view introspection (for live resize sync & TestControl)
+    // MARK: - Split-view access & resize handling
 
-    var sidebarSplit: NSSplitView? {
-        ancestorSplitView(of: sidebarContent) ?? allSplitViews().first
-    }
-
-    var inspectorSplit: NSSplitView? {
-        if let split = ancestorSplitView(of: inspectorContent), split !== sidebarSplit { return split }
-        return allSplitViews().first { $0 !== sidebarSplit }
-    }
+    var sidebarSplit: NSSplitView? { outerSplit.splitView }
+    var inspectorSplit: NSSplitView? { innerSplit.splitView }
 
     /// Full height of the sidebar column under the titlebar, for `panels.mjs`.
     var sidebarColumnHeight: CGFloat {
         guard sidebar.mode != .hidden else { return 0 }
-        return sidebarSplit?.arrangedSubviews.first?.frame.height ?? sidebarContent.window?.frame.height ?? sidebarContent.frame.height
-    }
-
-    private func ancestorSplitView(of view: NSView) -> NSSplitView? {
-        var current = view.superview
-        while let candidate = current {
-            if let split = candidate as? NSSplitView { return split }
-            current = candidate.superview
-        }
-        return nil
-    }
-
-    private func allSplitViews() -> [NSSplitView] {
-        func walk(_ view: NSView) -> [NSSplitView] {
-            var found: [NSSplitView] = []
-            if let split = view as? NSSplitView { found.append(split) }
-            for sub in view.subviews { found += walk(sub) }
-            return found
-        }
-        return walk(hostingController.view)
+        return outerSplit.splitView.arrangedSubviews.first?.frame.height ?? sidebarContent.frame.height
     }
 
     @objc private func windowWillStartLiveResize(_ notification: Notification) {
@@ -326,10 +402,8 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         if let window = notification.object as? NSWindow { lastWindowSize = window.frame.size }
     }
 
-    @objc private func splitViewDidResize(_ notification: Notification) {
-        guard let split = notification.object as? NSSplitView,
-              split.isDescendant(of: hostingController.view) else { return }
-
+    private func handleSplitResize(_ split: NSSplitView) {
+        guard !isAttaching else { return }
         let windowSize = split.window?.frame.size ?? .zero
         let windowResized = isResizingWindow
             || split.window?.inLiveResize == true
@@ -341,18 +415,180 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
             return
         }
 
-        if split === sidebarSplit {
-            if let collapsed = split.arrangedSubviews.first?.isHidden {
-                sidebar.followSystemCollapse(collapsed: collapsed)
+        if split === outerSplit.splitView {
+            sidebar.followSystemCollapse(collapsed: sidebarItem.isCollapsed)
+            if !sidebarItem.isCollapsed {
+                sidebar.noteWidth(split.arrangedSubviews.first?.frame.width)
             }
-            sidebar.noteWidth(split.arrangedSubviews.first?.frame.width)
-        } else if split === inspectorSplit {
-            if let collapsed = split.arrangedSubviews.last?.isHidden {
-                inspector.followSystemCollapse(collapsed: collapsed)
+        } else if split === innerSplit.splitView {
+            inspector.followSystemCollapse(collapsed: inspectorItem.isCollapsed)
+            if !inspectorItem.isCollapsed {
+                inspector.noteWidth(split.arrangedSubviews.last?.frame.width)
             }
-            inspector.noteWidth(split.arrangedSubviews.last?.frame.width)
         }
         onDrag?()
+    }
+
+    // MARK: - NSToolbarDelegate
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            // Over the sidebar the button is at its trailing edge.
+            .flexibleSpace,
+            ToolbarID.sidebar,
+            ToolbarID.sidebarTracking,
+            ToolbarID.undo,
+            ToolbarID.redo,
+            ToolbarID.zoom,
+            .flexibleSpace,
+            ToolbarID.presentation,
+            ToolbarID.export,
+            ToolbarID.focus,
+            ToolbarID.inspectorTracking,
+            .flexibleSpace,
+            ToolbarID.inspector,
+        ]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch itemIdentifier {
+        case ToolbarID.sidebar:
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Sidebar"
+            item.paletteLabel = "Sidebar"
+            item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Sidebar")
+            // The menu of modes is there on a long press.
+            item.showsIndicator = false
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(toggleSidebar)
+            // Before the title, where it is not over the sidebar.
+            item.isNavigational = sidebar.mode == .compact
+            item.menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
+            sidebarToolbarItem = item
+            return item
+
+        case ToolbarID.sidebarTracking:
+            return NSTrackingSeparatorToolbarItem(identifier: itemIdentifier, splitView: outerSplit.splitView, dividerIndex: 0)
+
+        case ToolbarID.undo:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Undo"
+            item.paletteLabel = "Undo"
+            item.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(undoEdit)
+            item.autovalidates = false
+            undoToolbarItem = item
+            return item
+
+        case ToolbarID.redo:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Redo"
+            item.paletteLabel = "Redo"
+            item.image = NSImage(systemSymbolName: "arrow.uturn.forward", accessibilityDescription: "Redo")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(redoEdit)
+            item.autovalidates = false
+            redoToolbarItem = item
+            return item
+
+        case ToolbarID.zoom:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Zoom"
+            item.paletteLabel = "Zoom"
+            item.view = zoomControl
+            item.menuFormRepresentation = makeZoomMenuItem()
+            zoomToolbarItem = item
+            return item
+
+        case ToolbarID.presentation:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Presentation"
+            item.paletteLabel = "Presentation"
+            item.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: "Presentation")
+            item.isBordered = true
+            item.target = book
+            item.action = #selector(BookWindowController.togglePresentation)
+            item.autovalidates = false
+            presentationToolbarItem = item
+            return item
+
+        case ToolbarID.export:
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Export PDF"
+            item.paletteLabel = "Export PDF"
+            item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Export PDF")
+            item.showsIndicator = true
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(exportClicked)
+            item.autovalidates = false
+            item.menu = makeExportMenu()
+            exportToolbarItem = item
+            return item
+
+        case ToolbarID.focus:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Focus Mode"
+            item.paletteLabel = "Focus Mode"
+            item.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Focus Mode")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(toggleFocusMode)
+            focusToolbarItem = item
+            return item
+
+        case ToolbarID.inspectorTracking:
+            return NSTrackingSeparatorToolbarItem(identifier: itemIdentifier, splitView: innerSplit.splitView, dividerIndex: 0)
+
+        case ToolbarID.inspector:
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Inspector"
+            item.paletteLabel = "Inspector"
+            item.image = NSImage(systemSymbolName: "sidebar.trailing", accessibilityDescription: "Inspector")
+            item.showsIndicator = false
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(toggleInspector)
+            item.menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
+            inspectorToolbarItem = item
+            return item
+
+        default:
+            return nil
+        }
+    }
+
+    /// The zoom in the overflow menu of a narrow window.
+    private func makeZoomMenuItem() -> NSMenuItem {
+        let menu = NSMenu(title: "Zoom")
+        for (title, action, target) in [
+            ("Zoom Out", #selector(zoomOut), self),
+            ("Zoom to Fit", #selector(BookWindowController.resetZoomToFit), book),
+            ("Zoom In", #selector(zoomIn), self),
+        ] as [(String, Selector, AnyObject)] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = target }
+        return MainMenu.item(menu)
+    }
+
+    private func makeExportMenu() -> NSMenu {
+        let menu = NSMenu(title: "Export")
+        menu.autoenablesItems = false
+        for (title, action) in [
+            ("Export Content PDF…", #selector(exportContent)),
+            ("Export Cover PDF…", #selector(exportCover)),
+            ("Export Proof…", #selector(exportProof)),
+        ] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+        }
+        return menu
     }
 
     // MARK: - Actions (toolbar & View menu)
@@ -384,8 +620,8 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if book.bookPresentation?.window.isKeyWindow == true { return true }
         return switch item.action {
-        case #selector(zoomIn): book.chrome.canZoomIn
-        case #selector(zoomOut): book.chrome.canZoomOut
+        case #selector(zoomIn), #selector(BookWindowController.zoomInAction(_:)): book.chrome.canZoomIn
+        case #selector(zoomOut), #selector(BookWindowController.zoomOutAction(_:)): book.chrome.canZoomOut
         default: true
         }
     }
@@ -432,16 +668,55 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.isFocusMode = book.isFocusMode
         chrome.sidebarMode = book.sidebar.mode
         chrome.inspectorMode = book.inspector.mode
-        book.window.toolbar?.displayMode = .iconOnly
+
+        placeSidebarButton()
+        sidebarToolbarItem?.toolTip = chrome.sidebarTooltip
+        undoToolbarItem?.isEnabled = chrome.canUndo
+        undoToolbarItem?.toolTip = chrome.undoTooltip
+        redoToolbarItem?.isEnabled = chrome.canRedo
+        redoToolbarItem?.toolTip = chrome.redoTooltip
+        zoomControl.update(label: label, fitted: fitted, tooltip: chrome.zoomTooltip, canOut: canOut, canIn: canIn)
+        presentationToolbarItem?.isEnabled = chrome.canPresent
+        presentationToolbarItem?.toolTip = chrome.presentationTooltip
+        if let export = exportToolbarItem {
+            export.isEnabled = chrome.canExport
+            export.toolTip = chrome.exportTooltip
+            export.label = chrome.isExporting ? "Cancel Export" : "Export PDF"
+            export.image = NSImage(systemSymbolName: chrome.isExporting ? "xmark" : "square.and.arrow.up",
+                                   accessibilityDescription: export.label)
+            if export.menu.items.count == 3 {
+                export.menu.items[0].isEnabled = chrome.canExportContent
+                export.menu.items[1].isEnabled = chrome.canExportCover
+                export.menu.items[2].isEnabled = chrome.canExportProof
+            }
+        }
+        if let focus = focusToolbarItem {
+            focus.toolTip = chrome.focusTooltip
+            focus.image = NSImage(
+                systemSymbolName: chrome.isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                accessibilityDescription: "Focus Mode"
+            )
+        }
+        inspectorToolbarItem?.toolTip = chrome.inspectorTooltip
+    }
+
+    /// Over the sidebar, but for the rail, which is no wider than the window's own buttons: there it leads the rest of the toolbar.
+    /// Beside a sidebar that is hidden it shows in either place, but not once it is moved into the section of one.
+    private func placeSidebarButton() {
+        let order = toolbar.items.map(\.itemIdentifier)
+        guard let button = order.firstIndex(of: ToolbarID.sidebar), let separator = order.firstIndex(of: ToolbarID.sidebarTracking),
+              sidebar.mode != .hidden, (sidebar.mode == .compact) != (button > separator) else { return }
+        toolbar.removeItem(at: button)
+        toolbar.insertItem(withItemIdentifier: ToolbarID.sidebar, at: separator)
     }
 
     // MARK: - Test control hooks
 
     var testState: [[String: Any]] {
         let chrome = book.chrome
-        let toolbarItems = book.window.toolbar?.items ?? []
+        let toolbarItems = toolbar.items
         func isVisible(_ id: String) -> Bool {
-            toolbarItems.first(where: { ["imageflow." + id, "imageflow." + id + ".expanded"].contains($0.itemIdentifier.rawValue) })?.isVisible ?? true
+            toolbarItems.first(where: { $0.itemIdentifier.rawValue == "imageflow." + id })?.isVisible ?? true
         }
         func entry(_ id: String, label: String, enabled: Bool, tip: String, extra: [String: Any] = [:]) -> [String: Any] {
             var value: [String: Any] = ["id": id, "label": label, "enabled": enabled, "visible": isVisible(id), "tip": tip]
@@ -460,6 +735,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
                 "outEnabled": chrome.canZoomOut,
                 "inEnabled": chrome.canZoomIn,
                 "fitEnabled": true,
+                "overflow": zoomToolbarItem?.menuFormRepresentation?.submenu?.items.map(\.title) ?? [],
             ]),
             entry("presentation", label: "Presentation", enabled: chrome.canPresent, tip: chrome.presentationTooltip),
             entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
@@ -473,49 +749,19 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     }
 
     var zoomRect: NSRect {
-        guard let view = toolbarView(id: "imageflow.zoom") ?? toolbarView(tipPrefix: "Zoom Out") else { return .zero }
-        return view.convert(view.bounds, to: nil)
+        guard zoomControl.window != nil else { return .zero }
+        return zoomControl.convert(zoomControl.bounds, to: nil)
     }
 
     func menuTitles(_ id: String) -> [String]? {
-        if let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem, !item.menu.items.isEmpty {
-            return item.menu.items.map(\.title)
-        }
-        switch id {
-        case "sidebar", "inspector": return PanelMode.allCases.map(\.title)
-        case "export": return ["Export Content PDF…", "Export Cover PDF…", "Export Proof…"]
-        default: return nil
-        }
+        guard let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem else { return nil }
+        return item.menu.items.map(\.title)
     }
 
     func popUpMenu(_ id: String) -> NSRect? {
-        let menu: NSMenu
-        let anchor: NSView?
-        if let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem, !item.menu.items.isEmpty {
-            menu = item.menu
-            anchor = item.view ?? toolbarView(tipPrefix: id.capitalized)
-        } else {
-            switch id {
-            case "sidebar":
-                menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
-                anchor = toolbarView(id: "imageflow.sidebar.expanded") ?? toolbarView(id: "imageflow.sidebar") ?? toolbarView(tipPrefix: "Sidebar")
-            case "inspector":
-                menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
-                anchor = toolbarView(id: "imageflow.inspector") ?? toolbarView(tipPrefix: "Inspector")
-            case "export":
-                menu = NSMenu()
-                menu.autoenablesItems = false
-                for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover)), ("Export Proof…", #selector(exportProof))].enumerated() {
-                    let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-                    item.target = self
-                    item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
-                }
-                anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
-            default:
-                return nil
-            }
-        }
-        guard let anchor else { return nil }
+        guard let item = toolbarItem(id: "imageflow." + id) as? NSMenuToolbarItem,
+              let anchor = item.view ?? book.bookWindow.contentView else { return nil }
+        let menu = item.menu
         openMenu = menu
         let rect = anchor.convert(anchor.bounds, to: nil)
         let closer = Timer(timeInterval: 3.5, repeats: false) { [weak self] _ in
@@ -532,21 +778,199 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     }
 
     private func toolbarItem(id: String) -> NSToolbarItem? {
-        book.window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == id })
+        toolbar.items.first { $0.itemIdentifier.rawValue == id }
+    }
+}
+
+// MARK: - Split-view & toolbar helpers
+
+/// `NSSplitViewController` that forwards divider resizes directly from its owned split view.
+@MainActor
+private final class ObservedSplitViewController: NSSplitViewController {
+    var onResize: ((NSSplitView) -> Void)?
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        onResize?(splitView)
+    }
+}
+
+/// Hosts one AppKit pane inside a `FileDropView` for an `NSSplitViewItem`.
+@MainActor
+private final class DropPaneViewController: NSViewController {
+    private let content: NSView
+    private let initialWidth: CGFloat
+    /// The pane itself, and with it the material behind it, reaches to the top of the window; what is in it begins below the toolbar and the window's buttons.
+    /// The canvas and the Inspector scroll under the toolbar, and keep their beginning clear of it themselves.
+    private let isBelowToolbar: Bool
+    private let setupDrop: (FileDropView) -> Void
+
+    init(content: NSView, width: CGFloat, isBelowToolbar: Bool = false, setupDrop: @escaping (FileDropView) -> Void) {
+        self.content = content
+        self.isBelowToolbar = isBelowToolbar
+        self.initialWidth = width
+        self.setupDrop = setupDrop
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        let host = FileDropView(frame: NSRect(x: 0, y: 0, width: initialWidth, height: 600))
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.autoresizingMask = [.width, .height]
+        content.frame = host.bounds
+        host.addSubview(content)
+        setupDrop(host)
+        view = host
     }
 
-    private func toolbarView(id: String) -> NSView? {
-        toolbarItem(id: id)?.view
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard isBelowToolbar else { return }
+        var place = view.bounds
+        place.size.height = max(0, place.height - view.safeAreaInsets.top)
+        if view.isFlipped { place.origin.y = view.bounds.height - place.height }
+        if content.frame != place { content.frame = place }
+    }
+}
+
+/// Stacks the inner canvas+inspector split view above the 26pt status bar.
+@MainActor
+private final class DetailContainerViewController: NSViewController {
+    private let contentController: NSViewController
+    private let statusBar: NSView
+
+    init(contentController: NSViewController, statusBar: NSView) {
+        self.contentController = contentController
+        self.statusBar = statusBar
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 600))
+        addChild(contentController)
+        let top = contentController.view
+        top.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(top)
+        container.addSubview(statusBar)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: container.topAnchor),
+            top.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            top.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            statusBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            statusBar.heightAnchor.constraint(equalToConstant: StatusBarView.barHeight),
+        ])
+        view = container
+    }
+}
+
+/// Native pill-shaped zoom control (`− | Fit | +`) for the book toolbar.
+@MainActor
+private final class ToolbarZoomControl: NSView {
+    var onOut: (() -> Void)?
+    var onFit: (() -> Void)?
+    var onIn: (() -> Void)?
+
+    private let outButton = NSButton()
+    private let fitButton = NSButton()
+    private let inButton = NSButton()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+
+        configureIcon(outButton, symbol: "minus", label: "Zoom Out", tip: "Zoom Out (⌘−)", action: #selector(zoomOutPressed))
+        configureIcon(inButton, symbol: "plus", label: "Zoom In", tip: "Zoom In (⌘+)", action: #selector(zoomInPressed))
+
+        fitButton.isBordered = false
+        fitButton.bezelStyle = .inline
+        fitButton.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        fitButton.alignment = .center
+        fitButton.target = self
+        fitButton.action = #selector(zoomFitPressed)
+        fitButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let div1 = makeDivider(), div2 = makeDivider()
+        let stack = NSStackView(views: [outButton, div1, fitButton, div2, inButton])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            outButton.widthAnchor.constraint(equalToConstant: 24),
+            outButton.heightAnchor.constraint(equalToConstant: 22),
+            fitButton.widthAnchor.constraint(equalToConstant: 58),
+            fitButton.heightAnchor.constraint(equalToConstant: 22),
+            inButton.widthAnchor.constraint(equalToConstant: 24),
+            inButton.heightAnchor.constraint(equalToConstant: 22),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Zoom")
+        updateBackground()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func configureIcon(_ button: NSButton, symbol: String, label: String, tip: String, action: Selector) {
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.imagePosition = .imageOnly
+        button.toolTip = tip
+        button.target = self
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
     }
 
-    private func toolbarView(tipPrefix: String) -> NSView? {
-        func search(_ view: NSView) -> NSView? {
-            if let tip = view.toolTip, tip.hasPrefix(tipPrefix) { return view }
-            for sub in view.subviews { if let found = search(sub) { return found } }
-            return nil
+    private func makeDivider() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(equalToConstant: 1),
+            box.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        return box
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackground()
+    }
+
+    private func updateBackground() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
         }
-        return book.window.contentView?.superview.flatMap(search)
     }
+
+    func update(label: String, fitted: Bool, tooltip: String, canOut: Bool, canIn: Bool) {
+        let color: NSColor = fitted ? .labelColor : .controlAccentColor
+        fitButton.attributedTitle = NSAttributedString(
+            string: label,
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular), .foregroundColor: color]
+        )
+        fitButton.toolTip = tooltip
+        fitButton.setAccessibilityLabel(label)
+        outButton.isEnabled = canOut
+        inButton.isEnabled = canIn
+    }
+
+    @objc private func zoomOutPressed() { onOut?() }
+    @objc private func zoomFitPressed() { onFit?() }
+    @objc private func zoomInPressed() { onIn?() }
 }
 
 extension BookWindowController {
