@@ -18,7 +18,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
     /// Where those are that were looked for.
     private var places: [String: URL]?, looked: Set<String> = [], looking: Task<Void, Never>?, timer: Timer?
 
-    init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController) {
+    init(_ recents: RecentBooks, _ synced: SyncedBooks, _ books: BookDocumentController, _ updates: UpdatesState) {
         (self.recents, self.synced, self.books) = (recents, synced, books)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 470), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init(window: window)
@@ -40,7 +40,7 @@ final class WelcomeWindow: NSWindowController, NSWindowDelegate {
             guard let self, let folder = book.folder else { return }
             attempt { try await self.books.retitle(folder, title) }
         }
-        let host = NSHostingView(rootView: WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))))
+        let host = NSHostingView(rootView: WelcomeContentView(state: state, icon: NSImage(named: NSImage.applicationIconName).map(Image.init(nsImage:))).overlay(alignment: .bottomTrailing) { UpdateNoticeView(state: updates) })
         host.sizingOptions = []
         window.contentView = host
         window.center()

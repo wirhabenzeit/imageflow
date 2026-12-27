@@ -15,6 +15,7 @@ import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, v
 import { bundleId } from '../scripts/mac-identity.mjs';
 import { findIdentity } from '../scripts/mac-signing-identity.mjs';
 import { helperSuffixes } from './identity.mjs';
+import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const releaseApp = join(root, '.build/mac-release/ImageFlow.app');
@@ -31,10 +32,13 @@ const known = [
   { path: /^Contents\/Helpers\/(esbuild|tsc)$/, why: 'a Go program: compiles nothing at run time' },
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Chromium Embedded Framework$/, library: true, bundle: framework + '/Versions/A' },
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Libraries\/[^/]+\.dylib$/, library: true },
+  { path: /^Contents\/Frameworks\/Sparkle\.framework\/Versions\/B\/Sparkle$/, library: true, bundle: 'Contents/Frameworks/Sparkle.framework/Versions/B' },
+  { path: /^Contents\/Frameworks\/Sparkle\.framework\/Versions\/B\/Autoupdate$/, why: 'verifies an update and puts it in the place of the app' },
+  { path: /^Contents\/Frameworks\/Sparkle\.framework\/Versions\/B\/Updater\.app\//, why: 'quits the app for an update and opens the new one' },
 ];
 
 const needed = ['Contents/MacOS/ImageFlow', ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`),
-  'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html', 'Contents/Resources/editor/page-host.js'];
+  'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate', 'Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html', 'Contents/Resources/editor/page-host.js'];
 
 async function files(folder) {
   const found = [];
@@ -120,6 +124,7 @@ export async function verifyApp(app, { identity, icloud } = {}) {
     report.push({ name: one.name, entitlements: Object.keys(has), why: one.library ? 'a library' : one.why });
   }
   const { stdout } = await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]), info = JSON.parse(stdout);
+  verifyUpdateKeys(info, !isAdHoc);
   assert.ok(info.NSPhotoLibraryUsageDescription?.trim(), 'The app must say why it reads the Photos library, or macOS ends it when it asks.');
   if (profile) {
     const problem = provisioningProfileProblem(profile, await entitlementsOf(app), { team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });
@@ -138,6 +143,14 @@ export async function verifyApp(app, { identity, icloud } = {}) {
     assert.ok(!isAbsolute(to) && (await realpath(resolve(dirname(path), to)).catch(() => '')).startsWith(real + sep), 'A link that leaves the bundle or is broken: ' + relative(app, path) + ' → ' + to);
   }
   return { isAdHoc, team, profile: !!profile, info, links, programs: report };
+}
+
+/** Throws unless Sparkle takes only archives that the key of the updates has signed. With a Developer ID that has to be the owner's: an app with another one never gets an update. */
+function verifyUpdateKeys(info, isRelease) {
+  assert.deepEqual([info.SUVerifyUpdateBeforeExtraction, info.SUAllowsKeyRotationBeforeExtraction, info.SUEnableAutomaticChecks, info.SUAllowsAutomaticUpdates, info.SUAllowsPackageUpdates, info.SUFeedURL],
+    [true, false, false, false, false, undefined], 'The settings of Sparkle in Info.plist are not those of mac/Info.plist.');
+  assert.ok(info.SUPublicEDKey, 'The app has no public key of the updates.');
+  if (isRelease) assert.equal(info.SUPublicEDKey, updatePublicKey('release', {}), 'The app has another public key of the updates than mac/update-key.mjs.');
 }
 
 export function printReport(app, { isAdHoc, team, profile, info, links, programs: list }) {
@@ -162,6 +175,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await access(app, constants.R_OK).catch(() => { throw new Error('No app at ' + app + '. Build it first: bash mac/build.sh --release'); });
   await verifyMacVersion(app, version);
   if (options.identity) assert.equal(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout).CFBundleIdentifier, bundleId, 'Only a release build is signed with a Developer ID (mac/build.sh --release).');
+  if (options.identity) verifyUpdateKeys(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout), true);
   if (!values.verify) await signApp(app, options);
   printReport(app, await verifyApp(app, { identity: options.identity, icloud: values.verify ? undefined : !!options.provisioningProfile }));
   console.log('Gatekeeper: ' + (await assessment(app)).trim().split('\n').join(' ').replaceAll(app, basename(app)));

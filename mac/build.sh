@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds .build/mac/ImageFlow.app, or with --release .build/mac-release/ImageFlow.app: the app as users get it, with the ID and the documents of the Electron app and without what
-# is only for checks (mac/identity.mjs, CheckMode.swift). It is signed by mac/sign.mjs. Downloads and verifies the CEF binary distribution into .build/cef on first use.
+# is only for checks (mac/identity.mjs, CheckMode.swift). It is signed by mac/sign.mjs. Downloads and verifies CEF and Sparkle into .build/cef and .build/sparkle on first use.
 # mac/ImageFlow.xcodeproj builds the same app in Xcode; what is in the bundle beside the program, both have from mac/bundle.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,6 +9,7 @@ case "${1:-}" in
   --release) export IMAGEFLOW_CONFIGURATION=release; out="$PWD/.build/mac-release"; define=(-DIMAGEFLOW_RELEASE) ;;
   *) echo "Usage: mac/build.sh [--release]" >&2; exit 2 ;;
 esac
+node mac/update-key.mjs check "$IMAGEFLOW_CONFIGURATION"
 source mac/bundle.sh
 generated
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
@@ -60,11 +61,13 @@ wait $setup; wait $library
 module ImageFlowUI mac/Sources/UI ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup & ui=$!
 module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowLibrary ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowTemplateCompiler & tools=$!
 wait $ui; wait $tools
+module ImageFlowUpdates mac/Sources/Updates ImageFlowUI ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup
 imports=()
-for name in ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowUpdates ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 
 cef_sdk
+sparkle_sdk
 contents="$out/ImageFlow.app/Contents"
 frameworks="$contents/Frameworks"
 mkdir -p "$contents/MacOS"
@@ -74,4 +77,5 @@ bundle "$contents" "$out"
 clang++ "${flags[@]}" ${define[@]+"${define[@]}"} -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
 swiftc -O ${define[@]+"${define[@]}"} -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
   "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \
+ -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -F "$frameworks" -framework "$cef_name" -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++ -o "$contents/MacOS/ImageFlow"
