@@ -102,7 +102,7 @@ final class DocumentTestControl {
         return ["open": true, "shown": model.shown.map(\.id), "summary": model.summary, "buttons": model.buttons.filter(\.isEnabled).map(\.title), "menu": menu.filter(\.isEnabled).map(\.title),
                 "states": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.stateLabel ?? "") }), "sources": Dictionary(uniqueKeysWithValues: model.items.map { ($0.id, $0.provider ?? "") }),
                 "unused": model.unusedFiles.map(\.id), "unusedTitle": model.unusedTitle, "progress": model.progress ?? NSNull(), "notice": model.notice ?? NSNull(), "isEnabled": model.isEnabled,
-                "sheet": window.window?.attachedSheet?.contentView.map { Self.texts($0) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false]
+                "sheet": window.window?.attachedSheet.map { UnreachableCopiesSheet.of($0)?.state.texts ?? Self.texts($0.contentView) } ?? NSNull(), "canBeMain": window.window?.canBecomeMain ?? false]
     }
 
     init?(_ controller: BookDocumentController) {
@@ -193,6 +193,8 @@ final class DocumentTestControl {
                 _ = sheet
             } else if let trust = alerts.compactMap(BookTrustQuestion.of).first(where: { $0.state?.press(title: wanted) == true }) {
                 _ = trust
+            } else if alerts.compactMap(UnreachableCopiesSheet.of).contains(where: { $0.state.press(title: wanted) }) {
+                return ["list": UnreachableCopiesSheet.copiedList ?? NSNull()]
             } else {
                 guard let button = alerts.flatMap({ Self.buttons($0.contentView) }).first(where: { $0.title == wanted }) else { throw EditorError("No button " + wanted) }
                 button.performClick(nil)
@@ -473,6 +475,9 @@ final class DocumentTestControl {
                     }
                     if let trust = BookTrustQuestion.of(sheet)?.state {
                         return ["texts": trust.texts, "buttons": trust.buttonTitles]
+                    }
+                    if let away = UnreachableCopiesSheet.of(sheet)?.state {
+                        return ["texts": away.texts, "buttons": away.buttonTitles]
                     }
                     return ["texts": Self.texts(sheet.contentView), "buttons": Self.buttons(sheet.contentView).map(\.title)]
                 },

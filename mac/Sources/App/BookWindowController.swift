@@ -735,14 +735,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The repair menu's Locate Folder…: every missing source the chosen folder holds is located and approved,
     /// not only the selected ones (F-045).
-    @objc func locateMissingAssets() {
+    @objc func locateMissingAssets() { askForFolder(on: askingWindow) }
+    func askForFolder(on window: NSWindow) {
         let panel = NSOpenPanel()
         panel.title = "Locate Missing Assets in Folder"
         panel.prompt = "Locate"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.treatsFilePackagesAsDirectories = true
-        panel.beginSheetModal(for: askingWindow) { [weak self] response in
+        panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.locateMissing(in: url.path)
         }

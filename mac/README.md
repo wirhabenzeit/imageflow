@@ -453,10 +453,12 @@ file number and the time it was created or, where that is not known, its size an
 
 *Copy into Book…* and *Copy All into Book…* (`BookEditing+Copies.swift`, `BookCopies`, after `collectSources` of `desktop/source-actions.ts`) copy the originals of linked files into the book's folder; photos of Lightroom Classic and Photos are made by their app in full size.
 
-- **It always asks first**, also while something is away or still loading. The question, and the answer afterwards, name the texts and files whose original is away: of those the book's own copy (`mirror/`) is taken, which may be older.
+- **It always asks first**. The question, and the answer afterwards, name the texts and files whose original is away: of those the book's own copy (`mirror/`) is taken, which may be older.
 - **A text that is written meanwhile** is copied as it is at the end. The photos are copied first, which can take minutes; then the texts are saved in their editors, which take no keys until the book has the copies, and just before the edit each text and file is compared with its copy
   (`BookSession.areCurrent`) and copied anew if it differs.
-- Nothing is made if one original is missing. A photo that its library cannot make stays where it is, and the answer names it.
+- **What cannot be read is said first** (`OpenBookPictures.unreachable`, by the rules of the copying itself): instead of the question a sheet (`UnreachableCopiesView`) says how many originals are away and where they are, by library and folder, with a few of the names; *Copy List* puts all of them
+  on the pasteboard. *Locate Folder…* looks for them, and *Copy the Other …* goes on to the question with the rest.
+- Nothing is made if an original goes away after that. A photo that its library cannot make stays where it is, and the answer names it.
 - The copies come into the folder as those of an import do: with the record that a crash is cleaned up by, and then one `relocate_sources`. That is refused, and the copies are taken out, if a source was located or replaced meanwhile.
 - **It is no step of Undo**, as in Electron, and the question before it says so. The originals are only read.
 

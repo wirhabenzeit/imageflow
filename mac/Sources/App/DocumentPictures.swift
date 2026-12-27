@@ -207,6 +207,10 @@ final class DocumentPictures {
     func copies(of keys: Set<String>?, in book: BookSnapshot, into folder: URL, progress: @escaping @Sendable (Int, Int) -> Void) async -> BookCopies {
         await own.copies(of: keys, project: book.project, photos: book.photos, place: Self.place(of: session), mirrored: { BookMirror.copy(of: $0, in: book.folder)?.contents }, into: folder, progress: progress)
     }
+    /// Which of them it could not read now.
+    func unreachable(of keys: Set<String>?, in book: BookSnapshot) async -> [UnreachableOriginal] {
+        await own.unreachable(of: keys, project: book.project, photos: book.photos, place: Self.place(of: session), mirrored: { BookMirror.copy(of: $0, in: book.folder)?.contents })
+    }
     /// Looks again, and asks again for what could not be had.
     func retry() { Task { [own] in await own.retry() } }
     /// Has their libraries hand these photos over anew.

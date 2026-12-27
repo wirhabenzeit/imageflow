@@ -46,6 +46,18 @@ final class CollectedOriginalsTests: PicturesTestCase {
             _ = try await pictures.collect(into: staging, mirrored: { _ in nil }, progress: { _, _ in })
             XCTFail("half of the files")
         } catch { XCTAssertEqual((error as? UncollectedOriginals)?.names.sorted(), ["day.md", "linked.jpg"]) }
+
+        // Copy into Book knows the same before it asks, and what it can copy without them.
+        func unreachable(_ keys: Set<String>? = nil, mirrored: Bool = false) async -> [UnreachableOriginal] {
+            await pictures.unreachable(of: keys, project: project, photos: photos, place: place, mirrored: { mirrored && $0 == "markdown:day" ? Data("Mirrored".utf8) : nil })
+        }
+        let gone = await unreachable(), mirroredToo = await unreachable(mirrored: true), others = await unreachable(["file:track", "photo:p1"])
+        XCTAssertEqual(gone.map(\.key), ["markdown:day", "photo:out"])
+        XCTAssertEqual(gone.map(\.place), [.folder(outside.path), .folder(outside.path)])
+        XCTAssertEqual(mirroredToo.map(\.key), ["photo:out"], "the book has its own copy of the text")
+        XCTAssertEqual(others, [])
+        let copied = await pictures.copies(of: nil, project: project, photos: photos, place: place, mirrored: { _ in nil }, into: staging, progress: { _, _ in })
+        XCTAssertEqual(copied.missing, gone, "and the copying says the same")
         await pictures.close()
     }
 }
