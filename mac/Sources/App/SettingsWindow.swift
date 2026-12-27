@@ -12,7 +12,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let access: AgentAccess
     private let sync: AppSync
     private let userData: URL, pictures: PictureLibraries?
-    let state = AppSettingsState()
+    let state: AppSettingsState
     private let tabs = SettingsTabs()
     /// Observes app launches/quits via NSWorkspace while the Sources pane is visible so Lightroom status updates without polling.
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -21,7 +21,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     /// Checks choose the folder without the panel.
     static var folder: URL?
 
-    init(_ access: AgentAccess, _ sync: AppSync, userData: URL, pictures: PictureLibraries?) {
+    init(_ access: AgentAccess, _ sync: AppSync, _ updates: UpdatesState, userData: URL, pictures: PictureLibraries?) {
+        state = AppSettingsState(updates: updates)
         (self.access, self.sync, self.userData, self.pictures) = (access, sync, userData, pictures)
         super.init(window: NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true))
         wire()

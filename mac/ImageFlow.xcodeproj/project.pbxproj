@@ -11,7 +11,7 @@
 			isa = PBXAggregateTarget;
 			buildConfigurationList = 1F1000000000000000000022;
 			buildPhases = (
-				1F1000000000000000000023 /* CEF and generated sources */,
+				1F1000000000000000000023 /* CEF, Sparkle and generated sources */,
 			);
 			dependencies = (
 			);
@@ -227,7 +227,7 @@
 /* End PBXProject section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		1F1000000000000000000023 /* CEF and generated sources */ = {
+		1F1000000000000000000023 /* CEF, Sparkle and generated sources */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -235,7 +235,7 @@
 			);
 			inputPaths = (
 			);
-			name = "CEF and generated sources";
+			name = "CEF, Sparkle and generated sources";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -344,13 +344,19 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../.build/cef/Release";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(SRCROOT)/../.build/cef/Release",
+					"$(SRCROOT)/../.build/sparkle",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../.build/cef";
 				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				OTHER_LDFLAGS = (
 					"-framework",
 					"\"Chromium Embedded Framework\"",
+					"-framework",
+					Sparkle,
 					"-framework",
 					QuickLookUI,
 					"-framework",
@@ -371,15 +377,21 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../.build/cef/Release";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(SRCROOT)/../.build/cef/Release",
+					"$(SRCROOT)/../.build/sparkle",
+				);
 				GCC_PREPROCESSOR_DEFINITIONS = "IMAGEFLOW_RELEASE=1";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../.build/cef";
 				IMAGEFLOW_CONFIGURATION = release;
 				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				OTHER_LDFLAGS = (
 					"-framework",
 					"\"Chromium Embedded Framework\"",
+					"-framework",
+					Sparkle,
 					"-framework",
 					QuickLookUI,
 					"-framework",
@@ -401,13 +413,19 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
-				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../.build/cef/Release";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(SRCROOT)/../.build/cef/Release",
+					"$(SRCROOT)/../.build/sparkle",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../.build/cef";
 				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				OTHER_LDFLAGS = (
 					"-framework",
 					"\"Chromium Embedded Framework\"",
+					"-framework",
+					Sparkle,
 					"-framework",
 					QuickLookUI,
 					"-framework",

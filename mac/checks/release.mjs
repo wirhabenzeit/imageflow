@@ -21,6 +21,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
+import { throwawayKey } from '../update-key.mjs';
 import { printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
 
@@ -65,8 +66,12 @@ async function inspect(app) {
   const program = join(app, 'Contents/MacOS/ImageFlow'), read = (tool, ...args) => execFileSync(tool, [...args, program], { encoding: 'utf8', maxBuffer: 1 << 29 });
   const names = read('nm').split('\n'), words = read('strings', '-a').split('\n');
   assert.ok(names.some((name) => name.includes('BookWindowController')), 'the program has its symbols');
-  assert.deepEqual(names.filter((name) => /TestControl|FakePhotosLibrary/.test(name)), [], 'the code that only checks use');
+  assert.deepEqual(names.filter((name) => /TestControl|FakePhotosLibrary|UpdateFixture/.test(name)), [], 'the code that only checks use');
   for (const word of ['TEST ', 'hiddenPages', 'Editing the book in place', 'IMAGEFLOW_OSR_SOFTWARE']) assert.ok(!words.includes(word), 'The program has “' + word + '”');
+  // The feed of the updates is a constant of the release build, and of no other.
+  const feed = 'https://imageflow.uk/updates/native', development = resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow');
+  assert.ok(words.includes(feed), 'The program does not have the address of its updates');
+  if (!signed) assert.ok(!execFileSync('strings', ['-a', development], { encoding: 'utf8', maxBuffer: 1 << 29 }).includes('imageflow.uk/updates'), 'A development build has the address of the real updates');
   console.log('ok   ' + info.CFBundleIdentifier + ' ' + version + ' (' + info.CFBundleVersion + '), owner of its documents, without the code of checks');
 }
 
@@ -125,7 +130,8 @@ async function runRelease(app) {
 }
 
 try {
-  if (!signed && !process.argv.includes('--built')) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  // With a throwaway key for updates: the owner's is needed only for a release that goes out.
+  if (!signed && !process.argv.includes('--built')) execFileSync('bash', ['mac/build.sh', '--release'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, SPARKLE_ED_PUBLIC_KEY: throwawayKey().publicKey } });
   await inspect(signed ?? releaseApp);
   if (signed) {
     printReport(signed, await verifyApp(signed));

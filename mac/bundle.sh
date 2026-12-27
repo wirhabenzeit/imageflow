@@ -1,7 +1,7 @@
 #!/bin/bash
 # What the app's bundle has beside its program, for mac/build.sh, which sources this, and for the script phases of
 # mac/ImageFlow.xcodeproj, which run it:
-#   bundle.sh sdk                      what the program is compiled with: CEF, downloaded and verified into .build/cef on first use
+#   bundle.sh sdk                      what the program is compiled with: CEF and Sparkle, downloaded and verified into .build/cef and .build/sparkle on first use
 #   bundle.sh bundle CONTENTS SCRATCH  everything else, into the Contents folder of an app
 # IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
 set -euo pipefail
@@ -9,6 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sdk="$PWD/.build/cef"
 version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
+sparkle="$PWD/.build/sparkle"
+sparkle_version=2.11.1
 flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
 
 # Something is not installed or built: a development build goes without it, a release build fails.
@@ -201,7 +203,47 @@ cef_sdk() {
     touch "$sdk/.verified-$version"
   fi
 }
-# What Help › Acknowledgements shows. After agent_helper, whose licences it reads.
+# Sparkle, which installs updates: the archive of its release on GitHub (github.com/sparkle-project/Sparkle). The hash is the one GitHub has for it.
+sparkle_sdk() {
+  local hash=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98 archive="$PWD/.build/sparkle-$sparkle_version.tar.xz" partial
+  [[ -f "$sparkle/.verified-$hash" && -d "$sparkle/Sparkle.framework" ]] && return
+  mkdir -p .build
+  if [[ ! -f "$archive" ]] || [[ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$hash" ]]; then
+    partial="$archive.partial.$$"
+    if ! curl --proto '=https' --tlsv1.2 --fail --location --retry 2 \
+      "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" -o "$partial"; then
+      rm -f "$partial"
+      exit 1
+    fi
+    mv "$partial" "$archive"
+  fi
+  if ! echo "$hash  $archive" | shasum -a 256 -c -; then
+    rm -f "$archive"
+    exit 1
+  fi
+  rm -rf "$sparkle"
+  mkdir -p "$sparkle"
+  # bin: generate_keys and sign_update, for the owner (docs/development/native-release.md).
+  tar -xJf "$archive" -C "$sparkle" ./Sparkle.framework ./LICENSE ./bin
+  touch "$sparkle/.verified-$hash"
+}
+# In the app: Sparkle's library, the program that replaces the app and the one that shows its progress. Its XPC services are for sandboxed apps, and its headers for the compiler.
+sparkle_framework() {
+  # $1 Contents folder
+  local to="$1/Frameworks/Sparkle.framework" versions="$1/Frameworks/Sparkle.framework/Versions" part program
+  rm -rf "$to"
+  mkdir -p "$versions/B" "$1/Resources/licenses/Sparkle"
+  for part in Sparkle Autoupdate Updater.app Resources; do
+    ditto "$sparkle/Sparkle.framework/Versions/B/$part" "$versions/B/$part"
+    ln -s "Versions/Current/$part" "$to/$part"
+  done
+  ln -s B "$versions/Current"
+  for program in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do lipo "$versions/B/$program" -thin arm64 -output "$versions/B/$program"; done
+  # What was taken out broke the seal. mac/sign.mjs signs a release again.
+  for part in Autoupdate Updater.app ''; do codesign -fs - "$versions/B/$part"; done
+  cp "$sparkle/LICENSE" "$1/Resources/licenses/Sparkle/LICENSE"
+}
+# What Help › Acknowledgements shows. After agent_helper and sparkle_framework, whose licences it reads.
 acknowledgements() {
   # $1 Contents folder
   if [[ ! -d node_modules/esbuild ]]; then lacks "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)"; return; fi
@@ -218,6 +260,7 @@ bundle() {
   own_templates "$1"
   starters "$1"
   agent_helper "$1"
+  sparkle_framework "$1"
   acknowledgements "$1"
   helpers "$1" "$2"
   identity "$1"
@@ -225,7 +268,7 @@ bundle() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-}" in
-    sdk) generated; cef_sdk ;;
+    sdk) generated; cef_sdk; sparkle_sdk ;;
     bundle) bundle "$2" "$3" ;;
     *) echo "Usage: mac/bundle.sh sdk | bundle CONTENTS SCRATCH" >&2; exit 2 ;;
   esac

@@ -45,6 +45,8 @@ private func yieldToOtherInstance() {
 
 #if IMAGEFLOW_RELEASE
 CheckMode.isRelease = true
+#else
+UpdateFixture.begin()
 #endif
 
 // Writing to a helper that has ended must fail, not kill the app: a broken pipe raises SIGPIPE by default, so ignore

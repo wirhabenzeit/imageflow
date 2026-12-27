@@ -4,10 +4,11 @@ The native app (`mac/`, #715) is to replace the Electron app under the same name
 
 ```sh
 npm ci && npm run build
-bash mac/build.sh --release          # .build/mac-release/ImageFlow.app, not signed
+bash mac/build.sh --release          # .build/mac-release/ImageFlow.app, not signed; needs the key of the updates (below)
 node mac/sign.mjs                    # signs, verifies and prints a report; ad hoc without APPLE_SIGNING_IDENTITY
 node mac/release.mjs                 # notarizes, and writes the ZIP and the DMG into out/
 node mac/release.mjs --rehearsal     # a ZIP and a DMG of what is there, not notarized, into .build/mac-release/rehearsal/out/
+node mac/checks/upgrade.mjs          # updates one throwaway app to the next with the real Sparkle; also in mac/checks/run.mjs
 node mac/checks/release.mjs          # launches copies with an ID of their own under the hardened runtime; also in mac/checks/run.mjs
 ```
 
@@ -46,38 +47,125 @@ A development build differs in the second line only, where it has its own ID. An
 | `ImageFlow Helper (Renderer)`, `(GPU)` | `cs.allow-jit` | they compile JavaScript and shaders |
 | `ImageFlow Helper`, `(Plugin)`, `(Alerts)` | none | they compile nothing |
 | `esbuild`, `tsc`, `imageflow-mcp` | none | Go and Swift programs that compile nothing at run time |
-| Chromium's framework and its libraries | none | libraries have none |
+| Chromium's framework and its libraries, Sparkle's framework | none | libraries have none |
+| Sparkle's `Autoupdate` and `Updater.app` | none | they verify an update, put it in the place of the app and open it |
 
 An **ad-hoc** signature has no team, so library validation would refuse Chromium's framework. Only there, `mac/sign.mjs` adds `cs.disable-library-validation` to the app and its five helpers. A Developer ID signature never gets it, and the verification fails if one has it.
 
 `node mac/credentials.mjs sign` and `… notarize` do the same with the secrets of the release environment, in a temporary keychain.
 
+## Updates
+
+[Sparkle](https://sparkle-project.org) 2.11.1 verifies and installs updates. `mac/bundle.sh` downloads its release from `https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz`, checks it against the SHA-256 written there, and puts the framework into the bundle, for Apple silicon only and without its XPC services, which only a sandboxed app needs.
+
+ImageFlow decides, Sparkle installs:
+
+1. The app reads `RELEASES.json` of its channel and the release's `update.json`, which have to agree (`mac/Sources/Updates`, the rules of `src/update-feed.ts`; `mac/Tests/UpdatesTests/Fixtures/update-feed.json` holds both to the same answers).
+2. Sparkle takes a release only as an appcast, and only over HTTP. So `appcast.xml` lies beside `update.json`, made from the same data, with this one release. If any field differs from what the app chose, nothing is downloaded.
+3. Sparkle checks the EdDSA signature of the ZIP before it unpacks it. It would be content with either this or the Developer ID; two settings in `mac/Info.plist` make this one mandatory (`SUVerifyUpdateBeforeExtraction`, and `SUAllowsKeyRotationBeforeExtraction` off).
+4. The app then unpacks the ZIP itself and checks the Developer ID, the team, the bundle ID, the version, the build number and the macOS version (`ArchiveCheck.swift`), as Sparkle does not compare the team. Only then does it offer **Restart to Update**. If it refuses, it calls off what Sparkle has prepared. One gap remains: if the app is killed in the seconds between, Sparkle installs an archive that has the owner's EdDSA signature, but whose team and version were not checked. Even then its installer refuses a lower `CFBundleVersion` than the installed one. Possible later, and not done: a signed appcast (`SURequireSignedFeed`, with `SUSignedFeedFailureExpirationInterval` 0, and the appcast signed in the release job) and `SURequireFeedBundleIdentifier`.
+
+An update that is ready is also installed when the user quits, as in the Electron app. The first check is after the start, then every four hours, while **Settings → General → Updates** has it on. A development build, a check, and an app on a disk image or in a folder that cannot be written looks for nothing; only a release build can reach `imageflow.uk` at all (`FeedReader.mayRequest`).
+
+### The key of the updates
+
+It is made once. **Whoever has the private half and a Developer ID of the team can update every installed app. If it is lost, no installed app can be updated any more**, so keep a copy where you keep the certificate.
+
+```sh
+bash mac/build.sh                                            # puts Sparkle's tools into .build/sparkle/bin
+.build/sparkle/bin/generate_keys --account imageflow         # makes the key in your login keychain and prints the public half
+.build/sparkle/bin/generate_keys --account imageflow -x <private folder>/imageflow-update-key
+gh secret set SPARKLE_ED_PRIVATE_KEY --env release < <private folder>/imageflow-update-key
+```
+
+Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and commit it, store the exported file in your password manager and delete it from the disk. Until then `mac/build.sh --release` fails at once, and a Developer ID build with another key is refused by `mac/sign.mjs`.
+
+`mac/release.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY`, and stops before it sends anything to Apple if that is missing or does not belong to the key in the app. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
+
 ## What a release publishes
 
-The names and the layout are those of the Electron releases, so the feed and the website need no change:
-
-| File | Used by |
+| File in the GitHub release | Used by |
 |---|---|
-| `ImageFlow-<version>-mac-arm64.zip` | `updates/{stable,beta}/darwin-arm64/RELEASES.json` and `updates/releases/<version>/darwin-arm64/update.json` |
-| `ImageFlow-<version>-arm64.dmg` | `updates/downloads.json`, the download button of the website |
+| `ImageFlow-<version>-native-mac-arm64.zip` | updates |
+| `ImageFlow-<version>-native-mac-arm64.json` | the feed: the EdDSA signature, the build number and the oldest macOS of that ZIP |
+| `ImageFlow-<version>-native-arm64.dmg` | the first installation |
+
+`scripts/generate-update-feeds.mjs` makes these from them, and those of the Electron app as before:
+
+| File below `https://imageflow.uk/updates/native/` | |
+|---|---|
+| `{stable,beta}/darwin-arm64/RELEASES.json` | the newest release of a channel |
+| `releases/<version>/darwin-arm64/update.json` and `appcast.xml` | one release |
+| `downloads.json` | the disk images. The download button of the website still reads `updates/downloads.json`, that of the Electron app |
+
+## The macOS cut-off
+
+The native app needs macOS 15. **Released Electron apps cannot be kept from it by anything in their feed:** they compare versions only (`selectUpdate`), and drop fields they do not know (`parseUpdateRelease`). So native builds have names and a feed of their own, which those apps do not read. `updates/{stable,beta}/…` never names one.
+
+One more Electron release makes the bridge. It looks in the native feed first, if the Mac has macOS 15:
+
+- On macOS 15 and later it finds the native app there, and Squirrel installs it.
+- On macOS 13 and 14 it stays what it is, and is the last one there.
+- A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the bridge has to stay the newest release of the old feed**, in both channels.
+
+The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
+
+The change for the bridging release, which is **not made yet** as it changes the Electron app. In `desktop/main.ts`, `checkFeed` begins with:
+
+```ts
+const checkFeed = async () => {
+  // The native app takes over where it runs. Any trouble with its feed leaves the Electron app its own.
+  if (process.arch === 'arm64' && systemIsAtLeast(process.getSystemVersion(), '15.0')) {
+    const base = updateTestConfiguration ? updateTestConfiguration.baseURL + '/native' : nativeAppUpdateBaseURL, channel = settings.value.updateChannel;
+    const read = (url: string) => readUpdateJSON(url, ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch);
+    const choice = await read(`${base}/${channel}/darwin-arm64/RELEASES.json`)
+      .then((feed) => selectNativeUpdate(feed, channel, 'darwin-arm64', app.getVersion(), process.getSystemVersion())).catch(() => undefined);
+    if (choice?.kind === 'update') {
+      autoUpdater.setFeedURL({ url: nativeUpdateURL(base, 'darwin-arm64', choice.release.version), serverType: 'default' });
+      autoUpdater.checkForUpdates();
+      return;
+    }
+  }
+  return checkUpdateFeed({ … as today … });
+};
+```
+
+It needs a test that macOS 14 and a broken native feed lead to the old one.
+
+### The order of the releases
+
+1. Set the key of the updates, change the workflows as proposed below, and rehearse with a `-test.N` tag.
+2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
+3. Release the bridge, an Electron release, from a commit whose workflow still builds Electron. Publish it as a beta first, then as a final version: Macs on the stable channel only take a final one.
+4. Remove `refusePublished` from `mac/credentials.mjs`, and publish the first native beta, with a version above the bridge's. Whoever has the bridge and the beta channel gets it on macOS 15.
+5. Publish the final native version. From now on publish no Electron release above the bridge except for macOS 13 and 14.
+
+Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
+
+## What only a signed build proves
+
+`mac/checks/upgrade.mjs` tests everything of an update that works with ad-hoc signatures: the feeds, the refusals, the EdDSA signature, the installation and the restart. An ad-hoc signature has no team, so these need a Developer ID:
+
+- An update of another team is refused. `ArchiveCheck` compares the team only if the running app has one.
+- Sparkle's helpers run with the hardened runtime, a team and library validation, and replace a notarized app that Gatekeeper then accepts.
+- **Squirrel.Mac in the Electron app accepts the native app** (the same bundle ID and team), installs it and opens it. `mac/checks/handover.mjs` tests this with your Developer ID, in `.build/upgrade-test` and with the ID `ch.wirhabenzeit.imageflow.upgrade-test`. Its `--rehearsal` needs none: there the test puts the native app into place, and all but Squirrel is tried.
 
 ## Before the first release
 
-A published native release would be offered **by the update feed to every Electron app**. These have to be solved first. Until then only `-test.N` tags work, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). The milestone of the updater removes that line, once 1 to 3 are solved.
+Only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). These are open:
 
-1. **macOS.** The native app needs macOS 15. The feed names no system version and Electron's app does not compare one, so an older Mac would be offered an app that cannot open there. What Squirrel does with it is not tested.
-2. **No updater.** The native app has none yet, so whoever gets it stays on that version. Its **Check for Updates** says so and names the website.
-3. **Electron → native upgrade test** (open; it takes the place of today's signed upgrade test). It must prove that
-   - Squirrel.Mac in the last Electron release accepts the native app, which has the same bundle ID and team, installs it and starts it,
-   - the book, settings and sync of the user are there afterwards,
-   - a Mac with macOS 13 or 14 is not offered it.
+1. **The key of the updates** ([above](#the-key-of-the-updates)).
+2. **The bridging Electron release** ([above](#the-macos-cut-off)).
+3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
    - The Electron app **started second** knows nothing of the native one, and can open the same book. Both would then save it.
    - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 
 ## Proposed workflow
 
-In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`, `publish` and `refresh-feeds` stay as they are. `upgrade-test` tests updates from one Electron version to another. It stays, also in the `needs` of `draft`, until the Electron → native upgrade test (above) replaces it. The secrets are those of today, in the `release` environment.
+In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`, `publish` and `refresh-feeds` stay as they are. `upgrade-test` tests updates from one Electron version to another. It stays, also in the `needs` of `draft`, as long as there are Electron releases; after that `mac/checks/handover.mjs` can take its place. The secrets are those of today and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment.
+
+The job that makes the draft has to upload `*.json` beside the ZIP and the DMG. `scripts/release-publish.mjs` publishes a release only with all three, or with both files of the Electron app, or with all five.
 
 ```yaml
   mac:
@@ -128,6 +216,7 @@ In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`,
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: node mac/credentials.mjs notarize
       - uses: actions/upload-artifact@v7
         with:
@@ -135,15 +224,18 @@ In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`,
           path: |
             out/*.zip
             out/*.dmg
+            out/*.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
           overwrite: true
 ```
 
-`packaged.yml`, which has to have passed on the tagged commit, then runs `npm run build`, `bash mac/build.sh` and `node mac/checks/release.mjs` instead of Electron's packaged tests.
+`packaged.yml`, which has to have passed on the tagged commit, then runs `npm run build`, `bash mac/build.sh`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs` instead of Electron's packaged tests.
 
 ## Steps for the owner
+
+First make [the key of the updates](#the-key-of-the-updates): without it there is no release build.
 
 Use a **separate user account or a spare Mac** for steps 3 to 5: the app has ImageFlow's bundle ID, so in your own account it opens your books, settings and sync. Replace what is in `<…>`.
 
@@ -164,13 +256,14 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
 
    ```sh
    export APPLE_NOTARY_PROFILE="<saved notarytool profile>"
-   # or APPLE_API_KEY="<path>/AuthKey_<key ID>.p8" APPLE_API_KEY_ID="<key ID>" APPLE_API_ISSUER="<issuer ID>"
+   export SPARKLE_ED_PRIVATE_KEY="$(cat <private folder>/imageflow-update-key)"
+   # or, instead of the profile, APPLE_API_KEY="<path>/AuthKey_<key ID>.p8" APPLE_API_KEY_ID="<key ID>" APPLE_API_ISSUER="<issuer ID>"
    node mac/release.mjs
    spctl --assess --verbose=4 --type execute .build/mac-release/ImageFlow.app
-   xcrun stapler validate out/ImageFlow-<version>-arm64.dmg
+   xcrun stapler validate out/ImageFlow-<version>-native-arm64.dmg
    ```
 
-   Check: `accepted`, `source=Notarized Developer ID`, and both files in `out/`.
+   Check: `accepted`, `source=Notarized Developer ID`, and the three files in `out/`.
 
 3. In the other account: `node mac/checks/release.mjs --signed .build/mac-release/ImageFlow.app` from a checkout with `npm ci && npm run build`. Check: two lines begin with `ok`. This is the first proof that Chromium loads **with** library validation.
 
@@ -178,4 +271,15 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
 
 5. There, install the last Electron release first, use it (move panels, sort photos, hide a cover, link an original), quit it, and replace it with the native app. Check: settings, recent books, panels, photo order, the hidden cover and access to the originals are there.
 
-6. Decide on [Before the first release](#before-the-first-release), change the workflows as proposed, and rehearse with a `v<version>-test.1` tag. Check: the draft has both files, and nothing was published.
+6. In your own account, the hand-over from Electron. macOS asks once whether to trust a certificate for `127.0.0.1`, which the test removes again.
+
+   ```sh
+   npm run build && bash mac/build.sh
+   APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team ID>)" node mac/checks/handover.mjs
+   ```
+
+   Check: the second line that begins with `ok` says that Squirrel installed and opened it.
+
+7. In the other account, one update with the real key: install the notarized `-test.1`, and look for updates. It must say that it is up to date, or that it could not check as long as no native feed is published, and not hang.
+
+8. Go through [The order of the releases](#the-order-of-the-releases).

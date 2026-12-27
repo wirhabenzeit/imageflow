@@ -71,6 +71,8 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let menu = NSMenu(title: "ImageFlow")
         add("About ImageFlow", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), to: menu)
+        // “Restart to Update” once there is one (`validateMenuItem`).
+        add("Check for Updates…", #selector(DocumentAppDelegate.checkForUpdates(_:)), to: menu)
         menu.addItem(.separator())
         add("Settings…", #selector(DocumentAppDelegate.showSettings(_:)), ",", to: menu)
         add("Connect an Agent…", #selector(DocumentAppDelegate.connectAgent(_:)), to: menu)

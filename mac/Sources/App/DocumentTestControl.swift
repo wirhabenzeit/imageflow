@@ -8,6 +8,7 @@ import ImageFlowEditing
 import ImageFlowLibrary
 import ImageFlowSyncSetup
 import ImageFlowUI
+import ImageFlowUpdates
 
 /// Checks drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`: JSON lines on stdin, each
 /// answered by a `TEST {json}` line on stderr (mac/checks/swift-document.mjs). `book` is the name of a folder without its extension.
@@ -111,7 +112,15 @@ final class DocumentTestControl {
         self.controller = controller
         let (lines, source) = AsyncStream<String>.makeStream()
         Thread.detachNewThread {
-            while let line = readLine() { source.yield(line) }
+            // Not `readLine`, which keeps C's standard input locked while it waits: what reads the appcast of an update for Sparkle (Foundation's XQuery) takes that lock on the main thread.
+            var rest = Data(), bytes = [UInt8](repeating: 0, count: 65536)
+            while case let count = read(STDIN_FILENO, &bytes, bytes.count), count > 0 {
+                rest.append(contentsOf: bytes[..<count])
+                while let end = rest.firstIndex(of: 10) {
+                    source.yield(String(decoding: rest[..<end], as: UTF8.self))
+                    rest = Data(rest[(end + 1)...])
+                }
+            }
             source.finish()
         }
         Task { [weak self] in
@@ -261,6 +270,23 @@ final class DocumentTestControl {
             if !text("path").isEmpty, let frame = window.contentView?.superview { try Self.draw(frame, to: text("path")) }
             return ["pane": pane.rawValue, "title": window.title, "isVisible": window.isVisible, "isKey": window.isKeyWindow, "size": [window.frame.width, window.frame.height], "texts": state.texts(of: pane),
                     "buttons": state.buttonTitles(of: pane), "tabs": window.toolbar?.items.map(\.label) ?? [], "isDark": NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, "outside": Outside.opened]
+        case "updates":
+            let state = try app().updates.state
+            // How it looks: nothing is downloaded for it.
+            switch text("show") {
+            case "checking": state.phase = .checking
+            case "downloading": state.phase = .downloading(0.4)
+            case "ready": state.phase = .ready(version: "9.9.9")
+            case "current": state.phase = .current(later: nil)
+            case "needsSystem": state.phase = .current(later: "ImageFlow 9.9.9 needs macOS 99.0. You have the last version for this Mac.")
+            case "failed": state.phase = .failed(AppUpdater.failure)
+            case "idle": state.phase = .idle
+            default: break
+            }
+            if command["later"] as? Bool == true { state.isDismissed = true }
+            if let channel = UpdateChannel(rawValue: text("channel")) { state.onSetChannel?(channel) }
+            if let title = command["press"] as? String, !state.press(title) { throw EditorError("No button " + title) }
+            return ["phase": "\(state.phase)", "text": state.text ?? NSNull(), "commands": state.commands.map(\.rawValue), "notice": state.hasNotice, "automatic": state.isAutomatic, "channel": state.channel.rawValue]
         case "syncSettings":
             guard let app = NSApp.delegate as? DocumentAppDelegate else { throw EditorError("No app") }
             app.showSyncSettings(nil)

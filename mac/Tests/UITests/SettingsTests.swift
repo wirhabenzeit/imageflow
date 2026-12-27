@@ -13,20 +13,34 @@ final class SettingsTests: XCTestCase {
     private func electron(_ text: String) throws { try Data(text.utf8).write(to: folder.appendingPathComponent("settings.json")) }
 
     func testTheSettingsOfTheElectronAppAreTakenOverOnce() throws {
-        try electron(#"{"appearance":"dark","agentAccess":true,"sync":{"kind":"folder","path":"/Volumes/Shared"},"syncAutomatically":false,"keepOriginals":true,"updateChannel":"beta","recent":[1]}"#)
+        try electron(#"{"appearance":"dark","agentAccess":true,"sync":{"kind":"folder","path":"/Volumes/Shared"},"syncAutomatically":false,"keepOriginals":true,"updateChannel":"beta","updateChannelGraduated":true,"automaticUpdates":false,"recent":[1]}"#)
         let settings = NativeSettings(userData: folder)
-        XCTAssertEqual(try settings.takeOverElectronSettings(), ["agentAccess", "appearance", "sync", "syncAutomatically"])
+        XCTAssertEqual(try settings.takeOverElectronSettings(), ["agentAccess", "appearance", "automaticUpdates", "sync", "syncAutomatically", "updateChannel"])
         XCTAssertEqual(settings.appearance, .dark)
         XCTAssertTrue(settings.agentAccess)
         XCTAssertEqual(settings.sync, .folder(URL(fileURLWithPath: "/Volumes/Shared", isDirectory: true)))
         XCTAssertFalse(settings.syncAutomatically)
         XCTAssertTrue(settings.keepOriginals)
+        XCTAssertFalse(settings.automaticUpdates)
+        XCTAssertEqual(settings.updateChannel, .beta)
         // What is changed in either app afterwards stays in that app.
         try settings.set(agentAccess: false)
         try settings.set(appearance: .system)
         XCTAssertEqual(try settings.takeOverElectronSettings(), [])
         XCTAssertFalse(settings.agentAccess)
         XCTAssertEqual(settings.appearance, .system)
+    }
+
+    /// Its betas wrote their own channel without being asked.
+    func testTheUpdateChannelIsTakenOverOnlyIfItWasChosen() throws {
+        let settings = NativeSettings(userData: folder)
+        for (text, channel) in [(#"{"updateChannel":"beta"}"#, nil), (#"{"updateChannel":"stable"}"#, .stable), (#"{"updateChannel":"nightly","updateChannelGraduated":true}"#, nil)] as [(String, UpdateChannel?)] {
+            try electron(text)
+            try settings.takeOverElectronSettings()
+            XCTAssertEqual(settings.updateChannel, channel, text)
+            XCTAssertTrue(settings.automaticUpdates)
+            try? FileManager.default.removeItem(at: settings.file)
+        }
     }
 
     /// The Electron app syncs no book until its question is answered. Those that have a record of syncing would start here.

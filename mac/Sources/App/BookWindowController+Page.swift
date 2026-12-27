@@ -131,6 +131,13 @@ extension BookWindowController {
             host.centerXAnchor.constraint(equalTo: canvas.centerXAnchor), host.topAnchor.constraint(equalTo: canvas.safeAreaLayoutGuide.topAnchor, constant: 8),
             host.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
         ])
+        if let updates = (NSApp.delegate as? DocumentAppDelegate)?.updates {
+            let update = PassingHostingView(rootView: UpdateNoticeView(state: updates.state))
+            update.sizingOptions = [.intrinsicContentSize]
+            update.translatesAutoresizingMaskIntoConstraints = false
+            canvasColumn.addSubview(update, positioned: .above, relativeTo: nil)
+            NSLayoutConstraint.activate([update.trailingAnchor.constraint(equalTo: canvas.trailingAnchor), update.topAnchor.constraint(equalTo: canvas.safeAreaLayoutGuide.topAnchor, constant: 8)])
+        }
         notices.onShow = { [weak self] notice in
             guard let self else { return }
             NSAccessibility.post(element: bookWindow, notification: .announcementRequested, userInfo: [.announcement: notice.text,

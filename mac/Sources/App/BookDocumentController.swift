@@ -180,6 +180,13 @@ final class BookDocumentController: NSDocumentController {
     /// Nobody answers in a check.
     override func presentError(_ error: Error) -> Bool {
         Logs.app("told the user: " + LogFile.words(of: error))
+        if !BookJobs.automated, case BookError.newerFormat = error {
+            let alert = NSAlert(error: error)
+            alert.addButton(withTitle: "Check for Updates…")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { NSApp.sendAction(#selector(DocumentAppDelegate.checkForUpdates(_:)), to: nil, from: nil) }
+            return false
+        }
         guard BookJobs.automated else { return super.presentError(error) }
         fputs(error.localizedDescription + "\n", stderr)
         return false

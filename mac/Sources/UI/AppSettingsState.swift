@@ -29,6 +29,7 @@ public final class AppSettingsState {
     // MARK: General
     public var appearance: AppAppearance = .system
     public var version = ""
+    public let updates: UpdatesState
 
     // MARK: Sources (macOS)
     /// nil: not looked at yet.
@@ -84,7 +85,7 @@ public final class AppSettingsState {
     @ObservationIgnored public var onSetKeepOriginals: ((Bool) -> Void)?
     @ObservationIgnored public var onManageSyncedBooks: (() -> Void)?
 
-    public init() {}
+    public init(updates: UpdatesState? = nil) { self.updates = updates ?? UpdatesState() }
 
     // MARK: - Test hooks (preserving DocumentTestControl JSON contract)
 
@@ -92,7 +93,7 @@ public final class AppSettingsState {
     public func texts(of pane: SettingsPane) -> [String] {
         let list: [String?]
         switch pane {
-        case .general: list = ["Appearance", appearance.title, "Version", version]
+        case .general: list = ["Appearance", appearance.title, "Version", version, "Update channel", updates.channel.title, updates.text]
         case .sources:
             let photos = photosAccess.map(SourceStatus.init(photos:))
             list = ["Lightroom Classic", lightroom?.status.text ?? "Checking…", lightroom?.pluginLabel, lightroomError, lightroomNotice, "Apple Photos", photos?.text ?? "Checking…"]
@@ -108,7 +109,7 @@ public final class AppSettingsState {
     /// The buttons that go somewhere else or change another app.
     public func buttonTitles(of pane: SettingsPane) -> [String] {
         switch pane {
-        case .general: []
+        case .general: updates.commands.map(\.rawValue)
         case .sources: [lightroom?.status.action?.title, lightroom?.canReinstall == true ? "Reinstall" : nil, photosAccess.map(SourceStatus.init(photos:))?.action?.title].compactMap { $0 }
         case .sync: [syncWayOut?.title].compactMap { $0 } + enabledButtonTitles
         case .agents: agentApps.compactMap { app in app.buttonTitle.map { $0 + ": " + app.name } } + [hasCopiedConfiguration ? "Copied" : "Copy MCP Configuration"]
@@ -120,7 +121,7 @@ public final class AppSettingsState {
         if pane == .general, let next = AppAppearance.allCases.first(where: { $0.title == title }) { onSetAppearance?(next); return true }
         guard buttonTitles(of: pane).contains(title) else { return false }
         switch pane {
-        case .general: return false
+        case .general: return updates.press(title)
         case .sources:
             let action = title == "Reinstall" ? .installPlugin : [lightroom?.status.action, photosAccess.map(SourceStatus.init(photos:))?.action].compactMap { $0 }.first { $0.title == title }
             guard let action else { return false }

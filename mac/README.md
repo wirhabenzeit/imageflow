@@ -47,6 +47,12 @@ that app's books and settings. See [Releasing the native Mac app](../docs/develo
 
 **What only checks may do** asks `CheckMode`, not the environment, so that a release build cannot be told to do it.
 
+### Updates
+
+Sparkle installs updates in release builds; which one, the app decides from the JSON feeds (`Sources/Updates`, a module without AppKit that the iPad does not get). `Sources/App/SparkleUpdater.swift` hands Sparkle the one release and
+shows none of its windows; the state is `UpdatesState` in `Sources/UI`, shown in Settings and by `UpdateNoticeView`. A development build looks for nothing. `mac/checks/upgrade.mjs` updates a throwaway app with
+the real Sparkle. More in [Releasing the native Mac app](../docs/development/native-release.md#updates).
+
 ### Xcode
 
 `mac/ImageFlow.xcodeproj` builds, runs, debugs and profiles the app from Xcode 27. Run `npm ci` and `npm run build` first, as for `mac/build.sh`. The app's target has
@@ -2293,7 +2299,7 @@ placeholder.
 - **What the Electron app kept in its windows' storage** is taken over once, before the first window, where this app has no choice of its own yet: panels (`ElectronViews`), and for each book, when it is opened, the arrangement of the photos and
   a hidden cover. `ElectronStorage` reads Chromium's files (LevelDB) without opening them as a database, so nothing is written there. It does not check their checksums. The grid of the canvas and folded sections are not taken over.
 - **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
-  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
+  what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), the update channel and whether to look for updates included, but not S3 storage, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `native-settings.json` is kept beside the new one as `native-settings.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.
   `mac/run.mjs` gives a run settings of its own (`--settings DIR`), but with `--edit`: otherwise a try-out would use up the takeover.
 - **Other apps** (the plugin folder of Lightroom Classic, the settings of Claude Code, Codex and Antigravity) are only reached through `OtherApps`, whose home a check replaces with `IMAGEFLOW_TEST_HOME`. ImageFlow is added by the app's own program where it has one (`AgentApps`).
