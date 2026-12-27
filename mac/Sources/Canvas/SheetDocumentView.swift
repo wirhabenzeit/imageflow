@@ -178,7 +178,7 @@ final class SheetDocumentView: NSView {
         origin.y -= visible.minY - covered.minY
         let constrained = clipView.constrainBoundsRect(CGRect(origin: origin, size: covered.size)).origin
         guard abs(constrained.x - covered.origin.x) > 0.5 || abs(constrained.y - covered.origin.y) > 0.5 else { return false }
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if animated && !reducesMotion() {
             animateScroll(to: constrained, from: covered, clipView: clipView, scrollView: scrollView)
         } else {
             clipView.scroll(to: constrained)
@@ -238,6 +238,14 @@ final class SheetDocumentView: NSView {
     private var scrollDeadline: Timer?
     /// Whether anybody can see what moves. Tests replace it.
     var isSeen: (NSWindow?) -> Bool = { $0?.isVisible == true && $0?.occlusionState.contains(.visible) == true }
+    /// The user's Reduce Motion. Tests replace it: it is on where they run on hosted Macs.
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// A running display link that tells `target` of every frame. Tests replace it with one that stands still.
+    lazy var startDisplayLink: (DisplayLinkTarget) -> CADisplayLink? = { [unowned self] target in
+        let link = displayLink(target: target, selector: #selector(DisplayLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        return link
+    }
     private var stoppedAt: TimeInterval = -1
     private var afterScroll: [() -> Void] = []
 
@@ -313,9 +321,7 @@ final class SheetDocumentView: NSView {
                 last = clipView.bounds.origin
                 if time >= 1 { self.endScroll() }
             }
-            let link = self.displayLink(target: DisplayLinkTarget { _ in step() }, selector: #selector(DisplayLinkTarget.tick(_:)))
-            link.add(to: .main, forMode: .common)
-            self.scrollLink = link
+            self.scrollLink = self.startDisplayLink(DisplayLinkTarget { _ in step() })
             self.scrollDeadline = Self.afterMotion(step)
         }
     }
@@ -371,7 +377,7 @@ final class SheetDocumentView: NSView {
             offsets[index] = CGPoint(x: sheetFrames[old].minX - sheetFrames[index].minX,
                                      y: sheetFrames[old].minY - sheetFrames[index].minY)
         }
-        guard !offsets.isEmpty, isSeen(window), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard !offsets.isEmpty, isSeen(window), !reducesMotion() else {
             if isAnimatingReorder { endReorder() }
             needsDisplay = true
             return
@@ -389,9 +395,7 @@ final class SheetDocumentView: NSView {
             self.reorderTick()
         }
         reorderDeadline = Self.afterMotion { [weak self] in self?.reorderTick() }
-        let link = displayLink(target: proxy, selector: #selector(DisplayLinkTarget.tick(_:)))
-        link.add(to: .main, forMode: .common)
-        reorderLink = link
+        reorderLink = startDisplayLink(proxy)
     }
 
     private func reorderTick() {

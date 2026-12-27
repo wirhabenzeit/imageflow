@@ -257,7 +257,7 @@ final class WorkspaceShell: NSObject, NSToolbarDelegate, NSMenuItemValidation {
             dropView.onDrop = { [weak book] files, mode in book?.importDropped(files, mode: mode) }
         }
 
-        let sidebarVC = DropPaneViewController(content: list, width: self.sidebar.savedWidth, setupDrop: setupDrop)
+        let sidebarVC = DropPaneViewController(content: list, width: self.sidebar.savedWidth, isBelowToolbar: true, setupDrop: setupDrop)
         let canvasVC = DropPaneViewController(content: content, width: Self.minimumCanvasWidth, setupDrop: setupDrop)
         let inspectorVC = DropPaneViewController(content: pane, width: self.inspector.savedWidth, setupDrop: setupDrop)
         let statusBarHost = FileDropView(frame: .zero)
@@ -800,10 +800,14 @@ private final class ObservedSplitViewController: NSSplitViewController {
 private final class DropPaneViewController: NSViewController {
     private let content: NSView
     private let initialWidth: CGFloat
+    /// The pane itself, and with it the material behind it, reaches to the top of the window; what is in it begins below the toolbar and the window's buttons.
+    /// The canvas and the Inspector scroll under the toolbar, and keep their beginning clear of it themselves.
+    private let isBelowToolbar: Bool
     private let setupDrop: (FileDropView) -> Void
 
-    init(content: NSView, width: CGFloat, setupDrop: @escaping (FileDropView) -> Void) {
+    init(content: NSView, width: CGFloat, isBelowToolbar: Bool = false, setupDrop: @escaping (FileDropView) -> Void) {
         self.content = content
+        self.isBelowToolbar = isBelowToolbar
         self.initialWidth = width
         self.setupDrop = setupDrop
         super.init(nibName: nil, bundle: nil)
@@ -818,6 +822,15 @@ private final class DropPaneViewController: NSViewController {
         host.addSubview(content)
         setupDrop(host)
         view = host
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard isBelowToolbar else { return }
+        var place = view.bounds
+        place.size.height = max(0, place.height - view.safeAreaInsets.top)
+        if view.isFlipped { place.origin.y = view.bounds.height - place.height }
+        if content.frame != place { content.frame = place }
     }
 }
 
@@ -939,7 +952,7 @@ private final class ToolbarZoomControl: NSView {
 
     private func updateBackground() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.45).cgColor
+            layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
         }
     }
 

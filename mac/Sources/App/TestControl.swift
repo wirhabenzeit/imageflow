@@ -593,7 +593,12 @@ final class TestControl {
         let bar = book.statusBar.convert(book.statusBar.bounds, to: nil)
         let zoom = book.windowToolbar.zoomRect
         func rect(_ value: NSRect) -> [Double] { [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)] }
-        reply(["status": book.statusText,
+        // From the lower left of the window, as all of them.
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { book.bookWindow.standardWindowButton($0) }
+            .map { $0.convert($0.bounds, to: nil) }.reduce(NSRect.null) { $0.union($1) }
+        let sidebar = book.sidebar.list
+        reply(["windowButtonsRect": rect(buttons), "sidebarRect": rect(sidebar.convert(sidebar.bounds, to: nil)), "firstTileRect": rect(sidebar.firstTile), "inspectorTop": Double(book.inspector.pane.contentTop),
+               "status": book.statusText,
                "position": book.statusBar.positionText,
                "busy": StatusBarView.workInProgress(book),
                "items": book.windowToolbar.testState, "assetsToggle": book.statusBar.assetsToggleState,

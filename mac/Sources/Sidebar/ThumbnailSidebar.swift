@@ -738,6 +738,9 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// The picture with what is around it and, expanded, the line of words below.
     private func rowHeight(for index: Int) -> CGFloat { artworkSize(for: index).height + (compact ? 12 : 34) }
 
+    /// Where the picture of the first sheet is in the window, for checks.
+    var firstTile: NSRect { items.isEmpty ? .zero : tableView.convert(artworkRect(forRow: 0), to: nil) }
+
     /// A row's artwork in global top-left screen points, scrolled into view first (UI tests post real drags at it).
     func artworkScreenRect(row: Int) -> [Double]? {
         guard items.indices.contains(row), let window else { return nil }

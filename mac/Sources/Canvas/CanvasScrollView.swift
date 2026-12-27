@@ -301,7 +301,7 @@ final class CanvasScrollView: NSScrollView {
             let proposed = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
                                   width: size.width, height: size.height)
             let target = contentView.constrainBoundsRect(proposed).origin
-            if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if animated && !document.reducesMotion() {
                 document.animateScroll(to: target, from: contentView.bounds, clipView: contentView, scrollView: self)
             } else {
                 contentView.scroll(to: target)

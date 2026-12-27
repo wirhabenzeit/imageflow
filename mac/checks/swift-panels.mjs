@@ -252,6 +252,25 @@ export async function checkPanels({ app, launch, copyOf, check, until }) {
     near(await size(1300, 800).then(() => panels({ op: 'mode', panel: 'inspector', mode: 'expanded' })), 'inspector', 300, 'in a wide window again');
   });
 
+  await check('panels: the sidebar and the Inspector begin below the toolbar and the window’s buttons', async () => {
+    // Rects are from the lower left of the window.
+    const top = ([, y, , height]) => y + height, meet = ([x, y, w, h], [a, b, c, d]) => x < a + c && a < x + w && y < b + d && b < y + h;
+    for (const mode of ['compact', 'expanded']) {
+      for (const panel of ['sidebar', 'inspector']) await window.tell({ cmd: 'panels', op: 'mode', panel, mode });
+      // As a new selection does: the first section is at rest below the toolbar, not under it.
+      await window.tell({ cmd: 'panels', op: 'scroll', y: 0 });
+      let last;
+      await until('the panes below the toolbar, ' + mode, async () => {
+        const { toolbarRect, windowButtonsRect, sidebarRect, firstTileRect, inspectorTop } = await window.tell({ cmd: 'chrome' }), edge = toolbarRect[1];
+        last = { toolbarRect, windowButtonsRect, sidebarRect, firstTileRect, inspectorTop };
+        return toolbarRect[3] > 0 && windowButtonsRect[2] > 0 && firstTileRect[3] > 0 && inspectorTop > 0
+          && top(sidebarRect) <= edge && top(firstTileRect) <= edge && inspectorTop <= edge && !meet(sidebarRect, windowButtonsRect);
+      }, 5).catch(error => { throw new Error(error.message + ' ' + JSON.stringify(last)); });
+      // Nor is there more room above them than the toolbar takes.
+      assert.ok(top(last.sidebarRect) > last.toolbarRect[1] - 2 && last.inspectorTop > last.toolbarRect[1] - 2, JSON.stringify(last));
+    }
+  });
+
   await check('panels: Manage Assets of a second book opens beside that of the first', async () => {
     const manage = (book, more) => app.request({ cmd: 'manage', book, ...more });
     await app.open(await copyOf('Beside'));

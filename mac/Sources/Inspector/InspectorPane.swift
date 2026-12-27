@@ -29,10 +29,16 @@ final class InspectorPane: NSView {
     var contentHeight: CGFloat { sections.height }
     var documentHeight: CGFloat { scrollView?.documentView?.frame.height ?? 0 }
     var viewportHeight: CGFloat { scrollView?.contentSize.height ?? 0 }
-    var scrollOffset: CGFloat { scrollView?.contentView.bounds.minY ?? 0 }
+    /// Where the first section begins, in the window.
+    var contentTop: CGFloat { scrollView?.documentView.map { $0.convert($0.bounds, to: nil).maxY } ?? 0 }
+    /// The scroll view goes on under the toolbar: at rest its content is that much further down.
+    private var topInset: CGFloat { scrollView?.contentView.contentInsets.top ?? 0 }
+    /// From the first section at the toolbar's lower edge, which is 0.
+    var scrollOffset: CGFloat { (scrollView?.contentView.bounds.minY ?? 0) + topInset }
     func scroll(to y: CGFloat) {
         guard let scrollView else { return }
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), max(0, documentHeight - viewportHeight))))
+        let furthest = max(0, documentHeight - viewportHeight + topInset)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), furthest) - topInset))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 }
