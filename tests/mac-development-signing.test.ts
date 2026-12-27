@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -115,4 +116,16 @@ test('a development build needs a Mac Development profile that grants what it cl
   assert.match(check({ Entitlements: { ...granted, [environment]: 'Production' } }), /does not grant .*Development/);
   assert.match(check({ Entitlements: { ...granted, [push]: 'production' } }), /aps-environment = development/);
   assert.match(check({}, { 'com.apple.developer.icloud-container-identifiers': ['iCloud.other'] }), /iCloud\.other/);
+});
+
+test('the check with the real iCloud runs only by its own command, and only with an Apple Development certificate and a profile', { skip: process.platform !== 'darwin' }, async () => {
+  const check = (env: object) => spawnSync(process.execPath, ['mac/checks/icloud.mjs'], { encoding: 'utf8', env: { ...process.env, APPLE_PROVISIONING_PROFILE: '', ...env } });
+  const without = check({ APPLE_SIGNING_IDENTITY: development });
+  assert.equal(without.status, 0);
+  assert.match(without.stdout, /^Skipped, nothing was done: APPLE_PROVISIONING_PROFILE/);
+  assert.match(check({ APPLE_SIGNING_IDENTITY: development, APPLE_PROVISIONING_PROFILE: '/nowhere/a.provisionprofile' }).stdout, /^Skipped, nothing was done: there is no provisioning profile/);
+  const released = check({ APPLE_SIGNING_IDENTITY: release, APPLE_PROVISIONING_PROFILE: '/nowhere/a.provisionprofile' });
+  assert.equal(released.status, 2);
+  assert.match(released.stderr, /must name an Apple Development certificate/);
+  assert.doesNotMatch(await readFile('mac/checks/run.mjs', 'utf8'), /icloud/i);
 });

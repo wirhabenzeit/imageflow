@@ -4,7 +4,9 @@ import os
 
 /// The private database of this app's iCloud container, with the operations of desktop/native/cloudkit.mm. The only file that uses CloudKit.
 public final class SystemCloudKitDatabase: CloudKitDatabase {
-    private let container: CKContainer, database: CKDatabase
+    private let container: CKContainer
+    /// The tests with the real iCloud delete their subscriptions by it.
+    let database: CKDatabase
 
     /// Throws `unavailable` when this build has no entitlements for CloudKit. There is no other way to make one: a `CKContainer` without them ends the process.
     public static func open() throws -> SystemCloudKitDatabase {

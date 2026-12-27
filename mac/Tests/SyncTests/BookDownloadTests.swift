@@ -7,7 +7,7 @@ func jpeg(_ text: String) -> Data { Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(text.u
 extension TestPictures { func set(cover: Data?) { known.cover = cover } }
 
 /// A Mac that has no book, only the remote.
-final class BookDownloadTests: EngineTestCase {
+class BookDownloadTests: EngineTestCase {
     private var place: URL { work.appendingPathComponent("Third/Coast.imageflow", isDirectory: true) }
     private var locations: BookLocations { BookLocations(books: work.appendingPathComponent("Third/state")) }
     private var staging: URL { work.appendingPathComponent("Third/downloads", isDirectory: true) }

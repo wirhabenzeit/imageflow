@@ -87,7 +87,9 @@ export async function embeddedProfile(app, execute = run) {
     const DeveloperCertificates = [];
     for (let index = 0; index < certificates; index++) DeveloperCertificates.push((await extract('DeveloperCertificates.' + index, 'raw')).replace(/\s/g, ''));
     return { Entitlements: JSON.parse(await extract('Entitlements', 'json')), TeamIdentifier: JSON.parse(await extract('TeamIdentifier', 'json')), DeveloperCertificates,
-      ExpirationDate: await extract('ExpirationDate', 'raw'), ProvisionsAllDevices: await extract('ProvisionsAllDevices', 'raw').then((value) => value === 'true', () => false) };
+      ExpirationDate: await extract('ExpirationDate', 'raw'), ProvisionsAllDevices: await extract('ProvisionsAllDevices', 'raw').then((value) => value === 'true', () => false),
+      // Only a profile for development has them: the Macs that it is for.
+      ProvisionedDevices: await extract('ProvisionedDevices', 'json').then(JSON.parse, () => undefined) };
   } finally { await rm(work, { recursive: true, force: true }); }
 }
 

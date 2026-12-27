@@ -17,19 +17,19 @@ public protocol CloudKitDatabase: Sendable {
 
     /// Makes a zone; one that is there stays as it is.
     func saveZone(_ zone: String) async throws
-    /// Deletes a zone with its records.
+    /// Deletes a zone with its records; one that is not there is no error.
     func deleteZone(_ zone: String) async throws
     /// The zones there are, without the default one.
     func zones() async throws -> [String]
 
-    /// Saves new records, never replacing one: a record that exists fails with `serverRecordChanged`. The answer names the records that were not saved. With
+    /// Saves new records, at most `CloudKitSyncStore.requestLimit`, never replacing one: a record that exists fails with `serverRecordChanged`. The answer names the records that were not saved. With
     /// `atomically` all are saved or none, and those that were not at fault fail with `batchRequestFailed`.
     func create(_ records: [CloudKitNewRecord], in zone: String, atomically: Bool, progress: (@Sendable (_ fraction: Double) -> Void)?) async throws -> [String: CloudKitFailure]
     /// A record, with what `content` asks for.
     func fetch(_ name: String, in zone: String, _ content: CloudKitContent) async throws -> CloudKitRecord
     /// One page of what changed in a zone since a token, or without one of all it holds. `limit` is the most records the page should have.
     func changes(in zone: String, since token: Data?, limit: Int?) async throws -> CloudKitChanges
-    /// Deletes at most `CloudKitSyncStore.deleteLimit` records. The answer names those that were not deleted.
+    /// Deletes at most `CloudKitSyncStore.requestLimit` records. One that is not there counts as deleted. The answer names those that were not deleted.
     func delete(_ names: [String], in zone: String) async throws -> [String: CloudKitFailure]
 }
 
@@ -109,7 +109,8 @@ public struct CloudKitFailure: Error, Equatable, Sendable {
         case "changeTokenExpired": return SyncStoreError(.changeTokenExpired)
         case "userDeletedZone": (kind, text) = (.failed(code: code), "The book’s data was deleted from iCloud.")
         default:
-            let detail = message.isEmpty ? "" : " " + message
+            // CloudKit names records and zones by their description, address in memory included: `Error saving record <CKRecordID: 0x…; recordName=…> to server: record too large`.
+            let plain = message.replacingOccurrences(of: #"\s*<CK\w+: [^>]*>"#, with: "", options: .regularExpression), detail = plain.isEmpty ? "" : " " + plain
             (kind, text) = (.failed(code: code), "iCloud reported an error.\(detail) (\(code))")
         }
         return SyncStoreError(kind, text, retryAfter: retryAfter)

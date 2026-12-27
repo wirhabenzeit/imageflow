@@ -8,6 +8,7 @@ public struct CloudKitEntitlements: Equatable, Sendable {
     /// `Production` or `Development`.
     public let environment: String
 
+    init(container: String, environment: String) { (self.container, self.environment) = (container, environment) }
     /// Those of this process, or nil when it must not touch CloudKit.
     public static func ofThisProcess() -> CloudKitEntitlements? { CloudKitEntitlements(value) }
 

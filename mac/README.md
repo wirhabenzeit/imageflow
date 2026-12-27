@@ -878,7 +878,7 @@ A full storage gets nothing more for a while, or until the library changes; what
 
 Other differences from Electron: a record that the storage has lost is stored again at its revision, not one higher, so it does not win over a change that another Mac made after it and that arrives late. A template with the files of a built-in one is taken in like any other.
 
-`TemplateSync` in the app joins it to the storage of the books; the Templates window and Settings → Sync show `LibrarySyncStatus`. `LibraryPassTests` has two Macs over one storage, one that is cut off, and records as Electron 1.x wrote them; `LibrarySyncTests` has the times. Real iCloud was not tried.
+`TemplateSync` in the app joins it to the storage of the books; the Templates window and Settings → Sync show `LibrarySyncStatus`. `LibraryPassTests` has two Macs over one storage, one that is cut off, and records as Electron 1.x wrote them; `LibrarySyncTests` has the times. `node mac/checks/icloud.mjs` has the two Macs over the real iCloud.
 
 ### Duplicate, Revert and the title
 
@@ -1763,7 +1763,10 @@ Differences from TypeScript:
 - *Pushes.* `subscribe()` saves the subscription. The app has to register for remote notifications and ask `CloudKitSyncStore.isNotification`.
 - *Downloads* are checked against the record's SHA-256 before they replace the file. `get` is not checked; `SyncRemote` checks blobs, and skips a commit that is not whole.
 
-No test reaches the real CloudKit.
+- *Limits.* CloudKit takes 400 records in a request. A larger batch is `declined`, and `SyncRemote` halves it.
+- *Cancelling.* An upload that is cancelled at its very end may be there, whole, although the call says that it was cancelled.
+
+`swift test` never reaches the real CloudKit. [`node mac/checks/icloud.mjs`](../docs/development/icloud-sync-test.md#the-automated-check) runs `ICloudTests.swift` with it, in the Development environment.
 
 ### Tests of the storage
 
@@ -2068,7 +2071,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 - in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
 
-`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called: [the test with two Macs](../docs/development/icloud-sync-test.md) is the owner's, with `node mac/sign.mjs --development`.
+`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. The app itself was never run with iCloud: [the test with two Macs](../docs/development/icloud-sync-test.md#by-hand-with-two-macs) is the owner's, with `node mac/sign.mjs --development`.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 

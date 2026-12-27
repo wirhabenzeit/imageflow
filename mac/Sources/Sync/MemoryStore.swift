@@ -15,8 +15,8 @@ public actor MemoryStore: SyncStore {
     private var objects: [ExactString: Object] = [:]
     /// The change feed: when each key was last deleted, how many changes there were, and before which one tokens expired.
     private var deletions: [ExactString: Int] = [:], change = 0, oldest = 0
-    /// The most that a batch may hold in all, as for the CloudKit store of the Electron app.
-    public static let batchLimit = 1024 * 1024
+    /// The most bytes and objects that a batch may hold in all, as for the CloudKit store.
+    public static let batchLimit = 1024 * 1024, batchCount = 400
 
     public init(_ kind: Kind = .plain) { features = kind == .plain ? [.copies] : [.changes, .batches] }
 
@@ -78,7 +78,7 @@ public actor MemoryStore: SyncStore {
         try Task.checkCancellation()
         // One request is for one book, and names each key once.
         guard let book = batch.first.flatMap({ Self.book(of: $0.key) }), batch.allSatisfy({ Self.book(of: $0.key) == book }),
-              Set(batch.map { ExactString($0.key) }).count == batch.count, batch.reduce(0, { $0 + $1.bytes.count }) <= Self.batchLimit else { return .declined }
+              Set(batch.map { ExactString($0.key) }).count == batch.count, batch.count <= Self.batchCount, batch.reduce(0, { $0 + $1.bytes.count }) <= Self.batchLimit else { return .declined }
         if batch.contains(where: { objects[ExactString($0.key)] != nil }) { return .existed }
         for object in batch { store(object.bytes, under: object.key) }
         return .created

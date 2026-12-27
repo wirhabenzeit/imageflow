@@ -9,6 +9,8 @@ class StoreConformance: XCTestCase {
     func makeStore() throws -> any SyncStore { fatalError("A subclass makes the store.") }
     /// How many objects the test of a long listing stores: more than a page, for a store that lists in pages.
     var many: Int { 40 }
+    /// How often a transfer is cancelled, each time so many nanoseconds later than the last.
+    var cancelled: (rounds: Int, step: UInt64) { (12, 150_000) }
 
     override class var defaultTestSuite: XCTestSuite { self == StoreConformance.self ? XCTestSuite(name: "StoreConformance") : super.defaultTestSuite }
 
@@ -184,20 +186,21 @@ class StoreConformance: XCTestCase {
         let content = Data((0..<2_000_000).map { UInt8($0 % 251) }), digest = SyncDigest.of(content)
         try content.write(to: file)
         try await store.putIfAbsent("books/a/originals/there.jpg", .file(file))
-        for round in 0..<12 {
+        for round in 0..<cancelled.rounds {
             let key = "books/a/originals/\(round).jpg"
             let put = Task { try await store.putIfAbsent(key, .file(file), sha256: digest) }, download = Task { try await store.download("books/a/originals/there.jpg", to: target) }
-            try await Task.sleep(nanoseconds: UInt64(round) * 150_000)
+            try await Task.sleep(nanoseconds: UInt64(round) * cancelled.step)
             put.cancel()
             download.cancel()
             let (isPut, isDownloaded) = (try await finished(put), try await finished(download))
             let size = try await store.head(key)?.size
-            XCTAssertEqual(size, isPut ? content.count : nil)
+            // One that was cancelled may be there, as the request had ended before its answer came.
+            if isPut || size != nil { XCTAssertEqual(size, content.count) }
             XCTAssertEqual(try files(in: folder), isDownloaded ? ["download", "source.bin"] : ["source.bin"], "no temporary file")
             if isDownloaded { XCTAssertEqual(try Data(contentsOf: target), content) }
             try? FileManager.default.removeItem(at: target)
             // What was stopped can be done again.
-            try await assertPut(store, key, .file(file), isPut ? .existed : .created)
+            try await assertPut(store, key, .file(file), size == nil ? .created : .existed)
         }
     }
     private func finished<Value>(_ task: Task<Value, Error>) async throws -> Bool {
@@ -256,6 +259,9 @@ class StoreConformance: XCTestCase {
         try await assertBatch([two, StoreBatchObject(key: "books/b/content/two", bytes: two.bytes)], .declined)
         try await assertBatch([two, two], .declined)
         try await assertBatch([two, StoreBatchObject(key: "books/a/content/large", bytes: Data(count: 20_000_000))], .declined)
+        try await assertKeys(store, [one.key])
+        // More than CloudKit takes in a request.
+        try await assertBatch((0...400).map { StoreBatchObject(key: "books/a/content/\($0)", bytes: Data()) }, .declined)
         try await assertKeys(store, [one.key])
     }
 

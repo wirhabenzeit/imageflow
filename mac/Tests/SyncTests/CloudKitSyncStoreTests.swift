@@ -14,8 +14,10 @@ private func makeCloudKit(pageSize: Int = 25, _ change: (inout CloudKitSyncStore
 }
 
 final class CloudKitConformanceTests: StoreConformance {
-    override var many: Int { 120 }
-    override func makeStore() throws -> any SyncStore { makeCloudKit().store }
+    /// The real one takes over half a second for each in one zone, however many are sent at once.
+    override var many: Int { TestStorage.isReal ? 24 : 120 }
+    override var cancelled: (rounds: Int, step: UInt64) { TestStorage.isReal ? (3, 300_000_000) : super.cancelled }
+    override func makeStore() throws -> any SyncStore { TestStorage.iCloud().connect() }
 }
 
 final class CloudKitSyncStoreTests: XCTestCase {
@@ -62,6 +64,9 @@ final class CloudKitSyncStoreTests: XCTestCase {
             XCTAssertEqual(SyncStoreError(kind).isAccess, isAccess, code)
         }
         XCTAssertEqual(CloudKitFailure("somethingNew", "Details.").storeError.message, "iCloud reported an error. Details. (somethingNew)")
+        // As the real CloudKit said it (mac/checks/icloud.mjs).
+        let large = CloudKitFailure("limitExceeded", "Error saving record <CKRecordID: 0x75d0ad5f60; recordName=content/a, zoneID=\(book):__defaultOwner__> to server: record too large")
+        XCTAssertEqual(large.storeError.message, "iCloud reported an error. Error saving record to server: record too large (limitExceeded)")
         XCTAssertEqual(CloudKitFailure("zoneBusy", retryAfter: 7).storeError.retryAfter, 7)
         for wrong in [-1, Double.nan, .infinity] { XCTAssertNil(CloudKitFailure("zoneBusy", retryAfter: wrong).retryAfter) }
         try await store.checkAccount()
@@ -253,6 +258,20 @@ final class CloudKitSyncStoreTests: XCTestCase {
         await fake.configure { $0.onTransfer = nil }
         let head = try await store.head(key("originals/new.jpg"))
         XCTAssertNil(head)
+    }
+
+    /// Seen with the real iCloud (mac/checks/icloud.mjs): the upload was over when it was cancelled, and CloudKit says that it was cancelled.
+    func testAnUploadThatIsCancelledAtItsEndMayBeThere() async throws {
+        let (fake, store) = makeCloudKit(), folder = try scratch(), file = folder.appendingPathComponent("original.jpg")
+        try large().write(to: file)
+        await fake.configure { $0.onStored = { withUnsafeCurrentTask { $0?.cancel() } } }
+        let upload = Task { try await store.putIfAbsent(self.key("originals/a.jpg"), .file(file)) }
+        do { _ = try await upload.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        await fake.configure { $0.onStored = nil }
+        let (kept, again) = (try await store.get(key("originals/a.jpg")), try await store.putIfAbsent(key("originals/a.jpg"), .file(file)))
+        XCTAssertEqual(kept, large())
+        XCTAssertEqual(again, .existed)
+        XCTAssertEqual(try files(in: folder), ["original.jpg"])
     }
 
     func testADownloadIsCheckedAndTriedAgainFromTheStart() async throws {

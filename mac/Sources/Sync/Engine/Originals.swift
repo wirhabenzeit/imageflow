@@ -78,6 +78,10 @@ extension SyncEngine {
             isMovingOriginals = false
             status.originals = nil
         }
+        if let launch = sweepsClonesBefore {
+            sweepsClonesBefore = nil
+            UploadClones.sweep(local.saved.folder, madeBefore: launch)
+        }
         let areAllThere = await send(wanted.values.sorted { $0.key.key < $1.key.key }, of: local.id, &outcome)
         // From here on the copy is a book like any other. If that is not written down, the next sync finds everything there.
         if areAllThere, copied != nil { try? await session.change(syncRecord: .tookOriginals) }

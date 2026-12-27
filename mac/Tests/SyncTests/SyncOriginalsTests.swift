@@ -30,7 +30,7 @@ extension Mac {
     func hidden() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(BookPath.stagingPrefix) } }
 }
 
-final class SyncOriginalsTests: EngineTestCase {
+class SyncOriginalsTests: EngineTestCase {
     private func key(_ digest: String) -> String { "books/\(Self.bookID)/originals/\(digest).jpg" }
     private func isOnRemote(_ digest: String) async throws -> Bool { try await store.head(key(digest)) != nil }
     private func assertQuiet(_ macs: Mac..., line: UInt = #line) async throws {
