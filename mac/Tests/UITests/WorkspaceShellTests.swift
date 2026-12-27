@@ -121,10 +121,20 @@ final class WorkspaceShellTests: XCTestCase {
         // Toolbar has exact explicit IDs and no duplicate system sidebarToggle.
         let ids = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
         XCTAssertFalse(ids.contains("com.apple.SwiftUI.navigationSplitView.toggleSidebar"))
-        XCTAssertEqual(ids, [
-            "imageflow.sidebar", "imageflow.undo", "imageflow.redo",
+        XCTAssertEqual(ids.filter { $0.hasPrefix("imageflow.") }, [
+            "imageflow.sidebar.expanded", "imageflow.undo", "imageflow.redo",
             "imageflow.zoom", "imageflow.presentation", "imageflow.export", "imageflow.focus", "imageflow.inspector",
         ])
+        /// Where an item is in the window, from its leading to its trailing edge.
+        func place(_ id: String) throws -> ClosedRange<CGFloat> {
+            let view = try XCTUnwrap(window.toolbar?.items.first { $0.itemIdentifier.rawValue == id }?.view, id)
+            let rect = view.convert(view.bounds, to: nil)
+            return rect.minX...rect.maxX
+        }
+        // Over the sidebar, at its trailing edge; the Inspector's at the window's.
+        XCTAssertLessThanOrEqual(try place("imageflow.sidebar.expanded").upperBound, 220 + sidebarMargin)
+        XCTAssertGreaterThan(try place("imageflow.sidebar.expanded").lowerBound, 150)
+        XCTAssertGreaterThan(try place("imageflow.inspector").lowerBound, windowWidth - 80)
 
         // 2. Compact 88pt rails for both sidebar and inspector.
         chrome.sidebarLastVisibleMode = .compact
@@ -135,6 +145,9 @@ final class WorkspaceShellTests: XCTestCase {
         XCTAssertEqual(rect(sidebarView).width, PanelMode.compactExtent, accuracy: 1.5)
         XCTAssertEqual(rect(inspectorView).width, PanelMode.compactExtent, accuracy: 1.5)
         XCTAssertEqual(rect(canvasView).width, windowWidth - 2 * PanelMode.compactExtent - sidebarMargin, accuracy: 2.0)
+        // The rail is no wider than the window's own buttons: the button is the first one beside it.
+        XCTAssertGreaterThanOrEqual(try place("imageflow.sidebar").lowerBound, PanelMode.compactExtent)
+        XCTAssertLessThan(try place("imageflow.sidebar").upperBound, try place("imageflow.undo").lowerBound)
 
         // 3. Hide both panes: canvas takes full window width.
         chrome.sidebarMode = .hidden
@@ -142,6 +155,8 @@ final class WorkspaceShellTests: XCTestCase {
         pumpRunLoop(0.35)
         XCTAssertEqual(rect(canvasView).minX, 0, accuracy: 1.5)
         XCTAssertEqual(rect(canvasView).width, windowWidth, accuracy: 1.5)
+        XCTAssertLessThan(try place("imageflow.sidebar").upperBound, try place("imageflow.undo").lowerBound)
+        XCTAssertGreaterThan(try place("imageflow.inspector").lowerBound, windowWidth - 80)
 
         // 4. Restore expanded: returns to saved 220 & 280 widths.
         chrome.sidebarLastVisibleMode = .expanded

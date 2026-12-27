@@ -2287,7 +2287,9 @@ placeholder.
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
   ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
-  long press of its button in the toolbar, never by dragging.
+  long press of its button in the toolbar, never by dragging. The sidebar's button is over the sidebar while that is
+  expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
+  three buttons. The Inspector's is at the trailing end.
 - A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the
   book gets meanwhile: a text is committed on Return or as its field loses the focus, a slider as it is let go of, a
   colour and a date once the user pauses.

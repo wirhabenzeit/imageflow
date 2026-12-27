@@ -426,7 +426,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         let chrome = book.chrome
         let toolbarItems = book.window.toolbar?.items ?? []
         func isVisible(_ id: String) -> Bool {
-            toolbarItems.first(where: { $0.itemIdentifier.rawValue == "imageflow." + id })?.isVisible ?? true
+            toolbarItems.first(where: { ["imageflow." + id, "imageflow." + id + ".expanded"].contains($0.itemIdentifier.rawValue) })?.isVisible ?? true
         }
         func entry(_ id: String, label: String, enabled: Bool, tip: String, extra: [String: Any] = [:]) -> [String: Any] {
             var value: [String: Any] = ["id": id, "label": label, "enabled": enabled, "visible": isVisible(id), "tip": tip]
@@ -483,7 +483,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
             switch id {
             case "sidebar":
                 menu = PanelPreferences.modeMenu("Sidebar", target: book.sidebar, action: #selector(SidebarController.chooseMode(_:)), compactKey: "s")
-                anchor = toolbarView(id: "imageflow.sidebar") ?? toolbarView(tipPrefix: "Sidebar")
+                anchor = toolbarView(id: "imageflow.sidebar.expanded") ?? toolbarView(id: "imageflow.sidebar") ?? toolbarView(tipPrefix: "Sidebar")
             case "inspector":
                 menu = PanelPreferences.modeMenu("Inspector", target: book.inspector, action: #selector(InspectorController.chooseMode(_:)), compactKey: "i")
                 anchor = toolbarView(id: "imageflow.inspector") ?? toolbarView(tipPrefix: "Inspector")
