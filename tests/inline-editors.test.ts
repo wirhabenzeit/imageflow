@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mm } from '../src/format';
 import type { BookGeometry } from '../src/desktop';
-import { anchoredTarget, clickWithin, hiddenOccurrence, inlineFits, inlinePlacement, presentationFor } from '../src/inline-editors';
+import { anchoredTarget, clickWithin, editedPlace, hiddenOccurrence, inlineFits, inlinePlacement, presentationFor } from '../src/inline-editors';
 import type { OpenEditor } from '../src/inline-editors';
 import { p } from '../src/parameters';
 import { capabilities, contract1Capabilities } from '../src/runtime-exports';
@@ -90,6 +90,15 @@ test('the inline frame follows its element, scaled like the sheet, and hides onl
   assert.equal(hiddenOccurrence({ ...map, presentation: 'dialog' }), undefined);
   // The element is off the page (another layout drawing): no placement, so the frame keeps its last place, hidden.
   assert.equal(inlinePlacement({ ...geometry, boxes: [] }, map), undefined);
+});
+
+test('what is edited is told in parts of its sheet, without what is off the sheet or its page', () => {
+  const sheets = { sheets: [{ spread: 'two', x: 100, y: 50, width: 800, height: 400, zoom: 1 }] } as unknown as Parameters<typeof editedPlace>[0];
+  assert.deepEqual(editedPlace(sheets, 'two', { x: 300, y: 150, width: 200, height: 100 }), { x: .25, y: .25, width: .25, height: .25 });
+  // With its bleed: over the edge of the sheet, and over the fold.
+  assert.deepEqual(editedPlace(sheets, 'two', { x: 480, y: 40, width: 440, height: 420, page: 'right' }), { x: .5, y: 0, width: .5, height: 1 });
+  assert.equal(editedPlace(sheets, 'two', { x: 112, y: 62, width: 0, height: 0, hidden: true }), undefined);
+  assert.equal(editedPlace(sheets, undefined, { x: 300, y: 150, width: 200, height: 100 }), undefined);
 });
 
 test('an inline document editor sits on the marked node it was opened from, and follows it', () => {

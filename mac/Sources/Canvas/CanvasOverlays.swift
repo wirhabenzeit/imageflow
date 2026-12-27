@@ -81,6 +81,7 @@ extension SheetDocumentView {
     /// Gives each sheet that is in or near view its guides. Views come and go only as sheets do, so a scroll draws nothing.
     func placeGuides() {
         let magnification = enclosingScrollView?.magnification ?? 1
+        showEdited()
         var wanted: [Int: [SheetGuide]] = [:]
         if showsGuides, !sheetFrames.isEmpty, !isAnimatingReorder {
             let near = visibleRect.insetBy(dx: 0, dy: -visibleRect.height / 2)
@@ -106,9 +107,9 @@ extension SheetDocumentView {
         orderOverlays()
     }
 
-    /// Over the live editor, which may have come since: the guides, the hover, the selected page, a drop.
+    /// Over the live editor, which may have come since: the guides, the hover, the selected page, what is edited, a drop.
     func orderOverlays() {
-        let overlays: [NSView] = guideViews.keys.sorted().compactMap { guideViews[$0] } + [hoverView, pageOutlineView, dropOutline].compactMap { $0 }
+        let overlays: [NSView] = guideViews.keys.sorted().compactMap { guideViews[$0] } + [hoverView, pageOutlineView, editedOutline, dropOutline].compactMap { $0 }
         guard !overlays.isEmpty, subviews.suffix(overlays.count).map(ObjectIdentifier.init) != overlays.map(ObjectIdentifier.init) else { return }
         for view in overlays { addSubview(view, positioned: .above, relativeTo: nil) }
     }

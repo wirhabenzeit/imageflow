@@ -949,6 +949,8 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **Guides** (View → Show Guides, off in a new window): bleed, safe area, and on the cover the spine and flaps. The page works them out from the template's format with the geometry the Electron app draws them with
   (`src/canvas-guides.ts`) and hands them to the app (`canvasInfo`), which draws them over the previews and the live editor alike.
 - **Hover** outlines the sheet, page and box under the pointer, but for the selected sheet, which its editor marks itself. The boxes are those kept with each picture.
+- **What the edit bar is about** has an outline in the accent colour with a white line beside it, 2 points thick at every zoom, for as long as its editor is open: a box, an element or
+  a text. The page says where it is (event `edited`) and draws none itself here; the outline of the sheet and of the page fades meanwhile.
 - **Canvas Layout** is one column or a grid of 1–4 (`SheetLayout`, pure); in a grid the up and down arrows go by rows. **Show Cover** hides the cover on the canvas only; choosing it in the list shows it again.
   Both are kept: the layout for all windows, the hidden cover by the book's path. A book of only a cover shows it.
 - **Space-drag** moves a canvas that is zoomed in, unless text is being typed.

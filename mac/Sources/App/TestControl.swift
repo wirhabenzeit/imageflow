@@ -757,10 +757,16 @@ final class TestControl {
             ["sheet": index, "frame": numbers(view.frame), "kinds": view.guides.map(\.kind.rawValue)] as [String: Any]
         }
         let topmost = document.subviews.last
+        // In parts of the live sheet's size, as the page gives it.
+        let edited = document.editedOutline.flatMap { view -> [Double]? in
+            guard !view.isHidden, document.sheetFrames.indices.contains(book.requested) else { return nil }
+            let sheet = document.sheetFrames[book.requested], outset = BoxOutlineView.editedOutset / canvas.magnification, box = view.frame.insetBy(dx: outset, dy: outset)
+            return [(box.minX - sheet.minX) / sheet.width, (box.minY - sheet.minY) / sheet.height, box.width / sheet.width, box.height / sheet.height]
+        }
         reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
                "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
                "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
-               "shown": overlays, "hover": hover ?? NSNull(), "width": document.bounds.width,
+               "shown": overlays, "hover": hover ?? NSNull(), "edited": edited ?? NSNull(), "width": document.bounds.width,
                "guidesOnTop": document.guideViews.values.contains { $0 === topmost }])
     }
 

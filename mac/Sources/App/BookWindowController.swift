@@ -54,6 +54,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var isDraggingInList = false { didSet { sync?.lookAtWork() } }
     /// The sync of the book.
     weak var sync: DocumentSync?
+    /// Where on its sheet the box, element or text is that the page's open editor edits.
+    private(set) var pageEdited: PageEdited?
     /// The book on the whole screen, while it is shown there.
     var bookPresentation: BookPresentation?
     func syncChanged() { chromeChanged() }
@@ -311,6 +313,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.pageEditing = editing.active ? editing : nil
             self?.applyEditBar()
         }
+        next.observe(PageEventEdited.self) { [weak self] edited in
+            self?.pageEdited = edited.place == nil ? nil : edited
+            self?.showEditedBox()
+        }
         next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
         next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
@@ -333,6 +339,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
             self.pageBar = nil
             self.pageEditing = nil
+            self.pageEdited = nil
             self.pageTyping = false
             self.pageHasEdits = false
             self.hideEditBar()
@@ -372,6 +379,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editBarActions = nil
         pageBar = nil
         pageEditing = nil
+        pageEdited = nil
         pageTyping = false
         pageHasEdits = false
     }
@@ -397,6 +405,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             inspector?.updateEditBarState(.none)
         }
         reportEditing(false)
+        showEditedBox()
+    }
+
+    /// Outlines what the open editor of the live sheet edits.
+    private func showEditedBox() {
+        let sheet = active.flatMap { index in sidebar.state?.ids.indices.contains(index) == true && sidebar.state?.ids[index] == pageEdited?.spread ? index : nil }
+        guard editBarFollows, let browser, browser.alphaValue >= 0.5, let sheet, let place = pageEdited?.place else { return canvas.document.edited = nil }
+        canvas.document.edited = .init(sheet: sheet, box: CGRect(x: place.x, y: place.y, width: place.width, height: place.height))
     }
 
     /// The page gets the keys back from a field of the bar that goes.
@@ -427,6 +443,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard editBarFollows else { return }
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else { return hideEditBar() }
         reportEditing(pageEditing != nil)
+        showEditedBox()
         guard let next = pageBar, next.version > editBarVersion else { return }
         editBarVersion = next.version
         let wasText = editBarState.kind == .text

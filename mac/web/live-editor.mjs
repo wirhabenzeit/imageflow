@@ -26,6 +26,10 @@ const ISOLATION_CSS = `
 /* For full-bleed photos allow the image to extend over the gutter, without
    darkening the entire facing page during a drag. */
 html.${HTML_CLASS} .crop-editor.active .crop-window { box-shadow: none !important; }
+/* So is the outline of what is being edited, which would get thinner with the sheet here (the page tells where it is: \`edited\`). */
+html.${HTML_CLASS} .crop-window { outline-color: transparent !important; }
+html.${HTML_CLASS} .edit-target.active { border-color: transparent !important; }
+html.${HTML_CLASS} .inline-editor.showing { box-shadow: none !important; }
 /* The edit bars are drawn natively at the bottom of the canvas (window.__imageflowEditBar), so they neither
    float inside the spread nor scale with zoom. They stay laid out, only invisible, so the flyouts anchored to them
    (discard prompt, save errors, restored drafts) still show. A popover's own bar keeps the focus, for its keys, and so
