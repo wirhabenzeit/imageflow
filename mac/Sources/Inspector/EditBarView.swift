@@ -104,6 +104,10 @@ final class EditBarView: NSView {
     /// What it is about is out of view: the bar stays away until that is back.
     var isAway = false { didSet { if oldValue != isAway { updateHidden() } } }
     private var isEmpty = true
+    /// Whether what is typed goes to one of its fields, or to a popover of it.
+    var hasKeys: Bool {
+        (window?.firstResponder as? NSView)?.isDescendant(of: self) == true || settings.isMorePresented || settings.cropPanel != nil
+    }
 
     private func updateHidden() {
         isHidden = isEmpty || isAway

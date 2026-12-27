@@ -39,6 +39,8 @@ NSString *IFCEFRefusals(void);
 @property(nonatomic, copy) void (^message)(NSData *text, NSInteger length, int context);
 /// The main frame shows a document, which has the function above now.
 @property(nonatomic, copy) void (^loaded)(void);
+/// A key, a command of the Edit menu or a text input service is about to change what the page has. Called before the page gets it.
+@property(nonatomic, copy) void (^input)(void);
 /// The page's renderer process ended.
 @property(nonatomic, copy) void (^ended)(void);
 @end

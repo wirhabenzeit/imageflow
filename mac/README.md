@@ -2312,7 +2312,9 @@ placeholder.
   expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
   three buttons. The Inspector's is at the trailing end.
 - A scroll of the canvas never selects a sheet: a click, the list and the keys do. The live editor stays on the selected sheet, also out of view; its edit bar
-  is hidden until the sheet is back. Typing, Delete and the arrow keys bring it back.
+  is hidden until the sheet is back, unless one of its fields has the keyboard. Nothing changes a sheet that the user cannot see: whatever acts on the
+  selected one first brings it into view (`BookWindowController.revealSelection`, which says what counts as in view). Delete, and any key for an open photo or element, only does that the first time;
+  what is typed or pasted into an open text shows the sheet at once and goes in; a command, a setting or a click on the selected tile of the list shows it as it is carried out.
 - The sidebar, the Inspector and the assets slide as they open, close or change their mode, all three for 0.25 s
   (`PanelMotion`); not with Reduce Motion, nor in the checks, which read the layout right after. The live sheet follows each step.
 - A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the

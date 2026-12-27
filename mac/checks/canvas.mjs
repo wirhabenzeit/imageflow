@@ -114,6 +114,42 @@ try {
   await until('a click selects', (s) => s.selected === 6 && s.inView);
   console.log('ok   a scroll selects nothing: the open editor and the keys stay with the selected sheet');
 
+  // Nothing changes a sheet that is out of view. What would brings it back first, and a key does only that.
+  const undoLabel = async () => (await app.inWindow({ cmd: 'sidebar', op: 'selection' })).undo;
+  const away = async () => { await canvas({ op: 'scroll', sheet: 7 }); await until('sheet 4 is out of view', (s) => s.selected === 4 && !s.inView); };
+  const press = (code, characters) => canvas({ op: 'press', code, characters });
+  await select(4);
+  await app.until('sheet 4 is in the editor', async () => (await app.inWindow({ cmd: 'sidebar', op: 'state' })).ready);
+  await app.inWindow({ cmd: 'surface', click: true, x: 0.3, y: 0.4 });
+  await until('its photo is open', (s) => s.bar && s.edited && s.keys === 'page', 10);
+  await away();
+  await press(123, '\uF702');
+  await until('an arrow brings the photo back', (s) => s.inView && s.bar);
+  // Longer than the page waits before it saves a crop.
+  await new Promise((done) => setTimeout(done, 700));
+  assert.equal(await undoLabel(), null, 'and does not move it');
+  await press(123, '\uF702');
+  await app.until('the next one moves it', async () => await undoLabel() === 'Crop updated', 10);
+  await app.inWindow({ cmd: 'page', op: 'actions', actions: [{ name: 'done' }] });
+  const sheets = (await until('nothing is open', (s) => !s.bar && !s.edited && s.keys === 'page')).ids;
+  await away();
+  await press(51, '\x7f');
+  state = await until('Delete shows the sheet', (s) => s.inView);
+  assert.deepEqual([state.ids, await undoLabel()], [sheets, 'Crop updated'], 'and deletes nothing');
+  await press(51, '\x7f');
+  await until('the next one deletes it', (s) => s.ids.length === sheets.length - 1, 10);
+  await app.inWindow({ cmd: 'sidebar', op: 'undo' });
+  await until('and Undo has it back', (s) => s.ids.join() === sheets.join() && s.selected === 4 && s.inView, 10);
+  await app.until('its layouts are on show', async () => (await app.inWindow({ cmd: 'layouts', op: 'read' })).spreadId === sheets[4], 10);
+  await away();
+  await app.inWindow({ cmd: 'layouts', op: 'switch' });
+  await until('a layout shows the sheet that gets it', (s) => s.selected === 4 && s.inView);
+  await app.until('the layout is in the book', async () => await undoLabel() !== 'Crop updated', 10);
+  await away();
+  await app.inWindow({ cmd: 'sidebar', op: 'click', sheet: 4 });
+  await until('a click on the selected tile shows its sheet', (s) => s.selected === 4 && s.inView);
+  console.log('ok   a key, a layout and a click in the list bring back the selected sheet before anything changes it');
+
   // Several spreads of the list at once.
   const list = (command = {}) => app.inWindow({ cmd: 'sidebar', op: 'selection', ...command });
   const listUntil = async (what, holds) => {

@@ -25,6 +25,7 @@ final class CEFEngine: EditorEngine {
             MainActor.assumeIsolated { channel?.received(text, length: length, from: Int(context)) }
         }
         notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
+        notices.input = { [weak channel] in MainActor.assumeIsolated { channel?.onInput?() } }
         notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
         guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, requests.map { rule in { @Sendable url in rule.allows(url) } }, proxy(), notices, server.map(Self.delegate)) else { return nil }
         sites?.follow { [weak view] in

@@ -259,8 +259,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// where the element is drawn, replays a real click at a point nothing above it covers, and the React
     /// editor's own stage handling opens the crop, text or element editor for it.
     func selectContent(_ item: InspectorContentItem) {
-        guard !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
-              book.pending == nil else { return }
+        guard let page = book.pageToCommand() else { return }
         let text = item.isText ? item.edits : nil
         let owner = PageAsksSelectOwner(type: text == nil ? item.kind : "field", id: item.id, edits: text,
                                         occurrence: text == nil ? nil : item.occurrence ?? 0, page: item.page)
@@ -273,8 +272,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
-        guard !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
-              book.pending == nil else {
+        guard let page = book.pageToCommand() else {
             NSSound.beep()
             return
         }

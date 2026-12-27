@@ -11,6 +11,11 @@ extension BookWindowController {
     func connectEditing() {
         connectEmptyBook()
         editing.settlePage = { [weak self] in await self?.settlePage() }
+        // Undo is of whatever came last, on any sheet, unless something is open on this one.
+        editing.willEdit = { [weak self] operations in
+            guard let self, let spread = self.selectedSpread else { return }
+            if operations?.contains(where: { $0.isAbout(ExactString(spread)) }) ?? self.pageHasEditor { self.revealSelection() }
+        }
         editing.settleTexts = { [weak self] in try await self?.textEditors.settle($0, holds: $1) }
         editing.releaseTexts = { [weak self] in self?.textEditors.release() }
         editing.onCopied = { [weak self] progress in
@@ -404,7 +409,7 @@ extension BookWindowController {
                 if await editing.editSheets(spreads.map { .duplicateSpread($0) }, label: count + "duplicated", basedOn: shown, ifStale: .apply) { return }
                 sidebar.list.selectsNewRows = false
             default:
-                // The canvas goes along with the sheet on show. Left behind, it would select whatever now stands there, and that one alone.
+                // The canvas goes along with the sheet on show. Left behind, it would show whatever now stands there.
                 if let ids = sidebar.state?.ids, ids.indices.contains(requested) { sheetToSelect = ids[requested] }
                 if await editing.edit([.moveSpreads(spreads, to: op)], label: count + "moved", basedOn: shown, ifStale: .apply) { return }
                 sheetToSelect = nil

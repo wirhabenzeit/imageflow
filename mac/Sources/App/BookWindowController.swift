@@ -294,7 +294,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
     func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
-        guard let browser, browser.alphaValue >= 0.5, pending == nil else { return }
+        guard pageToCommand() != nil else { return }
         // What it changed comes back as the bar's next state.
         editBarActions?.perform(name, payload)
     }
@@ -319,6 +319,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
+        // Unlike a key that is held back, what is typed is meant for the open text: the sheet is there at once, and nothing of it is lost.
+        next.onInput = { [weak self] in if self?.pageTyping == true { self?.revealSelection(animated: false) } }
         self.editing.connect(next)
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
@@ -996,26 +998,58 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
     private var viewportChrome: ViewportChrome?
 
-    /// Whether the selected sheet was in view after the last scroll. A resize that moves it out does not count.
+    /// Whether the selected sheet was in view after the last scroll or zoom. A resize that moves it out does not count.
     private var selectionInView = true
-    private var lastViewport = CGRect.zero
+    private var lastViewport: (size: CGSize, bounds: CGRect) = (.zero, .zero)
+    /// The key that `holdsBack` took last: what it repeats while it is held down is taken as well.
+    private var heldBackKey: UInt16?
 
+    /// Whether so much of the selected sheet is in view that a change of it would be seen: a quarter of it, or of what the window can show of it.
     var isSelectionVisible: Bool {
-        let frames = canvas.document.sheetFrames
-        return frames.indices.contains(requested) && frames[requested].intersects(canvas.documentVisibleRect)
+        let frames = canvas.document.sheetFrames, view = canvas.uncoveredRect
+        guard frames.indices.contains(requested) else { return false }
+        let sheet = frames[requested], shown = view.intersection(sheet)
+        return !shown.isNull && shown.width * shown.height * 4 >= min(sheet.width, view.width) * min(sheet.height, view.height)
     }
 
-    func revealSelection() {
-        guard !isSelectionVisible, canvas.document.sheetFrames.indices.contains(requested) else { return }
-        _ = canvas.document.ensureRectVisible(canvas.document.sheetFrames[requested], padding: 10, animated: true)
+    /// Nothing changes a sheet that the user cannot see: what acts on the selected one brings it into view first. Every way to it goes through one of
+    /// `holdsBack` (keys that are not typed into a text), `PageChannel.onInput` (all that is), `BookEditing.willEdit` (the app's own edits) and
+    /// `pageToCommand` (what the panels ask of the page). Returns whether the sheet was out of view, and comes.
+    @discardableResult
+    func revealSelection(animated: Bool = true) -> Bool {
+        let document = canvas.document, frames = document.sheetFrames
+        guard frames.indices.contains(requested), !isSelectionVisible else { return false }
+        // Begun again with every key that repeats, the scroll would never get anywhere.
+        if animated, document.isAnimatingScroll { return true }
+        document.stopScroll()
+        return document.ensureRectVisible(frames[requested], padding: 10, whole: true, animated: animated)
     }
 
-    /// What is typed or deleted is on the selected sheet, which may have been scrolled away: it comes back, as text does in any editor.
-    func revealSelection(for event: NSEvent) {
-        guard event.type == .keyDown, event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control]), let browser,
-              (window.firstResponder as? NSView)?.isDescendant(of: browser) == true,
-              pageTyping || event.specialKey == .delete || event.specialKey == .deleteForward || event.specialKey == .backspace else { return }
+    /// Whether a key goes no further because it would act on the selected sheet while that is out of view, as Delete does, and every key of an open
+    /// photo or element. It only shows the sheet; pressed again, it acts. What is typed into an open text is not held back (`onInput`).
+    func holdsBack(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.window === window else { return false }
+        if event.isARepeat, event.keyCode == heldBackKey { return true }
+        heldBackKey = nil
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
+        let isDelete = [.delete, .deleteForward, .backspace].contains(event.specialKey)
+        if let browser, (window.firstResponder as? NSView)?.isDescendant(of: browser) == true {
+            guard !pageTyping, pageHasEditor || isDelete, revealSelection() else { return false }
+        } else {
+            // In the list the tile is enough to see.
+            guard isDelete, sidebar.list.hasKeysForUnseenTile, !isSelectionVisible else { return false }
+            sidebar.list.showSelectedTile()
+            revealSelection()
+        }
+        heldBackKey = event.keyCode
+        return true
+    }
+
+    /// The page, for something the panels ask of the sheet that is open in it. Nil while none is.
+    func pageToCommand() -> PageChannel? {
+        guard !coordinator.isClosing, let page, let browser, browser.alphaValue >= 0.5, pending == nil else { return nil }
         revealSelection()
+        return page
     }
 
     /// A scroll never selects a sheet: a click, the list and the keys do. The live editor stays on its sheet, also out of view.
@@ -1028,10 +1062,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             viewportChrome = shown
             refreshChrome()
         }
-        let viewport = canvas.contentView.bounds
-        if viewport.size == lastViewport.size, viewport.origin != lastViewport.origin { selectionInView = isSelectionVisible }
+        let viewport = (size: canvas.contentView.frame.size, bounds: canvas.contentView.bounds), isVisible = isSelectionVisible
+        if viewport.size == lastViewport.size, viewport.bounds != lastViewport.bounds { selectionInView = isVisible }
         lastViewport = viewport
-        editBar.isAway = !isSelectionVisible
+        // While it has the keys the bar stays: hidden, it would lose them, and with them what is typed next.
+        editBar.isAway = !isVisible && !editBar.hasKeys
     }
 
     /// A panel changed its mode or size: lay the window out, keep the edited sheet in view if it was, and let the live
@@ -1061,7 +1096,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if coordinator.requested == index {
             if canvas.document.selection != index { canvas.document.selection = index }
             selectionInView = isSelectionVisible
-            editBar.isAway = !selectionInView
+            editBar.isAway = !selectionInView && !editBar.hasKeys
             sidebar.sync()
             showPageOutline()
         }
@@ -1213,6 +1248,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 requested = live
                 if canvas.document.selection != live { canvas.document.selection = live }
                 sidebar.sync()
+                revealSelection()
             }
             perform(coordinator.fail(command, message: failure.message))
             return nil
