@@ -29,6 +29,10 @@ enum SaveStep: Equatable, Sendable {
 /// version goes back in place. A program that had the file open may still write into the displaced one. So it is looked at
 /// again when all files are in place, and once more just before it is deleted.
 ///
+/// A program may also replace the displaced file under the name it has here: `Data.write` with `.atomic` first asks the system where the
+/// file it replaces is, and when that is while it is moved, the answer is the staging name (seen on macOS 26). It writes there when it is
+/// ready, which may be after the last look. So a displaced file gets another name before that look (`leave`), and is deleted under that one.
+///
 /// While it is not known what a file holds, because it could not be read, neither the record nor the staging file is
 /// removed.
 struct BookSaver: Sendable {
@@ -72,6 +76,8 @@ struct BookSaver: Sendable {
         var moved = false
         /// The files were exchanged, so the way back is another exchange.
         var swapped = false
+        /// The staging name may be known to another program, as the file it replaces had it.
+        var isShared: Bool { moved && held == nil && change.before != nil }
         /// Without an exchange: the displaced file, which has no name any more.
         var held: HeldFile?
     }
@@ -81,6 +87,7 @@ struct BookSaver: Sendable {
     @discardableResult
     func save(_ changes: [FileChange]) throws -> [String] {
         if let state, try PendingSave.find(state: state) != nil { throw BookError.saveInterrupted("An earlier save is not finished yet.") }
+        try settleUnnoted()
         return try replace(changes, recording: true)
     }
 
@@ -122,6 +129,7 @@ struct BookSaver: Sendable {
             if case .saveInterrupted = problem {} else { problem = nil }
             var trouble: Error? = problem
             let moved = files.contains(where: \.moved)
+            let shared = files.map(\.isShared)
             for index in files.indices.reversed() where files[index].moved {
                 do { try back(&files[index]) } catch { trouble = trouble ?? (error is BookFiles.Unsure ? lost(files[index], error) : error) }
             }
@@ -136,7 +144,7 @@ struct BookSaver: Sendable {
                 if let trouble = trouble as? BookError, case .saveInterrupted = trouble { throw trouble }
                 throw BookError.saveInterrupted(trouble.localizedDescription)
             }
-            for file in files { BookFiles.remove(file.slot) }
+            for index in files.indices { if shared[index] { discard(files[index]) } else { BookFiles.remove(files[index].slot) } }
             throw error
         }
         // What was moved aside gets a name that is swept, as nothing says any more whose it is once the record is gone.
@@ -151,6 +159,8 @@ struct BookSaver: Sendable {
         var trouble: Error?
         for index in files.indices {
             let path = files[index].change.path
+            let isShared = files[index].isShared
+            if isShared { leave(&files[index]) }
             do { try check(&files[index]) } catch {
                 late.append(path)
                 do { try back(&files[index]) } catch {
@@ -158,6 +168,8 @@ struct BookSaver: Sendable {
                     continue
                 }
                 try? syncFolders(of: [files[index]])
+                if isShared { discard(files[index]) } else { BookFiles.remove(files[index].slot) }
+                continue
             }
             BookFiles.remove(files[index].slot)
             if files[index].moved && files[index].change.after == nil { removeEmptyFolders(of: path) }
@@ -274,8 +286,7 @@ struct BookSaver: Sendable {
                 guard (try? BookFiles.infoIfPresent(target)) != nil else { throw BookError.saveInterrupted(error.localizedDescription) }
                 // If it cannot be kept it stays aside, and the next save or opening sees to it.
                 do {
-                    if let place = try keep(aside, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
-                    BookFiles.remove(aside)
+                    try remove(aside, as: path, unless: known)
                 } catch {}
             }
             throw error
@@ -300,14 +311,15 @@ struct BookSaver: Sendable {
             if let place = try keep(aside, as: path, unless: []) { found.add(.kept(path: path, at: place)) }
             return
         }
-        if let place = try keep(aside, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
-        BookFiles.remove(aside)
+        try remove(aside, as: path, unless: known)
     }
 
     /// Ends every other save that was cut off with a file aside, of which no record here says anything: it ran on another Mac, or the record is
     /// lost. A file that is missing is brought back. If it was deleted after such a save, that brings it back too, which loses nothing.
     /// If there is one, it is not known which is newer: the one that is aside is kept.
+    /// The same of what another program wrote under the name of a staging file that was gone (`leave`).
     func endAsides() throws {
+        try settleUnnoted()
         let project = try read(at(BookPath.project), as: BookPath.project)
         var paths: [String] = []
         for (name, path) in try BookDisk.asides(folder, project) {
@@ -396,7 +408,8 @@ struct BookSaver: Sendable {
     }
     static let doubtPrefix = "doubt-"
 
-    /// Those of which not even a note could be written, for as long as this process runs. Staging names are never the same.
+    /// Those of which not even a note could be written, and names under which something may still arrive, for as long as this process runs.
+    /// Staging names are never the same.
     private final class Unnoted: @unchecked Sendable {
         private let lock = NSLock()
         private var doubts: [String: Doubt] = [:]
@@ -406,6 +419,46 @@ struct BookSaver: Sendable {
         }
     }
     private static let unnoted = Unnoted()
+
+    /// Whether a name in the book folder is one of these, so that `endAsides` has something to do.
+    static func isUnsettled(_ name: String) -> Bool { unnoted[name] != nil }
+
+    /// Gives the staging file a name that no other program knows. What still arrives under the old one is kept at the next save or look.
+    /// False when it could not: mostly as nothing is there.
+    @discardableResult
+    private func leave(_ file: inout Exchange) -> Bool {
+        let name = (file.slot as NSString).lastPathComponent, slot = at(BookPath.staging())
+        Self.unnoted[name] = Doubt(slot: name, path: file.change.path, known: [file.change.before, file.change.after].map { $0.map(BookFiles.digest) })
+        guard (try? BookFiles.move(file.slot, slot)) == 0 else { return false }
+        file.slot = slot
+        return true
+    }
+
+    /// Removes the staging file of an exchange that was taken back, unless another program has put its version there.
+    private func discard(_ file: Exchange) {
+        var file = file
+        // What arrives there from now on is not for this save to remove.
+        guard leave(&file) else { return }
+        let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
+        do {
+            if let place = try keep(file.slot, as: file.change.path, unless: known) { found.add(.kept(path: file.change.path, at: place)) }
+            BookFiles.remove(file.slot)
+        } catch { doubt(file, known) }
+    }
+
+    /// Removes the file that is aside, unless it holds what is not known: that is kept. Once more under a name that no other program knows.
+    private func remove(_ aside: String, as path: String, unless known: [String?]) throws {
+        if let place = try keep(aside, as: path, unless: known) { return found.add(.kept(path: path, at: place)) }
+        let slot = at(BookPath.staging())
+        guard try BookFiles.move(aside, slot) == 0 else { return }
+        do {
+            if let place = try keep(slot, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
+            BookFiles.remove(slot)
+        } catch {
+            _ = try? exclusiveRename(slot, aside)
+            throw error
+        }
+    }
 
     /// The staging file could not get a name that is never swept. The state folder notes that it must get one first.
     private func doubt(_ file: Exchange, _ known: [String?]) {
