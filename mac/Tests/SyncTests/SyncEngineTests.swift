@@ -4,7 +4,7 @@ import XCTest
 @testable import ImageFlowSync
 
 /// What the engine does when nothing goes wrong with the store or the app: `SyncEngineCrashTests` is about the rest.
-final class SyncEngineTests: EngineTestCase {
+class SyncEngineTests: EngineTestCase {
     // MARK: - One after the other
 
     func testAnEditGoesFromOneMacToTheOther() async throws {

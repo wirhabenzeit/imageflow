@@ -134,7 +134,10 @@ struct Cut: Error {}
 /// Several Macs over one store, with copies of a book of the edit goldens (Tests/BookCoreTests/Fixtures/edits).
 class EngineTestCase: XCTestCase {
     private(set) var work: URL!
-    var store: any SyncStore = MemoryStore()
+    var store: any SyncStore = MemoryStore() { didSet { storage = nil } }
+    /// What `store` is a connection to, unless a test has put another in its place.
+    private(set) var storage: TestStorage?
+    func newStorage() -> TestStorage { .inMemory() }
     private(set) var clock = TestClock()
     private var macs: [Mac] = []
     let beforeTaking = Locked<(@Sendable () throws -> Void)?>(nil)
@@ -146,7 +149,9 @@ class EngineTestCase: XCTestCase {
     /// A new store and no Macs, also in the middle of a test.
     func begin() async throws {
         try await end()
-        (work, store, clock) = (try scratch(), MemoryStore(), TestClock())
+        let storage = newStorage()
+        (work, store, clock) = (try scratch(), storage.connect(), TestClock())
+        self.storage = storage
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../BookCoreTests/Fixtures/edits/everything/book.json").standardizedFileURL
         let book = try XCTUnwrap(JSONParser.parse(Data(contentsOf: file)).object), template = try XCTUnwrap(book.object("template"))
         let declarations = try DefaultFormatDeclarations(Template(json: JSONText.compact(.record(Record(template)))), defaultFormatID: XCTUnwrap(template.string("formatId")))
@@ -163,7 +168,7 @@ class EngineTestCase: XCTestCase {
     }
 
     func mac(_ name: String, _ folder: URL) async throws -> Mac {
-        let mac = Mac(name, folder, work.appendingPathComponent(name + "/state"), store, clock, golden.rules)
+        let mac = Mac(name, folder, work.appendingPathComponent(name + "/state"), storage?.connect() ?? store, clock, golden.rules)
         try await mac.open()
         macs.append(mac)
         return mac

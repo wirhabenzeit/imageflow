@@ -18,12 +18,13 @@ public final class CloudKitSyncStore: SyncStore {
     public static let inlineLimit = 900 * 1024
     /// The most that a batch holds. CloudKit takes 2 MB in a request.
     public static let batchLimit = 1024 * 1024
-    /// The most records that CloudKit deletes in a request.
-    public static let deleteLimit = 400
+    /// The most records that CloudKit saves or deletes in a request. One with more it refuses whole (`limitExceeded`).
+    public static let requestLimit = 400
 
     public struct Options: Sendable {
-        /// Put before the name of every zone, so a check against the real database has zones of its own.
-        public var namespace = ""
+        /// Put before the name of every zone, so a check against the real database (mac/checks/icloud.mjs) has zones of its own. Not public: only the tests can set it, which
+        /// import this module as `@testable`, and a release build cannot be imported so.
+        var namespace = ""
         /// How often a request is sent in all while CloudKit asks to send it again.
         public var attempts = 5
         /// Seconds until the next attempt when CloudKit names no time.
@@ -102,7 +103,7 @@ public final class CloudKitSyncStore: SyncStore {
         try await answering {
             let places = try objects.map { try self.locate($0.key) }
             // One request is for one zone, and names each record once.
-            guard let zone = places.first?.zone, places.allSatisfy({ $0.zone == zone }), Set(places.map(\.name)).count == places.count,
+            guard let zone = places.first?.zone, places.allSatisfy({ $0.zone == zone }), Set(places.map(\.name)).count == places.count, places.count <= Self.requestLimit,
                   objects.allSatisfy({ $0.bytes.count <= Self.inlineLimit }), objects.reduce(0, { $0 + $1.bytes.count }) <= Self.batchLimit else { return .declined }
             try Task.checkCancellation()
             let records = zip(places, objects).map { place, object in
@@ -159,8 +160,8 @@ public final class CloudKitSyncStore: SyncStore {
             try Task.checkCancellation()
             for (zone, names) in names.sorted(by: { $0.key < $1.key }) {
                 do {
-                    for start in stride(from: 0, to: names.count, by: Self.deleteLimit) {
-                        let part = Array(names[start..<min(start + Self.deleteLimit, names.count)])
+                    for start in stride(from: 0, to: names.count, by: Self.requestLimit) {
+                        let part = Array(names[start..<min(start + Self.requestLimit, names.count)])
                         try await self.call {
                             let failures = try await self.database.delete(part, in: zone).filter { $0.value.code != "unknownItem" }
                             if let cause = CloudKitFailure.cause(of: failures) { throw cause }

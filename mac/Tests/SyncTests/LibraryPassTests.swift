@@ -6,7 +6,7 @@ import ImageFlowBookCore
 import ImageFlowTemplateCompiler
 
 /// The template library of two Macs over one storage.
-final class LibraryPassTests: XCTestCase {
+class LibraryPassTests: XCTestCase {
     private func mac(_ name: String, _ store: any SyncStore, _ work: URL) throws -> LibraryMac { try LibraryMac(work.appendingPathComponent(name), store) }
     private func pair(_ store: any SyncStore) throws -> (LibraryMac, LibraryMac) {
         let work = try scratch()
@@ -15,7 +15,7 @@ final class LibraryPassTests: XCTestCase {
     private func assertProblem(_ expected: LibrarySyncError, line: UInt = #line, _ body: () async throws -> LibrarySyncOutcome) async {
         do { _ = try await body(); XCTFail("no error", line: line) } catch { XCTAssertEqual(error as? LibrarySyncError, expected, "\(error)", line: line) }
     }
-    private func stores() throws -> [any SyncStore] { [MemoryStore(), CloudKitSyncStore(FakeCloudKit())] }
+    func stores() throws -> [any SyncStore] { [MemoryStore(), CloudKitSyncStore(FakeCloudKit())] }
 
     func testVersionsAndRemovalsGoBothWays() async throws {
         for store in try stores() {

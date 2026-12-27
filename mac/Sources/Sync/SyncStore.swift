@@ -7,8 +7,9 @@ import Foundation
 /// Keys are paths with `/` (`StoreKey`); a prefix is the start of a key and not a folder. mac/Tests/SyncTests/StoreConformance.swift
 /// is the contract as tests, and every store has to pass it.
 ///
-/// A call is stopped by cancelling its task. It then throws `CancellationError` and leaves nothing behind: no object, no
-/// file, no temporary file. A transfer that had ended by then stays.
+/// A call is stopped by cancelling its task. It then throws `CancellationError` and leaves no file, no temporary file, and no
+/// part of an object. An object may be there whole all the same: iCloud can have stored it and hear of the cancellation
+/// before it has answered. So whoever has to know asks again, or stores the same again.
 ///
 /// That an object is missing, or there already, is an answer and not an error. What is an error is a `SyncStoreError`.
 public protocol SyncStore: Sendable {

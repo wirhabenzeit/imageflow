@@ -25,6 +25,8 @@ actor FakeCloudKit: CloudKitDatabase {
     /// Called as a request begins, and in the middle of a transfer.
     var onCall: (@Sendable (FakeCloudKit, Operation) async -> Void)?
     var onTransfer: (@Sendable (FakeCloudKit) async -> Void)?
+    /// Called when records are stored and nobody was told yet. A request that is cancelled now fails, and they stay, as with the real CloudKit.
+    var onStored: (@Sendable () async -> Void)?
     private nonisolated let listeners = Locked<[AsyncStream<Void>.Continuation]>([])
 
     init(pageSize: Int = 25) { self.pageSize = pageSize }
@@ -92,13 +94,16 @@ actor FakeCloudKit: CloudKitDatabase {
     }
     func deleteZone(_ name: String) async throws {
         try await begin(.deleteZone)
-        _ = try zone(name)
+        // One that is not there is deleted, as the real CloudKit says.
         remove(name)
     }
     func zones() async throws -> [String] { try await begin(.zones); return Array(database.keys) }
 
     func create(_ records: [CloudKitNewRecord], in name: String, atomically: Bool, progress: (@Sendable (Double) -> Void)?) async throws -> [String: CloudKitFailure] {
         try await begin(.create)
+        // The real one refuses such a request before it sends anything.
+        guard records.count <= 400 else { throw CloudKitFailure("limitExceeded") }
+        guard Set(records.map(\.name)).count == records.count else { throw CloudKitFailure("invalidArguments") }
         var failed: [String: CloudKitFailure] = [:], contents: [String: Data] = [:]
         for record in records {
             // CloudKit reads an asset while it uploads it.
@@ -130,6 +135,8 @@ actor FakeCloudKit: CloudKitDatabase {
             databases[user]?[name]?.records[record.name] = Stored(record: record, bytes: contents[record.name] ?? Data(), date: Date(), change: change)
             databases[user]?[name]?.deletions[record.name] = nil
         }
+        await onStored?()
+        try stopIfCancelled()
         try end(.create)
         progress?(1)
         return failed
@@ -185,7 +192,7 @@ actor FakeCloudKit: CloudKitDatabase {
         var failed: [String: CloudKitFailure] = [:]
         for record in names {
             if let failure = take(.delete, afterwards: false, name: record) { failed[record] = failure; continue }
-            guard databases[user]?[name]?.records.removeValue(forKey: record) != nil else { failed[record] = CloudKitFailure("unknownItem"); continue }
+            guard databases[user]?[name]?.records.removeValue(forKey: record) != nil else { continue }
             change += 1
             databases[user]?[name]?.deletions[record] = change
         }

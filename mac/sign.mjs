@@ -157,7 +157,7 @@ export async function signApp(app, { identity, keychain, provisioningProfile, de
 }
 const entitlementsIn = async (file) => JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout);
 /** Those of a signed file; none is {}. */
-async function entitlementsOf(target) {
+export async function entitlementsOf(target) {
   const { stdout } = await run('codesign', ['--display', '--entitlements', '-', '--xml', target]);
   return stdout.trim() ? JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', '-'], { input: stdout.replace(/\0+$/, '') })).stdout) : {};
 }
