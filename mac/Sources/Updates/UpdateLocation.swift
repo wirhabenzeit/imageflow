@@ -13,7 +13,9 @@ public enum UpdateLocation {
         let bundle = bundle.standardizedFileURL, path = bundle.path
         if path.contains("/AppTranslocation/") || downloads.map({ path.hasPrefix($0.standardizedFileURL.path + "/") }) ?? false { return moveToApplications }
         if (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { return moveToApplications }
-        return [path, bundle.deletingLastPathComponent().path].allSatisfy { access($0, W_OK) == 0 } ? nil : unwritable
+        // With its type: an older compiler takes this for an array of C strings.
+        let places: [String] = [path, bundle.deletingLastPathComponent().path]
+        return places.allSatisfy { access($0, W_OK) == 0 } ? nil : unwritable
     }
 
     /// The team whose Developer ID signed the running app; nil for any other signature. An app without one would take an update of any team.

@@ -173,16 +173,22 @@ try {
   await app?.stop();
   server.close();
   server.closeAllConnections();
-  // Sparkle opened the app by Launch Services, which would remember it, its helpers and Sparkle's own.
-  const register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', known = async () =>
-    [...(await run(register, ['-dump'], { maxBuffer: 1 << 29 })).stdout.matchAll(/^path: +(.*?)(?: \(0x[0-9a-f]+\))?$/gm)].map(([, path]) => path).filter((path) => path.includes(place + sep) || path.includes(id));
-  for (const path of await known()) await run(register, ['-u', path]).catch(() => {});
-  if ((await known()).length) { console.log('FAIL Launch Services still knows an app of this check'); process.exitCode = 1; }
   await run('defaults', ['delete', id]).catch(() => {});
   const library = join(homedir(), 'Library');
   for (const path of ['Caches/' + id, 'HTTPStorages/' + id, 'HTTPStorages/' + id + '.binarycookies', 'Preferences/' + id + '.plist', 'Application Support/' + id, 'Saved Application State/' + id + '.savedState', 'WebKit/' + id]) {
     await rm(join(library, path), { recursive: true, force: true });
   }
   await rm(place, { recursive: true, force: true, maxRetries: 5 });
+  // Sparkle opened the app by Launch Services, which would remember it, its helpers and Sparkle's own. It notes some of them a while later, so only two looks in a row without any count.
+  const register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', known = async () =>
+    [...(await run(register, ['-dump'], { maxBuffer: 1 << 29 })).stdout.matchAll(/^path: +(.*?)(?: \(0x[0-9a-f]+\))?$/gm)].map(([, path]) => path).filter((path) => path.includes(place + sep) || path.includes(id));
+  let clean = 0;
+  for (let look = 0; look < 10 && clean < 2; look += 1) {
+    const paths = await known();
+    clean = paths.length ? 0 : clean + 1;
+    for (const path of paths) await run(register, ['-u', path]).catch(() => {});
+    await sleep(1500);
+  }
+  if (clean < 2) { console.log('FAIL Launch Services still knows an app of this check'); process.exitCode = 1; }
 }
 process.exit();
