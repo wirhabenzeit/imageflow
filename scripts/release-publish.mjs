@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { run } from './verify-mac-signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
 import { betaVersion } from './release-secrets.mjs';
+import { nativeAppAssets } from '../src/update-feed.ts';
 
 // Betas remain GitHub's latest download until the first stable release exists. The
 // version, rather than GitHub's prerelease flag, determines the updater channel.
@@ -20,9 +21,10 @@ export async function publishRelease({ tag, version, prerelease }, request, exec
   const read = async () => JSON.parse((await execute('gh', ['release', 'view', tag, '--json', 'isDraft,url,assets'])).stdout);
   const release = await read();
   assert.equal(release.isDraft, true, 'Refusing to modify a published release.');
-  for (const name of ['ImageFlow-' + version + '-mac-arm64.zip', 'ImageFlow-' + version + '-arm64.dmg']) {
-    assert.ok(release.assets?.some(asset => asset.name === name && asset.size > 0), 'Missing release asset: ' + name);
-  }
+  // Of the Electron app, the native one or both: whole, whichever it has.
+  const has = (name) => release.assets?.some(asset => asset.name === name && asset.size > 0);
+  const electron = ['ImageFlow-' + version + '-mac-arm64.zip', 'ImageFlow-' + version + '-arm64.dmg'], native = Object.values(nativeAppAssets(version));
+  for (const name of [...electron.some(has) || !native.some(has) ? electron : [], ...native.some(has) ? native : []]) assert.ok(has(name), 'Missing release asset: ' + name);
   // Rehearsals and experimental prereleases continue to produce drafts only.
   if (prerelease && !betaVersion(version)) return { url: release.url, published: false };
   const betaAfterStable = prerelease && await hasStableRelease(request);

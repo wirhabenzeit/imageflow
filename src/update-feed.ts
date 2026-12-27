@@ -62,14 +62,93 @@ export function buildUpdateFeeds(releases: PublishedRelease[], platform = 'darwi
 export type Download = { version: string; url: string; size: number };
 export type Downloads = { schemaVersion: 1; stable: Download | null; beta: Download | null };
 /** The disk image of each channel's head, for the documentation's download button. A head without one has no link. */
-export function buildDownloads(releases: PublishedRelease[], feeds: { stable: UpdateFeed; beta: UpdateFeed }, repo = 'wirhabenzeit/imageflow'): Downloads {
+export function buildDownloads(releases: PublishedRelease[], feeds: { stable: UpdateFeed; beta: UpdateFeed }, repo = 'wirhabenzeit/imageflow',
+  image = (version: string) => `ImageFlow-${version}-arm64.dmg`): Downloads {
   const download = ({ release }: UpdateFeed): Download | null => {
     if (!release) return null;
-    const tag = 'v' + release.version, name = `ImageFlow-${release.version}-arm64.dmg`;
+    const tag = 'v' + release.version, name = image(release.version);
     const expected = `https://github.com/${repo}/releases/download/${tag}/${name}`;
     const asset = releases.find((r) => r.tag_name === tag && !r.draft)?.assets
       .find((a) => a.name === name && (!a.state || a.state === 'uploaded') && a.browser_download_url === expected);
     return asset ? { version: release.version, url: expected, size: asset.size } : null;
   };
   return { schemaVersion: 1, stable: download(feeds.stable), beta: download(feeds.beta) };
+}
+
+/*
+ * The feed of the native app (mac/, docs/development/native-release.md, The macOS cut-off). It has paths of its own, with the same layout below them: every Electron
+ * release up to now compares only versions, so on macOS 13 and 14 it would take whatever is in its feed. mac/Sources/Updates is the Swift side of what is here;
+ * mac/Tests/UpdatesTests/Fixtures/update-feed.json holds both to the same answers.
+ */
+export const nativeAppUpdateBaseURL = updateBaseURL + '/native';
+/** `build`: CFBundleVersion. `edSignature`: of the ZIP, by the key whose public half is in the app. */
+export type NativeUpdateRelease = UpdateRelease & { build: string; minimumSystemVersion: string; edSignature: string };
+export type NativeUpdateFeed = Omit<UpdateFeed, 'release'> & { release: NativeUpdateRelease | null };
+/** What mac/release.mjs says of its ZIP: the asset beside it, named by `nativeAppAssets`. */
+export type NativeUpdateAsset = Pick<NativeUpdateRelease, 'version' | 'build' | 'minimumSystemVersion' | 'edSignature' | 'size' | 'sha256'>;
+/** Other names than the Electron app's, by which `buildUpdateFeeds` takes no native build. */
+export const nativeAppAssets = (version: string) => ({ zip: `ImageFlow-${version}-native-mac-arm64.zip`, update: `ImageFlow-${version}-native-mac-arm64.json`, dmg: `ImageFlow-${version}-native-arm64.dmg` });
+
+export function parseNativeUpdate(value: unknown): NativeUpdateRelease {
+  const release = parseUpdateRelease(value), { build, minimumSystemVersion, edSignature } = value as NativeUpdateRelease;
+  if (semver.valid(release.version) !== release.version || typeof build !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(build) ||
+      typeof minimumSystemVersion !== 'string' || !/^\d{1,4}\.\d{1,4}(\.\d{1,4})?$/.test(minimumSystemVersion) ||
+      typeof edSignature !== 'string' || !/^[A-Za-z0-9+/]{85}[AQgw]==$/.test(edSignature)) throw new Error('Invalid native update release.');
+  return { ...release, build, minimumSystemVersion, edSignature };
+}
+/** Whether macOS `system` is at least `minimum`. */
+export function systemIsAtLeast(system: string, minimum: string) {
+  const [has, needs] = [system, minimum].map((text) => text.split('.').map(Number));
+  for (let at = 0; at < 3; at += 1) if ((has[at] ?? 0) !== (needs[at] ?? 0)) return (has[at] ?? 0) > (needs[at] ?? 0);
+  return true;
+}
+export type NativeUpdateChoice = { kind: 'current' } | { kind: 'update'; release: NativeUpdateRelease } | { kind: 'needsSystem'; version: string; minimumSystemVersion: string };
+/** `selectUpdate`, and only what runs on this Mac. */
+export function selectNativeUpdate(value: unknown, channel: UpdateChannel, platform: string, installed: string, system: string): NativeUpdateChoice {
+  if (!selectUpdate(value, channel, platform, installed)) return { kind: 'current' };
+  const release = parseNativeUpdate((value as NativeUpdateFeed).release);
+  return systemIsAtLeast(system, release.minimumSystemVersion) ? { kind: 'update', release } : { kind: 'needsSystem', version: release.version, minimumSystemVersion: release.minimumSystemVersion };
+}
+
+/** The releases that have a native build, and what each says of it, by version. One whose ZIP is another than that stops the publication, as in `buildUpdateFeeds`. */
+export function buildNativeUpdateFeeds(releases: PublishedRelease[], assets: Map<string, NativeUpdateAsset>, repo = 'wirhabenzeit/imageflow') {
+  // Everything but the names of the assets is decided there.
+  const renamed = releases.map((release) => {
+    const version = release.tag_name.slice(1), { zip } = nativeAppAssets(version), electron = `ImageFlow-${version}-mac-arm64.zip`;
+    return { ...release, assets: release.assets.filter(({ name }) => name !== electron).map((asset) => asset.name !== zip ? asset
+      : { ...asset, name: electron, browser_download_url: asset.browser_download_url.endsWith('/' + zip) ? asset.browser_download_url.slice(0, -zip.length) + electron : '' }) };
+  });
+  const found = new Map(buildUpdateFeeds(renamed, 'darwin-arm64', repo).releases.map((release) => {
+    const { version } = release, about = assets.get(version);
+    if (!about || about.version !== version || about.size !== release.size || about.sha256 !== release.sha256) throw new Error('The release does not say how its native build was signed: ' + version);
+    return [version, parseNativeUpdate({ ...release, url: release.url.replace(/[^/]+$/, nativeAppAssets(version).zip), build: about.build, minimumSystemVersion: about.minimumSystemVersion, edSignature: about.edSignature })];
+  }));
+  const feed = (channel: UpdateChannel): NativeUpdateFeed => {
+    const head = [...found.keys()].find((version) => channel === 'beta' || releaseChannel(version) === 'stable');
+    return { schemaVersion: 1, channel, platform: 'darwin-arm64', release: head ? found.get(head)! : null };
+  };
+  return { stable: feed('stable'), beta: feed('beta'), releases: [...found.values()] };
+}
+
+const escapeXML = (text: string) => text.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
+/**
+ * The same release as the one item of an appcast, which is the only form in which Sparkle takes it, and only over HTTP. The app chooses by the JSON files, and lets Sparkle
+ * go on only if the item says the same (mac/Sources/Updates/ChosenUpdate.swift).
+ */
+export function nativeAppcast(release: NativeUpdateRelease) {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>ImageFlow</title>
+    <item>
+      <title>${escapeXML(release.version)}</title>
+      <pubDate>${new Date(release.pub_date).toUTCString()}</pubDate>
+      <sparkle:version>${escapeXML(release.build)}</sparkle:version>
+      <sparkle:shortVersionString>${escapeXML(release.version)}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>${escapeXML(release.minimumSystemVersion)}</sparkle:minimumSystemVersion>
+      <enclosure url="${escapeXML(release.url)}" length="${release.size}" type="application/octet-stream" sparkle:edSignature="${escapeXML(release.edSignature)}" />
+    </item>
+  </channel>
+</rss>
+`;
 }
