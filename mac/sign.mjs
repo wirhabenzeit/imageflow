@@ -13,6 +13,8 @@ import { parseArgs } from 'node:util';
 import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { bundleId } from '../scripts/mac-identity.mjs';
+import { findIdentity } from '../scripts/mac-signing-identity.mjs';
+import { helperSuffixes } from './identity.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const releaseApp = join(root, '.build/mac-release/ImageFlow.app');
@@ -30,6 +32,9 @@ const known = [
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Chromium Embedded Framework$/, library: true, bundle: framework + '/Versions/A' },
   { path: /^Contents\/Frameworks\/Chromium Embedded Framework\.framework\/Versions\/A\/Libraries\/[^/]+\.dylib$/, library: true },
 ];
+
+const needed = ['Contents/MacOS/ImageFlow', ...helperSuffixes.map((suffix) => `Contents/Frameworks/ImageFlow Helper${suffix}.app/Contents/MacOS/ImageFlow Helper${suffix}`),
+  'Contents/Helpers/esbuild', 'Contents/Helpers/tsc', 'Contents/Helpers/imageflow-mcp', 'Contents/Resources/template-types/lib/lib.d.ts', 'Contents/Resources/editor/index.html', 'Contents/Resources/editor/page-host.js'];
 
 async function files(folder) {
   const found = [];
@@ -60,6 +65,7 @@ export async function programs(app) {
 }
 
 export async function signApp(app, { identity, keychain, provisioningProfile } = {}) {
+  const signer = identity ? await findIdentity(identity, keychain) : '-';
   const work = await mkdtemp(join(tmpdir(), 'imageflow-sign-')), embedded = join(app, 'Contents/embedded.provisionprofile');
   try {
     await rm(embedded, { force: true });
@@ -73,7 +79,7 @@ export async function signApp(app, { identity, keychain, provisioningProfile } =
         file = join(work, 'ad-hoc.plist');
         await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify({ ...own, [libraryValidation]: true }) });
       }
-      await run('codesign', ['--force', '--sign', identity ?? '-', '--options', 'runtime', identity ? '--timestamp' : '--timestamp=none',
+      await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity ? '--timestamp' : '--timestamp=none',
         ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), target]);
     }
   } finally { await rm(work, { recursive: true, force: true }); }
@@ -90,11 +96,13 @@ export async function verifyApp(app, { identity, icloud } = {}) {
   await run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   const details = async (path) => (await run('codesign', ['--display', '--verbose=4', path])).stderr;
   const main = await details(app), isAdHoc = /^Signature=adhoc$/m.test(main), team = isAdHoc ? undefined : /^TeamIdentifier=(.+)$/m.exec(main)?.[1];
-  if (identity) assert.ok(main.includes('Authority=' + identity + '\n'), 'The app must have the selected Developer ID identity.');
+  if (identity) assert.ok(main.normalize('NFC').includes('Authority=' + identity.normalize('NFC') + '\n'), 'The app must have the selected Developer ID identity.');
   if (!isAdHoc) {
     assert.match(main, /Authority=Developer ID Application:/);
     assert.ok(team && team !== 'not set', 'A Developer ID build must have a Team ID.');
   }
+  // Without one of these the app starts all the same, and cannot open a book, check it, or answer agents.
+  for (const part of needed) await access(join(app, part)).catch(() => { throw new Error('The app has no ' + part + '.'); });
   const report = [], profile = await embeddedProfile(app);
   if (icloud !== undefined) assert.equal(!!profile, icloud, icloud ? 'The provisioning profile is missing.' : 'The app has a provisioning profile that it should not have.');
   for (const one of await programs(app)) {

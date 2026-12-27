@@ -37,7 +37,7 @@ A development build differs in the second line only, where it has its own ID. An
 
 ## Signing
 
-`mac/sign.mjs` signs from the inside out, with the hardened runtime everywhere. It refuses a bundle with a program it does not know, so an addition needs a decision about its entitlements.
+`mac/sign.mjs` signs from the inside out, with the hardened runtime everywhere. It refuses a bundle with a program it does not know, so an addition needs a decision about its entitlements, and one that lacks esbuild, tsc, the agents' helper or the editor page.
 
 | Program | Entitlements | Why |
 |---|---|---|
@@ -63,16 +63,21 @@ The names and the layout are those of the Electron releases, so the feed and the
 
 ## Before the first release
 
-A published native release would be offered **by the update feed to every Electron app**. These have to be solved first; until then only `-test.N` tags, which stay drafts:
+A published native release would be offered **by the update feed to every Electron app**. These have to be solved first. Until then only `-test.N` tags work, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). The milestone of the updater removes that line, once 1 to 3 are solved.
 
 1. **macOS.** The native app needs macOS 15. The feed names no system version and Electron's app does not compare one, so an older Mac would be offered an app that cannot open there. What Squirrel does with it is not tested.
 2. **No updater.** The native app has none yet, so whoever gets it stays on that version. Its **Check for Updates** says so and names the website.
-3. **The upgrade** from the Electron app through its updater is not tested. Squirrel accepts an app of the same team and bundle ID.
-4. **Going back.** A later start of the Electron app does not see the locks and the sync state of the native one (`mac/README.md`, *State of this Mac*).
+3. **Electron → native upgrade test** (open; it takes the place of today's signed upgrade test). It must prove that
+   - Squirrel.Mac in the last Electron release accepts the native app, which has the same bundle ID and team, installs it and starts it,
+   - the book, settings and sync of the user are there afterwards,
+   - a Mac with macOS 13 or 14 is not offered it.
+4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
+   - The Electron app **started second** knows nothing of the native one, and can open the same book. Both would then save it.
+   - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 
 ## Proposed workflow
 
-In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`, `publish` and `refresh-feeds` stay as they are. `upgrade-test` tests Electron's updater, so it goes, also from the `needs` of `draft`, once there is a test of the native updater. The secrets are those of today, in the `release` environment.
+In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`, `publish` and `refresh-feeds` stay as they are. `upgrade-test` tests updates from one Electron version to another. It stays, also in the `needs` of `draft`, until the Electron → native upgrade test (above) replaces it. The secrets are those of today, in the `release` environment.
 
 ```yaml
   mac:
@@ -150,6 +155,8 @@ Use a **separate user account or a spare Mac** for steps 3 to 5: the app has Ima
    export APPLE_PROVISIONING_PROFILE="<path>/ImageFlow.provisionprofile"
    node mac/sign.mjs
    ```
+
+   The certificate is looked up by this name (`security find-identity`), and `codesign` gets its SHA-1 hash, as it does not match names with letters such as “ö”. No match, or two, is an error.
 
    Check: the first line says `Developer ID of team <team ID>, with a provisioning profile`, and no program has `cs.disable-library-validation`. Gatekeeper still rejects the app, as it is not notarized.
 

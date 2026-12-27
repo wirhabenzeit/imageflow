@@ -38,8 +38,10 @@ async function rehearsal(source, name) {
   await mkdir(join(work, name));
   await cp(source, app, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
   const { CFBundleDocumentTypes, UTImportedTypeDeclarations } = plist('mac/Info.plist');
-  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: testId, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true });
-  for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(testId, suffix) });
+  // One for each: a release build does not start beside another app with its ID.
+  const id = testId + '.' + name;
+  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true });
+  for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(id, suffix) });
   await signApp(app);
   return app;
 }

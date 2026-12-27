@@ -18,6 +18,31 @@ struct LaunchOptions {
     }
 }
 
+/// Ends this process if ImageFlow runs already: the Electron app, which has the same bundle ID, or this one.
+@MainActor
+private func yieldToOtherInstance() {
+    guard let id = Bundle.main.bundleIdentifier else { return }
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+    switch OtherInstance(bundle: Bundle.main.bundleURL, process: getpid(), running: running.map { (process: $0.processIdentifier, bundle: $0.bundleURL) }) {
+    case .none: return
+    case .same(let process):
+        fputs("ImageFlow is already open.\n", stderr)
+        running.first { $0.processIdentifier == process }?.activate()
+        exit(0)
+    case .other(let path):
+        fputs("Another ImageFlow is open: \(path ?? "its place is not known")\n", stderr)
+        let application = NSApplication.shared, alert = NSAlert()
+        application.setActivationPolicy(.regular)
+        alert.messageText = "Another copy of ImageFlow is open."
+        alert.informativeText = "Two copies cannot work with your books at the same time. Quit the other one, then open this one again."
+            + (path.map { "\n\nThe other copy is at \($0)." } ?? "")
+        alert.addButton(withTitle: "Quit")
+        application.activate(ignoringOtherApps: true)
+        alert.runModal()
+        exit(1)
+    }
+}
+
 #if IMAGEFLOW_RELEASE
 CheckMode.isRelease = true
 #endif
@@ -32,7 +57,8 @@ HelperLaunch.becomeHelperIfAsked()
 
 // Whoever takes this for the Node that the Electron app can be is told that it is not.
 guard ProcessInfo.processInfo.environment["ELECTRON_RUN_AS_NODE"] == nil else {
-    fputs("Usage: ImageFlow [--work DIR] [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]… (see mac/run.mjs)\n", stderr)
+    fputs(CheckMode.isRelease ? "Usage: ImageFlow [--user-data DIR] [--book PATH]…\n"
+        : "Usage: ImageFlow [--work DIR] [--user-data DIR] [--settings DIR] [--state DIR] [--copies DIR] [--book PATH]… (see mac/run.mjs)\n", stderr)
     exit(2)
 }
 let documentLaunch: DocumentLaunch
@@ -44,6 +70,8 @@ do {
     fputs(error.localizedDescription + "\n", stderr)
     exit(2)
 }
+// Before Chromium starts, whose folder the other app may have open.
+if CheckMode.isRelease { MainActor.assumeIsolated { yieldToOtherInstance() } }
 let options = LaunchOptions(CommandLine.arguments)
 let engine = MainActor.assumeIsolated { makeEditorEngine() }
 var startFailure: String?

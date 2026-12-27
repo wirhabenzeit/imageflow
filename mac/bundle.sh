@@ -11,6 +11,11 @@ version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
 flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
 
+# Something is not installed or built: a development build goes without it, a release build fails.
+lacks() {
+  echo "$1" >&2
+  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then exit 1; fi
+}
 generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
@@ -25,7 +30,7 @@ template_compiler() {
   local binary=node_modules/@esbuild/darwin-arm64/bin/esbuild wanted found
   # A new file, not new bytes in the old one: macOS ends a program whose file was written over.
   rm -f "$1/Helpers/esbuild"
-  if [[ ! -x "$binary" ]]; then echo "mac/bundle.sh: the app has no template compiler (no $binary; run npm ci)" >&2; return; fi
+  if [[ ! -x "$binary" ]]; then lacks "mac/bundle.sh: the app has no template compiler (no $binary; run npm ci)"; return; fi
   wanted="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' mac/Sources/TemplateCompiler/EsbuildTemplateCompiler.swift)"
   found="$("$binary" --version)"
   if [[ "$found" != "$wanted" ]]; then echo "mac/bundle.sh: node_modules has esbuild $found, and mac/Sources/TemplateCompiler is written for $wanted" >&2; exit 1; fi
@@ -38,7 +43,7 @@ type_checker() {
   # $1 Contents folder
   local package=node_modules/@typescript/typescript-darwin-arm64 types="$1/Resources/template-types" wanted found folder
   rm -rf "$1/Helpers/tsc" "$1/Helpers/lib.d.ts" "$types"
-  if [[ ! -x "$package/lib/tsc" ]]; then echo "mac/bundle.sh: the app has no template type checker (no $package; run npm ci)" >&2; return; fi
+  if [[ ! -x "$package/lib/tsc" ]]; then lacks "mac/bundle.sh: the app has no template type checker (no $package; run npm ci)"; return; fi
   wanted="Version $(sed -n 's/.*static let version = "\(.*\)".*/\1/p' mac/Sources/TemplateCompiler/NativeTypeChecker.swift)"
   found="$("$package/lib/tsc" --version)"
   if [[ "$found" != "$wanted" ]]; then echo "mac/bundle.sh: node_modules has TypeScript $found, and mac/Sources/TemplateCompiler is written for $wanted" >&2; exit 1; fi
@@ -55,7 +60,7 @@ type_checker() {
 editor_app() {
   # $1 Contents folder
   rm -rf "$1/Resources/editor"
-  if [[ ! -f dist/index.html ]]; then echo "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)" >&2; return; fi
+  if [[ ! -f dist/index.html ]]; then lacks "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)"; return; fi
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
   # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
@@ -199,7 +204,7 @@ cef_sdk() {
 # What Help › Acknowledgements shows. After agent_helper, whose licences it reads.
 acknowledgements() {
   # $1 Contents folder
-  if [[ ! -d node_modules/esbuild ]]; then echo "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)" >&2; return; fi
+  if [[ ! -d node_modules/esbuild ]]; then lacks "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)"; return; fi
   node mac/acknowledgements.mjs "$1" "$sdk"
 }
 bundle() {
