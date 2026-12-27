@@ -23,16 +23,23 @@ extension BookWindowController {
         await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
     }
 
-    /// Writes a sheet preview PNG and its drop places off the main thread, returning a `SheetItem` without re-opening the file.
-    static func writePreview(_ png: Data, places: SheetPlaces?, to file: URL) async throws -> SheetItem {
-        try await Task.detached(priority: .userInitiated) {
-            try png.write(to: file, options: .atomic)
-            places?.keep(with: file)
-            if let size = PreviewImage.pngDimensions(png) {
-                return SheetItem(url: file, pixelSize: size)
-            }
-            return SheetItem(url: file)
-        }.value
+    /// Claims the next monotonic write token for `file` synchronously on the main actor, matching the FIFO submission
+    /// order of `previewWriter`.
+    func beginPreviewWrite(for file: URL) -> Int {
+        let next = (previewWriteTokens[file] ?? 0) + 1
+        previewWriteTokens[file] = next
+        return next
+    }
+
+    func isLatestPreviewWrite(_ token: Int, for file: URL) -> Bool {
+        previewWriteTokens[file] == token
+    }
+
+    /// Cache-link descriptor for a preview whose pictures are all drawn, so `previewWriter` links the exact file it
+    /// just wrote before any later capture can overwrite that path.
+    private func cacheLink(for preview: SheetPreview, at index: Int, url: String, in pass: PreviewPass) -> PreviewFileWriter.CacheLink? {
+        guard let identity = pass.identity, preview.pictures == .drawn else { return nil }
+        return PreviewFileWriter.CacheLink(cache: previewCache, index: index, spread: RenderURL.spread(url), identity: identity)
     }
 
     /// Keeps a capture for the next launch, under the new content revision. Fire-and-forget on purpose: the
@@ -160,11 +167,12 @@ extension BookWindowController {
         let preview = try await renderer.sheet(url: urls[first], pixelWidth: PreviewCache.width, waitForPictures: false)
         try Task.checkCancellation()
         let file = previewFile(first)
-        let item = try await Self.writePreview(preview.png, places: preview.places, to: file)
+        let link = cacheLink(for: preview, at: first, url: urls[first], in: pass)
+        _ = beginPreviewWrite(for: file)
+        let item = try await previewWriter.write(preview.png, places: preview.places, to: file, cacheLink: link)
         try Task.checkCancellation()
         guard item.isReadable else { throw EditorError("The first preview is unreadable.") }
         if preview.pictures == .drawing { pass.incomplete.insert(first) }
-        keep(preview, from: file, first, pass)
         let changed = changedBeforeShown
         changedBeforeShown = false
         if !changed {
@@ -297,14 +305,25 @@ extension BookWindowController {
     private func show(_ preview: SheetPreview, at index: Int, _ pass: PreviewPass) async throws {
         let document = canvas.document
         let file = previewFile(index)
-        let item = try await Self.writePreview(preview.png, places: preview.places, to: file)
+        let link = cacheLink(for: preview, at: index, url: pass.urls[index], in: pass)
+        // Bookkeeping stays before the await so a live capture that begins while this writes/decodes marks
+        // `capturedSheet = index` and supersedes this token rather than being wiped after the write returns.
+        capturedSheet = nil
+        let token = beginPreviewWrite(for: file)
+        let item = try await previewWriter.write(preview.png, places: preview.places, to: file, cacheLink: link)
         try Task.checkCancellation()
         guard isCurrent(index, pass) else { return }
-        keep(preview, from: file, index, pass)
-        capturedSheet = nil
+        guard isLatestPreviewWrite(token, for: file) else {
+            if capturedSheet == index { sidebar.sync() }
+            return
+        }
         await prepareReplacement(item, at: index)
         try Task.checkCancellation()
         guard isCurrent(index, pass) else { return }
+        guard isLatestPreviewWrite(token, for: file) else {
+            if capturedSheet == index { sidebar.sync() }
+            return
+        }
         document.sheets[index] = item
         // Unless it is a capture by now.
         if capturedSheet != index { note(preview.pictures, of: index) }
@@ -313,16 +332,6 @@ extension BookWindowController {
         else if pass.incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
         // A format changed outside the app resizes the sheet under the live editor.
         if index == active { placeBrowser() }
-    }
-
-    /// Only a preview with all its pictures is kept for the next launch. Hard-links the already-written file off the
-    /// main thread so background preview passes never stall UI on disk writes or directory cleanup.
-    private func keep(_ preview: SheetPreview, from file: URL, _ index: Int, _ pass: PreviewPass) {
-        guard let identity = pass.identity, preview.pictures == .drawn else { return }
-        let cache = previewCache, spread = RenderURL.spread(pass.urls[index]), png = preview.png, places = preview.places
-        Task.detached(priority: .utility) {
-            cache.linkOrStore(from: file, png: png, places: places, index: index, spread: spread, identity: identity)
-        }
     }
 
     /// Everything is drawn: what the window shows of each sheet is how it looks in the book of the pass, also of those the pass had no need to draw, for they look the
@@ -426,5 +435,51 @@ final class PreviewPass {
     func isEclipsed(_ index: Int, _ document: SheetDocumentView) -> Bool {
         let visible = visible(document)
         return !visible.contains(index) && !visible.isDisjoint(with: incomplete)
+    }
+}
+
+/// Serializes all preview file writes and immediate cache hard-links for one window on a dedicated off-main FIFO
+/// queue. Callers enqueue synchronously from the main actor before suspending, so write order on disk matches
+/// main-actor state order and cache hard-links always capture the exact file written by that job.
+final class PreviewFileWriter: @unchecked Sendable {
+    struct CacheLink: Sendable {
+        let cache: PreviewCache
+        let index: Int
+        let spread: String?
+        let identity: PreviewCache.Identity
+    }
+
+    private struct Job: @unchecked Sendable {
+        let png: Data
+        let places: SheetPlaces?
+        let file: URL
+        let cacheLink: CacheLink?
+    }
+
+    private let queue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.preview-writer", qos: .userInitiated)
+
+    func write(_ png: Data, places: SheetPlaces?, to file: URL, cacheLink: CacheLink? = nil) async throws -> SheetItem {
+        let job = Job(png: png, places: places, file: file, cacheLink: cacheLink)
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    try job.png.write(to: job.file, options: .atomic)
+                    job.places?.keep(with: job.file)
+                    if let link = job.cacheLink {
+                        link.cache.linkOrStore(from: job.file, png: job.png, places: job.places,
+                                               index: link.index, spread: link.spread, identity: link.identity)
+                    }
+                    let item: SheetItem
+                    if let size = PreviewImage.pngDimensions(job.png) {
+                        item = SheetItem(url: job.file, pixelSize: size)
+                    } else {
+                        item = SheetItem(url: job.file)
+                    }
+                    continuation.resume(returning: item)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 }

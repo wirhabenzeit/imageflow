@@ -193,6 +193,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var captureTask: Task<Void, Never>?
     /// The sheet whose preview file a capture wrote after the pass wrote one last.
     var capturedSheet: Int?
+    /// Serial off-main writer for this window's preview files and immediate cache hard-links.
+    let previewWriter = PreviewFileWriter()
+    /// Monotonic per-file write tokens assigned synchronously on the main actor in FIFO submission order.
+    var previewWriteTokens: [URL: Int] = [:]
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
     var previewGeneration = 0
@@ -1378,17 +1382,22 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
                 if live.pictures != .drawing || self.sidebar.isPreviewOwed(index) {
                     let file = self.previewFile(index)
-                    let item = try await Self.writePreview(live.png, places: places, to: file)
-                    try Task.checkCancellation()
-                    guard !self.coordinator.isClosing else { cancelled = true; return }
                     self.capturedSheet = index
-                    await self.prepareReplacement(item, at: index)
+                    let token = self.beginPreviewWrite(for: file)
+                    let item = try await self.previewWriter.write(live.png, places: places, to: file)
                     try Task.checkCancellation()
                     guard !self.coordinator.isClosing else { cancelled = true; return }
-                    self.canvas.document.sheets[index] = item
-                    self.note(live.pictures, of: index)
-                    if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
-                    self.canvas.document.displayIfNeeded()
+                    if self.isLatestPreviewWrite(token, for: file) {
+                        await self.prepareReplacement(item, at: index)
+                        try Task.checkCancellation()
+                        guard !self.coordinator.isClosing else { cancelled = true; return }
+                        if self.isLatestPreviewWrite(token, for: file) {
+                            self.canvas.document.sheets[index] = item
+                            self.note(live.pictures, of: index)
+                            if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
+                            self.canvas.document.displayIfNeeded()
+                        }
+                    }
                 }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
