@@ -239,7 +239,7 @@
     restartUpdate: asyncNoop,
     dismissUpdate: asyncNoop,
     setAssetsTextEditing: asyncNoop,
-    // Of a page of the app: what its window does (mac/service/page-menus.ts).
+    // Of a page of the app: what its window does (mac/web/page-menus.ts).
     ...(config.app ? window.__imageflowWindow() : {}),
   };
   // Keep only the real implementation for editorNetwork (the placeholder key above makes it

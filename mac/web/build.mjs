@@ -1,4 +1,4 @@
-// Bundles, for plain Node, session.ts and the backend.ts it serves from (which imports desktop/*.ts) into
+// Bundles, for plain Node, ../service/session.ts and the backend.ts it serves from (which imports desktop/*.ts) into
 // backend.generated.mjs, for the editor page, page-host.ts into page-host.generated.js, and for the app's JavaScriptCore,
 // agent-checks.ts into agent-checks.generated.js (all git-ignored). `build.mjs agent-checks FILE` writes only the last one, there.
 // mac/build.sh runs this; worker.mjs does so only when what the bundles were made of has changed since
@@ -9,12 +9,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const file = (name) => fileURLToPath(new URL(name, import.meta.url));
 const root = file('../../');
-export const backendBundle = file('./backend.generated.mjs');
+export const backendBundle = file('../service/backend.generated.mjs');
 export const pageHostBundle = file('./page-host.generated.js');
 const agentChecksBundle = file('./agent-checks.generated.js');
 const record = file('./build.generated.json');
 // What a bundle depends on besides the sources esbuild names.
-const settings = ['mac/service/build.mjs', 'tsconfig.json', 'mac/service/tsconfig.json', 'package-lock.json'];
+const settings = ['mac/web/build.mjs', 'tsconfig.json', 'mac/web/tsconfig.json', 'package-lock.json'];
 
 /** A file as it was last written; empty for one that is not there. */
 async function mark(path) {
@@ -52,7 +52,7 @@ async function bundleAgentChecks(bundle) {
     } }],
   });
   const needed = Object.values(result.metafile.outputs).flatMap(({ imports }) => imports.map(({ path }) => path));
-  if (needed.length) throw new Error('mac/service/agent-checks.ts must not need ' + needed.join(', ') + ', which JavaScriptCore does not have.');
+  if (needed.length) throw new Error('mac/web/agent-checks.ts must not need ' + needed.join(', ') + ', which JavaScriptCore does not have.');
   return result;
 }
 
@@ -62,7 +62,7 @@ async function build() {
   const [backend, pageHost, agentChecks] = await Promise.all([
     bundle({
       ...common,
-      entryPoints: [file('./session.ts')],
+      entryPoints: [file('../service/session.ts')],
       platform: 'node',
       format: 'esm',
       target: 'node22',

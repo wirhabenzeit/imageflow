@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandItems, createHostWindow, createPageMenus } from '../mac/service/page-menus';
+import { commandItems, createHostWindow, createPageMenus } from '../mac/web/page-menus';
 
 /** A channel whose app answers a menu with the entry of that label. */
 function app(choose?: string) {

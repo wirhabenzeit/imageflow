@@ -2508,7 +2508,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 // MARK: - Native → editor drag bridge
 
 /// Drags that start in the asset strip end in the React editor's own drop targets, driven through the page's
-/// `dragMove`, `dragDrop` and `dragCancel` (`window.__imageflowDrag`, mac/service/live-editor.mjs). The pointer
+/// `dragMove`, `dragDrop` and `dragCancel` (`window.__imageflowDrag`, mac/web/live-editor.mjs). The pointer
 /// moves faster than the page need answer, so requests go one at a time: only the newest move ever waits behind
 /// the one in flight, while a drop always runs.
 @MainActor

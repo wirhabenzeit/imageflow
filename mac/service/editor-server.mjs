@@ -49,9 +49,9 @@ import { fileURLToPath } from 'node:url';
 import { rewriteBundle, rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const bridgeSourcePath = fileURLToPath(new URL('./editor-bridge.js', import.meta.url));
-const pageHostPath = fileURLToPath(new URL('./page-host.ts', import.meta.url));
-const liveEditorSourcePath = fileURLToPath(new URL('./live-editor.mjs', import.meta.url));
+const bridgeSourcePath = fileURLToPath(new URL('../web/editor-bridge.js', import.meta.url));
+const pageHostPath = fileURLToPath(new URL('../web/page-host.ts', import.meta.url));
+const liveEditorSourcePath = fileURLToPath(new URL('../web/live-editor.mjs', import.meta.url));
 const MAX_BODY = 32 * 1024 * 1024;
 const MAX_PICTURE_BODY = 64 * 1024 * 1024;
 const READY_TIMEOUT_MS = 60000;

@@ -374,7 +374,7 @@ export const thumbnailCaptureSize = { width: 520, height: 4000 };
 export const maxCanvasIds = 4;
 export const canvasCaptureSize = { width: 1200, height: 2800 };
 
-/** What the page of the native app leaves to its window (mac/service/page-menus.ts). */
+/** What the page of the native app leaves to its window (mac/web/page-menus.ts). */
 export type HostWindow = {
   arrowKey(key: 'up' | 'down' | 'left' | 'right'): void;
   /** The layouts of the selected sheet. */

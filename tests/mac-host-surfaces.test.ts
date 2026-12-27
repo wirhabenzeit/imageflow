@@ -85,7 +85,7 @@ test('a template that requires picker components is refused, and one that requir
 });
 
 test('the embedded page reports the list the service hands it', async () => {
-  const source = await readFile(join(process.cwd(), 'mac/service/editor-bridge.js'), 'utf8');
+  const source = await readFile(join(process.cwd(), 'mac/web/editor-bridge.js'), 'utf8');
   const told = (without?: string[]) => {
     const window: any = { __imageflowHost: { secret: 's', basePath: '/s/s/', without }, addEventListener: () => {} };
     // Enough of a page for the bridge to install `window.imageflow`: its requests never answer and its timers never fire.

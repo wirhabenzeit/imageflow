@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { backendBundle, isBuilt, pageHostBundle } from './build.mjs';
+import { backendBundle, isBuilt, pageHostBundle } from '../web/build.mjs';
 
 function usage(message) {
   if (message) console.error(message);
@@ -40,7 +40,7 @@ console.debug = console.error;
 // a change of the service needs no build of the app. Concurrent launches take turns with a machine-local lock
 // keyed to this checkout; build.mjs replaces each file whole, so one that is being imported stays as it was.
 const serviceDirectory = fileURLToPath(new URL('./', import.meta.url));
-const buildScript = join(serviceDirectory, 'build.mjs');
+const buildScript = join(serviceDirectory, '../web/build.mjs');
 const buildLockPath = join(tmpdir(), 'imageflow-backend-build-' +
   createHash('sha256').update(serviceDirectory).digest('hex').slice(0, 16) + '.lock');
 

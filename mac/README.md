@@ -2366,7 +2366,7 @@ whole book, so any open editor refuses them.
 
 **A check** (`check_book`, the `elements` view, and the layout in other answers) draws books in hidden pages of their own, beside the window and without a trace in it:
 
-- *What to draw, and what to say of it, is the Electron app's own code.* `mac/service/agent-checks.ts` puts together its modules for checks, fixtures and diagnostics; `mac/service/build.mjs` bundles them without anything of Node, and
+- *What to draw, and what to say of it, is the Electron app's own code.* `mac/web/agent-checks.ts` puts together its modules for checks, fixtures and diagnostics; `mac/web/build.mjs` bundles them without anything of Node, and
   `CheckScript` runs that in JavaScriptCore, a new engine for each check. No template code is in there: it runs in the hidden pages, as always. The script asks for one drawing after the other (`BookCheck`).
 - *Drawings* (`SwiftPages.drawing`) are `check`, `cover-check`, `artwork` and `cover-artwork` of the render app, in a `PageBook` made for the check. A picture is taken only when the page shows the artwork that was asked for, whole and with its
   photos: a strip of colours below it, another one for each request, has to be in the same capture (`PreviewSentinel`). They are taken at one pixel per CSS pixel. Electron takes them at the display's scale and makes them smaller, so
