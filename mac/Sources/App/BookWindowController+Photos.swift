@@ -17,8 +17,9 @@ extension BookWindowController {
     /// pictures show as unreadable until it is answered, and a book window is where the user can answer. A library that
     /// was asked already, or an app that cannot read it, is not asked again.
     func askForPhotosAccessIfNeeded(_ state: AssetState) {
-        guard !Self.askedForPhotos, let library = photosLibrary, library.status == "notDetermined",
-              state.photos.contains(where: { $0.provider == "photos" && $0.sourceState == "denied" }) else { return }
+        guard !Self.askedForPhotos,
+              state.photos.contains(where: { $0.provider == "photos" && $0.sourceState == "denied" }),
+              let library = photosLibrary, library.status == "notDetermined" else { return }
         Self.askedForPhotos = true
         Task { @MainActor in _ = await library.requestAccess() }
     }

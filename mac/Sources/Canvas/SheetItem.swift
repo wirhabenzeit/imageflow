@@ -46,6 +46,21 @@ struct SheetItem {
         }
     }
 
+    /// A preview whose dimensions are already known from the PNG bytes written to `url`, avoiding a redundant disk read.
+    init(url: URL, pixelSize: CGSize) {
+        exchanged = nil
+        self.url = url
+        if pixelSize.width > 0, pixelSize.height > 0 {
+            self.pixelSize = pixelSize
+            isReadable = true
+            aspectRatio = Self.ratio(pixelSize)
+        } else {
+            self.pixelSize = .zero
+            isReadable = false
+            aspectRatio = 4.0 / 3.0
+        }
+    }
+
     /// A sheet whose preview does not exist yet, laid out at the size it will have.
     init(url: URL, placeholderSize: CGSize) {
         exchanged = nil
@@ -67,6 +82,21 @@ struct SheetItem {
     }
 
     private static func readPixelSize(at url: URL) -> CGSize {
+        // Fast path: read the 24-byte PNG IHDR header directly without spinning up ImageIO.
+        let fd = Darwin.open(url.path, O_RDONLY)
+        if fd >= 0 {
+            var b = [UInt8](repeating: 0, count: 24)
+            let n = Darwin.read(fd, &b, 24)
+            Darwin.close(fd)
+            if n == 24,
+               b[0] == 0x89, b[1] == 0x50, b[2] == 0x4E, b[3] == 0x47,
+               b[4] == 0x0D, b[5] == 0x0A, b[6] == 0x1A, b[7] == 0x0A,
+               b[12] == 0x49, b[13] == 0x48, b[14] == 0x44, b[15] == 0x52 {
+                let w = (UInt32(b[16]) << 24) | (UInt32(b[17]) << 16) | (UInt32(b[18]) << 8) | UInt32(b[19])
+                let h = (UInt32(b[20]) << 24) | (UInt32(b[21]) << 16) | (UInt32(b[22]) << 8) | UInt32(b[23])
+                if w > 0, h > 0 { return CGSize(width: Int(w), height: Int(h)) }
+            }
+        }
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],

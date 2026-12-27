@@ -126,9 +126,7 @@ public final class OpenBookPictures: Sendable {
         return Set(await fileReports(photos).filter { shown[$0.key] != $0.value }.keys)
     }
     private func fileReports(_ ids: [String]) async -> [String: PictureReport] {
-        var reports: [String: PictureReport] = [:]
-        for id in ids { reports[id] = await files.report(id) }
-        return reports
+        await files.reports(ids)
     }
 
     /// The linked texts and parameter files, by key.

@@ -193,6 +193,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var captureTask: Task<Void, Never>?
     /// The sheet whose preview file a capture wrote after the pass wrote one last.
     var capturedSheet: Int?
+    /// Serial off-main writer for this window's preview files and immediate cache hard-links.
+    let previewWriter = PreviewFileWriter()
+    /// Monotonic per-file write tokens assigned synchronously on the main actor in FIFO submission order.
+    var previewWriteTokens: [URL: Int] = [:]
     /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
     /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
     var previewGeneration = 0
@@ -215,8 +219,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var layoutPreviewRenderer: PreviewRenderer?
     /// Whether the tiles of the sheet on show are being drawn for the first time: the previews of other sheets wait for that.
     var layoutPreviewBusy = false
-    /// The picker's tiles render this many pixels wide; the cards draw them aspect-fitted.
-    static let layoutTilePixelWidth = 360
+    /// The picker's tiles render at most this many pixels along their longest edge (still >= 2x Retina at max inspector width).
+    static let layoutTilePixelWidth = 320
 
     /// `directory` is the window's own, and goes with it.
     init(engine: EditorEngine, directory: URL, editing: BookEditing) {
@@ -1378,17 +1382,22 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 // A preview with its pictures that a pass installed meanwhile is better than a capture without them.
                 if live.pictures != .drawing || self.sidebar.isPreviewOwed(index) {
                     let file = self.previewFile(index)
-                    try live.png.write(to: file, options: .atomic)
-                    places?.keep(with: file)
                     self.capturedSheet = index
-                    let item = SheetItem(url: file)
-                    await self.prepareReplacement(item, at: index)
+                    let token = self.beginPreviewWrite(for: file)
+                    let item = try await self.previewWriter.write(live.png, places: places, to: file)
                     try Task.checkCancellation()
                     guard !self.coordinator.isClosing else { cancelled = true; return }
-                    self.canvas.document.sheets[index] = item
-                    self.note(live.pictures, of: index)
-                    if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
-                    self.canvas.document.displayIfNeeded()
+                    if self.isLatestPreviewWrite(token, for: file) {
+                        await self.prepareReplacement(item, at: index)
+                        try Task.checkCancellation()
+                        guard !self.coordinator.isClosing else { cancelled = true; return }
+                        if self.isLatestPreviewWrite(token, for: file) {
+                            self.canvas.document.sheets[index] = item
+                            self.note(live.pictures, of: index)
+                            if live.pictures != .drawing { self.sidebar.previewReady(index) } else { self.sidebar.sync() }
+                            self.canvas.document.displayIfNeeded()
+                        }
+                    }
                 }
                 // Keep the capture for the next launch, under the new content revision. Strictly off the
                 // handoff path: the summary POST, the resize and the disk write must never delay the next
@@ -1655,6 +1664,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// maps for the tiles never competes with a handoff or a key press (the same hold Electron's book view gives its previews).
     private func waitUntilQuiet(on sheet: Int, afterPreviews: Bool) async throws {
         var quietSince: TimeInterval?
+        let settle: TimeInterval = !afterPreviews && layoutPreviewRenderer == nil ? 0.15 : 0.5
         while true {
             try Task.checkCancellation()
             if coordinator.isClosing || requested != sheet { throw CancellationError() }
@@ -1663,11 +1673,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 && editBarState.kind == .none
             if idle {
                 if quietSince == nil { quietSince = now }
-                if now - (quietSince ?? now) >= 0.5 { return }
+                if now - (quietSince ?? now) >= settle { return }
             } else {
                 quietSince = nil
             }
-            try await Task.sleep(for: .milliseconds(60))
+            try await Task.sleep(for: .milliseconds(50))
         }
     }
 
@@ -1774,7 +1784,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         browser = nil
         let sheetIDs = Set(canvas.document.sheets.map(\.id))
         canvas.document.sheets = []
-        SheetImageCache.shared.evict(itemIDs: sheetIDs)
+        SheetImageCache.shared.evict(itemIDs: sheetIDs, owner: ObjectIdentifier(canvas.document))
         SidebarThumbnailStore.shared.evict(itemIDs: sheetIDs)
         let openBooks = (NSDocumentController.shared as? BookDocumentController)?.books.filter { $0.book !== self }.count ?? 0
         if openBooks == 0 {

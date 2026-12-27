@@ -960,13 +960,19 @@ bool IFHiddenPagesLeft() {
            width:(double)width
           height:(double)height
            scale:(double)scale
+     jpegQuality:(int)jpegQuality
       completion:(IFHiddenPageResult)completion {
   // The image is no larger than the pixels asked for; a clip far beyond any sheet is refused rather than allocated.
   const double pixels = width * height * scale * scale * _delegate.deviceScale * _delegate.deviceScale;
   if (!(width > 0 && height > 0 && scale > 0 && pixels <= 64e6)) return completion(nil, @"Invalid snapshot bounds.", NO);
+  const bool isJPEG = jpegQuality >= 1 && jpegQuality <= 100;
+  NSDictionary *params = isJPEG
+      ? @{@"format": @"jpeg", @"quality": @(jpegQuality), @"fromSurface": @YES, @"captureBeyondViewport": @NO,
+          @"clip": @{@"x": @(x), @"y": @(y), @"width": @(width), @"height": @(height), @"scale": @(scale)}}
+      : @{@"format": @"png", @"optimizeForSpeed": @YES, @"fromSurface": @YES, @"captureBeyondViewport": @NO,
+          @"clip": @{@"x": @(x), @"y": @(y), @"width": @(width), @"height": @(height), @"scale": @(scale)}};
   [self send:@"Page.captureScreenshot"
-        params:@{@"format": @"png", @"optimizeForSpeed": @YES, @"fromSurface": @YES, @"captureBeyondViewport": @NO,
-                 @"clip": @{@"x": @(x), @"y": @(y), @"width": @(width), @"height": @(height), @"scale": @(scale)}}
+        params:params
       maxBytes:static_cast<NSUInteger>(pixels * 6) + 65536
     completion:completion];
 }
@@ -1076,7 +1082,85 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 
 @end
 
+// Fast table-driven ASCII Base64 decoder directly from the raw UTF-8 DevTools JSON (`{"data":"..."}`), avoiding
+// NSJSONSerialization's multi-megabyte UTF-16 NSString allocation and Foundation's slower Base64 scanner. Falls back
+// to NSJSONSerialization if the JSON has unexpected structure or escape sequences.
+static NSData *IFDecodeBase64ASCII(const uint8_t *src, size_t len) {
+  static const int8_t kTable[256] = {
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63, 52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-2,-1,-1,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14, 15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+    -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40, 41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+  };
+  if (len == 0 || (len & 3) != 0) return nil;
+  size_t pad = 0;
+  if (src[len - 1] == '=') pad++;
+  if (len >= 2 && src[len - 2] == '=') pad++;
+  const size_t outLen = (len / 4) * 3 - pad;
+  NSMutableData *out = [NSMutableData dataWithLength:outLen];
+  uint8_t *dst = static_cast<uint8_t *>(out.mutableBytes);
+  size_t i = 0, o = 0;
+  const size_t mainEnd = pad ? len - 4 : len;
+  while (i < mainEnd) {
+    const int8_t a = kTable[src[i]], b = kTable[src[i + 1]], c = kTable[src[i + 2]], d = kTable[src[i + 3]];
+    if ((a | b | c | d) < 0) return nil;
+    const uint32_t v = (static_cast<uint32_t>(a) << 18) | (static_cast<uint32_t>(b) << 12) |
+                       (static_cast<uint32_t>(c) << 6) | static_cast<uint32_t>(d);
+    dst[o] = static_cast<uint8_t>(v >> 16);
+    dst[o + 1] = static_cast<uint8_t>(v >> 8);
+    dst[o + 2] = static_cast<uint8_t>(v);
+    i += 4;
+    o += 3;
+  }
+  if (pad) {
+    const int8_t a = kTable[src[i]], b = kTable[src[i + 1]];
+    if (a < 0 || b < 0) return nil;
+    dst[o++] = static_cast<uint8_t>((a << 2) | (b >> 4));
+    if (pad == 1) {
+      const int8_t c = kTable[src[i + 2]];
+      if (c < 0) return nil;
+      dst[o++] = static_cast<uint8_t>((b << 4) | (c >> 2));
+    }
+  }
+  return out;
+}
+
 NSData *IFHiddenPageImage(NSData *json) {
+  const uint8_t *bytes = static_cast<const uint8_t *>(json.bytes);
+  const size_t length = json.length;
+  // Fast path: DevTools `Page.captureScreenshot` returns `{"data":"<base64>"}`.
+  static const char kKey[] = "\"data\"";
+  constexpr size_t kKeyLen = sizeof(kKey) - 1;
+  if (bytes && length > kKeyLen + 4) {
+    const uint8_t *end = bytes + length;
+    const uint8_t *p = bytes;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+    if (p < end && *p == '{') {
+      p++;
+      while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+      if (static_cast<size_t>(end - p) > kKeyLen + 2 && memcmp(p, kKey, kKeyLen) == 0) {
+        p += kKeyLen;
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+        if (p < end && *p == ':') {
+          p++;
+          while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+          if (p < end && *p == '"') {
+            const uint8_t *start = ++p;
+            const uint8_t *quote = static_cast<const uint8_t *>(memchr(start, '"', static_cast<size_t>(end - start)));
+            if (quote && !memchr(start, '\\', static_cast<size_t>(quote - start))) {
+              if (NSData *decoded = IFDecodeBase64ASCII(start, static_cast<size_t>(quote - start))) {
+                return decoded;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   id result = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
   id data = [result isKindOfClass:NSDictionary.class] ? result[@"data"] : nil;
   return [data isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;

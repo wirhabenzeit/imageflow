@@ -108,6 +108,19 @@ actor BookFileSources {
         }
     }
 
+    func reports(_ ids: [String]) -> [String: PictureReport] {
+        var result: [String: PictureReport] = [:]
+        result.reserveCapacity(ids.count)
+        for id in ids {
+            if let state = states[id] {
+                var report = PictureReport(state)
+                report.modified = modified[id]
+                result[id] = report
+            }
+        }
+        return result
+    }
+
     /// The photos that are there, each with the digest of what is in its file. One that has changed since it was read is left out, until it has been read again.
     func digests() async -> [String: PicturesForSync.File] {
         let (originals, memory) = (originals, memory)

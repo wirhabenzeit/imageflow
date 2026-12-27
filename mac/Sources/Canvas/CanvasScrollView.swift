@@ -243,6 +243,7 @@ final class CanvasScrollView: NSScrollView {
 
     private func notifyViewportChange() {
         guard !isUpdatingLayout else { return }
+        document.syncVisibleTiles()
         document.placeGuides()
         onViewportChange?()
     }

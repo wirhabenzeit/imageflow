@@ -1279,6 +1279,26 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     return;
   }
   [_pending removeObjectForKey:key];
+  if (pending.captureCompletion) {
+    void (^completion)(NSData *, NSString *) = pending.captureCompletion;
+    if (!success) {
+      id parsed = data.length > 0 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+      completion(nil, IFDevToolsErrorText(parsed, @"DevTools Page.captureScreenshot failed."));
+      return;
+    }
+    // Decode the multi-megabyte Base64 screenshot off the main thread so sheet handoffs never stall UI.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSData *png = IFHiddenPageImage(data);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!png) {
+          completion(nil, @"DevTools returned an unreadable screenshot.");
+          return;
+        }
+        completion(png, nil);
+      });
+    });
+    return;
+  }
   NSDictionary *object = nil;
   if (data.length > 0) {
     id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -1323,25 +1343,6 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     const bool failed = !success || object[@"exceptionDetails"];
     pending.doneCompletion(failed ? IFDevToolsErrorText(object, @"The DevTools method failed.") : nil);
     return;
-  }
-  if (pending.captureCompletion) {
-    void (^completion)(NSData *, NSString *) = pending.captureCompletion;
-    if (!success) {
-      completion(nil, IFDevToolsErrorText(object, @"DevTools Page.captureScreenshot failed."));
-      return;
-    }
-    id base64 = object[@"data"];
-    if (![base64 isKindOfClass:[NSString class]]) {
-      completion(nil, @"DevTools returned no screenshot data.");
-      return;
-    }
-    NSData *png = [[NSData alloc] initWithBase64EncodedString:(NSString *)base64
-                                                       options:0];
-    if (!png) {
-      completion(nil, @"DevTools returned an unreadable screenshot.");
-      return;
-    }
-    completion(png, nil);
   }
 }
 
