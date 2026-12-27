@@ -46,22 +46,6 @@ extension BookWindowController {
         }
     }
 
-    /// The File menu, between the app menu and Edit: Export PDF… (⌘E) and, for a book with a cover, the cover.
-    func installFileMenu(menu: NSMenu) {
-        let file = NSMenu(title: "File")
-        let content = file.addItem(withTitle: "Export PDF…", action: #selector(exportContentPDF), keyEquivalent: "e")
-        content.keyEquivalentModifierMask = [.command]
-        content.target = self
-        let cover = file.addItem(withTitle: "Export Cover PDF…", action: #selector(exportCoverPDF), keyEquivalent: "")
-        cover.target = self
-        let proof = file.addItem(withTitle: "Export Proof…", action: #selector(exportProofPDF), keyEquivalent: "e")
-        proof.keyEquivalentModifierMask = [.command, .option]
-        proof.target = self
-        let item = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
-        item.submenu = file
-        menu.insertItem(item, at: menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? 0)
-    }
-
     @objc func exportContentPDF() { jobs.export(cover: false) }
     @objc func exportCoverPDF() { jobs.export(cover: true) }
     @objc func exportProofPDF() { jobs.exportProof() }
@@ -69,7 +53,7 @@ extension BookWindowController {
 
 extension BookWindowController {
     /// Where the book of this window is.
-    var folderOfDocument: URL? { (window.windowController?.document as? NSDocument)?.fileURL }
+    var folderOfDocument: URL? { (document as? NSDocument)?.fileURL }
 
     /// Something of what the Electron app had for this book, which it knows by its folder.
     func shownByElectron<Value>(_ read: (ElectronViews, String) -> Value?) -> Value? {

@@ -29,6 +29,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         window.setContentSize(NSSize(width: 900, height: 560))
         QuietChecks.keepBack(window)
         window.center()
+        if !BookJobs.automated { windowFrameAutosaveName = "ManageAssetsWindow" }
         model.onCommand = { [weak self] in self?.run($0, $1) }
         model.onCancel = { [weak book] in book?.editing.copying?.cancel() }
         model.onTrash = { [weak self] in self?.trash($0) }
@@ -48,14 +49,14 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
     }
     /// The commands of the menu bar are those of its book.
     func windowDidBecomeKey(_ notification: Notification) {
-        if !book.window.isMainWindow { book.window.makeMain() }
+        if !book.bookWindow.isMainWindow { book.bookWindow.makeMain() }
         lookForUnused()
     }
 
     /// The book, its assets or what is done with them changed.
     func refresh() {
         guard let window, window.isVisible, let assets = book.assets else { return }
-        window.subtitle = book.window.title
+        window.subtitle = book.bookWindow.title
         model.show(assets.items)
         model.isEnabled = book.acceptsEdits && book.editing.copying == nil
         lookForUnused()
@@ -138,7 +139,7 @@ final class ManageAssetsWindow: NSWindowController, NSWindowDelegate {
         case .importFiles: book.runImportPanel()
         case .goTo(let sheet):
             book.goToSheet(sheet)
-            book.window.makeKeyAndOrderFront(nil)
+            book.bookWindow.makeKeyAndOrderFront(nil)
         }
     }
 }

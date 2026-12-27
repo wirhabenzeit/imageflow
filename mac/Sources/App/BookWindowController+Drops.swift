@@ -63,7 +63,7 @@ extension BookWindowController: CanvasDropTarget {
         let session = dropSession ?? DropSession(editing)
         dropSession = session
         // The sources of another book.
-        if let other = (info.draggingSource as? NSView)?.window, other !== window { return refuseDrag() }
+        if let other = (info.draggingSource as? NSView)?.window, other !== bookWindow { return refuseDrag() }
         switch drag {
         case .files(let files):
             // Beside the boxes, and on one that takes none of them, they are only imported.
@@ -231,7 +231,7 @@ extension BookWindowController: CanvasDropTarget {
         carried = DraggedContent(isPhoto: kind == "photo", source: source, spread: spread, page: report.page, box: box)
         guard carryMonitor == nil else { return }
         carryMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
-            guard let self, let content = self.carried, event.window === self.window, self.acceptsEdits,
+            guard let self, let content = self.carried, event.window === self.bookWindow, self.acceptsEdits,
                   self.pointInEditor(event.locationInWindow) == nil || self.canvas.dropEdge(at: event.locationInWindow) != 0 else { return event }
             self.carryOut(content, event)
             return nil
@@ -249,7 +249,7 @@ extension BookWindowController: CanvasDropTarget {
     /// Let go far from its sheet, the page ends its own drag and changes nothing.
     func endDragOfPage() {
         guard let browser, let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -10_000, y: -10_000), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
+                                                       windowNumber: bookWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return }
         browser.mouseUp(with: up)
     }
 

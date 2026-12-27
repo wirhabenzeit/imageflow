@@ -16,9 +16,9 @@ extension BookWindowController {
         if container.frame != rect { container.frame = rect }
         if view.frame != container.bounds { view.frame = container.bounds }
         #if IMAGEFLOW_RELEASE
-        IFUpdateSurface(view, canvas.magnification * window.backingScaleFactor)
+        IFUpdateSurface(view, canvas.magnification * bookWindow.backingScaleFactor)
         #else
-        IFUpdateSurface(view, canvas.magnification * (TestControl.backingScale ?? window.backingScaleFactor))
+        IFUpdateSurface(view, canvas.magnification * (TestControl.backingScale ?? bookWindow.backingScaleFactor))
         #endif
     }
 

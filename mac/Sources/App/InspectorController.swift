@@ -86,16 +86,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
 
-    /// The View menu items the caller hands over: the ⌥⌘I item and the Inspector submenu of modes. The
-    /// pane's own toggle lives in the window's toolbar (`WindowToolbar`), which calls the same actions.
-    func installControls(menu viewMenu: NSMenu) {
-        let item = viewMenu.addItem(withTitle: "Hide Inspector", action: #selector(toggle), keyEquivalent: "i")
-        item.keyEquivalentModifierMask = [.option, .command]
-        item.target = self
-        viewMenu.addItem(withTitle: "Inspector", action: nil, keyEquivalent: "").submenu =
-            PanelPreferences.modeMenu("Inspector", target: self, action: #selector(chooseMode(_:)), compactKey: "i")
-    }
-
     // MARK: - Modes
 
     var mode: PanelMode { side.mode }
@@ -113,10 +103,12 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(chooseMode(_:)) {
+        if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseInspectorModeAction(_:)) {
             menuItem.state = menuItem.representedObject as? String == mode.rawValue ? .on : .off
         }
-        if menuItem.action == #selector(toggle) { menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector" }
+        if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleInspectorAction(_:)) {
+            menuItem.title = mode == .hidden ? "Show Inspector" : "Hide Inspector"
+        }
         return true
     }
 
@@ -125,7 +117,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.editBar.settings.showsPhotoSettings = side.mode != .expanded
         side.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
-            self.book.window.makeFirstResponder(self.book.canvas)
+            self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
         side.onMode = { [weak self] next in
             guard let self else { return }
@@ -139,7 +131,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
 
     var hasFocus: Bool {
-        (book.window.firstResponder as? NSView)?.isDescendant(of: pane) == true
+        (book.bookWindow.firstResponder as? NSView)?.isDescendant(of: pane) == true
     }
 
     // MARK: - Layout state

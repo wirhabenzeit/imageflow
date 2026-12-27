@@ -181,7 +181,7 @@ final class BookDocument: NSDocument {
     private func conflictEnded() {
         // Not whatever sheet is there, which may be a question of another kind that this one waits behind.
         guard let sheet = versionAlert?.window else { return }
-        book?.window.endSheet(sheet)
+        book?.bookWindow.endSheet(sheet)
     }
 
     /// Has the book take what is being typed in its window. False when that did not go, as the user has been told.
@@ -353,9 +353,7 @@ final class BookDocument: NSDocument {
     override func print(withSettings settings: [NSPrintInfo.AttributeKey: Any], showPrintPanel: Bool, delegate: Any?, didPrint selector: Selector?,
                         contextInfo: UnsafeMutableRawPointer?) {
         AppKitRefusals.note()
-        guard let selector, let delegate = delegate as AnyObject?, let method = delegate.method(for: selector) else { return }
-        typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
-        unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(false), contextInfo)
+        IFInvokeBoolDelegateCallback(delegate, selector, self, false, contextInfo)
     }
     override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation { throw AppKitRefusals.note() }
     override func runPageLayout(_ sender: Any?) { AppKitRefusals.note() }
@@ -378,19 +376,14 @@ final class BookDocument: NSDocument {
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)
         // Restoring windows would open the books past the document controller; after a crash the question about it stops the app at its launch.
-        book.window.isRestorable = false
-        let menu = DocumentMenu.editBar()
-        book.show(menu: menu)
-        DocumentMenu.addCommands(to: menu, of: book)
-        let window = book.window as! BookDocumentWindow
-        window.menuBar = menu
-        MainMenu.show(menu)
+        book.bookWindow.isRestorable = false
+        book.show()
         // The title has the document's menu, with Rename and Move To.
-        window.titleVisibility = .visible
-        addWindowController(BookDocumentWindowController(window: window))
+        book.bookWindow.titleVisibility = .visible
+        addWindowController(book)
         showNameInWindow()
         if session.isReadOnly {
-            window.subtitle = "Read-Only"
+            book.bookWindow.subtitle = "Read-Only"
             book.report("This book is open for reading only. " + (BookError.readOnly.recoverySuggestion ?? ""))
         }
         LaunchClock.note("window")
@@ -414,16 +407,14 @@ final class BookDocument: NSDocument {
     override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
         let delegate = delegate as AnyObject
         let answer = { [unowned self] (may: Bool) in
-            guard let selector, let method = delegate.method(for: selector) else { return }
-            typealias Reply = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool, UnsafeMutableRawPointer?) -> Void
-            unsafeBitCast(method, to: Reply.self)(delegate, selector, self, ObjCBool(may), contextInfo)
+            IFInvokeBoolDelegateCallback(delegate, selector, self, may, contextInfo)
         }
         guard closing == nil, (NSDocumentController.shared as? BookDocumentController)?.isQuitting != true else { return answer(false) }
         // It would cover what the user may be asked.
         book?.bookPresentation?.end()
         let (session, limit) = (session!, setup.patience)
         let task = Task {
-            if let book, book.jobs.exporting, await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.window) != 0, book.jobs.exporting { return false }
+            if let book, book.jobs.exporting, await SyncQuestion.exporting(shownTitle, quits: false).ask(on: book.bookWindow) != 0, book.jobs.exporting { return false }
             // Before the session refuses edits: the page may have one to make.
             var may = await ClosingBooks.prepare(settle: { isLast in
                 if isLast { self.takesInput = false }
@@ -458,7 +449,7 @@ final class BookDocument: NSDocument {
 
     override func close() {
         for task in following { task.cancel() }
-        if let window = book?.window { for sheet in window.sheets { window.endSheet(sheet) } }
+        if let window = book?.bookWindow { for sheet in window.sheets { window.endSheet(sheet) } }
         super.close()
         if let book { book.closeWithDocument() } else { editing.end() }
         book = nil

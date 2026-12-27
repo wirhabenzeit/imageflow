@@ -133,7 +133,7 @@ extension BookWindowController {
         ])
         notices.onShow = { [weak self] notice in
             guard let self else { return }
-            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: notice.text,
+            NSAccessibility.post(element: bookWindow, notification: .announcementRequested, userInfo: [.announcement: notice.text,
                 .priority: (notice.isError ? NSAccessibilityPriorityLevel.high : .medium).rawValue])
         }
     }
@@ -191,7 +191,7 @@ extension BookWindowController {
         panel.canChooseDirectories = false
         panel.resolvesAliases = true
         panel.allowedContentTypes = isPhoto ? [.image] : UTType(filenameExtension: "md").map { [$0] } ?? []
-        panel.beginSheetModal(for: window) { [weak self] response in
+        panel.beginSheetModal(for: bookWindow) { [weak self] response in
             guard response == .OK, let path = panel.url?.path else { return }
             self?.importFile(path, isPhoto: isPhoto, spread: ask.spread, sheet: sheet, box: ask.box, page: ask.page.flatMap(PageSide.init))
         }

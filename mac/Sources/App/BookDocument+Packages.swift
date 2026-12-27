@@ -15,7 +15,7 @@ extension BookDocument {
                 guard await editing.drawings.showsTemplate(), !book.coordinator.isClosing else { return }
                 let count = build.imports.count
                 book.report((count == 0 ? "The template imports no packages." : "Rebuilt the template’s dependencies: \(count) import" + (count == 1 ? "" : "s") + " bundled into template/vendor.") + build.unwritten.map { " " + $0 }.joined())
-                await offerToRemoveInstalledPackages(from: book.window)
+                await offerToRemoveInstalledPackages(from: book.bookWindow)
             } catch {
                 guard !book.coordinator.isClosing else { return }
                 let words = error.localizedDescription
@@ -26,7 +26,7 @@ extension BookDocument {
                 alert.messageText = "The template’s dependencies could not be rebuilt."
                 alert.informativeText = words
                 alert.addButton(withTitle: "OK")
-                alert.beginSheetModal(for: book.window) { _ in }
+                alert.beginSheetModal(for: book.bookWindow) { _ in }
             }
         }
     }

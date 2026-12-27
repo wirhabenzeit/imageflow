@@ -184,7 +184,7 @@ final class DocumentTestControl {
                 document.save(to: document.fileURL!, ofType: document.fileType!, for: .saveOperation) { continuation.resume(returning: $0) }
             }
             return ["answer": problem.map { SavingBook.isNews($0) ? $0.localizedDescription : "cancelled" } ?? "saved"]
-        case "close": try document(command).book?.window.performClose(nil)
+        case "close": try document(command).book?.bookWindow.performClose(nil)
         case "press":
             let sheets = NSApp.windows.flatMap(\.sheets)
             // An alert that belongs to no window stands before all of them.
@@ -202,7 +202,7 @@ final class DocumentTestControl {
             }
         case "sheet":
             // The one on the book's window, drawn.
-            guard let attached = try document(command).book?.window.attachedSheet, let content = attached.contentView else { throw EditorError("No sheet") }
+            guard let attached = try document(command).book?.bookWindow.attachedSheet, let content = attached.contentView else { throw EditorError("No sheet") }
             if !text("path").isEmpty { try Self.draw(content, to: text("path")) }
             if let conflict = ConflictSheet.of(attached) {
                 return ["texts": conflict.state.texts, "buttons": conflict.state.buttonTitles, "chosen": conflict.state.chosenTitles]
@@ -223,16 +223,16 @@ final class DocumentTestControl {
             return window.words.merging(["sheets": (window.window?.sheets ?? []).map { Self.texts($0.contentView) }]) { $1 }
         case "copyPlace": UnsavedSheet.place = URL(fileURLWithPath: text("path"))
         case "front":
-            let window = try document(command).book!.window, before = NSApp.keyWindow?.title
+            let window = try document(command).book!.bookWindow, before = NSApp.keyWindow?.title
             window.makeKeyAndOrderFront(nil)
             return ["was": before ?? NSNull()]
         case "action":
-            let window = try document(command).book!.window, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
+            let window = try document(command).book!.bookWindow, item = NSMenuItem(title: "", action: Selector((text("action"))), keyEquivalent: "")
             guard offer(item, window) else { return ["enabled": false] }
             return ["enabled": true, "done": NSApp.sendAction(item.action!, to: target(item, window), from: item)]
         case "type":
             // As keys in a text field of the window do.
-            let window = try document(command).book!.window
+            let window = try document(command).book!.bookWindow
             if window.firstResponder as? NSTextView == nil {
                 let field = NSTextField(string: "")
                 window.contentView!.addSubview(field)
@@ -240,9 +240,9 @@ final class DocumentTestControl {
             }
             guard let editor = window.firstResponder as? NSTextView else { throw EditorError("No text field") }
             if !text("text").isEmpty { editor.insertText(text("text"), replacementRange: editor.selectedRange()) }
-        case "typed": return ["text": (try document(command).book!.window.firstResponder as? NSTextView)?.string ?? NSNull()]
+        case "typed": return ["text": (try document(command).book!.bookWindow.firstResponder as? NSTextView)?.string ?? NSNull()]
         case "endTyping":
-            let window = try document(command).book!.window, field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+            let window = try document(command).book!.bookWindow, field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
             window.makeFirstResponder(nil)
             field?.removeFromSuperview()
         case "agents":
@@ -333,7 +333,7 @@ final class DocumentTestControl {
             configuration.activates = !QuietChecks.isOn
             _ = try? await NSWorkspace.shared.open([URL(fileURLWithPath: text("path"))], withApplicationAt: Bundle.main.bundleURL, configuration: configuration)
         case "validate":
-            let window = try document(command).book!.window
+            let window = try document(command).book!.bookWindow
             var offers: [String: Any] = [:]
             for action in command["actions"] as? [String] ?? [] {
                 let item = NSMenuItem(title: "", action: Selector((action)), keyEquivalent: "")
@@ -384,7 +384,7 @@ final class DocumentTestControl {
         case "text": return try await textEditor(command)
         case "manage": return try await manageAssets(command)
         case "picture":
-            let window = try document(command).book!.window
+            let window = try document(command).book!.bookWindow
             try Self.picture(command["sheet"] as? Bool == true ? window.attachedSheet : window, text("path"), ofSheet: false)
         case "menus": return ["menus": Self.updated(NSApp.mainMenu).map { describe($0) }, "outside": Outside.opened, "dock": DockProgress.shown]
         case "agentStatus":
@@ -395,6 +395,7 @@ final class DocumentTestControl {
             // As a click does: `path` is the titles from the menu bar down.
             var items = Self.updated(NSApp.mainMenu), chosen: NSMenuItem?
             for title in command["path"] as? [String] ?? [] {
+                for one in items where !one.isSeparatorItem && one.submenu == nil { _ = isOffered(one) }
                 guard let next = items.first(where: { $0.title == title && !$0.isSeparatorItem }) else { throw EditorError("No menu item " + title) }
                 (chosen, items) = (next, Self.updated(next.submenu))
             }
@@ -407,21 +408,24 @@ final class DocumentTestControl {
     }
 
     /// As `NSApp.target(forAction:)` finds it for the key window, which there is none of while the screen is locked: the first in the window's responder chain
-    /// that has the command, then the document.
+    /// that has the command, then the window controller, then the document.
     private func target(_ item: NSMenuItem, _ window: NSWindow) -> AnyObject? {
+        guard let action = item.action else { return nil }
         var next: NSResponder? = window.firstResponder ?? window
-        while let one = next, !one.responds(to: item.action!) { next = one.nextResponder }
-        let target: AnyObject? = next ?? window.windowController?.document as AnyObject?
-        return target?.responds(to: item.action!) == true ? target : nil
+        while let one = next, !one.responds(to: action) { next = one.nextResponder }
+        if let next { return next }
+        if let controller = window.windowController, controller.responds(to: action) { return controller }
+        if let document = window.windowController?.document as AnyObject?, document.responds(to: action) { return document }
+        return nil
     }
     private static func updated(_ menu: NSMenu?) -> [NSMenuItem] {
         if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
         menu?.update()
         return menu?.items ?? []
     }
-    /// The window whose menu bar is shown, or the one that is in front of all.
+    /// The active window for menu dispatch, or the frontmost visible main-capable window when running in the background.
     private var menuWindow: NSWindow? {
-        NSApp.keyWindow ?? controller.books.lazy.compactMap { $0.book?.window as? BookDocumentWindow }.first { $0.menuBar === NSApp.mainMenu } ?? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain }
+        NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain } ?? controller.frontBook?.book?.bookWindow
     }
     private func menuTarget(_ item: NSMenuItem) -> AnyObject? {
         if let target = item.target { return target }
@@ -463,7 +467,7 @@ final class DocumentTestControl {
     private func state() async -> [String: Any] {
         var documents: [[String: Any]] = []
         for document in controller.books {
-            let window = document.book?.window, current = await document.session.current
+            let window = document.book?.bookWindow, current = await document.session.current
             documents.append([
                 "book": document.name, "path": document.fileURL?.path ?? "", "session": current.snapshot.folder.path, "title": window?.title ?? "",
                 "unsaved": current.hasUnsavedEdits, "problem": current.durability.problem.map { "\($0)" } ?? NSNull(),

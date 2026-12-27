@@ -6,17 +6,9 @@ import UniformTypeIdentifiers
 /// The window of a book document. `NSWindow` answers `undo:` with an undo manager, before the document is asked; here the document is.
 ///
 /// While text is typed, in a native field or in the page, both are about that text only, also when there is nothing to undo in it: a book edit is not taken back
-/// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the menu of a book has two commands that only this window has.
+/// from there. The editor view of the page answers `undo:` and `redo:` before the window is asked, so the Edit menu uses `undoBook:` / `redoBook:` via the responder chain.
 final class BookDocumentWindow: NSWindow {
-    /// The menu bar while this window is the main one: its commands belong to one window.
-    var menuBar: NSMenu?
-
     private var document: BookDocument? { windowController?.document as? BookDocument }
-
-    override func becomeMain() {
-        super.becomeMain()
-        if let menuBar { MainMenu.show(menuBar) }
-    }
 
     /// A field is being typed in from here on, or not any more.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
@@ -43,7 +35,19 @@ final class BookDocumentWindow: NSWindow {
     private func passOn(_ action: Selector, _ sender: Any?) -> Bool {
         // Only as the main window: a command sent to a book while another book's window has the keys is for this book.
         // The Book check's panel has no text of its own: there the command stays the book's.
-        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) { return key.tryToPerform(action, with: sender) }
+        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) {
+            if let text = key.firstResponder as? NSTextView {
+                let isUndo = action == Selector(("undo:"))
+                if isUndo { text.breakUndoCoalescing() }
+                if let manager = text.undoManager, isUndo ? manager.canUndo : manager.canRedo {
+                    if isUndo { manager.undo() } else { manager.redo() }
+                } else {
+                    NSSound.beep()
+                }
+                return true
+            }
+            return key.tryToPerform(action, with: sender)
+        }
         guard typingInPage else { return false }
         return NSApp.sendAction(action, to: firstResponder, from: sender)
     }
@@ -78,140 +82,25 @@ final class BookDocumentWindow: NSWindow {
         return isHistory(item.action) ? offersHistory(item) : super.validateUserInterfaceItem(item)
     }
     private func offersHistory(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if NSApp.keyWindow.map({ $0 !== self && !($0 is BookCheckPanel) }) ?? false || typingInPage {
-            (item as? NSMenuItem)?.title = item.action == #selector(undoBook(_:)) ? "Undo" : "Redo"
+        let isUndo = item.action == #selector(undoBook(_:))
+        if typingInPage {
+            (item as? NSMenuItem)?.title = isUndo ? "Undo" : "Redo"
             return true
         }
+        if isMainWindow, let key = NSApp.keyWindow, key !== self, !(key is BookCheckPanel) {
+            return Self.validateWindowUndo(key, item: item, isUndo: isUndo)
+        }
         guard let typing else { return document?.validateUserInterfaceItem(item) ?? false }
-        let (manager, isUndo) = (typing.undoManager, item.action == #selector(undoBook(_:)))
+        let manager = typing.undoManager
         (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
         return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
     }
-}
 
-/// Shows the dot as the session has it, also when AppKit sets it to what it believes itself.
-final class BookDocumentWindowController: NSWindowController {
-    override func setDocumentEdited(_ edited: Bool) {
-        super.setDocumentEdited((document as? BookDocument)?.hasUnsavedEdits ?? edited)
-    }
-    /// The book's title. The menu below it, with Rename and Move To, is about the file.
-    override func windowTitle(forDocumentDisplayName name: String) -> String { (document as? BookDocument)?.shownTitle ?? name }
-}
-
-enum DocumentMenu {
-    @MainActor
-    private static func fill(_ file: NSMenu, _ commands: [(String, Selector, String)]) {
-        for (index, (title, action, key)) in commands.enumerated() { file.insertItem(NSMenuItem(title: title, action: action, keyEquivalent: key), at: index) }
-    }
-    /// The first commands of File, with or without a book.
-    private static let starts = [("New Book…", #selector(DocumentAppDelegate.newBook(_:)), "n"), ("Open…", #selector(NSDocumentController.openDocument(_:)), "o")]
-    private static let close = ("Close", #selector(NSWindow.performClose(_:)), "w")
-
-    /// The document's commands, before the window's own in File.
-    @MainActor
-    static func addCommands(to menu: NSMenu, of book: BookWindowController) {
-        for item in menu.items.compactMap(\.submenu).flatMap(\.items) {
-            if item.action == Selector(("undo:")) { item.action = #selector(BookDocumentWindow.undoBook(_:)) }
-            if item.action == Selector(("redo:")) { item.action = #selector(BookDocumentWindow.redoBook(_:)) }
-        }
-        guard let file = menu.items.compactMap(\.submenu).first(where: { $0.title == "File" }) else { return }
-        file.insertItem(.separator(), at: 0)
-        let commands: [(String, Selector, String)] = [close, ("Save", #selector(NSDocument.save(_:)), "s"), ("Duplicate…", #selector(BookDocument.duplicateBook(_:)), "S"),
-                    ("Rename…", #selector(NSDocument.rename(_:)), ""), ("Move To…", #selector(NSDocument.move(_:)), ""), ("Show in Finder", #selector(BookDocument.showBookInFinder(_:)), "")]
-        fill(file, starts + commands)
-        file.insertItem(revert(), at: starts.count + commands.count)
-        file.insertItem(RecentsMenu.item(), at: starts.count)
-        file.insertItem(.separator(), at: starts.count + 1)
-        file.addItem(.separator())
-        file.addItem(withTitle: "Sync", action: nil, keyEquivalent: "").submenu = sync()
-        // After Edit, as in the Electron app; the messages about packages name this path.
-        let bookMenu = NSMenu(title: "Book"), template = NSMenu(title: "Template"), bookItem = MainMenu.item(bookMenu)
-        template.addItem(withTitle: "Rebuild Template Dependencies", action: #selector(BookDocument.rebuildTemplateDependencies(_:)), keyEquivalent: "")
-        template.addItem(withTitle: "Stop Trusting This Book’s Template…", action: #selector(BookDocument.stopTrustingTemplate(_:)), keyEquivalent: "")
-        bookMenu.addItem(withTitle: "Template", action: nil, keyEquivalent: "").submenu = template
-        book.installBookCommands(menu: bookMenu)
-        menu.insertItem(bookItem, at: (menu.items.firstIndex { $0.submenu?.title == "Edit" } ?? menu.items.count - 1) + 1)
-    }
-
-    @MainActor
-    private static func revert() -> NSMenuItem {
-        let menu = NSMenu(title: "Revert To"), item = NSMenuItem(title: "Revert To", action: nil, keyEquivalent: "")
-        menu.addItem(withTitle: "Last Opened…", action: #selector(BookDocument.revertToOpened(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Version on Disk", action: #selector(BookDocument.revertToDisk(_:)), keyEquivalent: "")
-        item.submenu = menu
-        return item
-    }
-
-    /// As the Electron app's.
-    @MainActor
-    private static func sync() -> NSMenu {
-        let menu = NSMenu(title: "Sync")
-        menu.addItem(withTitle: "Sync Now", action: #selector(BookDocument.syncNow(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Download Originals", action: #selector(BookDocument.downloadOriginals(_:)), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Start Syncing", action: #selector(BookDocument.startSyncing(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Stop Syncing on This Mac…", action: #selector(BookDocument.stopSyncing(_:)), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Set Up Sync…", action: #selector(DocumentAppDelegate.showSyncSettings(_:)), keyEquivalent: "")
-        return menu
-    }
-
-    /// A menu bar with only Edit: `MainMenu` adds the app's menu, Window and Help.
-    @MainActor
-    static func editBar() -> NSMenu {
-        let menu = NSMenu(), edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        MainMenu.add("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift], to: edit)
-        // The text's own, and the selected spread's while the list of spreads has the keys (`BookDocumentWindow`).
-        edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        edit.addItem(.separator())
-        menu.addItem(MainMenu.item(edit))
-        edit.addItem(MainMenu.item(find()))
-        return menu
-    }
-
-    /// Of a text that has a find bar: the window of a text (`MarkdownTextView`).
-    @MainActor
-    private static func find() -> NSMenu {
-        let menu = NSMenu(title: "Find")
-        for (title, action, key, modifiers) in [("Find…", .showFindInterface, "f", .command), ("Find and Replace…", .showReplaceInterface, "f", [.command, .option]), ("Find Next", .nextMatch, "g", .command),
-            ("Find Previous", .previousMatch, "g", [.command, .shift]), ("Use Selection for Find", .setSearchString, "", .command)] as [(String, NSTextFinder.Action, String, NSEvent.ModifierFlags)] {
-            MainMenu.add(title, #selector(NSResponder.performTextFinderAction(_:)), key, modifiers, to: menu).tag = action.rawValue
-        }
-        MainMenu.add("Jump to Selection", #selector(NSStandardKeyBindingResponding.centerSelectionInVisibleArea(_:)), "j", to: menu)
-        return menu
-    }
-
-    /// Set here, or AppKit adds one of its own to every menu bar.
-    @MainActor
-    static func addFullScreen(to view: NSMenu) {
-        if !view.items.isEmpty { view.addItem(.separator()) }
-        MainMenu.add("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command], to: view)
-    }
-
-    /// The menu bar while no book is open.
-    @MainActor
-    static func withoutBook() -> NSMenu {
-        let menu = editBar(), file = NSMenu(title: "File")
-        fill(file, starts + [close])
-        file.insertItem(RecentsMenu.item(), at: starts.count)
-        file.insertItem(.separator(), at: starts.count + 1)
-        file.addItem(.separator())
-        // A book that is only in the storage is found without another one open.
-        file.addItem(withTitle: "Manage Synced Books…", action: #selector(DocumentAppDelegate.showSyncedBooks(_:)), keyEquivalent: "")
-        menu.insertItem(MainMenu.item(file), at: 0)
-        // Of the window in front, as Settings.
-        let view = NSMenu(title: "View")
-        addFullScreen(to: view)
-        menu.addItem(MainMenu.item(view))
-        return menu
+    /// Validates Undo/Redo accurately against a non-document key window's active text view or undo manager.
+    static func validateWindowUndo(_ window: NSWindow, item: NSValidatedUserInterfaceItem, isUndo: Bool) -> Bool {
+        let manager = (window.firstResponder as? NSTextView)?.undoManager ?? window.undoManager
+        (item as? NSMenuItem)?.title = manager.map { isUndo ? $0.undoMenuItemTitle : $0.redoMenuItemTitle } ?? (isUndo ? "Undo" : "Redo")
+        return (isUndo ? manager?.canUndo : manager?.canRedo) ?? false
     }
 }
 
@@ -273,7 +162,7 @@ final class UnsavedSheet: UnsavedQuestions {
 
     /// The window, in front so that the question is seen.
     private func window() -> NSWindow? {
-        guard let window = document?.book?.window else { return nil }
+        guard let window = document?.book?.bookWindow else { return nil }
         document?.book?.trustQuestion.dismiss()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)

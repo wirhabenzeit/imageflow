@@ -9,7 +9,7 @@ import ImageFlowUI
 
 /// The app: each book is an `NSDocument` with a `BookSession`.
 @MainActor
-final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
+final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Only an engine with hidden pages: the templates of the books say in one what they declare.
     private let engine: any EditorEngine
     private let options: LaunchOptions
@@ -51,7 +51,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         } catch { Logs.failed("ImageFlow could not take over the settings of the other app", error) }
         if PanelPreferences.electron?.takeOver(from: launch.settings) == true { Logs.app("Taken over how the windows of the other app were") }
         settings.appearance.apply()
-        MainMenu.show(DocumentMenu.withoutBook())
+        MainMenu.install()
         do { pictures = try PictureLibraries.ofApp(launch, work: options.work) } catch { _ = controller.presentError(error) }
         if let pictures {
             sentPhotos = pictures.watchSent { [weak self] sent in Task { @MainActor in self?.take(sent) } }
@@ -87,7 +87,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         guard !controller.isQuitting else { return }
         if !BookJobs.automated { NSApp.activate(ignoringOtherApps: true) }
         if let book = controller.frontBook?.book {
-            book.window.makeKeyAndOrderFront(nil)
+            book.bookWindow.makeKeyAndOrderFront(nil)
             return book.take(sent: sent)
         }
         let alert = NSAlert()
@@ -126,6 +126,36 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private func welcomeIfEmpty() { if !controller.isOpening, controller.documents.isEmpty { showWelcome(nil) } }
 
     @objc func showSyncedBooks(_ sender: Any?) { syncedBooks.showWindow(sender) }
+
+    /// Fallback Undo/Redo for non-document windows (Settings, Welcome, Templates, sheets) when no book window is key/main.
+    @objc func undoBook(_ sender: Any?) {
+        guard let key = NSApp.keyWindow else { return NSSound.beep() }
+        if let text = key.firstResponder as? NSTextView {
+            text.breakUndoCoalescing()
+            if let manager = text.undoManager, manager.canUndo { manager.undo() } else { NSSound.beep() }
+        } else if let manager = key.undoManager, manager.canUndo {
+            manager.undo()
+        } else if !key.tryToPerform(Selector(("undo:")), with: sender) {
+            NSSound.beep()
+        }
+    }
+
+    @objc func redoBook(_ sender: Any?) {
+        guard let key = NSApp.keyWindow else { return NSSound.beep() }
+        if let text = key.firstResponder as? NSTextView {
+            if let manager = text.undoManager, manager.canRedo { manager.redo() } else { NSSound.beep() }
+        } else if let manager = key.undoManager, manager.canRedo {
+            manager.redo()
+        } else if !key.tryToPerform(Selector(("redo:")), with: sender) {
+            NSSound.beep()
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(undoBook(_:)) || item.action == #selector(redoBook(_:)) else { return true }
+        guard let key = NSApp.keyWindow else { return false }
+        return BookDocumentWindow.validateWindowUndo(key, item: item, isUndo: item.action == #selector(undoBook(_:)))
+    }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
 
@@ -186,7 +216,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         agents?.stop()
-        for document in controller.books { document.book?.close() }
+        for document in controller.books { document.book?.tearDown() }
         pictures?.stop()
         engine.stop()
         Logs.app("quit")

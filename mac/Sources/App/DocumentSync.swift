@@ -195,7 +195,7 @@ final class DocumentSync {
 
     /// Asks what is to be kept. `isNew`: something else than what the user has decided already.
     private func decide(_ divergence: SyncDivergence, isNew: Bool = false) {
-        guard conflicts == nil, !isAsking, let window = document?.book?.window, window.attachedSheet == nil else { return }
+        guard conflicts == nil, !isAsking, let window = document?.book?.bookWindow, window.attachedSheet == nil else { return }
         let sheet = ConflictSheet(choices?.carried(to: divergence) ?? ConflictChoices(divergence), isNew: isNew, names: nil)
         conflicts = sheet
         Task {
@@ -307,7 +307,7 @@ final class DocumentSync {
     private func isTrusted() async -> Bool { TemplateTrust(await session.approvals).isTrusted }
 
     /// The number of the button. The last one for a sheet that was taken down, and in a book whose window is gone.
-    private func ask(_ question: SyncQuestion) async -> Int { await question.ask(on: document?.book?.window) }
+    private func ask(_ question: SyncQuestion) async -> Int { await question.ask(on: document?.book?.bookWindow) }
 
     // MARK: Which book this is
 
@@ -373,11 +373,11 @@ final class DocumentSync {
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     /// Another view of the window has the focus, or none.
     func focusChanged() {
-        if let editor = document?.book?.window.firstResponder as? NSTextView, editor.isEditable { field.began(with: editor.string, at: Self.now) } else { field.ended() }
+        if let editor = document?.book?.bookWindow.firstResponder as? NSTextView, editor.isEditable { field.began(with: editor.string, at: Self.now) } else { field.ended() }
         lookAtField()
     }
     private func typed(in editor: NSTextView) {
-        guard let window = document?.book?.window, editor.window === window, window.firstResponder === editor else { return }
+        guard let window = document?.book?.bookWindow, editor.window === window, window.firstResponder === editor else { return }
         field.typed(editor.string, at: Self.now)
         lookAtField()
     }

@@ -25,7 +25,7 @@ extension BookDocument {
         }
     }
     private var isInConflict: Bool { if case .unresolvedConflict? = problem { true } else { false } }
-    private var window: NSWindow? { book?.window }
+    private var window: NSWindow? { book?.bookWindow }
     func attempt(_ body: @escaping @MainActor () async throws -> Void) {
         Task { do { try await body() } catch is CancellationError {} catch { if book != nil { present(error) } } }
     }

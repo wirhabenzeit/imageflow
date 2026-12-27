@@ -21,7 +21,7 @@ final class PointerTestControl {
     private var recorder: Timer?
 
     func run(_ command: [String: Any], _ book: BookWindowController) async -> [String: Any] {
-        guard let content = book.window.contentView, let frame = content.superview else { return ["error": "no window"] }
+        guard let content = book.bookWindow.contentView, let frame = content.superview else { return ["error": "no window"] }
         let point = { (pair: [Double]) in NSPoint(x: pair[0], y: frame.bounds.height - pair[1]) }
         let path = (command["path"] as? [[Double]] ?? []).filter { $0.count == 2 }.map(point)
         let kind = AssetKind(rawValue: command["kind"] as? String ?? "") ?? .photo
@@ -60,7 +60,7 @@ final class PointerTestControl {
                 pasteboard.writeObjects(writers)
             }
             let document = book.canvas.document
-            return await drag(PretendedDrag(pasteboard, in: book.window), along: path, cancel: command["cancel"] as? Bool == true, content) {
+            return await drag(PretendedDrag(pasteboard, in: book.bookWindow), along: path, cancel: command["cancel"] as? Bool == true, content) {
                 guard let drop = document.drop else { return NSNull() }
                 return ["sheet": drop.sheet, "box": drop.box.map { [$0.minX, $0.minY, $0.width, $0.height].map(Double.init) } ?? NSNull()] as [String: Any]
             }

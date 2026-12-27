@@ -22,7 +22,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         super.init()
         pane.willChange = { [weak self] next in
             guard let self, next == .hidden, self.hasFocus else { return }
-            self.book.window.makeFirstResponder(self.book.canvas)
+            self.book.bookWindow.makeFirstResponder(self.book.canvas)
         }
         pane.onMode = { [weak self] next in
             self?.list.compact = next == .compact
@@ -97,63 +97,6 @@ final class SidebarController: NSObject, NSMenuItemValidation {
         list.bookSettings.apply(state, revision: revision)
     }
 
-    /// Builds the View menu: each panel's Show/Hide item and a submenu of its three modes, Compact on ⌃⌥⌘ and
-    /// the same letter, the focus item and the zoom steps. The side panes' own toggles live in the window's
-    /// toolbar (`WindowToolbar`) and the assets' in the status bar; they call the same actions.
-    func installControls(menu: NSMenu) {
-        let view = NSMenu(title: "View")
-        let toggleItem = view.addItem(withTitle: "Hide Sidebar", action: #selector(toggle), keyEquivalent: "s")
-        toggleItem.keyEquivalentModifierMask = [.control, .command]
-        toggleItem.target = self
-        view.addItem(withTitle: "Sidebar", action: nil, keyEquivalent: "").submenu =
-            PanelPreferences.modeMenu("Sidebar", target: self, action: #selector(chooseMode(_:)), compactKey: "s")
-        book.inspector.installControls(menu: view)
-        let assetsItem = view.addItem(withTitle: "Hide Assets", action: #selector(BookWindowController.toggleAssetStrip),
-                                      keyEquivalent: "3")
-        assetsItem.keyEquivalentModifierMask = [.option, .command]
-        assetsItem.target = book
-        view.addItem(withTitle: "Assets", action: nil, keyEquivalent: "").submenu =
-            PanelPreferences.modeMenu("Assets", target: book, action: #selector(BookWindowController.chooseAssetsMode(_:)),
-                                      compactKey: "a")
-        view.addItem(.separator())
-        let focusItem = view.addItem(withTitle: "Focus Sidebar", action: #selector(focus), keyEquivalent: "1")
-        focusItem.target = self
-        view.addItem(.separator())
-        book.canvasShows.installItems(in: view)
-        let zoomOutItem = view.addItem(withTitle: "Zoom Out", action: #selector(WorkspaceShell.zoomOut),
-                                       keyEquivalent: "-")
-        zoomOutItem.keyEquivalentModifierMask = [.command]
-        zoomOutItem.target = book.windowToolbar
-        let zoomInItem = view.addItem(withTitle: "Zoom In", action: #selector(WorkspaceShell.zoomIn),
-                                      keyEquivalent: "+")
-        zoomInItem.keyEquivalentModifierMask = [.command]
-        zoomInItem.target = book.windowToolbar
-        // The same key without Shift, where + needs it.
-        let zoomInKey = view.addItem(withTitle: "Zoom In", action: #selector(WorkspaceShell.zoomIn), keyEquivalent: "=")
-        zoomInKey.keyEquivalentModifierMask = [.command]
-        zoomInKey.target = book.windowToolbar
-        // The characters themselves: AppKit would move them to other keys of keyboards where they need Shift (⌘! on a Swiss one).
-        for item in [zoomInItem, zoomInKey] { item.allowsAutomaticKeyEquivalentLocalization = false }
-        (zoomInKey.isHidden, zoomInKey.allowsKeyEquivalentWhenHidden) = (true, true)
-        // 100% is the book's printed size on this display (⌘0); Zoom to Fit is ⌘9, as in the Electron app.
-        let actualItem = view.addItem(withTitle: "Actual Size", action: #selector(WorkspaceShell.zoomActualSize),
-                                      keyEquivalent: "0")
-        actualItem.keyEquivalentModifierMask = [.command]
-        actualItem.target = book.windowToolbar
-        let fitItem = view.addItem(withTitle: "Zoom to Fit", action: #selector(BookWindowController.resetZoomToFit),
-                                   keyEquivalent: "9")
-        fitItem.keyEquivalentModifierMask = [.command]
-        fitItem.target = book
-        view.addItem(.separator())
-        let focusModeItem = view.addItem(withTitle: "Focus Mode", action: #selector(BookWindowController.toggleFocusMode),
-                                         keyEquivalent: "0")
-        focusModeItem.keyEquivalentModifierMask = [.option, .command]
-        focusModeItem.target = book
-        book.installPresentation(menu: view)
-        DocumentMenu.addFullScreen(to: view)
-        menu.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = view
-    }
-
     // MARK: - Modes
 
     var mode: PanelMode { pane.mode }
@@ -170,10 +113,12 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(chooseMode(_:)) {
+        if menuItem.action == #selector(chooseMode(_:)) || menuItem.action == #selector(BookWindowController.chooseSidebarModeAction(_:)) {
             menuItem.state = menuItem.representedObject as? String == mode.rawValue ? .on : .off
         }
-        if menuItem.action == #selector(toggle) { menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar" }
+        if menuItem.action == #selector(toggle) || menuItem.action == #selector(BookWindowController.toggleSidebarAction(_:)) {
+            menuItem.title = mode == .hidden ? "Show Sidebar" : "Hide Sidebar"
+        }
         return true
     }
 
@@ -185,7 +130,7 @@ final class SidebarController: NSObject, NSMenuItemValidation {
     }
 
     var hasFocus: Bool {
-        (book.window.firstResponder as? NSView)?.isDescendant(of: list) == true
+        (book.bookWindow.firstResponder as? NSView)?.isDescendant(of: list) == true
     }
 
     @objc func focus() {

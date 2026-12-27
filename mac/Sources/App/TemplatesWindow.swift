@@ -28,12 +28,14 @@ final class TemplatesWindow: NSWindowController {
         templates.onChange { [weak self] in self?.show() }
         sync.onChange { [weak self] in self?.showSync() }
         showSync()
-        let host = NSHostingView(rootView: TemplatesContentView(state: state))
+        let host = NSHostingController(rootView: TemplatesContentView(state: state))
         host.sizingOptions = []
         // The toolbar and the search field are the view's.
         host.sceneBridgingOptions = [.toolbars]
-        window.contentView = host
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 860, height: 600))
         window.center()
+        if !BookJobs.automated { windowFrameAutosaveName = "TemplatesWindow" }
         QuietChecks.keepBack(window)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

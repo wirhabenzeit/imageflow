@@ -610,7 +610,7 @@ private final class LayoutCardView: NSView {
 
     override func layout() {
         super.layout()
-        needsDisplay = true
+        if isSelected || isPressed { needsDisplay = true }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -628,25 +628,83 @@ private final class LayoutCardView: NSView {
     }
 }
 
-/// The rendered preview of one layout, drawn aspect-fitted so a stale or missing ratio never distorts
-/// the artwork, over a quiet placeholder while the batch renders.
+/// The rendered preview of one layout, composited by a GPU `CALayer` aspect-fitted so a stale or missing ratio
+/// never distorts the artwork, over a quiet placeholder while the batch renders.
 private final class LayoutPreviewView: NSView {
+    private let imageLayer = CALayer()
+    private static let noActions: [String: CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+        "contents": NSNull(), "opacity": NSNull(), "hidden": NSNull(),
+        "borderColor": NSNull(),
+    ]
+
     var image: CGImage? {
-        didSet { if oldValue !== image { needsDisplay = true } }
+        didSet {
+            guard oldValue !== image else { return }
+            syncLayer()
+            needsDisplay = image == nil && !isEmpty
+        }
     }
     /// Nothing is drawn, instead of the placeholder.
     var isEmpty = false {
-        didSet { if oldValue != isEmpty { needsDisplay = true } }
+        didSet {
+            guard oldValue != isEmpty else { return }
+            syncLayer()
+            needsDisplay = image == nil
+        }
     }
     /// How opaque the artwork draws: dimmed choices paint at a fraction.
     var imageFraction: CGFloat = 1 {
-        didSet { if oldValue != imageFraction { needsDisplay = true } }
+        didSet {
+            guard oldValue != imageFraction else { return }
+            imageLayer.opacity = Float(imageFraction)
+        }
     }
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        imageLayer.actions = Self.noActions
+        imageLayer.contentsGravity = .resize
+        imageLayer.cornerRadius = 3
+        imageLayer.masksToBounds = true
+        imageLayer.borderWidth = 0.5
+        imageLayer.minificationFilter = .trilinear
+        imageLayer.magnificationFilter = .linear
+        imageLayer.isHidden = true
+        layer?.addSublayer(imageLayer)
+        updateBorderColor()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+        updateBorderColor()
+        if image == nil { needsDisplay = true }
+    }
+
+    override func layout() {
+        super.layout()
+        syncLayer()
+    }
+
+    private func updateBorderColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            imageLayer.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    private func syncLayer() {
+        if let image {
+            imageLayer.frame = pictureRect
+            imageLayer.contents = image
+            imageLayer.opacity = Float(imageFraction)
+            imageLayer.isHidden = false
+        } else {
+            imageLayer.isHidden = true
+            imageLayer.contents = nil
+        }
     }
 
     /// Where the layout is drawn in here.
@@ -654,18 +712,27 @@ private final class LayoutPreviewView: NSView {
 
     override func draw(_ rect: NSRect) {
         if image == nil, isEmpty { return }
+        if let image {
+            // On-screen images are composited by `imageLayer`; only off-screen bitmap captures paint here.
+            guard NSGraphicsContext.current?.isDrawingToScreen == false else { return }
+            let place = pictureRect, shape = NSBezierPath(roundedRect: place, xRadius: 3, yRadius: 3)
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            NSImage(cgImage: image, size: place.size).draw(in: place, from: .zero, operation: .sourceOver, fraction: imageFraction, respectFlipped: true,
+                                                           hints: [.interpolation: NSImageInterpolation.high])
+            NSColor.separatorColor.setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            return
+        }
         let place = pictureRect, shape = NSBezierPath(roundedRect: place, xRadius: 3, yRadius: 3)
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
-        if let image {
-            NSImage(cgImage: image, size: place.size).draw(in: place, from: .zero, operation: .sourceOver, fraction: imageFraction, respectFlipped: true,
-                                                           hints: [.interpolation: NSImageInterpolation.high])
-        } else {
-            NSColor.quaternarySystemFill.setFill()
-            place.fill(using: .sourceOver)
-            if let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil) {
-                drawSymbol(symbol, color: .tertiaryLabelColor, in: NSRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20))
-            }
+        NSColor.quaternarySystemFill.setFill()
+        place.fill(using: .sourceOver)
+        if let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil) {
+            drawSymbol(symbol, color: .tertiaryLabelColor, in: NSRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20))
         }
         // Inside the clip half of the line shows: a hairline.
         NSColor.separatorColor.setStroke()

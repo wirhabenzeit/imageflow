@@ -1,3 +1,4 @@
+#if !IMAGEFLOW_RELEASE
 import AppKit
 
 /// What the window server shows of a window of this app, for checks. Apps may take that of their own windows without the permission for screen recording,
@@ -12,3 +13,4 @@ enum WindowPicture {
         take?(bounds, CGWindowListOption.optionIncludingWindow.rawValue, CGWindowID(window.windowNumber), options.rawValue)?.takeRetainedValue()
     }
 }
+#endif

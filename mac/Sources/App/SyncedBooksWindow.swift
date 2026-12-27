@@ -22,10 +22,12 @@ final class SyncedBooksWindow: NSWindowController, NSWindowDelegate {
         state.onShowSettings = { NSApp.sendAction(#selector(DocumentAppDelegate.showSyncSettings(_:)), to: nil, from: nil) }
         state.onCleanUp = { [weak self] in self?.clean() }
         state.onPerform = { [weak self] action, id in _ = self?.perform(action, id) }
-        let host = NSHostingView(rootView: SyncedBooksContentView(state: state))
+        let host = NSHostingController(rootView: SyncedBooksContentView(state: state))
         host.sizingOptions = []
-        window.contentView = host
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 760, height: 460))
         window.center()
+        if !BookJobs.automated { windowFrameAutosaveName = "SyncedBooksWindow" }
         books.onChange { [weak self] in self?.show() }
         books.app.onChange { [weak self] in if self?.window?.isVisible == true { self?.books.refresh() } }
     }
