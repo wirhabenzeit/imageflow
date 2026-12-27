@@ -20,6 +20,7 @@ const api: DesktopApi = {
   onUpdateChanged: (listener) => listen(channels.updateChanged, listener),
   checkUpdates: () => ipcRenderer.invoke(channels.checkUpdates),
   restartUpdate: () => ipcRenderer.invoke(channels.restartUpdate),
+  downloadUpdate: () => ipcRenderer.invoke(channels.downloadUpdate),
   dismissUpdate: () => ipcRenderer.invoke(channels.dismissUpdate),
   // Acknowledge at once so main can tell a slow save from a hung renderer, then answer when the save queue drains.
   onPrepareQuit: (listener) => listen<string>(channels.prepareQuit, (id) => { ipcRenderer.send(channels.prepareQuitAck, id); void Promise.resolve().then(listener).then((allowed) => ipcRenderer.send(channels.prepareQuitReply, id, allowed), () => ipcRenderer.send(channels.prepareQuitReply, id, false)); }),

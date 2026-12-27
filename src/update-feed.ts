@@ -110,6 +110,22 @@ export function selectNativeUpdate(value: unknown, channel: UpdateChannel, platf
   return systemIsAtLeast(system, release.minimumSystemVersion) ? { kind: 'update', release } : { kind: 'needsSystem', version: release.version, minimumSystemVersion: release.minimumSystemVersion };
 }
 
+/** The oldest macOS of the first native releases. The released Electron apps have it built in. */
+const handoverSystem = '15.0';
+/** Whether the native app runs on such a Mac at all: macOS 15 on Apple silicon. No other one asks for its feed. */
+export const runsNativeApp = (platform: string, system: string) => platform === 'darwin-arm64' && systemIsAtLeast(system, handoverSystem);
+/**
+ * The native release that the Electron app `installed` hands over to, by the HANDOVER.json of its channel. None for a feed that is empty, malformed or of another channel, for a
+ * release that is not later, and for one that needs a later macOS: then the Electron app's own feed decides, as if there were no native one.
+ */
+export function selectHandover(value: unknown, channel: UpdateChannel, platform: string, installed: string, system: string): NativeUpdateRelease | null {
+  if (!runsNativeApp(platform, system)) return null;
+  try {
+    const choice = selectNativeUpdate(value, channel, platform, installed, system);
+    return choice.kind === 'update' ? choice.release : null;
+  } catch { return null; }
+}
+
 /** The releases that have a native build, and what each says of it, by version. One whose ZIP is another than that stops the publication, as in `buildUpdateFeeds`. */
 export function buildNativeUpdateFeeds(releases: PublishedRelease[], assets: Map<string, NativeUpdateAsset>, repo = 'wirhabenzeit/imageflow') {
   // Everything but the names of the assets is decided there.
@@ -128,6 +144,15 @@ export function buildNativeUpdateFeeds(releases: PublishedRelease[], assets: Map
     return { schemaVersion: 1, channel, platform: 'darwin-arm64', release: head ? found.get(head)! : null };
   };
   return { stable: feed('stable'), beta: feed('beta'), releases: [...found.values()] };
+}
+/**
+ * What the Electron app reads (HANDOVER.json) instead of the head of `channel`: the newest of the native `releases` that every Mac which asks can run. A later one that needs a
+ * later macOS does not hide it; from there the native app updates itself.
+ */
+export function buildHandoverFeed(releases: NativeUpdateRelease[], channel: UpdateChannel): NativeUpdateFeed {
+  const [release = null] = releases.filter(({ version, minimumSystemVersion }) => (channel === 'beta' || releaseChannel(version) === 'stable') && systemIsAtLeast(handoverSystem, minimumSystemVersion))
+    .sort((a, b) => semver.rcompare(a.version, b.version));
+  return { schemaVersion: 1, channel, platform: 'darwin-arm64', release };
 }
 
 const escapeXML = (text: string) => text.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);

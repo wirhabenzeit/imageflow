@@ -36,7 +36,7 @@ export function photoPreviewUrl(summary: Pick<ProjectSummary, 'id' | 'photos'>, 
 }
 
 export const channels = {
-  updateState: 'app:update-state', updateChanged: 'app:update-changed', checkUpdates: 'app:check-updates', restartUpdate: 'app:restart-update', dismissUpdate: 'app:dismiss-update',
+  updateState: 'app:update-state', updateChanged: 'app:update-changed', checkUpdates: 'app:check-updates', restartUpdate: 'app:restart-update', dismissUpdate: 'app:dismiss-update', downloadUpdate: 'app:download-update',
   prepareQuit: 'app:prepare-quit', prepareQuitAck: 'app:prepare-quit-ack', prepareQuitReply: 'app:prepare-quit-reply', cancelQuit: 'app:cancel-quit',
   contextMenu: 'app:context-menu', popupMenu: 'app:popup-menu', documentProxy: 'document:proxy', toolbarDragRegions: 'document:toolbar-drag-regions', minimumSize: 'document:minimum-size', presentation: 'document:presentation', dragSources: 'document:drag-sources', fileIcons: 'document:file-icons',
   showMarkdown: 'markdown:open', markdownAction: 'markdown:action', markdownChanged: 'markdown:changed', markdownPrepareClose: 'markdown:prepare-close',
@@ -411,6 +411,8 @@ export type DesktopApi = {
   checkUpdates(): Promise<void>;
   restartUpdate(): Promise<void>;
   dismissUpdate(): Promise<void>;
+  /** Opens the page to download ImageFlow from, for an update that has to be installed by hand (UpdateState.byHand). */
+  downloadUpdate(): Promise<void>;
   onPrepareQuit(listener: () => boolean | Promise<boolean>): () => void;
   onCancelQuit(listener: () => void): () => void;
   showMarkdown(request: { id: string } | { name: string }): Promise<Result<void>>;

@@ -67,7 +67,7 @@ test('native installer receives an versioned server-mode payload only after chan
   const request = (async (input: string) => {
     requested.push(input); return new Response(JSON.stringify(input.endsWith('RELEASES.json') ? feed(release) : release));
   }) as typeof fetch;
-  const options = { baseURL, channel: 'beta' as const, platform: 'darwin-arm64', installed: '1.0.0-beta.1', request,
+  const options = { baseURL, channel: 'beta' as const, platform: 'darwin-arm64', installed: '1.0.0-beta.1', system: '14.8.3', request,
     current: () => { calls.push('current'); }, native: { setFeedURL: (value: unknown) => { calls.push(value); }, checkForUpdates: () => { calls.push('native check'); } } };
   await checkUpdateFeed(options);
   assert.deepEqual(requested, [baseURL + '/beta/darwin-arm64/RELEASES.json', url]);
@@ -82,7 +82,7 @@ test('offline, oversized and changed metadata fail before installation', async (
   await assert.rejects(readUpdateJSON('https://example.invalid', (async () => new Response('', { status: 503 })) as typeof fetch), /HTTP 503/);
   await assert.rejects(readUpdateJSON('https://example.invalid', (async () => new Response('x'.repeat(65537))) as typeof fetch), /64 KiB/);
   const release = buildUpdateFeeds([version('1.0.0')]).beta.release!;
-  await assert.rejects(checkUpdateFeed({ baseURL: 'https://example.invalid', channel: 'beta', platform: 'darwin-arm64', installed: '0.9.0',
+  await assert.rejects(checkUpdateFeed({ baseURL: 'https://example.invalid', channel: 'beta', platform: 'darwin-arm64', installed: '0.9.0', system: '14.8.3',
     request: (async (input: string) => new Response(JSON.stringify(input.endsWith('RELEASES.json') ? feed(release) : { ...release, sha256: 'b'.repeat(64) }))) as typeof fetch,
     current: () => assert.fail('Unexpected no-update result'), native: { setFeedURL: () => assert.fail('Unexpected installation'), checkForUpdates: () => assert.fail('Unexpected check') } }), /metadata changed/);
 });

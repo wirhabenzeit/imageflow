@@ -1,5 +1,9 @@
 import type { UpdateState } from '../src/updates';
 
+/** Has the disk image of every release, native betas too. The button of the website has only the Electron app's until it is changed (docs/development/native-release.md). */
+export const downloadPage = 'https://github.com/wirhabenzeit/imageflow/releases';
+export const handoverFailed = 'The new version of ImageFlow could not be installed. Try again, or download it and replace this app in Applications.';
+
 export interface UpdateDriver {
   // Initialization configures the public feed and starts its first check.
   initialize(): void | Promise<void>;
@@ -16,6 +20,7 @@ export class AppUpdater {
   private timer?: ReturnType<typeof setInterval>;
   private restarting = false;
   private automatic = false;
+  private handover = false;
   constructor(private options: {
     driver: UpdateDriver;
     unavailable?: string;
@@ -52,6 +57,7 @@ export class AppUpdater {
   check() {
     if (!this.eligible) { this.manualRequested = true; return; }
     if (this.options.unavailable || ['checking', 'downloading', 'ready'].includes(this.state.status)) return;
+    this.handover = false;
     this.publish({ status: 'checking' });
     try {
       const task = !this.initialized ? this.options.driver.initialize() : this.options.driver.check();
@@ -59,13 +65,15 @@ export class AppUpdater {
       void Promise.resolve(task).catch((error) => this.failed(error));
     } catch (error) { this.failed(error); }
   }
+  /** What Squirrel is given in this check is the native app. */
+  handingOver() { this.handover = true; }
   available() { if (this.state.status !== 'ready') this.publish({ status: 'downloading' }); }
   current() { if (this.state.status !== 'ready') this.publish({ status: 'current' }); }
   downloaded(release?: string) { this.publish({ status: 'ready', release }); }
   dismissNotice() { if (this.state.status === 'ready') this.publish({ ...this.state, dismissed: true }); }
   failed(error: unknown) {
     console.warn('ImageFlow update check failed', error);
-    if (this.state.status !== 'ready') this.publish({ status: 'error', message: 'Could not check for updates. Check your internet connection and try again.' });
+    if (this.state.status !== 'ready') this.publish(this.handover ? { status: 'error', message: handoverFailed, byHand: true } : { status: 'error', message: 'Could not check for updates. Check your internet connection and try again.' });
   }
   restart() {
     if (this.state.status !== 'ready' || this.restarting) return;
