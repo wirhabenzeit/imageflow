@@ -773,7 +773,7 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
       // A proxy that is not there but for the allowed origins; WebRTC only through it; nothing printed, unless the
       // page is there for that, so that window.print() opens no dialog over the app (a page to be printed is
       // sandboxed against it by what it is answered with, CEFHiddenPages.swift).
-      if (!IFHPPrefer(context, @"proxy", page->_delegate.proxy) ||
+      if (!gOutsideClosed || !IFHPPrefer(context, @"proxy", page->_delegate.proxy) ||
           !IFHPPrefer(context, @"webrtc.ip_handling_policy", @"disable_non_proxied_udp") ||
           !IFHPPrefer(context, @"printing.enabled", page->_delegate.printing ? @YES : @NO)) {
         page->_delegate.gone(@"failed", @"The page's restrictions could not be set.");

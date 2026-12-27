@@ -114,6 +114,18 @@ A browser is created once its context is ready, so an editor may be closed befor
 What stays open: on a Mac with a proxy of its own the
 rules are a PAC script, which knows hosts but neither ports nor schemes, and Chromium never sends connections to this Mac itself through a proxy then.
 
+#### What Chromium asks for itself
+
+Chromium also contacts Google of its own accord: for updates of its components, the time, what a form's fields mean (it sends hashes of them) and whether its AI features may be shown.
+None of that passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
+
+- **At its source**: each such feature is switched off, by a command line switch, a feature name or a default preference.
+- **At the network**: the global request context goes through the proxy that is not there, so what a later Chromium adds goes nowhere either. Chromium asks for the time before CEF lets
+  the app set a proxy, so the same preference is written into the profile, a new temporary folder, before CEF starts. If the proxy cannot be set, the app creates no page at all.
+
+The contexts of the pages have their own proxy rules, so the sites the user trusts are still reached. `checks/template-trust.mjs` reads Chromium's net log of a session and fails if a request, a DNS lookup or
+a connection goes to a host no book asked for. The log may still name `2001:4860:4860::8888`: Chromium asks the system for a route there to see whether there is IPv6, and sends nothing.
+
 `checks/sandbox.mjs` fails if the app loses the sandbox or one of those refusals. The content security policy comes with
 scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused.
 
@@ -441,10 +453,12 @@ file number and the time it was created or, where that is not known, its size an
 
 *Copy into Book…* and *Copy All into Book…* (`BookEditing+Copies.swift`, `BookCopies`, after `collectSources` of `desktop/source-actions.ts`) copy the originals of linked files into the book's folder; photos of Lightroom Classic and Photos are made by their app in full size.
 
-- **It always asks first**, also while something is away or still loading. The question, and the answer afterwards, name the texts and files whose original is away: of those the book's own copy (`mirror/`) is taken, which may be older.
+- **It always asks first**. The question, and the answer afterwards, name the texts and files whose original is away: of those the book's own copy (`mirror/`) is taken, which may be older.
 - **A text that is written meanwhile** is copied as it is at the end. The photos are copied first, which can take minutes; then the texts are saved in their editors, which take no keys until the book has the copies, and just before the edit each text and file is compared with its copy
   (`BookSession.areCurrent`) and copied anew if it differs.
-- Nothing is made if one original is missing. A photo that its library cannot make stays where it is, and the answer names it.
+- **What cannot be read is said first** (`OpenBookPictures.unreachable`, by the rules of the copying itself): instead of the question a sheet (`UnreachableCopiesView`) says how many originals are away and where they are, by library and folder, with a few of the names; *Copy List* puts all of them
+  on the pasteboard. *Locate Folder…* looks for them, and *Copy the Other …* goes on to the question with the rest.
+- Nothing is made if an original goes away after that. A photo that its library cannot make stays where it is, and the answer names it.
 - The copies come into the folder as those of an import do: with the record that a crash is cleaned up by, and then one `relocate_sources`. That is refused, and the copies are taken out, if a source was located or replaced meanwhile.
 - **It is no step of Undo**, as in Electron, and the question before it says so. The originals are only read.
 
@@ -972,6 +986,7 @@ an export, which closes the page.
 
 - **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is
   never answered from an earlier one.
+- **The cover is checked too**, in a page of its own (`?view=cover-check`), and its findings are added to the report (`withCover` in `src/check-report.ts`).
 - **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`SwiftPages`): the contents of the
   book's documents, the stamps of its other files, and how often what is outside the book was read again (pictures and previews, linked files, the sites the template
   may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
@@ -1985,6 +2000,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 | `SyncConnection` | The storage of a setting, or why there is none. |
 | `SyncWords`, `SyncOffers` | A `BookSyncStatus` as label, tooltip and what a click does; which commands File → Sync offers. |
 | `ConflictChoices`, `ConflictWords` | What is chosen for a divergence: a side for each conflict, by name; and what the sheet says. |
+| `ConflictNames` (`BookCore/Merge`) | Where a conflict is, as the sheet says it: page numbers and the sidebar's name of a sheet, the template's label of a field or box, an asset's name. A sheet or asset that only another version has is named by that version, and one that none has by its ID. The agents' tool and the merge keep the names of the files (`MergeConflict.location`), as Electron shows them. |
 | `ConflictResolver` | Carries out a decision about a divergence, and keeps it while it cannot be. No AppKit: the sheet and the agents' `resolve_sync_conflicts` both decide through it, never at the same time. |
 | `SyncQuestion` | What is asked before a book is stopped, deleted from the storage or started anew, and when it does not open. |
 | `BookList`, `StorageWords` | The rows of Synced Books; sizes and the clean-up plan in words. |

@@ -28,6 +28,11 @@ final class CopyTurn: @unchecked Sendable {
 /// Copy into Book… (`collectSources` of desktop/source-actions.ts): originals that are outside the book are copied into its folder, and the book then has the copies. It is no step of Undo, as in
 /// the Electron app: the originals stay where they are, and Locate… can go back to one.
 extension BookEditing {
+    /// Which of these originals cannot be read now, so that no copy of them is offered.
+    func unreachable(of keys: [String]) async -> [UnreachableOriginal] {
+        guard let pictures else { return [] }
+        return await pictures.unreachable(of: Set(keys), in: await session.current.snapshot)
+    }
     /// `keys`: as `photo:<id>`; nil for all. Returns what came of it, in words; nil when the user ended it, and then nothing has changed.
     func copyIntoBook(_ keys: [String]?) async throws -> String? {
         guard let pictures else { throw SourceFailure(errorDescription: Self.unsupported) }
@@ -50,7 +55,11 @@ extension BookEditing {
             await pictures.copies(of: keys.map(Set.init), in: book, into: folder) { done, total in Task { @MainActor in if let self, self.copying === turn { self.onCopied?((done, total, .preparing)) } } }
         }
         guard !turn.isCancelled else { return nil }
-        guard copies.missing.isEmpty else { throw SourceFailure(errorDescription: "Cannot include all assets. Locate or restore: " + copies.missing.joined(separator: ", ")) }
+        // The window asks before it copies (`unreachable`): these went away since.
+        if let first = copies.missing.first {
+            throw SourceFailure(errorDescription: copies.missing.count == 1 ? "The original of “\(first.name)” cannot be read right now. Nothing was copied."
+                : "\(copies.missing.count.formatted()) originals cannot be read right now, “\(first.name)” among them. Nothing was copied.")
+        }
         let unproduced = copies.unproduced.isEmpty ? nil : copies.unproduced.count == 1 ? copies.unproduced[0] + " could not be copied: its source could not produce the original."
             : "\(copies.unproduced.count) photos could not be copied: their source could not produce the originals (" + copies.unproduced.joined(separator: ", ") + ")."
         guard !copies.items.isEmpty else {

@@ -1,6 +1,6 @@
 import { assetUsage } from './asset-usage';
 import type { AuthoringDiagnostic } from './authoring';
-import { awayDiagnostics, takeAway } from './away-originals';
+import { awayDiagnostics, takeAway, withoutReported } from './away-originals';
 import type { Issue, LayoutFailure, RenderStatus } from './desktop';
 import type { Project, RenderProject } from './project';
 import type { SourceStatus } from './source-locations';
@@ -85,6 +85,15 @@ export function declarationDiagnostics(issues: readonly { path: string; message:
     suggestion: path === 'id' ? 'Use the template ID that project.json names, or, for a fork with an ID of its own, name that template as basedOn: { id, version }.'
       : 'Change the declaration at ' + (path || 'the template root') + ' in the default export of template/index.tsx so it satisfies the template API.',
   }));
+}
+
+/** What the page that drew the exterior cover alone (`view=cover-check`) found. */
+export type CoverStatus = Pick<ReadyStatus, 'state' | 'errors' | 'warnings'> | { state: 'error'; message: string };
+/** The findings of the content and of its cover, as `check_book` joins them for both. A cover that could not be drawn is an error on it. */
+export function withCover(status: RenderStatus, cover: CoverStatus): RenderStatus {
+  if (status.state !== 'ready') return status;
+  const found = cover.state === 'ready' ? cover : { errors: [{ message: cover.message, code: 'render-failed', cover: true as const, where: 'Cover' }], warnings: [] };
+  return { ...status, errors: [...status.errors, ...found.errors], warnings: withoutReported([...status.warnings, ...found.warnings], found.errors) };
 }
 
 export type CheckReport = { state: 'ready' | 'error'; diagnostics: AuthoringDiagnostic[]; pages?: number };

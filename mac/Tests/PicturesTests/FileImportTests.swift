@@ -140,7 +140,7 @@ final class FileImportTests: PicturesTestCase {
         let all = await copies(nil)
         XCTAssertEqual(all.items.map(\.key).sorted(), ["markdown:away", "markdown:n", "photo:linked", "photo:p1"])
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, $0.name) }), ["markdown:away": "away.md", "markdown:n": "n.md", "photo:linked": "a ü-.jpg", "photo:p1": "IMG_1.jpg"])
-        XCTAssertEqual(all.missing + all.unproduced, [])
+        XCTAssertEqual(all.missing.map(\.name) + all.unproduced, [])
         XCTAssertEqual(all.items.filter(\.isOwnCopy).map(\.key), ["markdown:away"])
         let contents = try Dictionary(uniqueKeysWithValues: all.items.map { ($0.key, try Data(contentsOf: $0.file)) })
         XCTAssertEqual(contents["photo:linked"], red)
@@ -149,7 +149,7 @@ final class FileImportTests: PicturesTestCase {
         XCTAssertTrue(PicturePreview.isWhole(try XCTUnwrap(contents["photo:p1"])))
         // One that is nowhere: nothing is made.
         let before = library.imageRequests.count, none = await copies(nil, mirrored: false)
-        XCTAssertEqual(none.missing, ["away.md"])
+        XCTAssertEqual(none.missing.map(\.name), ["away.md"])
         XCTAssertEqual(library.imageRequests.count, before)
         let one = await copies(["markdown:n"], mirrored: false)
         XCTAssertEqual(one.items.map(\.key), ["markdown:n"])

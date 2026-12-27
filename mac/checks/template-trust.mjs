@@ -1,6 +1,7 @@
 // Whether to trust the template of a book (ADR 0006): the app asks once, keeps the answer and holds the pages of the template to it. The template of the check asks two sites for something wherever it is drawn, a server of the check's own on this Mac that counts who gets
 // through. The app is told to take the security policies off its pages, and to serve them a script for workers (`IMAGEFLOW_TEST_PROBE`): what is refused is refused by its filter. Besides `fetch` the template tries every other way out,
 // of which the app's request filter hears only some. Names that are looked up are read from Chromium's own log.
+// Nor does Chromium ask for anything itself (Outside.inc): its log names every request, also of those that would get nowhere here.
 // Nothing here reaches the internet: no other name is resolved.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/template-trust.mjs
 import assert from 'node:assert/strict';
@@ -113,7 +114,7 @@ for (const site of ['${site}', '${other}']) {
     const work = join(root, 'work ' + name), log = [], waiting = new Map();
     await mkdir(work);
     const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', work, '--user-data', data,
-      '--use-mock-keychain', '--log-net-log=' + join(root, 'net ' + name + '.json'), '--disable-background-networking', '--ignore-certificate-errors', '--disable-features=LocalNetworkAccessChecks', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE broadcasthost , EXCLUDE 127.0.0.1',
+      '--use-mock-keychain', '--log-net-log=' + join(root, 'net ' + name + '.json'), '--ignore-certificate-errors', '--disable-features=LocalNetworkAccessChecks', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE broadcasthost , EXCLUDE 127.0.0.1',
       ...books.flatMap(book => ['--book', book]), '-ApplePersistenceIgnoreState', 'YES'],
     { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(root, 'cache'), IMAGEFLOW_TEST_PROBE: probeScript }, stdio: ['pipe', 'ignore', 'pipe'] });
     children.push(child);
@@ -169,6 +170,22 @@ for (const site of ['${site}', '${other}']) {
     for (const { type, params } of events) if (params?.host && types.includes(type)) names.add(params.host.replace(/^https?:\/\//, '').replace(/:\d+$/, ''));
     return names;
   }
+  /** The hosts that anything in a launch that has quit asked for or looked up, or connected to, but the app's own and `sites`. */
+  async function strangers(name, sites) {
+    const { constants, events } = JSON.parse(await readFile(join(root, 'net ' + name + '.json'), 'utf8')), found = new Set(await lookups(name));
+    const id = constants.logEventTypes, known = new Set(['editor', 'render', 'about', '127.0.0.1', 'localhost', ...sites.map(site => new URL(site).hostname)]);
+    let own = 0;
+    for (const { type, params } of events) {
+      // An address of Google's stands here for "the internet": Chromium asks the system for a route to it, over UDP, and sends nothing.
+      if (type === id.TCP_CONNECT_ATTEMPT && params?.address) found.add(params.address.replace(/:\d+$/, ''));
+      if (type !== id.URL_REQUEST_START_JOB || !/^(https?|wss?):/.test(params?.url)) continue;
+      const host = new URL(params.url).hostname;
+      if (known.has(host)) own += 1; else found.add(host);
+    }
+    assert.ok(own, 'the log has the requests');
+    // This Mac's own servers are looked at one by one (`hits`). And every name outside becomes "~notfound" here before it is looked up, those of `sites` too: such a lookup is known by its request alone.
+    return [...found].filter(host => !known.has(host) && host !== '~notfound' && host !== '[::1]' && !host.endsWith('.localhost'));
+  }
   const got = (from, name, where) => hits.slice(from).some(one => one.site === name && one.where === where);
   /** The editor and a hidden page both get through to the site from here on. */
   const reached = from => until('the site is reached', () => [got(from, 'site', 'editor'), got(from, 'site', 'hidden')], both => both.every(Boolean), 60);
@@ -216,7 +233,7 @@ for (const site of ['${site}', '${other}']) {
 
     // One of ImageFlow's own, and one that was declined and is opened again.
     await first.request({ cmd: 'open', paths: [own, declined] });
-    await until('the sites of an own template', () => first.sites('Own'), sites => sites.length === 2);
+    const maps = await until('the sites of an own template', () => first.sites('Own'), sites => sites.length === 2);
     assert.equal((await first.trust('Own')).asking, false);
     await first.question('Declined', [site]);
     await first.answer('Declined', false);
@@ -239,6 +256,8 @@ for (const site of ['${site}', '${other}']) {
     const looked = await lookups('first');
     assert.ok(looked.has('site.localhost'), [...looked].join());
     assert.deepEqual([...looked].filter(name => /^(other|connected|looked-up)\.|^broadcasthost/.test(name)), [], 'names that were looked up');
+    assert.deepEqual(await strangers('first', [site, ...maps]), [], 'hosts that no book asked for');
+    note('Swift: Chromium asked for nothing itself');
     note('Swift: opened again, the trusted book asked nothing; the declined one did, and also after a change of its template; a template of ImageFlow’s own asks nothing until it is changed');
 
     // Another launch, and a template that wants more.

@@ -382,10 +382,11 @@ final class BookJobs {
         // What was still being typed is in the book now.
         if checks.isKnown(run, await checkedState()) { return }
         guard checks.isRunning(run) else { return }
+        let hasCover = info?.hasCover == true
         let task = Task { () -> BookReport? in
             let types = await editing.drawings.templateTypes()
             guard !Task.isCancelled else { return nil }
-            return await editing.pages.check(types: types)
+            return await editing.pages.check(types: types, cover: hasCover)
         }
         checkRequest = (run, { task.cancel() })
         checkEnded(run, await task.value)

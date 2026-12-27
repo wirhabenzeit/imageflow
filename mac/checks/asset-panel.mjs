@@ -10,7 +10,7 @@
 // Usage: npm run build && bash mac/build.sh && node mac/checks/asset-panel.mjs [--app path/to/ImageFlow.app] (opens a window; a locked screen is enough)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -360,6 +360,20 @@ try {
       await soon('the editor', async () => (await editor()).open);
       await manage({ open: true });
       await soon('the assets', async () => (await manage()).sources?.['photo:' + pier] === 'linked');
+      // An original that is away is said before anything is asked, with the others to go on with.
+      await rename(join(outside, 'pier.jpg'), join(outside, 'away.jpg'));
+      await soon('the photo is missing', async () => /missing/i.test((await manage()).states['photo:' + pier]));
+      await manage({ press: 'Copy All 2 into Book…' });
+      const away = await soon('what cannot be read', async () => (await manage()).sheet);
+      assert.ok(away[0].startsWith('1 of 2 originals') && away.includes('pier.jpg') && away.some(line => line.endsWith('/outside')), away.join('|'));
+      if (process.env.IMAGEFLOW_PICTURES) await manage({ path: join(process.env.IMAGEFLOW_PICTURES, 'unreachable.png') });
+      assert.match((await ask({ cmd: 'press', title: 'Copy List' })).list, /outside\n\tpier\.jpg$/);
+      await ask({ cmd: 'press', title: 'Copy the Other One…' });
+      await soon('the question about the text alone', async () => (await manage()).sheet?.some(line => line.includes('“Note.md” into the book?')));
+      await ask({ cmd: 'press', title: 'Cancel' });
+      await soon('no question', async () => !(await manage()).sheet);
+      await rename(join(outside, 'away.jpg'), join(outside, 'pier.jpg'));
+      await soon('the photo is back', async () => !/missing/i.test((await manage()).states['photo:' + pier]));
       await manage({ press: 'Copy All 2 into Book…' });
       await soon('the question', async () => (await manage()).sheet);
       // What is typed last is in the copy and in the original, and the editor goes on with the copy.

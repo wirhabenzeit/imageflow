@@ -76,14 +76,30 @@ extension SwiftPages {
     /// What the app found itself, as the page's panel takes it.
     private struct Found: Encodable { let code: String?, message: String, path: String?, line: Int?, column: Int? }
 
-    /// Draws the whole book as it is now and says what the page found, after `types`. Nil when it was cancelled.
-    func check(types: [CheckFinding]) async -> BookReport? {
+    /// What a page said of the cover, as JSON (`CoverStatus` of src/check-report.ts).
+    private func coverStatus(_ book: PageBook) async throws -> String {
+        do {
+            return try await drawn(book, "?view=cover-check", idleMs: 120_000) { page in
+                let script = "JSON.stringify((({ state, message, errors, warnings }) => ({ state, message, errors, warnings }))(window.imageflowRenderStatus))"
+                let reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: script, timeoutMs: 60_000, maxLength: Self.maxLength))
+                return try Self.value(reply, timedOut: "The check of the cover did not end in time.", crashed: "The check of the cover ended with the renderer process of its page.")
+            }
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            return String(decoding: try JSONEncoder().encode(["state": "error", "message": error.localizedDescription]), as: UTF8.self)
+        }
+    }
+
+    /// Draws the whole book as it is now, with its `cover` if it has one, and says what the pages found, after `types`. Nil when it was cancelled.
+    func check(types: [CheckFinding], cover: Bool) async -> BookReport? {
         do {
             let (book, end) = try await forCheck()
             defer { end() }
+            // The cover is a page of its own, as in an export.
+            let outside = cover ? try await coverStatus(book) : "undefined"
             return try await drawn(book, "?view=check", idleMs: 120_000) { page in
                 let found = types.map { Found(code: $0.code, message: $0.message, path: $0.location?.path, line: $0.location?.line, column: $0.location?.column) }
-                let script = "window.imageflowCheckReport(" + String(decoding: try JSONEncoder().encode(found), as: UTF8.self) + ").then(JSON.stringify)"
+                let script = "window.imageflowCheckReport(" + String(decoding: try JSONEncoder().encode(found), as: UTF8.self) + ", \(outside)).then(JSON.stringify)"
                 let reply = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: script, timeoutMs: 60_000, maxLength: Self.maxLength))
                 let text = try Self.value(reply, timedOut: "The Book check did not end in time.", crashed: "The Book check ended with the renderer process of its page.")
                 // Not on the main thread: it can be large.

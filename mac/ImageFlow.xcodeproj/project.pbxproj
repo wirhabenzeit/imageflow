@@ -50,6 +50,7 @@
 				CEF/Guard.inc,
 				CEF/Helper.mm,
 				CEF/HiddenPage.inc,
+				CEF/Outside.inc,
 				CEF/Popups.inc,
 				CEF/Surface.inc,
 				CEF/SurfaceText.inc,

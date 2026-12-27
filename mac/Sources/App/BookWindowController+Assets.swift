@@ -29,6 +29,20 @@ extension BookWindowController {
         guard acceptsEdits else { return refuseUnsupported() }
         let question = question(of: keys.map(Set.init))
         guard !question.keys.isEmpty else { return report("All assets are in the book already.") }
+        // What cannot be copied is not asked about. The window may be another one after a wait.
+        let window = askingWindow
+        Task {
+            let away = await editing.unreachable(of: question.keys)
+            guard !away.isEmpty else { return confirmCopy(question, on: window) }
+            let gone = Set(away.map(\.key)), others = question.keys.filter { !gone.contains($0) }
+            switch await UnreachableCopiesSheet(UnreachableCopies(away.map { .init(name: $0.name, place: $0.place.shown) }, others: others.count)).ask(on: window) {
+            case .locateFolder: askForFolder(on: window)
+            case .copyOthers: confirmCopy(self.question(of: Set(others)), on: window)
+            case .cancel: break
+            }
+        }
+    }
+    private func confirmCopy(_ question: CopyQuestion, on window: NSWindow) {
         let run = { [weak self] in
             guard let self else { return }
             report("Copying into the book…")
@@ -36,12 +50,12 @@ extension BookWindowController {
                 try await editing.copyIntoBook(question.keys) ?? "Copying was cancelled. The book was not changed."
             }
         }
-        guard let words = question.words else { return run() }
+        guard let words = question.words else { return report("All assets are in the book already.") }
         let alert = NSAlert()
         (alert.messageText, alert.informativeText) = (words.message, words.detail)
         alert.addButton(withTitle: "Copy into Book")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: askingWindow) { if $0 == .alertFirstButtonReturn { run() } }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
     @objc func copyChosenIntoBook() { copyIntoBook(assetStrip.selectedIDs.map { Self.key(assetStrip.activeTab, $0) }) }
     @objc func copyAllIntoBook() { copyIntoBook(nil) }
@@ -87,6 +101,16 @@ extension BookWindowController {
                 if BookJobs.automated { self?.filesOpened.append(url.absoluteString) } else { NSWorkspace.shared.open(url) }
                 if let words { self?.report(words) }
             } catch { self?.alertSheet(error.localizedDescription, detail: nil) }
+        }
+    }
+}
+
+extension UnreachableOriginal.Place {
+    fileprivate var shown: UnreachableCopies.Place {
+        switch self {
+        case .lightroom: .library("Lightroom Classic")
+        case .photos: .library("Photos")
+        case .folder(let path): .folder((path as NSString).abbreviatingWithTildeInPath)
         }
     }
 }
