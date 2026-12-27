@@ -21,6 +21,10 @@ public struct SyncConnection: Sendable {
     /// Whether this build may use iCloud at all.
     public static var hasICloud: Bool { CloudKitEntitlements.ofThisProcess() != nil }
 
+    /// For the log: a build signed for development has a database of its own (docs/development/icloud-sync-test.md), which is not to be mistaken for the user's.
+    public static var iCloudName: String { iCloudName(CloudKitEntitlements.ofThisProcess()?.environment) }
+    static func iCloudName(_ environment: String?) -> String { environment.map { $0 == "Production" ? "iCloud" : "iCloud, \($0) environment" } ?? "iCloud" }
+
     /// The one of these that a book synced with (`SyncRecord.remoteID`), if it can be reached now. Nothing is written there.
     public static func remote(_ remoteID: String, among settings: [SyncSetting]) async -> SyncRemote? {
         for setting in settings {
@@ -48,5 +52,24 @@ public struct SyncConnection: Sendable {
                 return SyncConnection(.none(reason: error.localizedDescription), store, isToRetry: true)
             }
         }
+    }
+}
+
+/// Keeps attempts to connect from piling up behind a slow one: what asks for another meanwhile, such as each switch to the app, is one more attempt at its end.
+public struct ConnectionAttempts: Sendable {
+    private var running = 0, isWanted = false
+    public init() {}
+    public mutating func began() { running += 1 }
+    /// Whether to ask the storage again now.
+    public mutating func mayBegin() -> Bool {
+        if running > 0 { isWanted = true }
+        return running == 0
+    }
+    /// Whether to do so after the last one that ran.
+    public mutating func ended() -> Bool {
+        running -= 1
+        guard running == 0, isWanted else { return false }
+        isWanted = false
+        return true
     }
 }

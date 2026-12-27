@@ -1,7 +1,11 @@
 // Signs a bundle of mac/build.sh --release from the inside out, with the hardened runtime and for each program only the entitlements it needs, verifies it and prints a report.
 //   node mac/sign.mjs [APP]             signs and verifies; APP is .build/mac-release/ImageFlow.app if not given
 //   node mac/sign.mjs --verify [APP]    only verifies
+//   node mac/sign.mjs --development [--verify] [APP]
+//                                       with an Apple Development certificate and iCloud's Development environment, for trying sync on the Macs that the provisioning
+//                                       profile lists (docs/development/icloud-sync-test.md). Never for users: mac/release.mjs refuses such an app
 // The identity is that of APPLE_SIGNING_IDENTITY, with APPLE_SIGNING_KEYCHAIN and APPLE_PROVISIONING_PROFILE as for the Electron app (scripts/mac-build-options.mjs).
+// It has to be a Developer ID, or with --development an Apple Development one, which then needs the profile too: neither is taken for the other.
 // Without it the signature is ad hoc: for trying the hardened runtime on this Mac, never for users. No identity is looked for.
 import assert from 'node:assert/strict';
 import { constants } from 'node:fs';
@@ -14,7 +18,7 @@ import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { bundleId } from '../scripts/mac-identity.mjs';
 import { findIdentity } from '../scripts/mac-signing-identity.mjs';
-import { helperSuffixes } from './identity.mjs';
+import { helperSuffixes, setKeys } from './identity.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -68,23 +72,86 @@ export async function programs(app) {
   return found.sort((a, b) => b.target.split(sep).length - a.target.split(sep).length || a.name.localeCompare(b.name, 'en'));
 }
 
-export async function signApp(app, { identity, keychain, provisioningProfile } = {}) {
+/** What --development signs with. The profile is needed: without the iCloud that it grants there is nothing to try that an ad-hoc signature does not show. */
+export function developmentOptions(env = process.env) {
+  const value = (name) => env[name]?.trim() || undefined, identity = value('APPLE_SIGNING_IDENTITY'), profile = value('APPLE_PROVISIONING_PROFILE');
+  if (!identity?.startsWith('Apple Development:')) throw new Error('With --development, APPLE_SIGNING_IDENTITY must name an Apple Development certificate.');
+  if (!profile) throw new Error('With --development, APPLE_PROVISIONING_PROFILE must name the Mac Development provisioning profile.');
+  return { identity, keychain: value('APPLE_SIGNING_KEYCHAIN'), provisioningProfile: resolve(profile), development: true };
+}
+
+/** The iCloud entitlements of a release, for the database and the push service that only development builds use. */
+export const developmentEntitlements = (release) => ({ ...release, 'com.apple.developer.icloud-container-environment': 'Development', 'com.apple.developer.aps-environment': 'development' });
+
+/** Those that a program gets. No get-task-allow for development either: it only lets a debugger attach, and CloudKit works without. `read`: tests run where there is no plutil. */
+export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development } = {}, read = entitlementsIn) {
+  let own = entitlements ? await read(plist(entitlements === 'app' && icloud ? 'app.icloud' : entitlements)) : {};
+  if (entitlements === 'app' && development) own = developmentEntitlements(own);
+  // An ad-hoc signature has no team, so the hardened runtime takes the framework for a stranger's. With a certificate, of either kind, both have the same one.
+  return isAdHoc && loadsChromium ? { ...own, [libraryValidation]: true } : own;
+}
+
+/**
+ * What Info.plist gets for development: no documents. The app has the ID of the installed one and a later build number, so a book would else open in it from the Finder. The types
+ * stay declared, but as another app's: a declaration opens nothing, and File › Open needs it on a Mac without ImageFlow.
+ */
+export const developmentDocuments = (info) => ({ CFBundleDocumentTypes: undefined, UTExportedTypeDeclarations: undefined, UTImportedTypeDeclarations: info.UTExportedTypeDeclarations ?? info.UTImportedTypeDeclarations });
+/** Throws unless a development build opens no documents, and any other does: signed for a release later, the bundle of a development build would lack them. */
+export function verifyDocuments(info, development = false) {
+  if (development) assert.ok(!info.CFBundleDocumentTypes && !info.UTExportedTypeDeclarations, 'A development build must not be what books open in from the Finder.');
+  else assert.ok(info.CFBundleDocumentTypes?.length, 'The app opens no documents. It was signed with --development before: build it anew.');
+}
+
+/** 'adhoc', 'release' or 'development', from what `codesign --display --verbose=4` says of the app. Throws for any other, and for one that is not what the caller wants. */
+export function signatureKind(details, development = false) {
+  if (/^Signature=adhoc$/m.test(details)) {
+    assert.ok(!development, 'The app is signed ad hoc, not with an Apple Development certificate.');
+    return 'adhoc';
+  }
+  // The first is the certificate itself; those that issued it follow.
+  const authority = /^Authority=(.+)$/m.exec(details)?.[1] ?? '';
+  if (authority.startsWith('Apple Development:')) {
+    assert.ok(development, 'The app is signed with an Apple Development certificate, for trying iCloud\'s Development environment. It is not for distribution: build and sign it anew for a release.');
+    return 'development';
+  }
+  assert.ok(authority.startsWith('Developer ID Application:'), 'The app is not signed with a Developer ID.');
+  assert.ok(!development, 'The app is signed with a Developer ID, not with an Apple Development certificate.');
+  return 'release';
+}
+
+/** Why the profile does not let a development build use what it claims, or undefined when it does: `provisioningProfileProblem` for the other kind of profile. */
+export function developmentProfileProblem(profile, entitlements, { team, bundleId, certificate, now = new Date() }) {
+  const list = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]), appId = team + '.' + bundleId, granted = profile?.Entitlements ?? {};
+  const grants = (key) => { const has = list(granted[key]); return has.includes('*') || list(entitlements[key]).every((one) => has.includes(one)); };
+  if (!profile) return 'The app claims iCloud but has no provisioning profile.';
+  if (profile.ProvisionsAllDevices) return 'The provisioning profile is a Developer ID profile. --development needs the Mac Development one.';
+  if (granted['com.apple.application-identifier'] !== appId) return 'The provisioning profile is for ' + granted['com.apple.application-identifier'] + ', not ' + appId + '.';
+  if (entitlements['com.apple.application-identifier'] !== appId) return 'The app is signed as ' + entitlements['com.apple.application-identifier'] + ', not ' + appId + '.';
+  if (!list(profile.TeamIdentifier).includes(team)) return 'The provisioning profile belongs to another team than the signature (' + team + ').';
+  if (!list(profile.DeveloperCertificates).includes(certificate)) return 'The provisioning profile does not have the Apple Development certificate that the app is signed with. Add it to the profile in the Apple Developer portal and download the profile again.';
+  if (!(new Date(profile.ExpirationDate).getTime() > now.getTime())) return 'The provisioning profile expired on ' + profile.ExpirationDate + '.';
+  if (entitlements['com.apple.developer.icloud-container-environment'] !== 'Development') return 'A development build uses the Development iCloud environment, never Production.';
+  const missing = ['com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-services', 'com.apple.developer.aps-environment'].filter((key) => !grants(key));
+  return missing.length ? 'The provisioning profile does not grant ' + missing.map((key) => key + ' = ' + list(entitlements[key]).join(', ')).join('; ') + '.' : undefined;
+}
+
+export async function signApp(app, { identity, keychain, provisioningProfile, development } = {}) {
   const signer = identity ? await findIdentity(identity, keychain) : '-';
   const work = await mkdtemp(join(tmpdir(), 'imageflow-sign-')), embedded = join(app, 'Contents/embedded.provisionprofile');
   try {
     await rm(embedded, { force: true });
     const profile = identity ? provisioningProfile : undefined;
     if (profile) await copyFile(profile, embedded);
-    for (const { target, entitlements, loadsChromium } of await programs(app)) {
-      let file = entitlements && plist(entitlements === 'app' && profile ? 'app.icloud' : entitlements);
-      if (!identity && loadsChromium) {
-        // An ad-hoc signature has no team, so the hardened runtime takes the framework for a stranger's. With a Developer ID both have the same one.
-        const own = file ? await entitlementsIn(file) : {};
-        file = join(work, 'ad-hoc.plist');
-        await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify({ ...own, [libraryValidation]: true }) });
-      }
-      await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity ? '--timestamp' : '--timestamp=none',
-        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), target]);
+    if (development) {
+      const file = join(app, 'Contents/Info.plist');
+      setKeys(file, developmentDocuments(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout)));
+    }
+    for (const one of await programs(app)) {
+      const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
+      if (file) await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify(wanted) });
+      // Only what Apple notarizes needs a timestamp from its server.
+      await run('codesign', ['--force', '--sign', signer, '--options', 'runtime', identity && !development ? '--timestamp' : '--timestamp=none',
+        ...(identity && keychain ? ['--keychain', keychain] : []), ...(file ? ['--entitlements', file] : []), one.target]);
     }
   } finally { await rm(work, { recursive: true, force: true }); }
 }
@@ -95,16 +162,16 @@ async function entitlementsOf(target) {
   return stdout.trim() ? JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', '-'], { input: stdout.replace(/\0+$/, '') })).stdout) : {};
 }
 
-/** Throws unless the bundle is signed as `signApp` does it. `identity`: the Developer ID it has to have; without one it may be ad hoc. Returns a line for each program. */
-export async function verifyApp(app, { identity, icloud } = {}) {
+/**
+ * Throws unless the bundle is signed as `signApp` does it. `identity`: the one it has to have; without it, it may be ad hoc. An app signed for development is refused unless
+ * `development` says that one is wanted, so nothing that releases an app takes it. Returns a line for each program.
+ */
+export async function verifyApp(app, { identity, icloud, development } = {}) {
   await run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   const details = async (path) => (await run('codesign', ['--display', '--verbose=4', path])).stderr;
-  const main = await details(app), isAdHoc = /^Signature=adhoc$/m.test(main), team = isAdHoc ? undefined : /^TeamIdentifier=(.+)$/m.exec(main)?.[1];
-  if (identity) assert.ok(main.normalize('NFC').includes('Authority=' + identity.normalize('NFC') + '\n'), 'The app must have the selected Developer ID identity.');
-  if (!isAdHoc) {
-    assert.match(main, /Authority=Developer ID Application:/);
-    assert.ok(team && team !== 'not set', 'A Developer ID build must have a Team ID.');
-  }
+  const main = await details(app), kind = signatureKind(main, development), isAdHoc = kind === 'adhoc', team = isAdHoc ? undefined : /^TeamIdentifier=(.+)$/m.exec(main)?.[1];
+  if (identity) assert.ok(main.normalize('NFC').includes('Authority=' + identity.normalize('NFC') + '\n'), 'The app must have the selected identity.');
+  if (!isAdHoc) assert.ok(team && team !== 'not set', 'An app signed with a certificate must have a Team ID.');
   // Without one of these the app starts all the same, and cannot open a book, check it, or answer agents.
   for (const part of needed) await access(join(app, part)).catch(() => { throw new Error('The app has no ' + part + '.'); });
   const report = [], profile = await embeddedProfile(app);
@@ -116,18 +183,19 @@ export async function verifyApp(app, { identity, icloud } = {}) {
     assert.match(about, /^CodeDirectory .*flags=0x[0-9a-f]+\(.*\bruntime\b.*\)/m, 'The hardened runtime is off: ' + one.name);
     if (!isAdHoc) {
       assert.equal(/^TeamIdentifier=(.+)$/m.exec(about)?.[1], team, 'Signed by another team: ' + one.name);
-      assert.match(about, /^Timestamp=/m, 'No secure timestamp, without which Apple does not notarize: ' + one.name);
+      if (kind === 'release') assert.match(about, /^Timestamp=/m, 'No secure timestamp, without which Apple does not notarize: ' + one.name);
     }
-    const wanted = one.entitlements ? await entitlementsIn(plist(one.entitlements === 'app' && profile ? 'app.icloud' : one.entitlements)) : {};
-    if (isAdHoc && one.loadsChromium) wanted[libraryValidation] = true;
+    const wanted = await entitlementsFor(one, { isAdHoc, icloud: !!profile, development });
     assert.deepEqual(has, wanted, 'The entitlements are not those of mac/entitlements: ' + one.name);
     report.push({ name: one.name, entitlements: Object.keys(has), why: one.library ? 'a library' : one.why });
   }
   const { stdout } = await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]), info = JSON.parse(stdout);
-  verifyUpdateKeys(info, !isAdHoc);
+  // One signed for development never looks for updates (`UpdateLocation.team`), so any key will do.
+  verifyUpdateKeys(info, kind === 'release');
+  verifyDocuments(info, development);
   assert.ok(info.NSPhotoLibraryUsageDescription?.trim(), 'The app must say why it reads the Photos library, or macOS ends it when it asks.');
-  if (profile) {
-    const problem = provisioningProfileProblem(profile, await entitlementsOf(app), { team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });
+  if (profile || development) {
+    const problem = (development ? developmentProfileProblem : provisioningProfileProblem)(profile, await entitlementsOf(app), { team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });
     assert.equal(problem, undefined, problem);
   }
   // A link that leaves the bundle leads elsewhere, or nowhere, on another Mac, and Gatekeeper refuses it.
@@ -142,7 +210,7 @@ export async function verifyApp(app, { identity, icloud } = {}) {
     const to = await readlink(path);
     assert.ok(!isAbsolute(to) && (await realpath(resolve(dirname(path), to)).catch(() => '')).startsWith(real + sep), 'A link that leaves the bundle or is broken: ' + relative(app, path) + ' → ' + to);
   }
-  return { isAdHoc, team, profile: !!profile, info, links, programs: report };
+  return { kind, team, profile: !!profile, info, links, programs: report };
 }
 
 /** Throws unless Sparkle takes only archives that the key of the updates has signed. With a Developer ID that has to be the owner's: an app with another one never gets an update. */
@@ -153,14 +221,19 @@ function verifyUpdateKeys(info, isRelease) {
   if (isRelease) assert.equal(info.SUPublicEDKey, updatePublicKey('release', {}), 'The app has another public key of the updates than mac/update-key.mjs.');
 }
 
-export function printReport(app, { isAdHoc, team, profile, info, links, programs: list }) {
-  console.log(`${basename(app)}: ${info.CFBundleIdentifier} ${info.CFBundleShortVersionString} (${info.CFBundleVersion}), ` +
-    (isAdHoc ? 'signed ad hoc: only for trying on this Mac' : 'Developer ID of team ' + team) + (profile ? ', with a provisioning profile' : ', without iCloud'));
+/** What the signature is, in words that nobody takes for a release's when it is none. */
+export function signatureLine({ kind, team, profile }) {
+  if (kind === 'development') return 'Apple Development of team ' + team + ', iCloud in the Development environment, not for distribution: it opens only on the Macs that its provisioning profile lists';
+  return (kind === 'adhoc' ? 'signed ad hoc: only for trying on this Mac' : 'Developer ID of team ' + team) + (profile ? ', with a provisioning profile' : ', without iCloud');
+}
+
+export function printReport(app, { kind, team, profile, info, links, programs: list }) {
+  console.log(`${basename(app)}: ${info.CFBundleIdentifier} ${info.CFBundleShortVersionString} (${info.CFBundleVersion}), ${signatureLine({ kind, team, profile })}`);
   console.log(`${list.length} programs and libraries, all signed with the hardened runtime; ${links} links, all within the bundle`);
   for (const { name, entitlements, why } of list) {
     console.log('  ' + name + '\n      ' + (entitlements.map((key) => key.replace(/^com\.apple\.(security\.|developer\.)?/, '')).join(', ') || 'no entitlements') + (why ? ' — ' + why : ''));
   }
-  if (isAdHoc) console.log('cs.disable-library-validation is there because an ad-hoc signature has no team. A Developer ID signature does not get it.');
+  if (kind === 'adhoc') console.log('cs.disable-library-validation is there because an ad-hoc signature has no team. A Developer ID signature does not get it.');
 }
 
 /** What Gatekeeper says. It accepts only what is notarized, so a refusal is no failure here. */
@@ -170,13 +243,16 @@ async function assessment(app) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.platform !== 'darwin') throw new Error('Run Mac signing on a Mac.');
-  const { values, positionals } = parseArgs({ options: { verify: { type: 'boolean', default: false } }, allowPositionals: true });
-  const app = resolve(positionals[0] ?? releaseApp), options = macBuildOptions({ arch: 'arm64' }), { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const { values, positionals } = parseArgs({ options: { verify: { type: 'boolean', default: false }, development: { type: 'boolean', default: false } }, allowPositionals: true });
+  const app = resolve(positionals[0] ?? releaseApp), options = values.development ? developmentOptions() : macBuildOptions({ arch: 'arm64' }), { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   await access(app, constants.R_OK).catch(() => { throw new Error('No app at ' + app + '. Build it first: bash mac/build.sh --release'); });
   await verifyMacVersion(app, version);
-  if (options.identity) assert.equal(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout).CFBundleIdentifier, bundleId, 'Only a release build is signed with a Developer ID (mac/build.sh --release).');
-  if (options.identity) verifyUpdateKeys(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout), true);
+  if (options.identity) {
+    const info = JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')])).stdout);
+    assert.equal(info.CFBundleIdentifier, bundleId, 'Only a release build is signed with a certificate (mac/build.sh --release): the provisioning profiles are for its bundle ID.');
+    verifyUpdateKeys(info, !values.development);
+  }
   if (!values.verify) await signApp(app, options);
-  printReport(app, await verifyApp(app, { identity: options.identity, icloud: values.verify ? undefined : !!options.provisioningProfile }));
+  printReport(app, await verifyApp(app, { identity: options.identity, development: values.development, icloud: values.verify ? undefined : !!options.provisioningProfile }));
   console.log('Gatekeeper: ' + (await assessment(app)).trim().split('\n').join(' ').replaceAll(app, basename(app)));
 }

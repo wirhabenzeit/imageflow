@@ -53,6 +53,8 @@ A development build differs in the second line only, where it has its own ID. An
 
 An **ad-hoc** signature has no team, so library validation would refuse Chromium's framework. Only there, `mac/sign.mjs` adds `cs.disable-library-validation` to the app and its five helpers. A Developer ID signature never gets it, and the verification fails if one has it.
 
+**An Apple Development signature**, for trying iCloud before a release: `node mac/sign.mjs --development`, with an `Apple Development: …` identity in `APPLE_SIGNING_IDENTITY` and the Mac Development profile in `APPLE_PROVISIONING_PROFILE`. It signs the release build too, as the profile is for its bundle ID. The entitlements are those of a release, but with iCloud's Development environment and its push service. The app and Chromium have the same team, so library validation stays on, and `get-task-allow` is not needed. It declares no documents, so Finder opens no book in it, and does not start without a `--user-data` folder of its own (`DocumentLaunch.refuseFoldersOfUser`). It opens only on the Macs that the profile lists, never looks for updates, and may have a throwaway key for them. Without `--development`, `verifyApp` refuses such an app, so `mac/release.mjs` neither notarizes nor packages it. See [Testing iCloud sync with two Macs](icloud-sync-test.md).
+
 `node mac/credentials.mjs sign` and `… notarize` do the same with the secrets of the release environment, in a temporary keychain.
 
 ## Updates

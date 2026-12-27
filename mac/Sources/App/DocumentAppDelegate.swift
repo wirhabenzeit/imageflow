@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowPictures
+import ImageFlowSyncCloudKit
 import ImageFlowSyncSetup
 import ImageFlowUI
 
@@ -65,6 +66,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         sync.start()
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
         controller.listsInSystem = !BookJobs.automated && launch.copies == nil && launch.settings == launch.userData
+            // That list belongs to the bundle ID, which a build for testing iCloud shares with the installed app.
+            && CloudKitEntitlements.ofThisProcess()?.environment != "Development"
         controller.onShow = { [weak self] in self?.welcome.close() }
         RecentsMenu.shared.recents = recents
         if launch.books.isEmpty, !controller.isOpening { showWelcome(nil) }
@@ -167,6 +170,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) { sync.registeredForPush(nil) }
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { sync.registeredForPush(error) }
 
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {

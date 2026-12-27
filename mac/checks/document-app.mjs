@@ -72,7 +72,7 @@ export async function withApp({ prepare, bundle } = {}, use) {
   const app = await launch({ bundle, prepare: ({ book }) => prepare?.(book) });
   try {
     const window = {
-      child: app.child, book: app.book, request: app.inWindow, log: () => app.log,
+      child: app.child, book: app.book, ask: app.ask, request: app.inWindow, log: () => app.log,
       /** The value of an expression in the editor page. */
       evaluate: async (expression) => JSON.parse((await app.inWindow({ cmd: 'eval', script: `(async () => JSON.stringify(await (${expression}) ?? null))()` })).result),
       async until(what, read, done = Boolean, timeout = 60_000) {

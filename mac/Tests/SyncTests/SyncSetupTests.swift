@@ -75,6 +75,25 @@ final class SyncSetupTests: XCTestCase {
 
     private struct NoEntitlement: Error {}
 
+    func testRetriesDoNotPileUpBehindASlowOne() {
+        var attempts = ConnectionAttempts()
+        XCTAssertTrue(attempts.mayBegin())
+        attempts.began()
+        for _ in 0..<5 { XCTAssertFalse(attempts.mayBegin()) }
+        // Another storage was chosen meanwhile.
+        attempts.began()
+        XCTAssertFalse(attempts.ended())
+        XCTAssertTrue(attempts.ended(), "once for all that asked")
+        XCTAssertTrue(attempts.mayBegin())
+        attempts.began()
+        XCTAssertFalse(attempts.ended(), "nobody asked")
+    }
+
+    /// The log says when the database is not the one that the user's books are in.
+    func testTheLogNamesTheDevelopmentDatabase() {
+        XCTAssertEqual(["Production", "Development", nil].map(SyncConnection.iCloudName), ["iCloud", "iCloud, Development environment", "iCloud"])
+    }
+
     /// A folder whose disk is away is no empty remote: nothing is made in its place.
     func testAFolderThatIsAwayIsNotMadeAnew() async throws {
         let folder = try scratch().appendingPathComponent("remote"), connection = await SyncConnection.to(.folder(folder))
