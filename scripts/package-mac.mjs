@@ -8,6 +8,7 @@ import metadata from '../package.json' with { type: 'json' };
 import { esbuildBinary, lightroomPlugin, sample, stageDesktop } from './stage-desktop.mjs';
 import { renderTemplatePreviews } from './render-template-previews.mjs';
 import { macBuildOptions } from './mac-build-options.mjs';
+import { bundleIcons, bundleId, category, copyright, documentTypes, documentTypeDeclarations } from './mac-identity.mjs';
 import { verifyMacSigning } from './verify-mac-signing.mjs';
 import { notarizeMacRelease } from './mac-release-artifacts.mjs';
 import { macSigningOptions } from './mac-signing-options.mjs';
@@ -56,10 +57,9 @@ async function packageApp() {
       arch: options.arch,
       electronVersion: metadata.devDependencies.electron,
       download: { cacheRoot: join(root, '.build', 'electron-cache'), checksums: electronChecksums },
-      appBundleId: fixture ? 'ch.wirhabenzeit.imageflow.upgrade-test' : 'ch.wirhabenzeit.imageflow',
-      appCategoryType: 'public.app-category.photography',
-      // The copyright holder as LICENSE names it; the About panel (desktop/main.ts) shows the same line.
-      appCopyright: '© 2026 the ImageFlow authors',
+      appBundleId: fixture ? 'ch.wirhabenzeit.imageflow.upgrade-test' : bundleId,
+      appCategoryType: category,
+      appCopyright: copyright,
       // Electron's download keeps its own and Chromium's notices beside Electron.app, where no ZIP or disk image of
       // ImageFlow.app would carry them: they move into the bundle, beside the app's third-party notices.
       afterExtract: [async ({ buildPath }) => {
@@ -70,29 +70,10 @@ async function packageApp() {
       // Every build that is signed has the Photos entitlement and so needs the usage description, fixtures too
       // (scripts/verify-mac-signing.mjs); unlike the document types, it claims nothing of the real app's.
       extendInfo: fixture ? { NSPhotoLibraryUsageDescription: photosUsage } : {
-        // macOS 26 and later show the layered Icon Composer icon from Assets.car; earlier versions use ImageFlow.icns.
-        CFBundleIconFile: 'ImageFlow.icns', CFBundleIconName: 'ImageFlow',
+        ...bundleIcons,
         NSPhotoLibraryUsageDescription: photosUsage,
-        UTExportedTypeDeclarations: [{
-          UTTypeIdentifier: 'ch.wirhabenzeit.imageflow.book',
-          UTTypeDescription: 'ImageFlow Book',
-          UTTypeConformsTo: ['com.apple.package'],
-          UTTypeTagSpecification: { 'public.filename-extension': ['imageflow'] },
-        }, {
-          UTTypeIdentifier: 'ch.wirhabenzeit.imageflow.template',
-          UTTypeDescription: 'ImageFlow Template',
-          UTTypeConformsTo: ['public.zip-archive', 'public.data'],
-          UTTypeTagSpecification: { 'public.filename-extension': ['imageflow-template'] },
-        }],
-        CFBundleDocumentTypes: [{
-          CFBundleTypeName: 'ImageFlow Book', CFBundleTypeRole: 'Editor', LSHandlerRank: 'Owner',
-          LSItemContentTypes: ['ch.wirhabenzeit.imageflow.book'], LSTypeIsPackage: true,
-          CFBundleTypeIconFile: 'ImageFlowBook.icns',
-        }, {
-          // Opening a template file imports it into the template library.
-          CFBundleTypeName: 'ImageFlow Template', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Owner',
-          LSItemContentTypes: ['ch.wirhabenzeit.imageflow.template'], CFBundleTypeIconFile: 'ImageFlowTemplate.icns',
-        }],
+        UTExportedTypeDeclarations: documentTypeDeclarations,
+        CFBundleDocumentTypes: documentTypes,
       },
       // Agents run the MCP bridge with ImageFlow's executable in Node mode; keep it a plain file outside app.asar. The
       // skills it serves stay outside too: a bridge that outlives an update would read the new archive with its old index.

@@ -16,13 +16,14 @@ export async function prepareMacRelease({ root, version, arch, notarization }) {
   return { ...paths, work: await mkdtemp(join(root, '.build/dmg-')) };
 }
 
-export async function notarizeMacRelease(options, build) {
+/** `verify`: of the native app mac/sign.mjs has another one. */
+export async function notarizeMacRelease({ verify = verifyMacSigning, ...options }, build) {
   const { identity, version, notarization } = options;
   const prepared = await prepareMacRelease(options);
   try {
     const app = build ? await build() : options.app;
     await verifyMacVersion(app, version);
-    await verifyMacSigning(app, identity);
+    await verify(app, identity);
     console.log('Submitting the signed app for notarization…');
     await notarize({ appPath: app, ...notarization });
     await verifyNotarization(app, true);
@@ -30,6 +31,12 @@ export async function notarizeMacRelease(options, build) {
   } finally {
     await rm(prepared.work, { recursive: true, force: true });
   }
+}
+
+/** The archive of the update feed: ImageFlow.app is its one folder, as Squirrel.Mac requires. */
+export async function createMacZip(app, archive) {
+  await run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
+  return archive;
 }
 
 async function macReleaseArtifacts({ app, keychain, notarization }, { zip, dmg, work }) {
@@ -44,7 +51,7 @@ async function macReleaseArtifacts({ app, keychain, notarization }, { zip, dmg, 
   await notarize({ appPath: image, ...notarization });
   await verifyNotarization(image);
   const archive = join(work, 'ImageFlow.zip');
-  await run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
+  await createMacZip(app, archive);
   await rename(archive, zip);
   await rename(image, dmg);
   console.log('Release ZIP: ' + zip + '\nRelease DMG: ' + dmg);

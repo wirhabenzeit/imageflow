@@ -1113,6 +1113,7 @@ public actor BookSession {
         await writeHistory(upTo: isWhole ? unrecorded.last?.id : unrecorded.last(where: \.isSaved)?.id)
         await clearSign()
         await noteHome()
+        await lookAtNames()
         watcher = nil
         lock = nil
         hold(false)
@@ -1120,6 +1121,19 @@ public actor BookSession {
         report.end()
         durabilityReport.end()
         updateReport.end()
+    }
+
+    /// The last look at the names a save has used: nobody looks after the save on closing. What it keeps is told by the next opening, too (`KeptFiles`), as the app may be
+    /// gone before the user can be told. Not coordinated, as closing waits for nobody and these names are the store's own.
+    private func lookAtNames() async {
+        guard access == .edit, let state, pull == nil, let folder = try? await locateIfThere() else { return }
+        let kept = try? await offMain { () -> [BookNotice] in
+            guard try BookFiles.names(in: folder.path).contains(where: { BookSaver.isUnsettled($0, in: folder.path) }) else { return [] }
+            let saver = BookSaver(folder: folder.path, state: state)
+            try? saver.settleNames()
+            return saver.found.all
+        }
+        for notice in kept ?? [] { say(.notice(notice)) }
     }
 
     // MARK: - What is known of the pictures
@@ -1718,7 +1732,7 @@ public actor BookSession {
                     }
                     // Nor between the beginning and the end of a pull: of another session, for a reader, or of another Mac in a shared folder.
                     try PullSign.check(url.path, state: state, locations)
-                    if try isEditable && BookFiles.names(in: url.path).contains(where: { BookPath.isAside($0) || BookSaver.isUnsettled($0) }) { return nil }
+                    if try isEditable && BookFiles.names(in: url.path).contains(where: { BookPath.isAside($0) || BookSaver.isUnsettled($0, in: url.path) }) { return nil }
                     return try BookDisk.read(url, aside: !isEditable)
                 }
                 if let found { return found }

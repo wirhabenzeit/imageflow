@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAgentTools
+import ImageFlowBookCore
 import ImageFlowPictures
 
 /// The other programs on this Mac that ImageFlow puts something into or asks something of. A check has a home of its own for them (`IMAGEFLOW_TEST_HOME`), starts none of them, and never sees the user's.
@@ -7,7 +8,7 @@ import ImageFlowPictures
 enum OtherApps {
     static let home: URL = {
         guard BookJobs.automated else { return FileManager.default.homeDirectoryForCurrentUser }
-        let given = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        let given = CheckMode.environment["IMAGEFLOW_TEST_HOME"].flatMap { $0.isEmpty ? nil : $0 }
         return given.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-no-home-" + UUID().uuidString, isDirectory: true)
     }()
 

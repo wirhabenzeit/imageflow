@@ -16,14 +16,14 @@ import { fileURLToPath } from 'node:url';
 const quick = ['menus', 'input', 'template-process'];
 /** The long ones first, so that none of them is left to run alone at the end. */
 const all = ['edits', 'template', 'sync', 'panels', 'no-node', 'book-check', 'canvas', 'agents', 'library-windows', 'new-books', 'export', 'late-pictures', 'template-trust', 'page-channel', 'asset-panel', 'import-library', 'picture-facts',
-  'import-files', 'text-editor', 'zoom', 'sandbox', 'preview-mode', 'template-text', 'settings', ...quick, 'documents'];
+  'import-files', 'text-editor', 'zoom', 'sandbox', 'preview-mode', 'template-text', 'settings', ...quick, 'documents', 'release'];
 /** Parts of one file. */
 const parts = Object.fromEntries(['edits', 'panels', 'template', 'documents'].map((part) => [part, ['swift-document.mjs', '--only', part]]));
-/** `open -a` gives a book to any running app of the bundle. */
-const alone = new Set(['documents']);
+/** `open -a` gives a book to any running app of the bundle; `release` builds another app first. */
+const alone = new Set(['documents', 'release']);
 /** They build the same stand-in for Lightroom into .build/unit. */
 const lightroom = new Set(['asset-panel', 'import-library', 'picture-facts']);
-const limit = 5 * 60_000;
+const limit = 5 * 60_000, limits = { release: 15 * 60_000 };
 /** Apps of two checkouts would take the processor from each other, and time is part of many checks. */
 const lock = '/tmp/imageflow-checks.lock';
 
@@ -46,7 +46,7 @@ async function run(name, again = false) {
   const child = spawn(process.execPath, [root + 'mac/checks/' + file, ...more], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   children.add(child);
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => said.push(data));
-  const late = setTimeout(() => { said.push(Buffer.from('Ended after ' + limit / 60_000 + ' minutes\n')); kill(child); }, limit);
+  const late = setTimeout(() => { said.push(Buffer.from('Ended after ' + (limits[name] ?? limit) / 60_000 + ' minutes\n')); kill(child); }, limits[name] ?? limit);
   // `exit`, as a helper that outlives its check would hold the pipes open.
   const code = await new Promise((done) => child.once('exit', done));
   clearTimeout(late);

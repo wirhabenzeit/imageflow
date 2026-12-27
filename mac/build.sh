@@ -1,8 +1,14 @@
 #!/bin/bash
-# Builds .build/mac/ImageFlow.app. Downloads and verifies the CEF binary distribution into .build/cef on first use.
+# Builds .build/mac/ImageFlow.app, or with --release .build/mac-release/ImageFlow.app: the app as users get it, with the ID and the documents of the Electron app and without what
+# is only for checks (mac/identity.mjs, CheckMode.swift). It is signed by mac/sign.mjs. Downloads and verifies the CEF binary distribution into .build/cef on first use.
 # mac/ImageFlow.xcodeproj builds the same app in Xcode; what is in the bundle beside the program, both have from mac/bundle.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+  '') export IMAGEFLOW_CONFIGURATION=development; out="$PWD/.build/mac"; define=() ;;
+  --release) export IMAGEFLOW_CONFIGURATION=release; out="$PWD/.build/mac-release"; define=(-DIMAGEFLOW_RELEASE) ;;
+  *) echo "Usage: mac/build.sh [--release]" >&2; exit 2 ;;
+esac
 source mac/bundle.sh
 generated
 canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift mac/Sources/Photos/*.swift)
@@ -59,14 +65,13 @@ for name in ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetu
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 
 cef_sdk
-out="$PWD/.build/mac"
 contents="$out/ImageFlow.app/Contents"
 frameworks="$contents/Frameworks"
 mkdir -p "$contents/MacOS"
-bundle "$contents" "$out"
 # Xcode writes it by itself, so it is not in `bundle`. Without it the app has no document type, and File › Open… is off.
 app_plist "$contents"
-clang++ "${flags[@]}" -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
-swiftc -O -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
+bundle "$contents" "$out"
+clang++ "${flags[@]}" ${define[@]+"${define[@]}"} -c mac/Sources/Editor/CEF/Bridge.mm -o "$out/Bridge.o"
+swiftc -O ${define[@]+"${define[@]}"} -target arm64-apple-macosx15.0 -import-objc-header mac/Sources/Editor/CEF/Bridge.h \
   "${canvas[@]}" "${app[@]}" mac/Sources/Editor/CEF/*.swift "$out/Bridge.o" "${imports[@]}" \
   -F "$frameworks" -framework "$cef_name" -framework QuickLookUI -framework Metal -framework IOSurface -framework QuartzCore -lc++ -o "$contents/MacOS/ImageFlow"

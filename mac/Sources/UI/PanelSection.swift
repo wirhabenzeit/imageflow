@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import Observation
 import SwiftUI
 
@@ -56,7 +57,7 @@ public struct PanelSection<Content: View>: View {
 /// A name in a side panel. It is one line at every width, and cut at its end where there is no room.
 public struct PanelLabel: View {
     /// How tall each is shown, for the checks.
-    @MainActor public static var heights: [String: Double]? = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? [:] : nil
+    @MainActor public static var heights: [String: Double]? = CheckMode.isOn ? [:] : nil
 
     private let text: String
     public init(_ text: String) { self.text = text }

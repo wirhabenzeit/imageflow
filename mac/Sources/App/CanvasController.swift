@@ -114,12 +114,13 @@ final class CanvasController: NSObject, NSMenuItemValidation {
 
     // MARK: - Cover and layout
 
-    private var bookKey: String? { (book.window.windowController?.document as? NSDocument)?.fileURL?.path }
+    private var bookKey: String? { book.folderOfDocument?.path }
 
     private func readCover() {
         guard let key = bookKey, coverRead != key else { return }
         coverRead = key
-        showsCover = !PanelPreferences.flag("canvas.hiddenCover." + key)
+        let flag = "canvas.hiddenCover." + key
+        showsCover = PanelPreferences.hasFlag(flag) ? !PanelPreferences.flag(flag) : book.shownByElectron { $0.hidesCover($1) } != true
     }
 
     private var hasCover: Bool { canvas.document.coverIndex != nil }

@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 import ImageFlowBookPages
 
 extension HiddenPageResponse {
@@ -38,8 +39,7 @@ extension SwiftPages: PreviewSource {
 /// for their workers, so that only the app's own filter is left to refuse something.
 enum TestPages {
     private static let probe: String? = {
-        let environment = ProcessInfo.processInfo.environment
-        return environment["IMAGEFLOW_TEST_CONTROL"] == "1" ? environment["IMAGEFLOW_TEST_PROBE"] : nil
+        CheckMode.isOn ? CheckMode.environment["IMAGEFLOW_TEST_PROBE"] : nil
     }()
     static func changed(_ url: String, _ response: HiddenPageResponse?) -> HiddenPageResponse? {
         guard let probe else { return response }

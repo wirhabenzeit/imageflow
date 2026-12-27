@@ -1,3 +1,4 @@
+#if !IMAGEFLOW_RELEASE
 import AppKit
 import IOSurface
 import ImageFlowBook
@@ -1676,3 +1677,4 @@ private final class TestWheel: NSEvent {
     override var deltaY: CGFloat { turn.deltaY }
     override var cgEvent: CGEvent? { turn.cgEvent }
 }
+#endif

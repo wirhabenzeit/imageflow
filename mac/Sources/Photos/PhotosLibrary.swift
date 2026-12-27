@@ -1,4 +1,5 @@
 import Foundation
+import ImageFlowBookCore
 
 // Apple Photos (ADR 0013). Pictures travel as files on disk.
 // `PhotosLibraryPort` is what the app needs of a library, so the real PhotoKit one (PhotoKitLibrary.swift, a port of
@@ -114,9 +115,10 @@ extension AppFailure {
 /// The library the app uses, one for the whole app: every window reads the same. A test run (`IMAGEFLOW_TEST_CONTROL=1`) with `IMAGEFLOW_FAKE_PHOTOS` naming a fixture gets the fake and
 /// never touches PhotoKit, not even for its status; nothing else can select it.
 enum PhotosLibraries {
-    @MainActor static let shared: PhotosLibraryPort = make(ProcessInfo.processInfo.environment)
+    @MainActor static let shared: PhotosLibraryPort = make(CheckMode.environment)
 
     static func make(_ environment: [String: String]) -> PhotosLibraryPort {
+        #if !IMAGEFLOW_RELEASE
         if environment["IMAGEFLOW_TEST_CONTROL"] == "1", let path = environment["IMAGEFLOW_FAKE_PHOTOS"], !path.isEmpty {
             do { return try FakePhotosLibrary(fixture: URL(fileURLWithPath: path)) }
             catch {
@@ -125,6 +127,7 @@ enum PhotosLibraries {
                 return FakePhotosLibrary(status: "unsupported-build", assets: [])
             }
         }
+        #endif
         return PhotoKitLibrary()
     }
 }

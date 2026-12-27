@@ -39,12 +39,22 @@ A check that fails is run once more by itself. One that then passes is listed as
 - **What does not belong in a check:** each case of a rule (one edit of a kind is enough to see that edits arrive), and limits on how long something takes.
 - **A change of the app's window or its views** is not tested by the Swift tests alone: `npm run test:mac:quick`, before it is merged.
 
+### Release builds
+
+`mac/build.sh --release` builds `.build/mac-release/ImageFlow.app`: ImageFlow's own bundle ID, versions, icons and documents, and none of what is only for checks (`CheckMode.swift`; `#if !IMAGEFLOW_RELEASE` around whole files such as
+`TestControl.swift`). `mac/sign.mjs` signs it and `mac/release.mjs` packages it. `mac/checks/release.mjs` launches copies of it with the hardened runtime. Never launch the build itself in the account where you use ImageFlow: it opens
+that app's books and settings. See [Releasing the native Mac app](../docs/development/native-release.md).
+
+**What only checks may do** asks `CheckMode`, not the environment, so that a release build cannot be told to do it.
+
 ### Xcode
 
 `mac/ImageFlow.xcodeproj` builds, runs, debugs and profiles the app from Xcode 27. Run `npm ci` and `npm run build` first, as for `mac/build.sh`. The app's target has
 `Sources/App`, `Protocol`, `Canvas`, `Sidebar`, `Assets`, `Inspector`, `Photos`, `Navigation` and `Editor` as folders, so a new file there needs no change of the
 project; the other modules come from `Package.swift`, as its product `ImageFlowModules`. What the bundle has beside the program is put there by `mac/bundle.sh`, which `mac/build.sh`
-uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. The unit
+uses too, and `mac/Info.plist` is the property list of both. The product is not signed, like that of `mac/build.sh`. Its **Release** configuration is
+the app as users get it, with the ID of the Electron app: do not build it on a Mac where ImageFlow is used, as Xcode registers what it builds as an app for `.imageflow` books. **Profile**, which Product → Profile
+uses, is an optimized development build. The unit
 tests run with `swift test`, not from the project's scheme.
 
 The app needs no browser outside it: template code runs in its own (see [Template code](#template-code)).
@@ -1181,8 +1191,15 @@ The questions of `session.question` are about which book a folder is; none was n
 - A program may also *replace* the displaced file under its hidden name. On macOS 26 `Data.write` with `.atomic` first asks the system where the file it replaces is.
   When that falls into the instant of the save's rename, the answer is the staging name, and the new version goes there when it is written, perhaps after the last look.
   So the displaced file gets another name before that look, and is deleted under that one. What comes to the old name before the look goes in place; what comes later is kept
-  (`.imageflow-write-kept-….tmp`) and reported at the next save or look. The store remembers such names until the app quits. **Not covered:** a version that arrives when the app has quit
-  already, or that no save or look has found before, is swept by the next opening.
+  (`.imageflow-write-kept-….tmp`) and reported at the next save, look or opening, also after a save that was taken back or interrupted.
+  For this the store remembers every hidden name a file of the book has had until the app quits, and never deletes what it does not know there. The session looks at them once more when it
+  ends. For the next opening each save notes its names in the state folder (`names-….json`: paths, digests before and after, names) before it moves the first file. The last eight
+  notes stay, also when the book is opened or an interrupted save is finished, as something may still come. A note that cannot be read stops nothing: then every
+  hidden file nobody knows is kept and reported. Nor does a hidden file that holds only what is known and cannot be removed (locked, or held open on a share): it stays until it can. What is *not* known and cannot be
+  kept stops the opening, not a save. What is kept is written down first (`sync/pull-kept.json`), so that the next opening reports it if the app ended before the user was told. **Not covered:** (1) *a power loss.* The note is not flushed, as every save would wait for the disk once more; it survives the end of the process, however
+  that comes. (2) A version that arrives more than eight saves after its own, when the app has quit in between. The same if an opening finds
+  a file aside that no note tells of (HFS+, a save of another Mac), and the process ends between the two looks at it. (3) A book
+  that is opened on another Mac first, which has no such note.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
   (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between
   the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. Where the record
@@ -1192,7 +1209,7 @@ The questions of `session.question` are about which book a folder is; none was n
   A file whose folder is a file now is kept, too. If the text was deleted after such a crash, it comes back. Read-only, the file is read where it is. A missing manifest is refused read-only as long as opening for
   editing can put it back.
 - exFAT, FAT and some network shares have neither. There the old file is kept open, so that writes into it are found as above. A file that *takes its
-  place* between the last look (its inode, right before) and the rename is lost.
+  place* between the last look (its inode, right before) and the rename is lost. The same instant is there again when a save is taken back.
 - `exchangedata`, which HFS+ also has, must not be used: with another program replacing the file at the same time it hung in the system (macOS 27.3).
   The process could not be killed, and no disk image could be made or ejected any more.
 - A call of the system that is interrupted (`EINTR`) or finds the file busy (`EAGAIN`) is made again, up to ten times within a quarter of a second
@@ -1261,7 +1278,7 @@ once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when s
 | `…/sync/sync.json` with an unfinished pull | finished first, or given up as 1.0 would, when the book is opened for editing ([A pull that Electron left unfinished](#a-pull-that-electron-left-unfinished)). Reading it only is refused |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
 | `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
-| the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
+| the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | taken over by the app, not by the store (`ElectronViews`). `formerViewKey` is that hash, for what the native app stored under it |
 | `…/sync/staged/`, `import-*.json`, `save-*/`, `writer-*` | left. A copy that an import was killed over stays in `photos/` |
 
 When several folders had one id in 1.0, the book is the one that syncs, whichever is opened first; then one that synced and was stopped, as by
@@ -2273,6 +2290,8 @@ placeholder.
 
 - **The menus** are `MainMenu.swift`, in AppKit. Those of Book act on the selected spread whatever has the keys; Delete acts on a thumbnail that has them. Pages on the web are opened with `Outside`, which only notes them in a check. A shortcut of the Electron app that
   macOS uses otherwise has the one of macOS: the Inspector is ⌥⌘I.
+- **What the Electron app kept in its windows' storage** is taken over once, before the first window, where this app has no choice of its own yet: panels (`ElectronViews`), and for each book, when it is opened, the arrangement of the photos and
+  a hidden cover. `ElectronStorage` reads Chromium's files (LevelDB) without opening them as a database, so nothing is written there. It does not check their checksums. The grid of the canvas and folded sections are not taken over.
 - **Settings** is an AppKit window with toolbar tabs (`SettingsWindow.swift`) around SwiftUI panes of `ImageFlowUI` (`SettingsPaneView`, `AppSettingsState`): General, Sources, Sync and Agents. If there is no `native-settings.json`,
   what is in the Electron app's `settings.json` is taken over once (`NativeSettings.takeOverElectronSettings`), but not S3 storage and the update channel, which this app does not have, nor sync while the Electron app still waits for an answer which books sync (`syncBooksUnchosen`).
   A damaged `native-settings.json` is kept beside the new one as `native-settings.damaged-<date>.json`, one that cannot be read is not written over, and `app.log` says so.

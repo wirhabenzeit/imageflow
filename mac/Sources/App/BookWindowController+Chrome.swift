@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBook
 import ImageFlowUI
 
 /// The window chrome's commands that belong to no one panel: Focus Mode, and the File menu's export items.
@@ -64,4 +65,15 @@ extension BookWindowController {
     @objc func exportContentPDF() { jobs.export(cover: false) }
     @objc func exportCoverPDF() { jobs.export(cover: true) }
     @objc func exportProofPDF() { jobs.exportProof() }
+}
+
+extension BookWindowController {
+    /// Where the book of this window is.
+    var folderOfDocument: URL? { (window.windowController?.document as? NSDocument)?.fileURL }
+
+    /// Something of what the Electron app had for this book, which it knows by its folder.
+    func shownByElectron<Value>(_ read: (ElectronViews, String) -> Value?) -> Value? {
+        guard let views = PanelPreferences.electron, let folder = folderOfDocument, let name = ElectronBook.viewKey(of: folder) else { return nil }
+        return read(views, name)
+    }
 }

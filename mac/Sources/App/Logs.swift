@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 import ImageFlowSyncSchedule
 import ImageFlowSyncSetup
 import ImageFlowUI
@@ -10,7 +11,7 @@ enum Logs {
     private static let app = LogFile(folder: folder, name: "app", maximumBytes: 500_000)
     private static let sync = LogFile(folder: folder, name: "sync", maximumBytes: 2_000_000)
     /// A check without a home of its own leaves none behind.
-    private static let isOn = !BookJobs.automated || ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_HOME"]?.isEmpty == false
+    private static let isOn = !BookJobs.automated || CheckMode.environment["IMAGEFLOW_TEST_HOME"]?.isEmpty == false
 
     static func app(_ text: String) { if isOn { app.note(text) } }
     /// `book`: the start of its ID.

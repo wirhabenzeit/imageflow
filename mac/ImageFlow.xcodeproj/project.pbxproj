@@ -240,7 +240,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun sdk\n";
 		};
 		1F100000000000000000003F /* Fill the bundle */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -256,7 +256,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\"\nversion=\"$(sed -n 's/^  \"version\": \"\\(.*\\)\",$/\\1/p' \"$SRCROOT/../package.json\")\"\n/usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString $version\" \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n";
+			shellScript = "set -euo pipefail\n# Without what Xcode sets for this target, which would reach the packages and programs that the script builds. Node is where the login shell has it.\npath=\"$(/bin/zsh -lic 'print -r -- $PATH' 2>/dev/null | tail -1)\"\nrun() { env -i IMAGEFLOW_CONFIGURATION=\"${IMAGEFLOW_CONFIGURATION:-development}\" HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" DEVELOPER_DIR=\"$DEVELOPER_DIR\" PATH=\"${path:-$PATH}\" bash \"$SRCROOT/bundle.sh\" \"$@\"; }\nrun bundle \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"$TARGET_TEMP_DIR/bundle\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -320,6 +320,26 @@
 			};
 			name = Release;
 		};
+		1F1000000000000000000056 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_OPTIMIZATION_LEVEL = 2;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
+		};
 		1F1000000000000000000052 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -352,6 +372,36 @@
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
 				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../.build/cef/Release";
+				GCC_PREPROCESSOR_DEFINITIONS = "IMAGEFLOW_RELEASE=1";
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../.build/cef";
+				IMAGEFLOW_CONFIGURATION = release;
+				INFOPLIST_FILE = Info.plist;
+				OTHER_LDFLAGS = (
+					"-framework",
+					"\"Chromium Embedded Framework\"",
+					"-framework",
+					QuickLookUI,
+					"-framework",
+					Metal,
+					"-framework",
+					IOSurface,
+					"-framework",
+					QuartzCore,
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow;
+				PRODUCT_NAME = ImageFlow;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_RELEASE;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
+			};
+			name = Release;
+		};
+		1F1000000000000000000057 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../.build/cef/Release";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../.build/cef";
 				INFOPLIST_FILE = Info.plist;
@@ -372,7 +422,7 @@
 				PRODUCT_NAME = ImageFlow;
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
 			};
-			name = Release;
+			name = Profile;
 		};
 		1F1000000000000000000054 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -388,6 +438,13 @@
 			};
 			name = Release;
 		};
+		1F1000000000000000000058 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = Prepare;
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -396,6 +453,7 @@
 			buildConfigurations = (
 				1F1000000000000000000050 /* Debug */,
 				1F1000000000000000000051 /* Release */,
+				1F1000000000000000000056 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -405,6 +463,7 @@
 			buildConfigurations = (
 				1F1000000000000000000052 /* Debug */,
 				1F1000000000000000000053 /* Release */,
+				1F1000000000000000000057 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -414,6 +473,7 @@
 			buildConfigurations = (
 				1F1000000000000000000054 /* Debug */,
 				1F1000000000000000000055 /* Release */,
+				1F1000000000000000000058 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -316,6 +316,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var activeFilter: AssetFilter { filters[activeTab] ?? .all }
     private(set) var searchText = ""
     private(set) var viewOptions = AssetViewOptions.standard
+    /// Those the user had for the book in the Electron app, while it has none here.
+    var viewOptionsBefore: (() -> AssetViewOptions?)?
     /// The UserDefaults key of the book whose View settings are loaded.
     private var viewDefaultsKey: String?
     private var state = AssetState.empty
@@ -894,8 +896,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         let key = book.map { "AssetStrip.view." + $0 }
         guard key != viewDefaultsKey else { return }
         viewDefaultsKey = key
-        guard let key, let data = UserDefaults.standard.data(forKey: key),
-              let stored = try? JSONDecoder().decode(AssetViewOptions.self, from: data) else { return }
+        guard let key else { return }
+        let own = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(AssetViewOptions.self, from: $0) }
+        guard let stored = own ?? viewOptionsBefore?() else { return }
         let before = preferredHeight
         viewOptions = stored
         collectionView.collectionViewLayout?.invalidateLayout()
