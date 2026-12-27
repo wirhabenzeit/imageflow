@@ -5,7 +5,7 @@ import { hidden } from './background-mode';
 import { AppUpdater } from './updates';
 import { copySample } from './sample-book.mjs';
 import { updateUnavailable } from './update-environment';
-import { checkUpdateFeed, updateTestConfiguration } from './update-feed';
+import { checkFeeds, updateTestConfiguration } from './update-feed';
 import { updateBaseURL, releaseChannel } from '../src/update-feed';
 import { defaultSettings } from '../src/settings';
 import { MarkdownWindows } from './markdown-windows';
@@ -2762,8 +2762,8 @@ void app.whenReady().then(async () => {
   lightroom.onSend((sent) => void receiveLightroomPhotos(sent).catch((error) => report(lastDocument?.window ?? startWindow, error)));
   void lightroom.start().catch((error) => console.warn('ImageFlow could not start the Lightroom bridge:', errorMessage(error)));
   nativeTheme.themeSource = settings.value.appearance;
-  const checkFeed = () => checkUpdateFeed({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
-    channel: settings.value.updateChannel, platform: process.platform + '-' + process.arch, installed: app.getVersion(),
+  const checkFeed = () => checkFeeds({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
+    channel: settings.value.updateChannel, platform: process.platform + '-' + process.arch, installed: app.getVersion(), system: process.getSystemVersion(),
     request: ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch, current: () => updates.current(), native: autoUpdater });
   updates = new AppUpdater({
     pending: true,

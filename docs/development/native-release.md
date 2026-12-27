@@ -102,43 +102,34 @@ Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and com
 
 The native app needs macOS 15. **Released Electron apps cannot be kept from it by anything in their feed:** they compare versions only (`selectUpdate`), and drop fields they do not know (`parseUpdateRelease`). So native builds have names and a feed of their own, which those apps do not read. `updates/{stable,beta}/…` never names one.
 
-One more Electron release makes the bridge. It looks in the native feed first, if the Mac has macOS 15:
+The last Electron releases are the bridge. They look in the native feed first, on Apple silicon with macOS 15 or later:
 
-- On macOS 15 and later it finds the native app there, and Squirrel installs it.
-- On macOS 13 and 14 it stays what it is, and is the last one there.
+- There they find the native app, and Squirrel installs it.
+- On macOS 13 and 14 they stay what they are, and are the last ones there.
 - A 1.x that is older finds the bridge in the old feed, as any update, and then does the same. So **the bridge has to stay the newest release of the old feed**, in both channels.
 
 The native app itself compares `minimumSystemVersion` too, so a later one may need a later macOS: it then says which version there is and what it needs.
 
-The change for the bridging release, which is **not made yet** as it changes the Electron app. In `desktop/main.ts`, `checkFeed` begins with:
+In the code, `checkFeeds` in `desktop/update-feed.ts` is what each check of the Electron app runs (`checkFeed` in `desktop/main.ts`), and `selectHandover` in `src/update-feed.ts` decides:
 
-```ts
-const checkFeed = async () => {
-  // The native app takes over where it runs. Any trouble with its feed leaves the Electron app its own.
-  if (process.arch === 'arm64' && systemIsAtLeast(process.getSystemVersion(), '15.0')) {
-    const base = updateTestConfiguration ? updateTestConfiguration.baseURL + '/native' : nativeAppUpdateBaseURL, channel = settings.value.updateChannel;
-    const read = (url: string) => readUpdateJSON(url, ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch);
-    const choice = await read(`${base}/${channel}/darwin-arm64/RELEASES.json`)
-      .then((feed) => selectNativeUpdate(feed, channel, 'darwin-arm64', app.getVersion(), process.getSystemVersion())).catch(() => undefined);
-    if (choice?.kind === 'update') {
-      autoUpdater.setFeedURL({ url: nativeUpdateURL(base, 'darwin-arm64', choice.release.version), serverType: 'default' });
-      autoUpdater.checkForUpdates();
-      return;
-    }
-  }
-  return checkUpdateFeed({ … as today … });
-};
-```
+1. It reads `native/<channel>/darwin-arm64/RELEASES.json` and the release's `update.json`, which have to agree. The release has to be later than the running app, and to run on this macOS. The stable channel takes no beta.
+2. Squirrel gets the address of that `update.json`. It is what Squirrel's server mode reads (`url`, `name`, `notes`, `pub_date`), and it ignores the other fields, so the feed needs no file of its own for the bridge.
+3. In every other case the check goes on with the old feed, as before the bridge: no native feed, an empty or malformed one, a network error, more than 10 seconds in all, a release that is not later or needs a later macOS. macOS 13 and 14 and Intel do not ask for the native feed at all.
 
-It needs a test that macOS 14 and a broken native feed lead to the old one.
+Once Squirrel has the address, there is no way back within that check: if the download fails or Squirrel refuses the app, the update has failed, and the next check begins again. `tests/handover.test.ts` has the cases, and `mac/checks/handover.mjs` does the whole hand-over with a Developer ID.
 
 ### The order of the releases
 
+| | Beta | Final |
+|---|---|---|
+| The bridge (Electron) | `1.1.0-beta.8` | `1.1.0` |
+| The native app | `1.2.0-beta.1` | `1.2.0` |
+
 1. Set the key of the updates, change the workflows as proposed below, and rehearse with a `-test.N` tag.
 2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
-3. Release the bridge, an Electron release, from a commit whose workflow still builds Electron. Publish it as a beta first, then as a final version: Macs on the stable channel only take a final one.
-4. Remove `refusePublished` from `mac/credentials.mjs`, and publish the first native beta, with a version above the bridge's. Whoever has the bridge and the beta channel gets it on macOS 15.
-5. Publish the final native version. From now on publish no Electron release above the bridge except for macOS 13 and 14.
+3. Release the bridge from a commit whose workflow still builds Electron. Publish it as a beta first (`1.1.0-beta.8`), then as a final version (`1.1.0`): Macs on the stable channel only take a final one.
+4. Remove `refusePublished` from `mac/credentials.mjs`, and publish the first native beta, `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
+5. Publish the final native version, `1.2.0`. From now on publish no Electron release above the bridge except for macOS 13 and 14.
 
 Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
 
@@ -155,7 +146,7 @@ Once the native app is final, point the download button of the website at `updat
 Only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). These are open:
 
 1. **The key of the updates** ([above](#the-key-of-the-updates)).
-2. **The bridging Electron release** ([above](#the-macos-cut-off)).
+2. **The bridge** ([above](#the-macos-cut-off)) is in the code, and has to be released.
 3. **The hand-over test** has to pass with a Developer ID.
 4. **Both apps on one Mac.** A release build does not start while another app with its bundle ID runs from another place, such as the Electron app: it says so and quits. If it runs itself, that window comes to the front. This remains:
    - The Electron app **started second** knows nothing of the native one, and can open the same book. Both would then save it.

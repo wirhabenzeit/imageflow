@@ -1,4 +1,4 @@
-// The Electron app hands over to the native one: an installed Electron build finds the native app in its feed, Squirrel.Mac installs it in its own place and opens it, with the user's data.
+// The Electron app hands over to the native one: an installed Electron build finds the native app in the native feed (checkFeeds in desktop/update-feed.ts), Squirrel.Mac installs it in its own place and opens it, with the user's data.
 // Squirrel takes only an app with the installed one's bundle ID and team, so this needs a Developer ID (docs/development/native-release.md, What only a signed build proves), and it is
 // not one of mac/checks/run.mjs. Both apps have the ID of the upgrade tests of the Electron app and stay in .build/upgrade-test.
 //   APPLE_SIGNING_IDENTITY="Developer ID Application: …" node mac/checks/handover.mjs
@@ -75,9 +75,9 @@ const serve = async () => {
   server = createServer({ key: await readFile(join(work, 'tls.key')), cert: await readFile(join(work, 'tls.crt')) }, (request, response) => {
     const path = new URL(request.url, plan.baseURL).pathname, json = (value) => { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(value)); };
     requests.push(path);
-    const channel = /^\/updates\/(stable|beta)\/darwin-arm64\/RELEASES\.json$/.exec(path)?.[1];
-    if (channel) return json({ schemaVersion: 1, channel, platform, release: offered });
-    if (path === new URL(nativeUpdateURL(plan.baseURL, platform, to)).pathname) return json(offered);
+    const channel = /^\/updates\/(?:native\/)?(stable|beta)\/darwin-arm64\/RELEASES\.json$/.exec(path)?.[1];
+    if (channel) return json({ schemaVersion: 1, channel, platform, release: path.startsWith('/updates/native/') ? offered : null });
+    if (path === new URL(nativeUpdateURL(plan.baseURL + '/native', platform, to)).pathname) return json(offered);
     if (path === '/native.zip') { response.setHeader('Content-Length', offered.size); return createReadStream(zip).pipe(response); }
     response.statusCode = 404;
     response.end();
@@ -103,7 +103,9 @@ try {
   await rename(join(work, '0/ImageFlow-darwin-arm64/ImageFlow.app'), installed);
   if (!rehearsal) {
     const bytes = await readFile(zip);
-    offered = { version: to, url: new URL('/native.zip', plan.baseURL).href, name: to, notes: '', pub_date: new Date().toISOString(), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+    offered = { version: to, url: new URL('/native.zip', plan.baseURL).href, name: to, notes: '', pub_date: new Date().toISOString(), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
+      // Squirrel does not read these; the signature only has to look like one.
+      build: buildNumber(to), minimumSystemVersion: '15.0', edSignature: Buffer.alloc(64, 7).toString('base64') };
     assert.equal(await teamOf(next), await teamOf(installed), 'Both apps are of one team');
     await fixtures('trust');
     await serve();
