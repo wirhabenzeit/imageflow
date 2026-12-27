@@ -1,8 +1,10 @@
 # Releasing ImageFlow for Mac
 
-The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to `origin/main`, then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG in a draft with generated notes and automatically publishes beta and stable releases. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
+**The version decides which app is released.** Below 1.2.0, with all prereleases of 1.1, it is the Electron app; from 1.2.0-beta.1 on it is the native app (`scripts/release-app.mjs` has the rule). Both are tagged in the same way and go through the same workflow, with a build job each. This page describes what they share and what is particular to the Electron app; [Releasing the native Mac app](development/native-release.md) has the build, the signing, the updates and [the order of the first releases](development/native-release.md#the-order-of-the-releases).
 
-The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. The repository is public, so release downloads and channel feeds are accessible without credentials; they would stop working for users if it were made private.
+The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to `origin/main`, then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG (for the native app also a JSON file) in a draft with generated notes and automatically publishes beta and stable releases. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
+
+The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. A native release also needs `SPARKLE_ED_PRIVATE_KEY`, [the key of its updates](development/native-release.md#the-key-of-the-updates). It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. The repository is public, so release downloads and channel feeds are accessible without credentials; they would stop working for users if it were made private.
 
 ## Prepare and tag
 
@@ -22,9 +24,9 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
 
    The third-party notices need no step: every build regenerates `THIRD-PARTY-NOTICES.txt` from what it ships and stops when a shipped package has no licence text (`npm run generate:notices` writes it into an already staged app; after changing the Photobook starter's packages, run `node scripts/generate-notices.mjs --refresh-vendored`, which also writes the licence files of the packages inside MapLibre's published bundles back into the starter's `template/vendor/LICENSES/`; a dependency rebuild of the starter leaves them out, and `node scripts/generate-notices.mjs --starter-licences` alone restores them).
 
-   The **Packaged app** workflow runs on every push to `main`. It builds the app and runs the packaged smoke tests the release repeats after signing, so a break shows up when it merges, not when you tag. Before tagging, check that the run for the commit you will tag is green.
+   The **Packaged app** workflow runs on every push to `main`. It builds the app that the version in `package.json` is and runs its packaged tests: for the Electron app those the release repeats after signing, for the native one `mac/checks/release.mjs` and `mac/checks/upgrade.mjs`. So a break shows up when it merges, not when you tag. Before tagging, check that the run for the commit you will tag is green.
 
-   The same tests run again after signing, inside the release, and a failure there burns the version, because a tag can't be moved. To catch it first, run them on your Mac from the merged commit on `main`, with the Developer ID identity installed ([Local credentials](signing.md#local-credentials)):
+   The signed app is tested again inside the release, and a failure there burns the version, because a tag can't be moved. To catch it first, for the Electron app, run the tests on your Mac from the merged commit on `main`, with the Developer ID identity installed ([Local credentials](signing.md#local-credentials)):
 
    ```sh
    git switch main && git pull --ff-only
@@ -53,7 +55,7 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
    ImageFlow-1.0.0-arm64.dmg
    ```
 
-   The ZIP is for Squirrel.Mac updates and retains `ImageFlow.app` at its root. The DMG is for first installs.
+   The ZIP is for Squirrel.Mac updates and retains `ImageFlow.app` at its root. The DMG is for first installs. A native release has [three files with other names](development/native-release.md#what-a-release-publishes). A release that lacks one of its app's files, or has one of the other app, is not published.
 
 ## Published downloads
 
@@ -67,11 +69,11 @@ gh workflow run template-screenshots.yml --ref main
 
 Review and merge the pull request it opens on `automation/template-screenshots`, if the images changed.
 
-No separate **Publish release** click is needed for beta or stable tags. Keep both assets attached under their original names. The built-in updater uses the public ZIP. Publishing a release does not add update support to builds that predate the updater.
+No separate **Publish release** click is needed for beta or stable tags. Keep all assets attached under their original names. The built-in updater uses the public ZIP. Publishing a release does not add update support to builds that predate the updater.
 
 ## Test tags and retries
 
-For a full workflow rehearsal, use an unused prerelease version such as `0.1.0-test.1`, merge that version through a PR onto `main`, then tag the merged commit `v0.1.0-test.1`. Such tags produce drafts also marked **prerelease**. Leave the test draft unpublished. Drafts and rehearsal prereleases (`-test.N`) are excluded from both update feeds. Published `-beta.N` releases enter only the beta feed. A tag on an unmerged feature/test branch is deliberately rejected before credential access; no bypass is provided for rehearsals.
+For a full workflow rehearsal, use an unused prerelease version such as `0.1.0-test.1`, merge that version through a PR onto `main`, then tag the merged commit `v0.1.0-test.1`. The version chooses the app here too: `1.1.0-test.1` rehearses the Electron release, `1.2.0-test.1` the native one. Such tags produce drafts also marked **prerelease**. Leave the test draft unpublished. Drafts and rehearsal prereleases (`-test.N`) are excluded from both update feeds. Published `-beta.N` releases enter only the beta feed. A tag on an unmerged feature/test branch is deliberately rejected before credential access; no bypass is provided for rehearsals.
 
 If the failure is transient or external, such as an Apple service outage, a network error or misconfigured secrets, fix that cause and rerun the failed jobs for the same tag. A rerun uses the original tagged commit and its workflow/scripts. If a fix needs a code change, merge it onto `main`, bump to a new version (for example, the next prerelease), and push a new matching tag. Leave any failed draft unpublished or delete it; do not move an existing release tag.
 
@@ -79,11 +81,11 @@ Existing draft assets can be replaced on a rerun. Draft creation requires an exp
 
 Signing and notarization child output streams directly to Actions, including before failure or cancellation. The notarization library still waits internally for Apple's final response; if a run is interrupted before it reports a submission ID, use `xcrun notarytool history` with the same API credentials to find it, then `xcrun notarytool log <id>` to inspect it.
 
-Signing credentials are imported only for the separate signing and notarization operations and removed immediately afterward; the API key file exists only during notarization. Only the ZIP and DMG pass to the job that stages the draft; publication follows automatically after it validates both assets. Publication and feed refresh use separate jobs, so a failed feed dispatch can be retried without modifying the published release. Action artifacts are retained for seven days; the assets attached to the draft release remain there.
+Signing credentials are imported only for the separate signing and notarization operations and removed immediately afterward; the API key file exists only during notarization. Only the files of the release pass to the job that stages the draft; publication follows automatically after it validates them. Publication and feed refresh use separate jobs, so a failed feed dispatch can be retried without modifying the published release. Action artifacts are retained for seven days; the assets attached to the draft release remain there.
 
 ## Stable and beta updates
 
-The app reads small JSON feeds published with the documentation at imageflow.uk:
+The native app has [feeds of its own](development/native-release.md#updates) below `updates/native/`. The Electron app reads small JSON feeds published with the documentation at imageflow.uk, which name only versions below 1.2:
 
 - Stable: `https://imageflow.uk/updates/stable/darwin-arm64/RELEASES.json`
 - Beta: `https://imageflow.uk/updates/beta/darwin-arm64/RELEASES.json`
@@ -106,7 +108,7 @@ GitHub Pages is configured to use Actions, with its protected `github-pages` env
 
 Publishing either beta or stable uses the same path: update package files, merge onto `main`, push the matching tag, and approve the protected release environment. Successful tests, signing and notarization automatically lead to publication and a Pages refresh. The workflow uses an explicit `workflow_dispatch`: publishing with `GITHUB_TOKEN` does not trigger another release-event workflow. Pages verifies the live feeds after deployment; if its run fails, retry that Pages run rather than publishing again.
 
-Until the first stable release exists, betas are automatically marked as GitHub's latest full release so the repository shows the current download. After that, betas are marked as prereleases and leave the stable release as Latest. The version decides the updater channel regardless of that GitHub flag: `-beta.N` enters only the beta feed, and final versions enter stable and beta. Rehearsal (`-test.N`) and other experimental prerelease tags stay unpublished drafts.
+Until the first stable release exists, betas are automatically marked as GitHub's latest full release so the repository shows the current download. After that, betas are marked as prereleases and leave the stable release as Latest, and a final version becomes Latest only if no later final version is published (a 1.1.x after 1.2.0 does not). The version decides the updater channel regardless of that GitHub flag: `-beta.N` enters only the beta feed, and final versions enter stable and beta. Rehearsal (`-test.N`) and other experimental prerelease tags stay unpublished drafts.
 
 ## Automatic checks and safe quit
 
@@ -130,7 +132,7 @@ It checks stable/beta isolation, offline recovery, actual ZIP download, native i
 
 All three transitions passed locally on 2026-11-14 using the installed Developer ID identity, without exporting its private key. The [recorded report](validation/signed-upgrade-2026-11-14.json) includes artifact hashes and identifies the working-tree source used. The temporary local TLS trust was removed and independently checked afterwards. These fixtures were signed, not notarized.
 
-The release workflow runs this test automatically and requires it to succeed before preparing the draft release. It reuses the existing tag-only protected `release` environment and its three signing secrets; no extra environment, key export or credential copy is required. Rehearsal tags (`-test.N`) stay drafts; normal beta and stable tags publish automatically after all required jobs succeed. The standalone signed-upgrade workflow never publishes a release.
+For an Electron version, the release workflow runs this test automatically and requires it to succeed before preparing the draft release. It reuses the existing tag-only protected `release` environment and its three signing secrets; no extra environment, key export or credential copy is required. Rehearsal tags (`-test.N`) stay drafts; normal beta and stable tags publish automatically after all required jobs succeed. The standalone signed-upgrade workflow never publishes a release.
 
 After the workflow exists on a trusted version tag, it can also be rerun on that tag without creating or publishing another release:
 

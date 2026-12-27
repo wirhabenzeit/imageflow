@@ -13,7 +13,7 @@ function metadata(input: Record<string, string>) {
 test('only an exact version tag can create release metadata', () => {
   const good = metadata({ refType: 'tag', tag: 'v1.2.3', version: '1.2.3' });
   assert.equal(good.status, 0, good.stderr);
-  assert.deepEqual(JSON.parse(good.stdout), { tag: 'v1.2.3', version: '1.2.3', prerelease: false });
+  assert.deepEqual(JSON.parse(good.stdout), { tag: 'v1.2.3', version: '1.2.3', prerelease: false, app: 'native' });
   for (const [input, error] of [
     [{ refType: 'branch', tag: 'v1.2.3', version: '1.2.3' }, /Releases must run from a version tag/],
     [{ refType: 'tag', tag: 'v1.2.4', version: '1.2.3' }, /Release tag v1.2.4 does not match package.json version 1.2.3/],

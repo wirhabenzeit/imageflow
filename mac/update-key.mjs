@@ -59,6 +59,10 @@ export function signUpdate(bytes, key, env = process.env) {
   if (!verifyUpdate(bytes, signature, key)) throw new Error('The signature of the update could not be verified.');
   return signature;
 }
+/** Throws unless SPARKLE_ED_PRIVATE_KEY is the private half of the key that releases have, so that a release job stops before it builds. */
+export function checkPrivateKey(env = process.env, own = releasePublicKey) {
+  if (publicKeyOf(updatePrivateKey(env)) !== updatePublicKey('release', {}, own)) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to releasePublicKey in mac/update-key.mjs. Installed apps would refuse the update.');
+}
 /** For tests and rehearsals. */
 export function throwawayKey() {
   const seed = randomBytes(32).toString('base64');
@@ -70,8 +74,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // For mac/build.sh, which stops before it builds.
   if (mode === 'check') {
     try { updatePublicKey(configuration); } catch (error) { console.error(error.message); process.exit(1); }
+  } else if (mode === 'check-private') {
+    checkPrivateKey();
+    console.log('SPARKLE_ED_PRIVATE_KEY belongs to the public key of releases.');
   } else if (mode === 'throwaway') {
     const { privateKey, publicKey } = throwawayKey();
     console.log('export SPARKLE_ED_PUBLIC_KEY=' + publicKey + '\nexport SPARKLE_ED_PRIVATE_KEY=' + privateKey);
-  } else throw new Error('Usage: node mac/update-key.mjs check development|release, or throwaway');
+  } else throw new Error('Usage: node mac/update-key.mjs check development|release, check-private, or throwaway');
 }
