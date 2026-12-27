@@ -245,6 +245,13 @@ enum BookFiles {
         }
     }
 
+    /// Writes a new file and leaves it to the system when the disk gets it.
+    static func writeNew(_ bytes: Data, to path: String) throws {
+        let file = try opened(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: 0o600, "Creating")
+        defer { Darwin.close(file) }
+        try write(bytes, to: file, path)
+    }
+
     /// Replaces a file of the state folder, or a derived one. After a power loss it is the old one or the new one, not necessarily the new.
     /// `isDue` is asked right before; when it says no, nothing is replaced and this returns false.
     @discardableResult

@@ -29,7 +29,7 @@ The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided b
 | `file-input.tsx` | An optional CSV file input, parsed by the template, with a structured finding for bad lines. |
 | `editing-levels.tsx` | Editing UI at three levels: generated controls, arranged `controls` with a condition, and a custom editor using `Control`. |
 | `responsive.tsx` | Two formats and one layout that arranges itself by the shape of the chosen format. |
-| `layout-family.tsx` | A layout family of three variants (grid size × text box, one combination missing) with a picker component of two independent choices, and the same choices declared as `choices` for apps that do not run the component. |
+| `layout-family.tsx` | A layout family of three variants (grid size × text box, one combination missing) with a picker component of two independent choices (deprecated; kept as the example of an existing template), and the same choices declared as `choices` for apps that do not run the component. |
 | `inline-editor.tsx` | An element editor on the page (`presentation: 'inline'`): a focus ring dragged into place where it prints. |
 | `list-parameter.tsx` | A list parameter: timeline stops the user adds, reorders and removes, each with a place, a date and a colour. |
 | `photo-frames.tsx` | Photo boxes drawn by render callbacks: SVG shapes that mask the photo. |
@@ -93,7 +93,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `memoize` | `memoize(fn)`: cache a pure calculation with primitive arguments; frozen results, bounded and cleared when the template changes ([Caching expensive calculations](render-function.md#caching-expensive-calculations)). |
 | `layout-family-choices` | `picker.choices` on a layout family: one app-drawn segmented choice per variant tag, for variants told apart by several tags ([Layout families](layout-families.md#layout-families)). Needed in `requires` only when the picker has no `component`: `component` with `choices` loads on every build, since a 1.0 build ignores `choices` beside a component (with a harmless warning, see [Layout families](layout-families.md#layout-families)). |
 | `cover-box-bar` | `bar` on a box of a cover layout: the parameters its edit bar shows ([Editing UI](editing-ui.md#what-the-edit-bar-shows-bar)). A 1.0 build rejects the key there, so such a template lists it; `bar` anywhere else needs no entry. |
-| `picker-components` | A host surface: the app draws a family's `picker.component`. A host without it is to draw the family's `choices` instead, or to show one variant when it declares none ([Editing UI](editing-ui.md#what-the-template-owns-and-what-the-app-draws)). |
+| `picker-components` | A host surface: the app draws a family's `picker.component`, which is deprecated ([Layout families](layout-families.md#layout-families)). A host without it is to draw the family's `choices` instead, or to show one variant when it declares none ([Editing UI](editing-ui.md#what-the-template-owns-and-what-the-app-draws)). |
 | `panel-editors` | A host surface: the app shows custom element and document editors in its panel, including the panel fallback of `presentation: 'inline'` editors. A host without it is to show the parameters an editor owns as generated controls ([Editing UI](editing-ui.md#what-the-template-owns-and-what-the-app-draws)). |
 
 
