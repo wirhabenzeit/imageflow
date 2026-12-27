@@ -6,13 +6,25 @@ import { pathToFileURL } from 'node:url';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { developmentOptions, developmentProfileProblem, entitlementsFor, signatureKind, signatureLine } = await load('mac/sign.mjs');
+const { developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, signatureKind, signatureLine } = await load('mac/sign.mjs');
 const { macBuildOptions } = await load('scripts/mac-build-options.mjs');
 const { withMacCredentials } = await load('scripts/mac-credentials.mjs');
 
 const [team, bundleId] = ['TEAM123456', 'ch.wirhabenzeit.imageflow'], development = 'Apple Development: Zoë Möller (PERSON1234)', release = 'Developer ID Application: Zoë Möller (TEAM123456)';
 const environment = 'com.apple.developer.icloud-container-environment', push = 'com.apple.developer.aps-environment', library = 'com.apple.security.cs.disable-library-validation';
 const app = { entitlements: 'app', loadsChromium: true };
+
+/** An entitlement file without plutil, which only macOS has. Throws for anything but true, strings and lists of strings. */
+async function readPlist(file: string) {
+  const text = (await readFile(file, 'utf8')).replace(/<!--.*?-->/gs, ''), dict = /<dict>(.*)<\/dict>/s.exec(text)![1];
+  const found: Record<string, unknown> = {}, rest = dict.replace(/<key>([^<]+)<\/key>\s*(?:<(true)\/>|<string>([^<]*)<\/string>|<array>((?:\s*<string>[^<]*<\/string>)*)\s*<\/array>)/g, (_, key, yes, string, list) => {
+    found[key] = yes ? true : string ?? [...list.matchAll(/<string>([^<]*)<\/string>/g)].map(([, one]) => one);
+    return '';
+  });
+  assert.equal(rest.trim(), '', file);
+  return found;
+}
+const entitlementsFor = (program: object, options: object) => entitlementsWith(program, options, readPlist);
 
 test('an app signed for development gets the entitlements of a release, but for the Development database and its push service', async () => {
   const released = await entitlementsFor(app, { icloud: true }), own = await entitlementsFor(app, { icloud: true, development: true });

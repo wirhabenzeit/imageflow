@@ -83,9 +83,9 @@ export function developmentOptions(env = process.env) {
 /** The iCloud entitlements of a release, for the database and the push service that only development builds use. */
 export const developmentEntitlements = (release) => ({ ...release, 'com.apple.developer.icloud-container-environment': 'Development', 'com.apple.developer.aps-environment': 'development' });
 
-/** Those that a program gets. No get-task-allow for development either: it only lets a debugger attach, and CloudKit works without. */
-export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development } = {}) {
-  let own = entitlements ? await entitlementsIn(plist(entitlements === 'app' && icloud ? 'app.icloud' : entitlements)) : {};
+/** Those that a program gets. No get-task-allow for development either: it only lets a debugger attach, and CloudKit works without. `read`: tests run where there is no plutil. */
+export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc, icloud, development } = {}, read = entitlementsIn) {
+  let own = entitlements ? await read(plist(entitlements === 'app' && icloud ? 'app.icloud' : entitlements)) : {};
   if (entitlements === 'app' && development) own = developmentEntitlements(own);
   // An ad-hoc signature has no team, so the hardened runtime takes the framework for a stranger's. With a certificate, of either kind, both have the same one.
   return isAdHoc && loadsChromium ? { ...own, [libraryValidation]: true } : own;
