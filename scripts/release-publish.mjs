@@ -23,7 +23,7 @@ export async function publishRelease({ tag, version, prerelease }, request, exec
   const read = async () => JSON.parse((await execute('gh', ['release', 'view', tag, '--json', 'isDraft,url,assets'])).stdout);
   const release = await read();
   assert.equal(release.isDraft, true, 'Refusing to modify a published release.');
-  // All files of the app that this version is, and none of the other, which its feed would leave out.
+  // All files of the app that this version is, and none of the other: no Electron release at 1.2 or above, and no native one below.
   const has = (name) => release.assets?.some(asset => asset.name === name && asset.size > 0);
   for (const name of releaseAssets(version)) assert.ok(has(name), 'Missing release asset: ' + name);
   for (const name of releaseAssets(version, appOfVersion(version) === 'native' ? 'electron' : 'native')) assert.ok(!has(name), 'Release asset of the other app: ' + name);

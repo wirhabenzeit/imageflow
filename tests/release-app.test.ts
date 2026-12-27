@@ -64,6 +64,15 @@ test('both apps are published, each only with all of its own files', async () =>
   }
 });
 
+test('no Electron release is published at 1.2 or above, and no native one below: the bridge relies on it', async () => {
+  for (const [app, other, versions] of [['electron', 'native', ['1.2.0-beta.1', '1.2.0', '1.2.1', '1.10.0-beta.2', '2.0.0']], ['native', 'electron', ['1.0.1', '1.1.0-beta.8', '1.1.0', '1.1.99']]] as const) for (const version of versions) {
+    // With its own files alone, and beside those that the version should have.
+    await assert.rejects(publish(version, ['1.0.0'], releaseAssets(version, app)), /Missing release asset/, app + ' ' + version);
+    await assert.rejects(publish(version, ['1.0.0'], [...releaseAssets(version, app), ...releaseAssets(version, other)]), /of the other app/, app + ' ' + version);
+    assert.throws(() => requireReleaseFiles(version, releaseAssets(version, app)), /not the files/, app + ' ' + version);
+  }
+});
+
 test('a later 1.1 for older Macs does not become the latest download again', async () => {
   const flags = '--prerelease=false --latest=false';
   assert.equal(await publish('1.1.1', ['1.2.0', '1.1.0']), flags);
