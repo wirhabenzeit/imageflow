@@ -61,8 +61,9 @@ wait $setup; wait $library
 module ImageFlowUI mac/Sources/UI ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup & ui=$!
 module ImageFlowAgentTools mac/Sources/AgentTools ImageFlowLibrary ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgents ImageFlowBook ImageFlowBookCore ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowTemplateCompiler & tools=$!
 wait $ui; wait $tools
+module ImageFlowUpdates mac/Sources/Updates ImageFlowUI ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowBookCore ImageFlowBook ImageFlowBookRules ImageFlowEditing ImageFlowPictures ImageFlowSync ImageFlowSyncCloudKit ImageFlowSyncSchedule ImageFlowSyncSetup
 imports=()
-for name in ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
+for name in ImageFlowUpdates ImageFlowUI ImageFlowBookPages ImageFlowAgentTools ImageFlowSyncSetup ImageFlowSyncSchedule ImageFlowSyncCloudKit ImageFlowSync ImageFlowAgentLink ImageFlowAgents ImageFlowBookTemplate ImageFlowLibrary ImageFlowTemplateCompiler ImageFlowEditing ImageFlowBookDocument ImageFlowBookRules ImageFlowBookCore ImageFlowBook ImageFlowPictures; do imports+=(-I "$modules/$name" "$modules/$name/lib$name.a"); done
 app=(mac/Sources/App/*.swift mac/Sources/Navigation/*.swift mac/Sources/Editor/EditorEngine.swift)
 
 cef_sdk

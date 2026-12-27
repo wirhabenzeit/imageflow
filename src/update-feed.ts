@@ -105,8 +105,8 @@ export function systemIsAtLeast(system: string, minimum: string) {
 export type NativeUpdateChoice = { kind: 'current' } | { kind: 'update'; release: NativeUpdateRelease } | { kind: 'needsSystem'; version: string; minimumSystemVersion: string };
 /** `selectUpdate`, and only what runs on this Mac. */
 export function selectNativeUpdate(value: unknown, channel: UpdateChannel, platform: string, installed: string, system: string): NativeUpdateChoice {
-  if (!selectUpdate(value, channel, platform, installed)) return { kind: 'current' };
-  const release = parseNativeUpdate((value as NativeUpdateFeed).release);
+  const isLater = !!selectUpdate(value, channel, platform, installed), head = (value as NativeUpdateFeed).release, release = head && parseNativeUpdate(head);
+  if (!release || !isLater) return { kind: 'current' };
   return systemIsAtLeast(system, release.minimumSystemVersion) ? { kind: 'update', release } : { kind: 'needsSystem', version: release.version, minimumSystemVersion: release.minimumSystemVersion };
 }
 

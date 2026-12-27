@@ -9,7 +9,7 @@ import ImageFlowUI
 
 /// The app: each book is an `NSDocument` with a `BookSession`.
 @MainActor
-final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
+final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Only an engine with hidden pages: the templates of the books say in one what they declare.
     private let engine: any EditorEngine
     private let options: LaunchOptions
@@ -22,7 +22,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private var sentPhotos: PictureWatch?
     private(set) var agents: AgentAccess!
     private(set) var sync: AppSync!
-    private(set) lazy var settings = SettingsWindow(agents, sync, userData: launch.settings, pictures: pictures)
+    private(set) lazy var updates = AppUpdates(NativeSettings.ofApp(launch.settings))
+    private(set) lazy var settings = SettingsWindow(agents, sync, updates.state, userData: launch.settings, pictures: pictures)
     private lazy var synced = SyncedBooks(sync, controller)
     private(set) lazy var syncedBooks = SyncedBooksWindow(synced)
     /// Beside the settings, so that a run with settings of its own has a library and a list of its own, too.
@@ -30,7 +31,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var recents = RecentBooks(folder: launch.settings)
     private(set) lazy var newBooks = NewBookWindow(templates, controller)
     private(set) lazy var library = TemplatesWindow(templates, sync)
-    private(set) lazy var welcome = WelcomeWindow(recents, synced, controller)
+    private(set) lazy var welcome = WelcomeWindow(recents, synced, controller, updates.state)
 
     init(engine: any EditorEngine, options: LaunchOptions, launch: DocumentLaunch) { (self.engine, self.options, self.launch) = (engine, options, launch) }
 
@@ -77,6 +78,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
         agents = AgentAccess(launch.settings, controller) { [unowned self] in templates }
         agents.onChange { [weak self] in for document in self?.controller.books ?? [] { document.book?.chromeChanged() } }
         agents.start()
+        updates.start()
         #if !IMAGEFLOW_RELEASE
         testControl = DocumentTestControl(controller)
         #endif
@@ -114,6 +116,16 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSyncSettings(_ sender: Any?) { showSettings(.sync) }
     @objc func connectAgent(_ sender: Any?) { showSettings(.agents) }
+    /// Settings says how it goes, also in a copy that cannot be updated.
+    @objc func checkForUpdates(_ sender: Any?) {
+        if updates.state.isReady { return updates.state.onCommand?(.restart) ?? () }
+        showSettings(.general)
+        updates.check()
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(checkForUpdates(_:)) { item.title = updates.state.isReady ? UpdatesState.Command.restart.rawValue : "Check for Updates…" }
+        return true
+    }
     @objc func showSyncLog(_ sender: Any?) { Logs.showSync() }
 
     @objc func newBook(_ sender: Any?) { newBooks.open() }
@@ -158,12 +170,16 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// queue, and this would wait for ever: code quits by `requestQuit`. While a sheet is up AppKit refuses to quit without asking here, as in every app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if controller.isQuitting { return .terminateCancel }
-        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.isWorking, synced.downloading.isEmpty { return .terminateNow }
+        if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.isWorking, synced.downloading.isEmpty, !updates.holdsQuit { return .terminateNow }
         Task {
-            guard await mayStopSync() else { return sender.reply(toApplicationShouldTerminate: false) }
+            guard await mayStopSync() else {
+                updates.quitWasCancelled()
+                return sender.reply(toApplicationShouldTerminate: false)
+            }
             let quits = await Logs.step("quit: closing \(controller.books.count) books") { await controller.quit() }
             // What is left goes on with the next launch.
             if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.app("quit: cancelled") }
+            if !quits { updates.quitWasCancelled() } else if updates.holdsQuit { await Logs.step("quit: the update") { await updates.finishQuit() } }
             sender.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater

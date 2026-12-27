@@ -1,0 +1,35 @@
+#if !IMAGEFLOW_RELEASE
+import Foundation
+import ImageFlowBookCore
+import ImageFlowUI
+
+/// What mac/checks/upgrade.mjs puts into the apps it makes, as `update-fixture.json` in their resources: a feed on this Mac, and with which arguments and variables the app is a check. An app that an
+/// update has replaced is opened by Sparkle, without any: it starts itself again with these, before it looks at a folder of the user. Not compiled into a release build.
+struct UpdateFixture: Decodable {
+    let base: URL, environment: [String: String], arguments: [String], state: String
+
+    static let current: UpdateFixture? = Bundle.main.url(forResource: "update-fixture", withExtension: "json").map { file in
+        // One that cannot be read must not become an app that uses the user's folders.
+        do { return try JSONDecoder().decode(UpdateFixture.self, from: Data(contentsOf: file)) } catch { fatalError("update-fixture.json: \(error)") }
+    }
+
+    /// Before anything asks whether this is a check.
+    static func begin() {
+        guard let current, ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] != "1", let program = Bundle.main.executablePath else { return }
+        for (name, value) in current.environment.merging(["IMAGEFLOW_TEST_CONTROL": "1"], uniquingKeysWith: { $1 }) { setenv(name, value, 1) }
+        var arguments: [UnsafeMutablePointer<CChar>?] = ([program] + current.arguments).map { strdup($0) } + [nil]
+        execv(program, &arguments)
+        fatalError("The check's app could not start itself again")
+    }
+
+    /// Says to the check, again and again, which app runs and how its update goes: an app that Sparkle has opened has nobody at its standard input.
+    @MainActor func report(_ state: UpdatesState) {
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let now: [String: Any] = ["process": Int(getpid()), "version": SettingsWindow.version, "bundle": Bundle.main.bundlePath, "update": "\(state.phase)", "userData": documentLaunch.userData.path]
+                try? JSONSerialization.data(withJSONObject: now).write(to: URL(fileURLWithPath: self.state), options: .atomic)
+            }
+        }
+    }
+}
+#endif

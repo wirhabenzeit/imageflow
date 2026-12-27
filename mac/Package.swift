@@ -13,10 +13,12 @@ let package = Package(
         // For the app (ImageFlow.xcodeproj): the modules it imports. What only the tests take as modules are sources of the app itself.
         .library(name: "ImageFlowModules", targets: ["ImageFlowPictures", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowBookDocument", "ImageFlowEditing",
             "ImageFlowTemplateCompiler", "ImageFlowBookTemplate", "ImageFlowLibrary", "ImageFlowBookPages", "ImageFlowSync", "ImageFlowSyncCloudKit", "ImageFlowSyncSchedule", "ImageFlowSyncSetup",
-            "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI"]),
+            "ImageFlowAgents", "ImageFlowAgentLink", "ImageFlowAgentTools", "ImageFlowUI", "ImageFlowUpdates"]),
     ],
     targets: [
         .target(name: "ImageFlowUI", dependencies: ["ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Sources/UI"),
+        // Only on the Mac: an iPad gets its updates from the App Store.
+        .target(name: "ImageFlowUpdates", dependencies: ["ImageFlowBookCore", "ImageFlowUI"], path: "Sources/Updates"),
         .target(name: "ImageFlowCanvas", dependencies: ["ImageFlowBookCore", "ImageFlowPictures", "ImageFlowUI"], path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector", "Photos"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["CheckOrder.swift", "DocumentCoordinator.swift", "InlineDrafts.swift", "SheetNames.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
@@ -38,6 +40,7 @@ let package = Package(
         .target(name: "ImageFlowAgentLink", dependencies: ["ImageFlowAgents", "ImageFlowBookCore"], path: "Sources/AgentLink"),
         .target(name: "ImageFlowAgentTools", dependencies: ["ImageFlowLibrary", "ImageFlowSync", "ImageFlowSyncSchedule", "ImageFlowSyncSetup", "ImageFlowAgents", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowBookRules", "ImageFlowEditing", "ImageFlowPictures", "ImageFlowTemplateCompiler"], path: "Sources/AgentTools"),
         .testTarget(name: "UITests", dependencies: ["ImageFlowUI", "ImageFlowBook", "ImageFlowBookCore", "ImageFlowEditing", "ImageFlowLibrary", "ImageFlowSyncSchedule", "ImageFlowSyncSetup"], path: "Tests/UITests", exclude: ["Fixtures"]),
+        .testTarget(name: "UpdatesTests", dependencies: ["ImageFlowUpdates", "ImageFlowBookCore", "ImageFlowUI"], path: "Tests/UpdatesTests", exclude: ["Fixtures"]),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowBookCore", "ImageFlowCanvas", "ImageFlowPictures", "ImageFlowUI"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),

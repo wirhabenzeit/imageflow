@@ -108,8 +108,7 @@ extension BookError: LocalizedError {
 }
 
 extension BookError {
-    /// Until the app looks for updates by itself. Then it is a menu item again.
-    static let howToUpdate = "Download the newest ImageFlow from imageflow.uk, and put it in place of this one."
+    static let howToUpdate = "Choose ImageFlow → Check for Updates… to get the newest version."
 
     /// What the user can do about it, for the alert. nil where the description says all there is, or the user has done nothing that could be
     /// done otherwise. The buttons are the app's.

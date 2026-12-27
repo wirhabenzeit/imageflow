@@ -234,6 +234,15 @@
    "electron": "update"
   },
   {
+   "what": "an older version without a signature",
+   "answer": "error",
+   "release": {
+    "edSignature": null
+   },
+   "installed": "1.2.0",
+   "electron": "current"
+  },
+  {
    "what": "half a signature",
    "answer": "error",
    "release": {

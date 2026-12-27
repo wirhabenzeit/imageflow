@@ -39,6 +39,37 @@ private struct GeneralPane: View {
             .pickerStyle(.segmented)
         } footer: { Footnote("Pages and PDFs keep the template’s colors.") }
         Section { LabeledContent("Version", value: state.version) }
+        UpdatesSection(state: state.updates)
+    }
+}
+
+private struct UpdatesSection: View {
+    let state: UpdatesState
+    private var isBusy: Bool { switch state.phase { case .checking, .downloading: true; default: false } }
+    var body: some View {
+        Section("Updates") {
+            Toggle("Check automatically", isOn: Binding { state.isAutomatic } set: { state.onSetAutomatic?($0) })
+                .disabled(!state.canUpdate)
+            Picker(selection: Binding { state.channel } set: { state.onSetChannel?($0) }) {
+                ForEach(UpdateChannel.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                Text("Channel")
+                Text("Beta includes early versions. Switching to Stable does not downgrade the app.")
+            }
+            .disabled(!state.canCheck)
+            HStack {
+                if isBusy {
+                    if case .downloading(let done?) = state.phase { ProgressView(value: done).frame(width: 80).accessibilityLabel("Downloaded") } else { ProgressView().controlSize(.small) }
+                }
+                if state.isReady { Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint).accessibilityHidden(true) }
+                if let text = state.text { Text(text).font(.callout).foregroundStyle(state.isProblem ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
+                Spacer()
+                if state.isReady { Button(UpdatesState.Command.restart.rawValue) { state.onCommand?(.restart) }.buttonStyle(.borderedProminent) } else {
+                    Button(UpdatesState.Command.check.rawValue) { state.onCommand?(.check) }.disabled(!state.canCheck)
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
     }
 }
 
