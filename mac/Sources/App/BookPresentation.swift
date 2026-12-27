@@ -126,7 +126,7 @@ final class PresentationWindow: NSWindow {
 extension BookWindowController {
     /// At the end of the View menu, as in the Electron app.
     func installPresentation(menu: NSMenu) {
-        guard engine is PresentationProviding, editing != nil else { return }
+        guard engine is PresentationProviding else { return }
         menu.addItem(.separator())
         for (title, action, keys) in [("Presentation", #selector(togglePresentation), NSEvent.ModifierFlags.shift),
                                       ("Present from Beginning", #selector(presentFromBeginning), [.option, .shift])] {
@@ -147,11 +147,11 @@ extension BookWindowController {
     }
 
     /// Whether the toolbar's button does something now; nil: this window has none.
-    var offersPresentation: Bool? { engine is PresentationProviding && editing != nil ? bookPresentation != nil || canPresent : nil }
+    var offersPresentation: Bool? { engine is PresentationProviding ? bookPresentation != nil || canPresent : nil }
 
     /// Not while an editor is open on the page, which the presentation would cover, nor under a question.
     private var canPresent: Bool {
-        engine is PresentationProviding && editing != nil && sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isFailed && !coordinator.isClosing
+        engine is PresentationProviding && sidebar.state?.ids.isEmpty == false && coordinator.ready && !coordinator.isClosing
             && !pageHasEditor && window.attachedSheet == nil
     }
 
@@ -162,7 +162,7 @@ extension BookWindowController {
             bookPresentation.window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard canPresent, sidebar.state?.ids.contains(sheet) == true, let editing, let engine = engine as? any EditorEngine & PresentationProviding,
+        guard canPresent, sidebar.state?.ids.contains(sheet) == true, let engine = engine as? any EditorEngine & PresentationProviding,
               let screen = window.screen ?? NSScreen.main else { return false }
         // Enters what is being typed in a field of the window.
         window.makeFirstResponder(nil)

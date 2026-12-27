@@ -87,7 +87,6 @@ export class AssetFacts {
   private dirty = new Set<string>();
   private removed = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private keeper: ((changed: Record<string, AssetFact>) => void) | undefined;
   private writes: Promise<void> = Promise.resolve();
   // A read-only set keeps what it learns in memory for its load and never writes it.
   private constructor(readonly folder: string, private readonly writable = true) {}
@@ -101,11 +100,6 @@ export class AssetFacts {
     })());
     return registry.get(folder)!;
   }
-  /**
-   * The facts of an open book whose folder another process writes: `keeper` is handed what changed, for that process to
-   * store, and nothing is written here (mac/service/follower.ts).
-   */
-  static async keptBy(folder: string, keeper: (changed: Record<string, AssetFact>) => void) { (await AssetFacts.forBook(folder)).keeper = keeper; }
   /**
    * The facts of a book that is only read (read-only, pinned or temporary loads): never registered, never written. Of a
    * book that is open here they are the ones its session holds now, which are newer than the file it writes a moment
@@ -212,7 +206,6 @@ export class AssetFacts {
       if (!this.dirty.size && !this.removed.size) return;
       const changed = [...this.dirty], removed = [...this.removed];
       this.dirty.clear(); this.removed.clear();
-      if (this.keeper) { this.keeper(Object.fromEntries(changed.flatMap((id) => this.facts[id] ? [[id, this.facts[id]]] : []))); return; }
       // A failed write queues what it took again, without overriding what changed meanwhile.
       const requeue = () => {
         for (const id of changed) if (this.facts[id] && !this.removed.has(id)) this.dirty.add(id);

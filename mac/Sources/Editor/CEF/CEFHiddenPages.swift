@@ -27,11 +27,10 @@ extension HiddenPageProxy {
 /// Hidden pages in the app's CEF (HiddenPage.inc): their jobs, deadlines and requests.
 @MainActor
 private final class CEFHiddenPages: HiddenPageHost {
-    /// The most pages the service may have open. The reader keeps three per book (template-reader.ts), and the check and
-    /// an export render one each; more than a few is a fault.
+    /// The most pages that may be open for one answer: a template's declarations, a check, an export. More than a few is a fault.
     private static let maxPages = 8
-    /// The most pages the app has open for its previews, which are not the service's and must neither use up its
-    /// share nor be refused when it has. A book has two for the sheets, two for those that wait for their
+    /// The most pages that stay open for previews, which must neither use up the share of the others nor be refused
+    /// when those have. A book has two for the sheets, two for those that wait for their
     /// pictures, twice as many while one pass takes over from another, and one for the layout picker.
     private static let maxViews = 8
 
@@ -189,7 +188,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         return result
     }
 
-    /// A job of the service's, whose result is a reply.
+    /// A job whose result is a reply.
     private func job(_ id: String, _ page: Page, _ limits: HiddenPageLimits,
                      _ work: @escaping @MainActor () async -> HiddenPageReply) async -> HiddenPageReply {
         let started = ContinuousClock.now

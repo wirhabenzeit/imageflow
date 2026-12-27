@@ -294,7 +294,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     return true;
   };
   // `draft` is for the native shell alone: it keeps what is typed, since this page's own backup (localStorage of a
-  // loopback origin) does not survive the shell starting its document service again. Nothing in Electron reads it.
+  // loopback origin) does not survive the page's renderer ending. Nothing in Electron reads it.
   const barState = {
     kind: 'text' as const, label: opened.param.label,
     draft: { field: opened.backup, session, text: typing, before: opened.before },

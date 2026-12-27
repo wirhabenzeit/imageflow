@@ -194,7 +194,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     // What a batch that failed leaves on the page is not drawn over.
                     discard()
                     throw EditorError(message)
-                case .ready(let tiles, let targets, let drawn):
+                case .ready(let tiles, let drawn):
                     page?.batches += 1
                     note("drawn")
                     try requireOpen()
@@ -212,7 +212,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     do {
                         let images = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
-                        return PreviewBatchResult(pngs: [:], images: images, targets: targets, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
+                        return PreviewBatchResult(pngs: [:], images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -346,9 +346,6 @@ final class CEFPreviewRenderer: PreviewRenderer {
         }
         discard()
         let id = "preview-" + UUID().uuidString
-        var opened = false
-        // Nobody else would tell that this page will never be.
-        defer { if !opened { source.release(id) } }
         let preview = try await source.prepare(id, url)
         try requireOpen()
         let source = source, network = preview.network
@@ -358,7 +355,6 @@ final class CEFPreviewRenderer: PreviewRenderer {
             guard let source else { throw CancellationError() }
             return try await source.load(id, resource, upload)
         }, answer: source.answer) else { throw EditorError("Cannot create the preview page.") }
-        opened = true
         page = (id, view, network, scale, 0)
         try await view.loaded(timeout: .seconds(Self.budget))
         return (view, preview.url)
@@ -368,7 +364,6 @@ final class CEFPreviewRenderer: PreviewRenderer {
         guard let page else { return }
         self.page = nil
         page.view.close()
-        source.release(page.id)
     }
 
     /// Grows the page's viewport so it covers `width` × `height` points. Returns whether it changed. Only ever grows.

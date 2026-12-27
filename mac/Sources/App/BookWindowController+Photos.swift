@@ -2,8 +2,7 @@ import AppKit
 
 /// Access to the Photos library, as the Electron app asks for it (desktop/main.ts, the `allow` repair; desktop/
 /// document-session.ts `askForPhotosAccess`): the system asks once, after that only System Settings gives it. The
-/// app reads the library for the document service (PhotosBridge), so the system prompt names this app, and the answer
-/// reaches the service as the library's status changes: it reads the book's photos again.
+/// book reads its photos again once the library's status changes.
 extension BookWindowController {
     /// The Photos privacy pane of System Settings.
     static let photosPrivacySettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
@@ -11,8 +10,8 @@ extension BookWindowController {
     /// Whether the app has asked, since it started, for a book that holds photos it could not read.
     @MainActor private static var askedForPhotos = false
 
-    /// The library this window's book is shown from.
-    var photosLibrary: (any PhotosLibraryPort)? { editing != nil ? PhotosLibraries.shared : service?.photos?.library }
+    /// The library of this Mac; nil in a build without it.
+    var photosLibrary: (any PhotosLibraryPort)? { PhotosLibraries.shared }
 
     /// A book that holds Photos pictures, opened while the system has not been asked yet, asks (once per run): its
     /// pictures show as unreadable until it is answered, and a book window is where the user can answer. A library that
@@ -35,8 +34,8 @@ extension BookWindowController {
             guard let self else { return }
             switch access {
             case "authorized":
-                // A book that the app edits hears of it from the library.
-                if self.editing == nil { self.retrySources() }
+                // The book hears of it from the library.
+                break
             case "unsupported-system", "unsupported-build":
                 self.alertSheet("ImageFlow cannot read the Photos library.", detail: access == "unsupported-system"
                     ? "Photos from Apple Photos need macOS 15.2 or later." : "This build of ImageFlow cannot read the Photos library.")

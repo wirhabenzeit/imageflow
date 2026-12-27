@@ -105,12 +105,6 @@ function renditionPath(photo: ProjectPhoto, rendition: Rendition, resample: numb
     + (photo.alpha ? '.png' : '.jpg'));
 }
 
-/** The thumbnail `photoFile` has made, or undefined: for a caller whose turn to have one made would be a long wait. */
-export async function madeThumbnail(photo: ProjectPhoto): Promise<string | undefined> {
-  const path = renditionPath(photo, 'thumb', undefined, upright);
-  return await access(path).then(() => path, () => undefined);
-}
-
 export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width?: number, priority: PhotoPriority = 1, orientation: Orientation = upright) {
   const turned = orientation.rotation !== 0 || orientation.mirror;
   const fullWidth = orientation.rotation % 180 ? photo.height : photo.width;

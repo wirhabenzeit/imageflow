@@ -1,8 +1,9 @@
 import Foundation
+import ImageFlowBookCore
 
 /// One JSON value of a template parameter (#536): what a field shows, what `when` clauses compare
-/// against, and what a committed change reports back. The service speaks JSON, so the value decodes
-/// straight out of a state line and turns itself back into a command's dictionary value.
+/// against, and what a committed change reports back. The page speaks JSON, so the value decodes
+/// straight out of a message.
 enum ParameterValue: Codable, Equatable, Hashable {
     case bool(Bool)
     case number(Double)
@@ -59,6 +60,27 @@ enum ParameterValue: Codable, Equatable, Hashable {
         case .number(let value): return value
         case .string(let value): return value
         case .null: return NSNull()
+        }
+    }
+}
+
+extension ParameterValue {
+    var value: Value {
+        switch self {
+        case .bool(let value): return .bool(value)
+        case .number(let value): return .number(value)
+        case .string(let value): return .text(ExactString(value))
+        case .null: return .null
+        }
+    }
+    /// nil for a list, which no control of this app gives.
+    init?(_ value: Value) {
+        switch value {
+        case .null: self = .null
+        case .bool(let value): self = .bool(value)
+        case .number(let value): self = .number(value)
+        case .text(let value): self = .string(value.text)
+        case .list, .record: return nil
         }
     }
 }

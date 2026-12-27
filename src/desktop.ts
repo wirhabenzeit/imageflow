@@ -13,7 +13,7 @@ import type { MergeConflict, MergeSide } from './sync-merge';
 import type { HostSurface } from './runtime-exports';
 
 export const desktopScheme = 'imageflow';
-// The native app answers its pages at addresses of their own (mac/README.md, "Pages without the document service"). Electron's processes read this file too, and have no location.
+// The native app answers its pages at addresses of their own (mac/README.md, "Pages of an open book"). Electron's processes read this file too, and have no location.
 const at = (globalThis as { location?: { protocol: string; hostname: string } }).location;
 const inApp = at?.protocol === 'https:' && ['editor', 'render'].includes(at.hostname);
 export const editorURL = inApp ? 'https://editor/' : desktopScheme + '://editor/';
@@ -253,7 +253,7 @@ export type McpCommandAgent = Extract<McpClientTarget, 'opencode' | 'pi' | 'anti
 export type TaskProgress = { text: string; done?: number; total?: number; cancel?: boolean };
 // `stage` says what a reload the app started is doing, such as rendering previews of imported photos, with its count.
 export type ProjectChange = Result<ProjectSummary> & {
-  /** The spreads that are drawn differently, where the native app's document service knows them; all without it. */
+  /** The spreads that are drawn differently, where the native app knows them; all without it. */
   redraw?: string[] } | { building: true; stage?: string; done?: number; total?: number;
   /** Photos changed in their source or their previews came: no file of the book changed. */
   photos?: true;
@@ -698,9 +698,6 @@ export type RenderStatus = {
 };
 export type LayoutFailure = { spread: string; page?: PageSide; message: string; stack?: string };
 
-/** A revision whose sheets are to be named: the whole book, or its project alone where the rest is as it was last sent. */
-export type TitledRevision = RenderProject | Pick<RenderProject, 'project'>;
-
 declare global {
   interface Window {
     imageflow?: DesktopApi;
@@ -714,9 +711,8 @@ declare global {
     imageflowStopPanelBatch?: () => void;
     imageflowRunPanelBatch?: (search: string, revisionData?: RenderProject, revisionId?: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
     imageflowRunBookStatus?: (revisionData: RenderProject, revisionId: string) => Promise<{ status: RenderStatus; sheets?: SheetMetadata[]; superseded?: true }>;
-    // Set by the native app's `view=declarations` frame once the template has loaded: the sheet names of a revision.
-    imageflowSheetTitles?: (revision: TitledRevision) => Record<string, string>;
-    // Set with it: the template's default format, whichever format the book is in.
+    // Set by the native app's `view=declarations` page once the template has loaded: the template's
+    // default format, whichever format the book is in.
     imageflowDefaultFormat?: string;
     /** The Book check's findings of this render, once it has a status (view=check). */
     imageflowCheckReport?: (found?: readonly import('./check-panel').PanelIssue[]) => Promise<(import('./check-report').CheckReport & { panel: import('./check-panel').CheckPanelRow[] }) | undefined>;
@@ -740,11 +736,11 @@ export type HostEdits = {
   /** The page shows what the edit changed when this resolves. A refused edit rejects with the app's words and `code`. */
   request(edit: { operations?: EditOperation[]; label?: string }): Promise<{ applied: boolean; label?: string }>;
   history(direction: 'undo' | 'redo'): Promise<void>;
-  /** The listener shows the book, or says that it cannot now: the whole book then comes from the document service. */
+  /** The listener shows the book, or says that it cannot now: the whole book then comes from the app. */
   onChange(listener: (next: ProjectSummary) => boolean): () => void;
   /** The editor shows this book from now on. */
   adopted(summary: ProjectSummary): void;
-  /** Whether the page shows this state of the document service, or a later one of the app. */
+  /** Whether the page shows this state of the app's book, or a later one. */
   isBehind(summary: Pick<ProjectSummary, 'id' | 'followed'>): boolean;
   hasShown(id: string): boolean;
   /** The user is dragging this photo or text out of its box, or not any more: the app takes the drag over where it leaves the page. */

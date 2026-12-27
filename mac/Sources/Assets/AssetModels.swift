@@ -1,8 +1,83 @@
 import Foundation
 import ImageFlowUI
 
-// The assets themselves, and the snapshot of them the controller pushes through `apply`, are the protocol's
-// (Protocol/ServiceProtocol.generated.swift); these add what the strip asks of them.
+// The assets themselves, and the snapshot of them the controller pushes through `apply`.
+
+struct AssetState: Equatable {
+    let photos: [PhotoAsset]
+    let texts: [TextAsset]
+    var files: [FileAsset]? = nil
+    var fileTypes: [String]? = nil
+    var book: String? = nil
+    var importMode: String? = nil
+}
+
+struct PhotoAsset: Equatable {
+    let id: String
+    let title: String
+    let fileName: String
+    let thumbnailPath: String?
+    let originalPath: String?
+    let rating: Int?
+    let flag: String?
+    let usage: String
+    let unused: Bool
+    let aspectRatio: Double?
+    var color: String? = nil
+    var favorite: Bool? = nil
+    var provider: String? = nil
+    var sourceState: String? = nil
+    var sourceProblem: String? = nil
+    var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
+    var properties: [String]? = nil
+    var keywords: [String]? = nil
+    var caption: String? = nil
+    var captured: String? = nil
+    var capturedEstimated: Bool? = nil
+    var importIndex: Int? = nil
+    var places: [AssetPlace]? = nil
+}
+
+struct TextAsset: Equatable {
+    let id: String
+    let title: String
+    let fileName: String
+    let excerpt: String
+    let words: Int
+    let originalPath: String?
+    let usage: String
+    let unused: Bool
+    var provider: String? = nil
+    var sourceState: String? = nil
+    var sourceProblem: String? = nil
+    var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
+    var importIndex: Int? = nil
+    var places: [AssetPlace]? = nil
+}
+
+struct FileAsset: Equatable {
+    let id: String
+    let fileName: String
+    let originalPath: String?
+    let usage: String
+    let unused: Bool
+    var provider: String? = nil
+    var sourceState: String? = nil
+    var sourceProblem: String? = nil
+    var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
+    var sourceOutOfDate: Bool? = nil
+    var places: [AssetPlace]? = nil
+}
+
+struct AssetPlace: Equatable {
+    let label: String
+    let sheet: Int
+}
 
 extension PhotoAsset: Identifiable {
     /// Whether the photo's provider declares this mark kind; an asset that names none declares every kind.
@@ -18,7 +93,7 @@ extension AssetState {
     /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
     var importPolicy: String { importMode == "link" ? "link" : "copy" }
 
-    /// The files the service reported, or none.
+    /// The files of the book, or none.
     var fileList: [FileAsset] { files ?? [] }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the

@@ -9,7 +9,7 @@ struct EsbuildBuild {
 
     init(_ template: any TemplateFiles) throws {
         self.template = template
-        // First, as the service does: a template without its entry says so, whatever else is wrong.
+        // First: a template without its entry says so, whatever else is wrong.
         entry = try TemplateResolver(template, dependencies: nil).entry()
         resolver = TemplateResolver(template, dependencies: try SavedDependencies(template))
     }

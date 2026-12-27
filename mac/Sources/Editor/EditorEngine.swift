@@ -23,7 +23,7 @@ protocol EditorEngine: AnyObject {
     /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
     /// to its page and back; closing it when the view closes is the caller's. `sites`: its pages load nothing but what the app serves and these
     /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers https://editor and
-    /// https://render, off the main thread; nil where a service listens at `url`.
+    /// https://render, off the main thread; nil for a blank page.
     func makeEditorView(frame: NSRect, url: String, renderURL: String?, sites: ReachableSites?, channel: PageChannel, server: EditorAnswer?) -> NSView?
     /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
     func closeEditorView(_ view: NSView)
@@ -52,10 +52,6 @@ protocol PreviewSource: AnyObject {
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
     /// What answers in place of `load`, where that needs nothing of the main thread.
     var answer: HiddenPageAnswer? { get }
-    /// The page is closed, or never was.
-    func release(_ page: String)
-    /// For an engine that loads renders from where the editor's page is: the session the render origin requires.
-    var session: (base: URL, cookieName: String, secret: String)? { get }
 }
 
 @MainActor
@@ -153,25 +149,10 @@ struct PreviewTile: Equatable {
     let rect: CGRect
 }
 
-/// One standalone marked text a layout draws on the page, as the layout preview geometry reports it:
-/// the layout choice it belongs to, the fields it edits, its page on a split sheet, its occurrence and
-/// its position on the page (for reading order). Box and element targets are not text rows, so only
-/// targets without an owner are sent.
-struct LayoutPreviewTarget: Equatable {
-    let spread: String
-    let edits: [String]
-    let page: String?
-    let occurrence: Int
-    let x: Double
-    let y: Double
-}
-
-/// What one batch layout preview capture produces: each choice's PNG (or already-decoded CGImage), and the text targets of every
-/// layout the page rendered.
+/// What one batch layout preview capture produces: each choice's PNG (or already-decoded CGImage).
 struct PreviewBatchResult {
     let pngs: [String: Data]
     var images: [String: CGImage]? = nil
-    let targets: [LayoutPreviewTarget]
     /// Some tiles lack a picture that their template draws.
     var isOwed = false
     /// What the page spent its time on, for the log.
@@ -232,9 +213,8 @@ struct PreviewSentinel {
 enum PreviewBatch {
     /// The outcome of one ready-script poll.
     enum Answer {
-        /// Every tile rendered with fonts and images settled, at the measured rectangles, with the layouts'
-        /// standalone marked text targets.
-        case ready([PreviewTile], [LayoutPreviewTarget], PreviewBatchPage)
+        /// Every tile rendered with fonts and images settled, at the measured rectangles.
+        case ready([PreviewTile], PreviewBatchPage)
         /// The page reported a render failure.
         case failed(String)
         /// Still rendering, or still navigating to the asked URL; poll again.
@@ -263,24 +243,8 @@ enum PreviewBatch {
             tiles.append(PreviewTile(id: id, rect: CGRect(x: x, y: y, width: width, height: height)))
         }
         guard !tiles.isEmpty else { return .rendering }
-        var targets: [LayoutPreviewTarget] = []
-        if let list = object["targets"] as? [[String: Any]] {
-            for entry in list {
-                guard let spread = entry["spread"] as? String, !spread.isEmpty,
-                      let edits = entry["edits"] as? [String], !edits.isEmpty,
-                      !edits.contains(where: { $0.isEmpty }) else { continue }
-                let page = entry["page"] as? String
-                if let page, page != "left" && page != "right" { continue }
-                let occurrence = (entry["occurrence"] as? NSNumber)?.intValue ?? 0
-                let x = (entry["x"] as? NSNumber)?.doubleValue ?? 0
-                let y = (entry["y"] as? NSNumber)?.doubleValue ?? 0
-                guard x.isFinite, y.isFinite else { continue }
-                targets.append(LayoutPreviewTarget(spread: spread, edits: edits, page: page,
-                                                   occurrence: occurrence, x: x, y: y))
-            }
-        }
         let size = CGSize(width: (object["width"] as? NSNumber)?.doubleValue ?? 0, height: (object["height"] as? NSNumber)?.doubleValue ?? 0)
-        return .ready(tiles, targets, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
+        return .ready(tiles, PreviewBatchPage(size: size, isOwed: object["owed"] as? Bool == true, times: object["times"] as? String ?? ""))
     }
 
     /// The viewport width a batch starts at. The layout page lays its previews out in a four-column grid
@@ -382,20 +346,10 @@ enum PreviewBatch {
               tile.x >= 0 && tile.y >= 0 && tile.width >= 1 && tile.height >= 1 &&
               tile.x + tile.width <= page.width + 1 && tile.y + tile.height <= page.height + 1);
           if (!found.length) return JSON.stringify({ state: 'error', message: 'The rendered layouts are not visible.' });
-          const targets = (page && Array.isArray(geometry.targets) ? geometry.targets : [])
-            .filter((target) => target && !target.owner && Array.isArray(target.edits) && target.edits.length)
-            .map((target) => ({
-              spread: String(target.spread ?? ''),
-              edits: target.edits.map((edit) => String(edit)),
-              page: target.page === 'left' || target.page === 'right' ? target.page : null,
-              occurrence: Number.isFinite(Number(target.occurrence)) ? Number(target.occurrence) : 0,
-              x: Number(target.x) || 0, y: Number(target.y) || 0,
-            }))
-            .filter((target) => target.spread && target.edits.length);
           const marks = performance.getEntriesByType('mark').filter(({ name }) => name.startsWith('tiles.'));
           const start = marks.find(({ name }) => name === 'tiles.start')?.startTime ?? 0;
           const times = marks.map(({ name, startTime }) => name.slice(6) + ' ' + Math.round(startTime - start)).join(', ');
-          return JSON.stringify({ state: 'ready', tiles: found, targets, times, width: page.width, height: page.height,
+          return JSON.stringify({ state: 'ready', tiles: found, times, width: page.width, height: page.height,
             owed: !!document.querySelector('.if-rendered-image[data-rendered="pending"]') });
         })()
         """

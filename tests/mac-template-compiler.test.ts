@@ -4,15 +4,15 @@ import { test } from 'node:test';
 import * as React from 'react';
 import { runtimeExports } from '../src/runtime-exports';
 
-// The Swift template compiler (mac/Sources/TemplateCompiler) holds three things that are decided here. That its bundles
-// are the service's is checked by its own tests (mac/Tests/TemplateCompilerTests), where esbuild is installed.
+// The Swift template compiler (mac/Sources/TemplateCompiler) holds three things that are decided here. The rest
+// is checked by its own tests (mac/Tests/TemplateCompilerTests), where esbuild is installed.
 const source = (name: string) => readFile('mac/Sources/TemplateCompiler/' + name + '.swift', 'utf8');
 const list = (text: string, name: string) => {
   const body = new RegExp('static let ' + name + ' = \\[([^\\]]*)\\]').exec(text)?.[1];
   return [...(body ?? '').matchAll(/"([^"]*)"/g)].map(([, value]) => value);
 };
 
-test('the Swift template compiler gives templates the exports the service gives them', async () => {
+test('the Swift template compiler gives templates the exports the Electron app gives them', async () => {
   const modules = await source('HostModules');
   assert.deepEqual(list(modules, 'runtimeExports'), [...runtimeExports], 'src/runtime-exports.ts changed: change HostModules.swift too');
   assert.deepEqual(list(modules, 'reactExports'), Object.keys(React).filter((name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default'),

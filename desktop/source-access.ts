@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
-import { ownBookFolders } from './book-folders';
 import { sourceBookKey, readSourceRegistry } from './source-identity';
 export { sourceBookKey } from './source-identity';
 import { z } from 'zod';
@@ -17,7 +16,7 @@ export function configureSourceAccess(directory: string) { root = directory; boo
 export class SourceAccessError extends Error { readonly code = 'SOURCE_NOT_APPROVED'; }
 async function accessFor(folder: string) {
   const identity = await sourceBookKey(folder);
-  const directory = (await ownBookFolders(folder))?.sourceAccess ?? root;
+  const directory = root;
   const key = (directory ?? memory) + '/' + identity;
   if (!books.has(key)) books.set(key, (async () => {
     let grants: Grants = {};
@@ -83,7 +82,7 @@ const grantApproves = (grants: Grants, source: Target & { key: string }) => {
  * writes nothing, for a book that is only the source of a transfer. */
 async function peekGrants(folder: string): Promise<Grants> {
   const identity = await sourceBookKey(folder);
-  const directory = (await ownBookFolders(folder))?.sourceAccess ?? root;
+  const directory = root;
   const open = books.get((directory ?? memory) + '/' + identity);
   if (open) return (await open).grants;
   return directory ? (await readSourceRegistry(directory, folder, identity, (value) => grantsSchema.parse(value))).entries : {};
@@ -174,18 +173,6 @@ async function changeGrants(folder: string, change: (grants: Grants) => Grants) 
   });
   book.writes = task.catch(() => {});
   await task;
-}
-/** Replaces everything the book's own folder (book-folders.ts) says was allowed with `registry`, a grants record as
- * another process keeps it for this very book, and answers with what it replaced, to hand back should that fail. One
- * that cannot be read is refused, and changes nothing. */
-export async function replaceSourceAccess(folder: string, registry: string | undefined): Promise<string> {
-  if (!(await ownBookFolders(folder))?.sourceAccess) throw new Error('Only a book with approvals of its own can take them from elsewhere.');
-  let grants: Grants = {};
-  try { if (registry !== undefined) grants = grantsSchema.parse(JSON.parse(registry)); }
-  catch { throw new Error('The approvals handed over are not those of a book (approvals.json).'); }
-  let before: Grants = {};
-  await changeGrants(folder, (current) => { before = current; return grants; });
-  return JSON.stringify(before);
 }
 /** Called when the user made this book here, or chose to trust it. */
 export async function trustBook(folder: string) {

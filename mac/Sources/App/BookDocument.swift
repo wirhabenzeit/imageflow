@@ -373,8 +373,7 @@ final class BookDocument: NSDocument {
     override func makeWindowControllers() {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
-        let options = LaunchOptions(work: work)
-        let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
+        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing)
         self.book = book
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)

@@ -42,6 +42,15 @@ extension SidebarState {
     }
 }
 
+/// The facts of the book that the window shows.
+struct BookInfo: Equatable {
+    let title: String
+    let hasCover: Bool
+    var formatLabel: String? = nil
+    var sheetWidthMM: Double? = nil
+    var sheetHeightMM: Double? = nil
+}
+
 extension BookInfo {
     init(_ facts: BookFacts) {
         self.init(title: facts.title, hasCover: facts.hasCover, formatLabel: facts.format?.label, sheetWidthMM: facts.format?.sheetWidth, sheetHeightMM: facts.format?.sheetHeight)

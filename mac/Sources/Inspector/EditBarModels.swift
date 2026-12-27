@@ -49,7 +49,7 @@ struct EditBarState: Decodable, Equatable {
     var attached: [String]
     /// Text: the formatting buttons.
     var buttons: [EditBarButton]
-    /// Text: what is typed in the field so far, which the app keeps if the document service ends before the page saves it.
+    /// Text: what is typed in the field so far, which the app keeps if the page ends before it saves it.
     var draft: EditBarDraft?
     /// Element and popover: the bar's controls.
     var bar: EditBarDescription?

@@ -1,4 +1,4 @@
-// What the Inspector shows beside the settings (mac/service/inspector-parts.ts): what is on the sheet, the print formats, and the photo in the
+// What the Inspector shows beside the settings: what is on the sheet, the print formats, and the photo in the
 // selected box.
 
 extension LiveBook {

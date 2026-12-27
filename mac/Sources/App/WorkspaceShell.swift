@@ -392,9 +392,8 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
 
     // MARK: - State
 
-    private var editInFlight: Bool { book.sidebar.busy || book.inspector.busy || !book.acceptsEdits }
-    private var canUndo: Bool { !editInFlight && (book.editing?.canUndo ?? book.sidebar.state?.canUndo ?? false) }
-    private var canRedo: Bool { !editInFlight && (book.editing?.canRedo ?? book.sidebar.state?.canRedo ?? false) }
+    private var canUndo: Bool { book.acceptsEdits && book.editing.canUndo }
+    private var canRedo: Bool { book.acceptsEdits && book.editing.canRedo }
 
     func refreshState() {
         let canvas = book.canvas
@@ -420,7 +419,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.isExporting = book.jobs.exporting
         chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
-        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExportProof
+        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canPresent = book.offersPresentation
         chrome.isFocusMode = book.isFocusMode
         chrome.sidebarMode = book.sidebar.mode
@@ -501,7 +500,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
                 for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover)), ("Export Proof…", #selector(exportProof))].enumerated() {
                     let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
                     item.target = self
-                    item.isEnabled = !book.jobs.exporting && (index == 2 ? book.jobs.canExportProof : book.jobs.canExport(cover: index == 1))
+                    item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
                 }
                 anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
             default:

@@ -13,9 +13,9 @@ app_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 
 generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
-  if [[ -d node_modules/esbuild ]]; then node scripts/generate-service-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
+  if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
   else echo "mac/bundle.sh: not checked whether the generated Swift is up to date (no node_modules/esbuild; run npm ci)" >&2; fi
-  # The document service's bundles, which it would otherwise make itself as the first window opens.
+  # What the editor page and the app's JavaScriptCore run (mac/web).
   if [[ -d node_modules/esbuild ]]; then node mac/web/build.mjs; fi
 }
 # The program that compiles templates (mac/Sources/TemplateCompiler), as npm ci installed it: the binary the Electron app ships too.

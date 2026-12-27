@@ -56,7 +56,7 @@ public final class ParameterInspector {
     public var visibleFields: [InspectorModel.Field] { settings.visibleFields }
     public var visibleFieldKeys: [String] { visibleFields.map(\.target.key.text) }
     /// Whether there is nothing to set: where the book itself says so, the section is then left out, as the Electron app does.
-    public var isEmpty: Bool { state.listsTexts && state.axes.isEmpty && visibleFields.isEmpty && state.notice == nil }
+    public var isEmpty: Bool { !state.spreadId.isEmpty && state.axes.isEmpty && visibleFields.isEmpty && state.notice == nil }
 
     /// The option of a family axis with this value is chosen.
     public func choose(_ value: String, on axis: InspectorModel.Family.Axis) {

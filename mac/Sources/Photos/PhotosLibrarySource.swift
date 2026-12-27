@@ -33,6 +33,6 @@ final class PhotosLibrarySource: PhotosSource {
 
     private func told<T>(_ body: () async throws -> T) async throws -> T {
         do { return try await body() }
-        catch let failure as ServiceFailure { throw PhotosSourceFailure(message: failure.message, code: failure.code, underlying: failure.underlying) }
+        catch let failure as AppFailure { throw PhotosSourceFailure(message: failure.message, code: failure.code, underlying: failure.underlying) }
     }
 }

@@ -21,18 +21,6 @@ struct HiddenPageResponse: Sendable {
 
     init(status: Int, headers: [String: String], file: String) { (self.status, self.headers, body) = (status, headers, .file(file)) }
 
-    /// The service's answer. Not for the main thread: an inline body is decoded.
-    init(_ resource: PageResource) throws {
-        status = resource.status
-        headers = resource.headers
-        if let path = resource.path {
-            body = .file(path)
-        } else if let data = resource.body.flatMap({ Data(base64Encoded: $0) }) {
-            body = .data(data)
-        } else {
-            throw ServiceFailure(message: "The document service sent a page resource without a body.")
-        }
-    }
 }
 
 /// The body of a `PUT` a page sends: a picture for the book's picture cache.
@@ -53,12 +41,12 @@ struct HiddenPageFailure: LocalizedError {
     var errorDescription: String? { reply.message ?? "The page gave no answer." }
 }
 
-/// Pages of the app's browser engine that are never shown, in which template code runs: for the document service, and for the app itself (`TemplatePages`). A
+/// Pages of the app's browser engine that are never shown, in which template code runs (`TemplatePages`). A
 /// page reaches nothing but what `load` answers and the network origins it was opened with, and stays until it is
 /// closed or a job on it ends in a timeout or a lost renderer.
 @MainActor
 protocol HiddenPageHost: AnyObject {
-    /// The folder the service named in its `hello` reply: the only one a page is printed into.
+    /// The only folder a page is printed into.
     var printFolder: String? { get set }
     /// The sites that the open book may reach now, for pages of one. What is taken from them is closed to every page at once, also to one that is still being closed.
     var sites: ReachableSites? { get set }

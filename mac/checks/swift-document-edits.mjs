@@ -19,24 +19,39 @@ const watch = `(() => {
   }
   return JSON.stringify(window.__shown);
 })()`;
-/** A place where the page takes a photo, by asking its own drag bridge. */
+/** What a drag of a photo tells the page at a point of its window. */
+const dragsOver = `const tell = (type, photo, x, y) => {
+  const dataTransfer = new DataTransfer(), event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer });
+  dataTransfer.setData('application/x-imageflow-photo', photo);
+  document.elementFromPoint(x, y)?.dispatchEvent(event);
+  return event.defaultPrevented;
+};`;
+/** A place where the page takes a photo, by dragging it over the sheet. */
 const dropPlace = id => `(async () => {
-  const drag = window.__imageflowDrag, frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
-  if (!drag || !frame) return 'null';
+  ${dragsOver}
+  const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'), photo = ${JSON.stringify(id)};
+  if (!frame) return 'null';
   const rect = frame.getBoundingClientRect();
-  let found = null;
-  for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
-    drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
-    // Turns of the page's loop, not timers: WebKit gives a window behind a locked screen one of those a second, and no frame.
+  let found = null, x, y;
+  for (let column = 1; !found && column < 10; column++) for (let row = 2; !found && row <= 8; row += 2) {
+    [x, y] = [rect.left + rect.width * column / 10, rect.top + rect.height * row / 10];
+    tell('dragover', photo, x, y);
+    // Turns of the page's loop, not timers: a window behind a locked screen gets no frame.
     for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
     const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
     if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
   }
-  drag.cancel();
+  tell('dragleave', photo, x, y);
   return JSON.stringify(found);
 })()`;
+/** The same photo let go there. */
+const letGo = (photo, [x, y]) => `(() => {
+  ${dragsOver}
+  const at = [${JSON.stringify(photo)}, ${x} * innerWidth, ${y} * innerHeight];
+  return JSON.stringify(tell('dragover', ...at) && tell('drop', ...at));
+})()`;
 
-/** Without what the service writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
+/** Without what the Electron app writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
 const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
   : value;
@@ -223,7 +238,8 @@ export function windowOf(tell, until) {
         if (await inspector('type', { key, text: ' typed' }).then(() => true, () => false)) return { sheet, id, key, value: values[key] + ' typed' };
       }
     }),
-    drop: ({ photo, place }) => tell({ cmd: 'assets', op: 'drop', kind: 'photo', id: photo, x: place[0], y: place[1] }),
+    /** In the page itself, as a photo dragged within it. */
+    dropInPage: ({ photo, place }) => evaluate(letGo(photo, place)),
   };
   return window;
 }
@@ -764,7 +780,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const { number } = await state();
     // As while the template is read, or the app is busy.
     await window.evaluate(requests({ delay: 700 }));
-    for (const photo of [one.photo, other]) assert.equal((await window.drop({ ...one, photo })).dropped, true);
+    for (const photo of [one.photo, other]) assert.equal(await window.dropInPage({ ...one, photo }), true);
     assert.equal((await state()).number, number, 'the app knows of neither');
     // The second is where the first was: what counts is the last one.
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));

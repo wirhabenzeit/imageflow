@@ -60,7 +60,7 @@ struct HiddenPageOrigin: Equatable, Sendable {
     }
 }
 
-/// The sites that the template of one open book may reach now. Every page of the book asks here for each request, whatever the document service says: its editor, and a hidden page,
+/// The sites that the template of one open book may reach now. Every page of the book asks here for each request: its editor, and a hidden page,
 /// which reaches those of them that it was made with. Safe on any thread.
 final class ReachableSites: @unchecked Sendable {
     private let lock = NSLock()
@@ -170,15 +170,15 @@ enum HiddenPageProxy: Equatable {
 /// What a hidden page may do: load its own document once, ask for what lies on that document's origin, and reach the
 /// network origins it was given. Everything else is refused, whatever the page's own security policy says.
 final class HiddenPageRule: @unchecked Sendable {
-    /// The most requests of its own origin a page may make when its opener names no number. Each is asked of the
-    /// document service, so a page that asks without end must run out.
+    /// The most requests of its own origin a page may make when its opener names no number. The app answers each,
+    /// so a page that asks without end must run out.
     static let maxRequests = 5000
 
     static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
 
     enum Access: Equatable {
         case refused
-        /// Answered by the app: what the page itself made, or what the service serves for it.
+        /// Answered by the app: what the page itself made, or what the app serves for it.
         case own
         /// Loaded by Chromium from an allowed origin, without cookies.
         case network
@@ -263,8 +263,8 @@ final class HiddenPageRule: @unchecked Sendable {
     }
 }
 
-/// Where a page may be printed to: a new PDF file directly inside the folder the document service named in its `hello`
-/// reply. The path comes with a job, and nothing else on disk is to be written or overwritten by one.
+/// Where a page may be printed to: a new PDF file directly inside the folder of the export
+/// (`HiddenPageHost.printFolder`). The path comes with a job, and nothing else on disk is to be written or overwritten by one.
 enum HiddenPagePrintPath {
     static func allows(_ path: String, in folder: String?) -> Bool {
         guard let folder, folder.hasPrefix("/"), path.hasPrefix("/"),

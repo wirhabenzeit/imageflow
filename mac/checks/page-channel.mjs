@@ -106,26 +106,6 @@ async function checkZoomThenSheet(ids) {
   }
 }
 
-/** A photo that is not on the sheet shown, and that sheet. */
-async function photoElsewhere() {
-  const { sheet, photoPlaces } = await request({ cmd: 'assets', op: 'peek' });
-  return { sheet, id: Object.keys(photoPlaces).find(photo => !photoPlaces[photo].includes(sheet)) };
-}
-
-/** A page that takes a drop and never says that it did: the strip still shows the place. */
-async function checkDropWithoutAnswer() {
-  const { sheet, id } = await photoElsewhere();
-  await evaluate(`(() => { const bridge = window.__imageflowDrag, drop = bridge.drop;
-    bridge.drop = (...all) => { drop(...all); return new Promise(() => {}); };
-    window.__restore = () => { bridge.drop = drop; }; return true; })()`);
-  const { dropped } = await request({ cmd: 'assets', op: 'drop', kind: 'photo', id, x: 0.5, y: 0.5 });
-  assert.equal(dropped, false, 'the drop was answered');
-  await until('The strip showing the drop nobody answered', async () => (await request({ cmd: 'assets', op: 'peek' })).photoPlaces[id],
-    places => places.includes(sheet), 5000);
-  await evaluate('(window.__restore(), true)');
-  await settled();
-}
-
 /** Template code that sends whatever the check hands it, from its own frame. */
 const forger = `
 {
@@ -261,7 +241,6 @@ await withApp({}, async window => {
   await checkRequests();
   await checkEditBar(ids);
   await checkSlowPage();
-  await checkDropWithoutAnswer();
   await checkTemplateFrame();
   await checkReload();
   await page('hold', { waitMs: 30000 });

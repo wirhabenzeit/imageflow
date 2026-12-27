@@ -14,9 +14,7 @@ import { mergeFixtures } from './merge/cases';
 import { mergeRuleFixtures } from './merge-rules';
 import { readBook } from './shared';
 import { syncFixtures } from './sync';
-import { sheetListFixtures } from './sheet-list';
 import { templateFixtures } from './template';
-import { layoutPickerFixtures } from './layout-picker';
 import type { Book, Fixture } from './shared';
 
 const args = process.argv.slice(2), option = (name: string) => { const at = args.indexOf('--' + name); return at < 0 ? undefined : args[at + 1]; };
@@ -46,7 +44,9 @@ if (option('large')) {
   await writeMerges(folder, book, 60);
 } else {
   const fixtures = join(root, 'mac/Tests/BookCoreTests/Fixtures'), starter = await sample('starter'), calendar = await sample('calendar'), all = everything(starter);
-  for (const file of await readdir(fixtures)) await rm(join(fixtures, file), { recursive: true });
+  // The answers of the Node process that earlier versions of the app had for their panels. It is gone, so nothing writes them anew.
+  const kept = ['layout-picker', 'sheet-list'];
+  for (const file of (await readdir(fixtures)).filter((name) => !kept.includes(name))) await rm(join(fixtures, file), { recursive: true });
   const some = { parameters: 40, refused: 25, switches: 30, sequences: 16, swaps: 3, drags: 3 };
   for (const [book, amounts] of [[starter, some], [calendar, some], [quirks(starter), some], [all, { parameters: 80, refused: 60, switches: 60, sequences: 30, swaps: 8, drags: 12 }],
     [coverless(starter, 'inside-covers'), some], [coverless(starter, 'single-pages'), some],
@@ -61,9 +61,7 @@ if (option('large')) {
   await writeMerges(fixtures, starter, 24);
   await writeAll(join(fixtures, 'template'), await templateFixtures(root));
   await writeAll(join(fixtures, 'sync'), await syncFixtures(root, [starter, quirks(starter), all]));
-  await writeAll(join(fixtures, 'layout-picker'), await layoutPickerFixtures(root));
   await writeAll(join(fixtures, 'inspector'), await inspectorFixtures(root, fixtures, [all, quirks(starter)]));
-  await writeAll(join(fixtures, 'sheet-list'), await sheetListFixtures(root));
 }
 console.log('bytes written:', total);
 process.exit(0);

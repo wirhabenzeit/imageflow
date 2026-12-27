@@ -6,7 +6,7 @@ import ImageFlowPictures
 import ImageFlowSyncSetup
 import ImageFlowUI
 
-/// The app: each book is an `NSDocument` with a `BookSession`. `AppDelegate` is the app with `--document-service`.
+/// The app: each book is an `NSDocument` with a `BookSession`.
 @MainActor
 final class DocumentAppDelegate: NSObject, NSApplicationDelegate {
     /// Only an engine with hidden pages: the templates of the books say in one what they declare.
