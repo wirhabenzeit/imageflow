@@ -10,17 +10,14 @@ struct EditorError: LocalizedError {
 typealias EditorAnswer = @Sendable (_ url: String, _ upload: HiddenPageUpload?) async -> HiddenPageResponse?
 
 /// The embedded browser that runs the React editor over the selected sheet and renders sheet previews.
-/// build.sh compiles exactly one implementation: CEFEngine (default) or WebKitEngine (`--webkit`), and each
-/// defines `makeEditorEngine()`.
+/// CEFEngine is the only implementation; `makeEditorEngine()` makes it.
 @MainActor
-protocol EditorEngine: AnyObject {
+protocol EditorEngine: AnyObject, HiddenPageProviding, PresentationProviding {
     var name: String { get }
-    /// Whether a click on a sheet's preview can be replayed into the editor once it is ready.
-    var forwardsClicks: Bool { get }
     /// Called once before `NSApplication.shared` is first used. Throws why the engine cannot run.
     func start() throws
-    /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
-    /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
+    /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engine
+    /// makes, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
     /// to its page and back; closing it when the view closes is the caller's. `sites`: its pages load nothing but what the app serves and these
     /// (`EditorRequestRule`); nil leaves that to the pages' own security policies. `server` answers https://editor and
     /// https://render, off the main thread; nil for a blank page.
@@ -35,8 +32,6 @@ protocol EditorEngine: AnyObject {
     func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data
     /// A renderer for full-resolution previews, whose pages get what they load from `source`.
     func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer
-    /// Takes the session cookie of a book whose servers stop out of any store that outlives the book's views.
-    func removeSessionCookie(base: URL, name: String)
     func stop()
     /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
     func exposeChannelToFrames(_ view: NSView)
@@ -45,8 +40,8 @@ protocol EditorEngine: AnyObject {
 /// Where the pages that draw previews get what they load.
 @MainActor
 protocol PreviewSource: AnyObject {
-    /// Where they are opened; nil without an engine that has hidden pages.
-    var pages: HiddenPageHost? { get }
+    /// Where they are opened.
+    var pages: HiddenPageHost { get }
     /// The page is about to show the render at `url`: its address there, and the sites it may reach.
     func prepare(_ page: String, _ url: String) async throws -> (url: String, network: [String])
     func load(_ page: String, _ url: String, _ upload: HiddenPageUpload?) async throws -> HiddenPageResponse
@@ -61,9 +56,9 @@ protocol PreviewRenderer: AnyObject {
     /// `waitForPictures` pictures it once they are done, or their time is up.
     func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview
     /// Captures multiple layout preview tiles from one batch render URL, keyed by each tile's choice
-    /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off, together
-    /// with the marked text targets the layouts draw. Without `waitForPictures`, a picture the template draws (a map) that is not kept
-    /// from before is left out, and the result says so (`isOwed`), where the engine can do that. A batch whose task is cancelled ends soon.
+    /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off.
+    /// Without `waitForPictures`, a picture the template draws (a map) that is not kept
+    /// from before is left out, and the result says so (`isOwed`). A batch whose task is cancelled ends soon.
     func pngBatch(url: String, tilePixelWidth: Int, waitForPictures: Bool) async throws -> PreviewBatchResult
     /// Returns when a batch that is drawn may be pictured.
     var beforePictured: (@MainActor () async -> Void)? { get set }
@@ -149,10 +144,9 @@ struct PreviewTile: Equatable {
     let rect: CGRect
 }
 
-/// What one batch layout preview capture produces: each choice's PNG (or already-decoded CGImage).
+/// What one batch layout preview capture produces: each choice's picture.
 struct PreviewBatchResult {
-    let pngs: [String: Data]
-    var images: [String: CGImage]? = nil
+    let images: [String: CGImage]
     /// Some tiles lack a picture that their template draws.
     var isOwed = false
     /// What the page spent its time on, for the log.
@@ -202,8 +196,7 @@ struct PreviewSentinel {
     }
 }
 
-/// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`), shared by the CEF
-/// and WebKit renderers: the script that waits for every choice's tile to be rendered and reports where
+/// Capturing a batch layout preview page (`/render/<revision>?view=layouts&spread=…`): the script that waits for every choice's tile to be rendered and reports where
 /// each landed, and the answer it returns. One batch page holds one container per choice —
 /// `.if-spread-container[data-spread="<choice id>"]`, ImageFlow's blank-page stand-in included as
 /// `"__blank__"` — each drawing the sheet it renders (`.if-sheet`, or `.if-cover-sheet` on the cover's

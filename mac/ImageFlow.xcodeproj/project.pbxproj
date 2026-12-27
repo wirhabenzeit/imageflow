@@ -53,10 +53,6 @@
 				CEF/Popups.inc,
 				CEF/Surface.inc,
 				CEF/SurfaceText.inc,
-				WebKit/EditorPresentation.swift,
-				WebKit/WebKitBrowser.swift,
-				WebKit/WebKitEngine.swift,
-				WebKit/WebKitSnapshotter.swift,
 			);
 			target = 1F1000000000000000000012 /* ImageFlow */;
 		};
@@ -346,7 +342,6 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native;
 				PRODUCT_NAME = ImageFlow;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_CEF;
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
 			};
 			name = Debug;
@@ -374,7 +369,6 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ch.wirhabenzeit.imageflow.native;
 				PRODUCT_NAME = ImageFlow;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = IMAGEFLOW_CEF;
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Editor/CEF/Bridge.h;
 			};
 			name = Release;

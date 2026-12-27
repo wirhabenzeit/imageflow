@@ -17,7 +17,6 @@ import { fileURLToPath } from 'node:url';
 import { appArguments as argumentsOfApp } from './run-arguments.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const webkit = process.argv.includes('--webkit');
 const asApp = process.argv.includes('--as-app');
 const usage = () => { console.error('Usage: node mac/run.mjs [--as-app] [--book PATH | --edit PATH [--state DIR]]'); process.exit(2); };
 function pathArgument(flag) {
@@ -37,7 +36,7 @@ const bookPath = bookArgument('--book');
 const editPath = bookArgument('--edit');
 const statePath = pathArgument('--state');
 if (bookPath && editPath || statePath && !editPath) usage();
-execFileSync('bash', ['mac/build.sh', ...(webkit ? ['--webkit'] : [])], { cwd: root, stdio: 'inherit' });
+execFileSync('bash', ['mac/build.sh'], { cwd: root, stdio: 'inherit' });
 const work = mkdtempSync(join(tmpdir(), 'imageflow-native-'));
 const appArguments = argumentsOfApp({ work, editPath, statePath });
 let book = editPath;
@@ -52,7 +51,7 @@ if (!asApp) {
   let child;
   let stopped;
   try {
-    child = spawn(join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`), appArguments, { cwd: root, stdio: 'inherit' });
+    child = spawn(join(root, '.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), appArguments, { cwd: root, stdio: 'inherit' });
     // Ctrl-C or `kill` stops the app first and still runs the temp-folder cleanup below: the child exit
     // settles the await, so the handler only has to ask the app to stop (escalating if it hangs).
     for (const received of ['SIGINT', 'SIGTERM']) {
@@ -79,7 +78,7 @@ if (!asApp) {
 // asks (spikes/apple-photos/README.md launches this way too).
 // `open` hands over no environment of its own: what the app reads is passed with --env, and the
 // app's output reaches this terminal through pipes (named pipes in the work folder).
-const appBinary = join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app`);
+const appBinary = join(root, '.build/mac/ImageFlow.app');
 const passed = Object.entries(process.env).filter(([name, value]) =>
   (name.startsWith('IMAGEFLOW_') || ['PATH', 'HOME', 'CFFIXED_USER_HOME', 'TMPDIR', 'LANG', 'LC_ALL'].includes(name)) && !/[\r\n]/.test(value));
 const pipes = ['stdout', 'stderr'].map((name) => ({ name, path: join(work, name + '.pipe') }));

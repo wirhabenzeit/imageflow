@@ -36,7 +36,7 @@ do { documentLaunch = try DocumentLaunch(CommandLine.arguments) } catch {
     exit(2)
 }
 let options = LaunchOptions(CommandLine.arguments)
-guard let engine = MainActor.assumeIsolated({ makeEditorEngine() }) as? any EditorEngine & HiddenPageProviding else { fatalError("The editor engine has no hidden pages.") }
+let engine = MainActor.assumeIsolated { makeEditorEngine() }
 var startFailure: String?
 // CEF must hook NSApplication before it is first used.
 do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }

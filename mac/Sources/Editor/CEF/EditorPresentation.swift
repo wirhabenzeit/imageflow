@@ -8,11 +8,6 @@ final class EditorPresentation {
         IFSurfaceHandleWheel(view, event)
     }
     func dismissPopup(_ view: NSView) { IFDismissPopup(view) }
-    let usesDocumentSurface = true
-    /// Whether AppKit can draw what the editor shows into a bitmap.
-    static let isDrawnHere = true
-    let isRevealing = false
-    var onRevealed: (() -> Void)?
 }
 
 extension BookWindowController {
@@ -37,13 +32,9 @@ extension BookWindowController {
     func expectedEditorFrame(for index: Int) -> NSRect {
         canvas.document.sheetFrames.indices.contains(index) ? canvas.document.sheetFrames[index] : .zero
     }
-
-    // There is no pending zoom transform on the document surface.
-    func clearZoomTransform() {}
-    func settleEditorZoom() {}
 }
 
-extension CEFEngine: PresentationProviding {
+extension CEFEngine {
     func makePresentationView(frame: NSRect, url: String, renderURL: String, sites: ReachableSites, channel: PageChannel, server: @escaping EditorAnswer) -> NSView? {
         guard let view = makeEditorView(frame: frame, url: url, renderURL: renderURL, sites: sites, channel: channel, server: server) else { return nil }
         IFSurfaceFillsWindow(view)

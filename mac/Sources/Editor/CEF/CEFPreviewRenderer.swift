@@ -212,7 +212,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
                     do {
                         let images = try await captureTiles(tiles, above: drawn.size.height, sentinel, in: view, scale: scale, tilePixelWidth: tilePixelWidth)
                         note("pictured")
-                        return PreviewBatchResult(pngs: [:], images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
+                        return PreviewBatchResult(images: images, isOwed: drawn.isOwed, times: times.joined(separator: ", ") + "; script: " + drawn.times)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription

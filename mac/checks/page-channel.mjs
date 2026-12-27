@@ -34,7 +34,7 @@ const bar = kind => until('The edit bar showing ' + kind, () => page('state'), s
 async function checkRequests() {
   const state = await until('The page connecting', () => page('state'), value => value.connected, 15000).catch(async error => {
     // Which half is missing: the function the engine installs, or the page's end of the channel.
-    error.message += ' ' + await evaluate(`JSON.stringify([typeof window.__imageflowToApp, typeof window.webkit?.messageHandlers?.imageflow,
+    error.message += ' ' + await evaluate(`JSON.stringify([typeof window.__imageflowToApp,
       typeof window.__imageflowChannel, window.__imageflowChannel?.connected])`);
     throw error;
   });
@@ -115,11 +115,7 @@ const forger = `
     const said: Record<string, unknown> = {};
     try { said.parent = typeof page.parent.__imageflowChannel; } catch (error) { said.parent = (error as Error).name; }
     said.binding = typeof page.__imageflowToApp;
-    said.webkit = typeof page.webkit?.messageHandlers?.imageflow;
-    for (const text of event.data.forge) try {
-      if (page.__imageflowToApp) page.__imageflowToApp(text);
-      else page.webkit?.messageHandlers?.imageflow?.postMessage(text);
-    } catch (error) { said.error = String(error); }
+    for (const text of event.data.forge) try { page.__imageflowToApp?.(text); } catch (error) { said.error = String(error); }
     event.source.postMessage({ forged: said }, '*');
   });
 }
@@ -160,8 +156,7 @@ async function checkTemplateFrame() {
   await until('A frame of the page getting the function', async () => {
     reached = Number(await evaluate(`(() => {
       const inside = document.getElementById('forger').contentWindow;
-      const send = inside.__imageflowToApp ? text => inside.__imageflowToApp(text)
-        : inside.webkit?.messageHandlers?.imageflow ? text => inside.webkit.messageHandlers.imageflow.postMessage(text) : undefined;
+      const send = inside.__imageflowToApp && (text => inside.__imageflowToApp(text));
       if (send) ${JSON.stringify(forge)}.forEach(send);
       return String(send ? 1 : 0);
     })()`));
@@ -169,7 +164,7 @@ async function checkTemplateFrame() {
   }, value => value === 1, 5000);
   const exposed = await ask();
   console.log('With the function in every frame, a template frame reaches', exposed[0]);
-  const callers = 1 + (exposed[0].binding === 'function' || exposed[0].webkit === 'object' ? 1 : 0);
+  const callers = 1 + (exposed[0].binding === 'function' ? 1 : 0);
   const after = await until('The app refusing the frames', () => page('state'), state => state.refused >= refused + callers * forge.length, 5000);
   await evaluate(`(document.getElementById('forger').remove(), true)`);
   assert.deepEqual([after.bar, after.page, after.connected], ['none', name, true]);

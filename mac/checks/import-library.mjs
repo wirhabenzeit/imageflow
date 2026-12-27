@@ -3,7 +3,7 @@
 // Redo take them away and bring them back.
 // Lightroom and Photos are stand-ins (tests/lightroom-fake.ts, mac/Sources/Photos/FakePhotosLibrary.swift): no real one and none of the account's own
 // ImageFlow folders is touched. The system's Photos picker is not opened: the check hands over what it would.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/import-library.mjs [--webkit]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/import-library.mjs
 // It opens a window; a locked screen is enough.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,8 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { copySample } from '../../desktop/sample-book.mjs';
 
-const webkit = process.argv.includes('--webkit');
-const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
+const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-import-library-')));
 const folder = join(work, 'Import.imageflow'), user = join(work, 'user'), bridge = join(user, 'lightroom-bridge.json');
 
@@ -44,7 +43,7 @@ try {
   let next = 1;
   await mkdir(home);
   child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
-    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
+    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking',
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
   { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
   const ended = new Promise(done => child.on('exit', done));

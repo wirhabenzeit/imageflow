@@ -94,7 +94,7 @@ protocol PresentationProviding {
     func presentationMoved(_ view: NSView, scale: CGFloat)
 }
 
-/// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there, and books are not opened as documents.
+/// An editor engine that can host hidden pages.
 @MainActor
 protocol HiddenPageProviding {
     func makeHiddenPages() -> HiddenPageHost

@@ -123,7 +123,7 @@ final class WorkspaceShellTests: XCTestCase {
         XCTAssertFalse(ids.contains("com.apple.SwiftUI.navigationSplitView.toggleSidebar"))
         XCTAssertEqual(ids, [
             "imageflow.sidebar", "imageflow.undo", "imageflow.redo",
-            "imageflow.zoom", "imageflow.export", "imageflow.focus", "imageflow.inspector",
+            "imageflow.zoom", "imageflow.presentation", "imageflow.export", "imageflow.focus", "imageflow.inspector",
         ])
 
         // 2. Compact 88pt rails for both sidebar and inspector.

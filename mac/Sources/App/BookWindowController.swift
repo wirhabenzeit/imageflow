@@ -283,7 +283,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
         editBar.settings.onChooseFile = { [weak self] types in await self?.chooseFile(of: types) }
         editBar.settings.files = { [weak self] in self?.inspector.files ?? [] }
-        presentation.onRevealed = { [weak self] in self?.applyEditBar() }
     }
 
     /// Runs one of the open crop or text editor's edit-bar actions (`zoom`, `reset`, `turn`, `remove`, `caption`,
@@ -420,7 +419,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Brings the bar to what the page last said, as far as the bar shows the page at all: called when the page says
     /// something new and whenever the answer to that changes (the editor appears, goes, or the window closes).
     func applyEditBar() {
-        guard editBarFollows, !presentation.isRevealing else { return }
+        guard editBarFollows else { return }
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else { return hideEditBar() }
         reportEditing(pageEditing != nil)
         guard let next = pageBar, next.version > editBarVersion else { return }
@@ -868,7 +867,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         window.makeKeyAndOrderFront(nil)
         QuietChecks.activate()
 
-        canvas.document.integralSheetFrames = !presentation.usesDocumentSurface
         canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
         canvas.document.onSelect = { [weak self] index, point in
             self?.inspector?.asset.hide()
@@ -878,13 +876,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.inspector?.asset.hide()
             self?.step($0)
         }
-        if engine.forwardsClicks {
-            // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
-            canvas.document.onSelectedClick = { [weak self] index, point in
-                guard let self, index == self.requested else { return }
-                self.queuedClick = point
-                self.deliverClickIfReady()
-            }
+        // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
+        canvas.document.onSelectedClick = { [weak self] index, point in
+            guard let self, index == self.requested else { return }
+            self.queuedClick = point
+            self.deliverClickIfReady()
         }
         canvas.onViewportChange = { [weak self] in self?.viewportChanged() }
         canvasShows.start()
@@ -957,7 +953,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     @objc func resetZoomToFit() {
         if zoomsPresentation(.zoomFit) { return }
         canvas.resetZoomToFit()
-        settleEditorZoom()
         placeBrowser()
         refreshChrome()
     }
@@ -1059,7 +1054,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return
         }
         swappedLiveSheet = nil
-        clearZoomTransform()
         if page?.hasEnded == true { dropEditor() }
         let rect = expectedEditorFrame(for: index)
         if let container = editorContainer, let browser {
@@ -1355,7 +1349,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private func finishEndedUI() {
         stopEditBar()
-        clearZoomTransform()
         hideEditor()
         if !sidebar.hasFocus { window.makeFirstResponder(canvas) }
     }
@@ -1542,13 +1535,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let batch = try await renderLayoutBatch(state.batchRenderURL, waitForPictures: waitForPictures)
         try Task.checkCancellation()
         tileClock?.mark("pictured")
-        let images: [String: CGImage]
-        if let decoded = batch.images {
-            images = LayoutPreviewCache.shared.storeImages(decoded, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
-        } else {
-            images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
-        }
-        try Task.checkCancellation()
+        let images = LayoutPreviewCache.shared.storeImages(batch.images, for: state.previewKey, isOwed: batch.isOwed && !waitForPictures)
         inspector.layoutPicker.applyImages(images, for: state.previewKey)
         tileClock?.finish(cached: false, page: batch.times)
     }

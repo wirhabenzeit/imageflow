@@ -153,38 +153,15 @@ export function windowOf(tell, until) {
       });
     },
     bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
-    /** A click as the view gets it; WebKit's gives checks no way in, so there it is one that the page is told of. */
-    async click(x, y) {
-      try { await tell({ cmd: 'surface', click: true, x, y }); return true; }
-      catch (error) { if (error.message !== 'no document surface') throw error; }
-      await evaluate(`(() => {
-        const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, detail: 1, pointerId: 1, isPrimary: true };
-        const target = document.elementFromPoint(at.clientX, at.clientY);
-        for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) target.dispatchEvent(new Kind(type, at));
-        return 'true';
-      })()`);
-      return false;
-    },
-    /** A press on the page, moved to another place and let go there; for WebKit the page is told of it. */
+    /** A click as the view gets it. */
+    click: (x, y) => tell({ cmd: 'surface', click: true, x, y }),
+    /** A press on the page, moved to another place and let go there. */
     async drag(from, to) {
       const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-      const moves = [['down', from], ['drag', middle], ['drag', to], ['up', to]];
-      const underWay = () => until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
-      try {
-        for (const [mouse, { x, y }] of moves) {
-          // Let go once the page has drawn the photo under way, as any hand would.
-          if (mouse === 'up') await underWay();
-          await tell({ cmd: 'surface', mouse, x, y });
-        }
-        return;
-      } catch (error) { if (error.message !== 'no document surface') throw error; }
-      for (const [mouse, { x, y }] of moves) {
-        if (mouse === 'up') await underWay();
-        await evaluate(`(() => {
-          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
-          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
-          return 'true';
-        })()`);
+      for (const [mouse, { x, y }] of [['down', from], ['drag', middle], ['drag', to], ['up', to]]) {
+        // Let go once the page has drawn the photo under way, as any hand would.
+        if (mouse === 'up') await until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
+        await tell({ cmd: 'surface', mouse, x, y });
       }
     },
     /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
@@ -319,7 +296,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const { ids } = await window.settled(), sheet = ids.indexOf('title');
     if (sheet < 0) return console.log('     (only the starter has a heading at a known place)');
     await window.select(sheet);
-    if (!await window.click(0.73, 0.83)) return console.log('     (WebKit takes no keys from a check)');
+    await window.click(0.73, 0.83);
     await until('the text is open', async () => await window.bar() === 'text', 10);
     await until('typing', async () => (await state()).typing, 5);
     const { number } = await state(), before = await project();

@@ -15,14 +15,14 @@ final class AppTemplates {
     /// nil until they have been read for the first time.
     private(set) var templates: [LibraryTemplate]?
     private var listeners: [() -> Void] = []
-    private let engine: any EditorEngine & HiddenPageProviding
+    private let engine: any EditorEngine
     private var reading: Task<Void, Never>?, drawing: Task<Void, Never>?
     /// The templates, by their hashes and the sites they could reach, that a picture was tried of.
     private var tried: Set<[String]> = []
 
     private static let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
 
-    init(_ settings: URL, engine: any EditorEngine & HiddenPageProviding) {
+    init(_ settings: URL, engine: any EditorEngine) {
         self.engine = engine
         trust = LibraryTrust(file: settings.appendingPathComponent("template-trust.json"))
         let host = engine.makeHiddenPages(), isCheck = BookJobs.automated, trash = settings.appendingPathComponent("Trash", isDirectory: true)
@@ -139,7 +139,7 @@ final class AppTemplates {
 /// Answers the page that draws the picture of a template.
 @MainActor
 private final class TemplatePictures: PreviewSource {
-    let pages: HiddenPageHost?
+    let pages: HiddenPageHost
     private let book: PageBook, server = BookPageServer(app: SwiftPages.editor, files: nil, store: PageStore(limit: 64 << 20))
     init(_ pages: HiddenPageHost, _ book: PageBook) {
         (self.pages, self.book) = (pages, book)

@@ -13,9 +13,8 @@ import type { SheetMetadata } from '../../src/desktop';
 
 type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
 type Host = {
-  // The two ways to the app: CEF's DevTools binding (mac/Sources/Editor/CEF/Bridge.mm) and WebKit's message handler.
+  // The way to the app: CEF's DevTools binding (mac/Sources/Editor/CEF/Bridge.mm).
   __imageflowToApp?: (text: string) => void;
-  webkit?: { messageHandlers?: { imageflow?: { postMessage(text: string): void } } };
   // What live-editor.mjs and editor-bridge.js put on the page, there once the editor is.
   __imageflowEditBar?: { action(name: string, payload?: unknown): Result<'editBarAction'> };
   __imageflowSelect?: (owner: unknown) => Promise<Result<'selectOwner'>>;
@@ -36,10 +35,8 @@ const host = window as unknown as Host;
 const channel = createPageChannel({
   page: [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
   post(text) {
-    if (host.__imageflowToApp) return host.__imageflowToApp(text);
-    const handler = host.webkit?.messageHandlers?.imageflow;
-    if (!handler) throw new Error('This page is not in the app.');
-    handler.postMessage(text);
+    if (!host.__imageflowToApp) throw new Error('This page is not in the app.');
+    host.__imageflowToApp(text);
   },
 });
 Object.defineProperty(window, '__imageflowChannel', { value: channel });

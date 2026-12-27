@@ -4,9 +4,6 @@ import ImageFlowBook
 import ImageFlowBookCore
 import ImageFlowEditing
 import ImageFlowUI
-#if IMAGEFLOW_WEBKIT
-import ScreenCaptureKit
-#endif
 
 /// Checks drive a window through this (`{"cmd":"window",…}` of DocumentTestControl). Each command is answered with the window's state.
 ///
@@ -87,11 +84,7 @@ final class TestControl {
             reply(["closing": true])
             book.window.performClose(nil)
         case "refusals":
-            #if IMAGEFLOW_CEF
             reply(["refusals": (try? JSONSerialization.jsonObject(with: Data(IFCEFRefusals().utf8))) ?? []])
-            #else
-            reply(["error": "only the CEF build records refusals"])
-            #endif
         case "surface":
             surface(command, book)
         case "screenshot":
@@ -232,12 +225,10 @@ final class TestControl {
             state["sheet"] = shown.sheet
             state["connected"] = shown.page.isConnected
             state["fills"] = shown.window.frame == shown.window.screen?.frame && shown.view.frame.size == shown.window.frame.size
-            #if IMAGEFLOW_CEF
             state["surface"] = IFSurfaceDebugState(shown.view) ?? "{}"
             if let path = command["path"] as? String, let engine = book.engine as? CEFEngine {
                 do { try await engine.capture(shown.view, .zero, scale: 1).write(to: URL(fileURLWithPath: path)) } catch { state["error"] = error.localizedDescription }
             }
-            #endif
             if let script = command["script"] as? String {
                 do { state["result"] = try await book.engine.evaluate(shown.view, script) ?? NSNull() } catch { state["error"] = error.localizedDescription }
             }
@@ -394,8 +385,8 @@ final class TestControl {
     }
 
     private func surface(_ command: [String: Any], _ book: BookWindowController) {
-        guard book.presentation.usesDocumentSurface, let view = book.browser else {
-            return reply(["error": "no document surface"])
+        guard let view = book.browser else {
+            return reply(["error": "no editor"])
         }
         if let size = command["window"] as? [Double], size.count == 2 {
             book.window.setFrame(NSRect(x: 0, y: 0, width: size[0], height: size[1]), display: true)
@@ -413,7 +404,6 @@ final class TestControl {
             clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: by[0], dy: by[1])).origin)
             book.canvas.reflectScrolledClipView(clip)
         }
-        #if IMAGEFLOW_CEF
         if let watch = command["watch"] as? [Double], watch.count == 2 { IFSurfaceWatch(view, watch[0], watch[1]) }
         if command["popups"] as? Bool == true { return reply(["popups": IFSurfaceDebugState(view) ?? "{}"]) }
         if let menu = command["menu"] as? Int32 {
@@ -432,7 +422,6 @@ final class TestControl {
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(event) }
             }
         }
-        #endif
         var flags: NSEvent.ModifierFlags = []
         for modifier in command["modifiers"] as? [String] ?? [] {
             switch modifier {
@@ -560,29 +549,6 @@ final class TestControl {
         }
     }
 
-    #if IMAGEFLOW_WEBKIT
-    /// The WebKit build runs on macOS 14, where the window server's image list gave way to ScreenCaptureKit.
-    /// Capturing the app's own window needs no screen-recording permission; the content filter's own
-    /// coordinates grow from the window's top-left, so a window rectangle flips before it crops.
-    private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
-        guard let content = try? await SCShareableContent.current,
-              let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
-            return nil
-        }
-        let configuration = SCStreamConfiguration()
-        configuration.captureResolution = .best
-        configuration.showsCursor = false
-        if let rect {
-            configuration.sourceRect = CGRect(x: rect.minX, y: window.frame.height - rect.maxY,
-                                              width: rect.width, height: rect.height)
-        }
-        guard let image = try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: scWindow), configuration: configuration) else {
-            return nil
-        }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    }
-    #else
     /// The window as the window server shows it, frame included, whole or cropped to `rect`. Capturing the
     /// app's own window is allowed without the screen-recording permission other apps' windows need.
     private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
@@ -599,7 +565,6 @@ final class TestControl {
         guard let image = WindowPicture.of(window, bounds: bounds, [.bestResolution, .boundsIgnoreFraming]) else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
-    #endif
 
     /// The window's own view tree, drawn into a bitmap — the capture that needs no permission at all. The
     /// frame view above the content view carries the title bar and toolbar with it.
@@ -925,7 +890,7 @@ final class TestControl {
                         "cover": known.cover, "coverLabel": known.coverLabel.map { $0 as Any } ?? NSNull()]
         }
         reply(["editorFocus": book.window.firstResponder === book.browser,
-               "ready": ready && (!book.presentation.usesDocumentSurface || hasFrame),
+               "ready": ready && hasFrame,
                "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
                "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
                "settingsFormat": format,

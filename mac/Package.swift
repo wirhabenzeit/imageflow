@@ -1,6 +1,6 @@
 // swift-tools-version: 5.9
 // The canvas and sidebar build as a library here so they can be unit tested with `swift test`.
-// The app itself is built by build.sh (with its CEF or WebKit editor) and by ImageFlow.xcodeproj (with CEF).
+// The app itself is built by build.sh and by ImageFlow.xcodeproj.
 import PackageDescription
 
 let package = Package(

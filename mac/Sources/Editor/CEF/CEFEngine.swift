@@ -1,13 +1,12 @@
 import AppKit
 
 @MainActor
-func makeEditorEngine() -> EditorEngine { CEFEngine() }
+func makeEditorEngine() -> any EditorEngine { CEFEngine() }
 
 /// The editor in an embedded Chromium (CEF), the engine the Electron app's artwork and print export already use.
 @MainActor
 final class CEFEngine: EditorEngine {
     let name = "CEF"
-    let forwardsClicks = true
 
     func start() throws {
         IFPrepareApplication()
@@ -105,12 +104,8 @@ final class CEFEngine: EditorEngine {
 
     /// Previews render in hidden pages of their own (CEFPreviewRenderer.swift): they need no session of the editor's.
     func makePreviewRenderer(window: NSWindow, source: PreviewSource) async throws -> PreviewRenderer {
-        guard let pages = source.pages else { throw EditorError("This engine has no hidden pages for previews.") }
-        return CEFPreviewRenderer(pages: pages, source: source, window: window)
+        CEFPreviewRenderer(pages: source.pages, source: source, window: window)
     }
-
-    /// The cookie of a book's servers is in the store of its editor's own context, which ends with the editor.
-    func removeSessionCookie(base: URL, name: String) { IFDeleteSessionCookie(base.absoluteString, name) }
 
     func stop() { IFStopCEF() }
 }

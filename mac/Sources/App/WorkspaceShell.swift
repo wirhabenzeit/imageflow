@@ -239,11 +239,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         center.addObserver(self, selector: #selector(windowDidResize(_:)),
                            name: NSWindow.didResizeNotification, object: window)
 
-        #if IMAGEFLOW_WEBKIT
-        // Keep WebKit's 0.01-alpha preview views from showing through dark window backgrounds.
-        hostingController.view.wantsLayer = true
-        hostingController.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        #endif
         window.toolbar?.displayMode = .iconOnly
         refreshState()
     }
@@ -361,7 +356,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     @objc func zoomActualSize() {
         if book.zoomsPresentation(.zoomFit) { return }
         book.canvas.zoomToActualSize()
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
@@ -385,7 +379,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         let clip = book.canvas.contentView
         let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
         book.canvas.magnify(by: factor - 1, atWindowPoint: centre)
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
@@ -453,7 +446,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
                 "inEnabled": chrome.canZoomIn,
                 "fitEnabled": true,
             ]),
-            entry("presentation", label: "Presentation", enabled: chrome.canPresent == true, tip: chrome.presentationTooltip),
+            entry("presentation", label: "Presentation", enabled: chrome.canPresent, tip: chrome.presentationTooltip),
             entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
                 "exporting": chrome.isExporting,
                 "arrow": true,

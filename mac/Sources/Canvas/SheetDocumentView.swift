@@ -70,8 +70,6 @@ final class SheetDocumentView: NSView {
     private(set) var placeholderDraws = 0
 
     private let selectionOutset: CGFloat = 4
-    /// Chromium lays out its viewport in whole CSS pixels; the editor view covering a sheet must match it.
-    var integralSheetFrames = false
 
     override var isFlipped: Bool { true }
 
@@ -320,7 +318,7 @@ final class SheetDocumentView: NSView {
     @discardableResult
     func layoutSheets(width: CGFloat) -> Bool {
         guard width >= 1 else { return false }
-        let (frames, height) = SheetLayout.frames(aspects: sheets.map(\.aspectRatio), hidden: hiddenSheets, columns: columns, width: width, integral: integralSheetFrames)
+        let (frames, height) = SheetLayout.frames(aspects: sheets.map(\.aspectRatio), hidden: hiddenSheets, columns: columns, width: width)
         let size = CGSize(width: width, height: height)
         guard frames != sheetFrames || bounds.size != size else { return false }
         sheetFrames = frames
