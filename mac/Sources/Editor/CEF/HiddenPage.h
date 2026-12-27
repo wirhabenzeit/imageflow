@@ -80,14 +80,15 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 - (void)setProxy:(NSDictionary<NSString *, NSString *> *)proxy;
 /// Gives the page's viewport another size, in points.
 - (void)resize:(CGSize)size;
-/// A PNG of a rectangle of the page, in CSS pixels, at `scale` times the device scale. `completion` is called once,
-/// also when the page is closed first. The image is handed over as the DevTools result it arrives in, which
-/// `IFHiddenPageImage` reads off the main thread.
+/// A PNG (or JPEG when `jpegQuality` is in 1…100) of a rectangle of the page, in CSS pixels, at `scale` times the
+/// device scale. `completion` is called once, also when the page is closed first. The image is handed over as the
+/// DevTools result it arrives in, which `IFHiddenPageImage` reads off the main thread.
 - (void)captureX:(double)x
                y:(double)y
            width:(double)width
           height:(double)height
            scale:(double)scale
+     jpegQuality:(int)jpegQuality
       completion:(IFHiddenPageResult)completion;
 /// Closes the page without asking it: the only thing that stops a page that loops.
 - (void)close;

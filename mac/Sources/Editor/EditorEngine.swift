@@ -85,13 +85,43 @@ struct SheetPreview {
 }
 
 enum PreviewImage {
+    /// Reads the pixel width and height directly from a PNG's 24-byte IHDR header without decoding the image.
+    static func pngDimensions(_ data: Data) -> CGSize? {
+        guard data.count >= 24 else { return nil }
+        return data.withUnsafeBytes { raw -> CGSize? in
+            guard let b = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            // PNG signature (8 bytes) + IHDR length (4 bytes, 13) + "IHDR" (4 bytes) + width (4) + height (4).
+            guard b[0] == 0x89, b[1] == 0x50, b[2] == 0x4E, b[3] == 0x47,
+                  b[4] == 0x0D, b[5] == 0x0A, b[6] == 0x1A, b[7] == 0x0A,
+                  b[12] == 0x49, b[13] == 0x48, b[14] == 0x44, b[15] == 0x52 else { return nil }
+            let w = (UInt32(b[16]) << 24) | (UInt32(b[17]) << 16) | (UInt32(b[18]) << 8) | UInt32(b[19])
+            let h = (UInt32(b[20]) << 24) | (UInt32(b[21]) << 16) | (UInt32(b[22]) << 8) | UInt32(b[23])
+            guard w > 0, h > 0 else { return nil }
+            return CGSize(width: Int(w), height: Int(h))
+        }
+    }
+
     /// Scales a PNG to `pixelWidth`, keeping its aspect ratio. Returns the data unchanged if it already fits.
     static func png(_ data: Data, pixelWidth: Int) throws -> Data {
+        if let size = pngDimensions(data), Int(size.width) == pixelWidth { return data }
         guard let source = NSBitmapImageRep(data: data), let image = source.cgImage else {
             throw EditorError("The snapshot was not a PNG image.")
         }
         if image.width == pixelWidth { return data }
         return try png(image, pixelWidth: pixelWidth)
+    }
+
+    /// Scales (or copies) an image into a tightly backed `CGImage` whose longest edge is at most `maxEdge`
+    /// (and never upscales beyond the source image's own width), keeping its aspect ratio.
+    static func tile(_ image: CGImage, maxEdge: Int) throws -> CGImage {
+        let longest = max(image.width, image.height)
+        let targetWidth: Int
+        if longest <= maxEdge {
+            targetWidth = image.width
+        } else {
+            targetWidth = max(1, Int((Double(image.width) * Double(maxEdge) / Double(longest)).rounded()))
+        }
+        return try resized(image, pixelWidth: targetWidth)
     }
 
     /// Scales (or copies) an image into a tightly backed `CGImage` `pixelWidth` wide, keeping its aspect ratio.

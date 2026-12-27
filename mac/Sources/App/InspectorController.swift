@@ -149,22 +149,40 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     func applyLayouts(_ state: LayoutsState, for sheet: Int, revision: BookRevision? = nil) {
         stateSheet = sheet
         layoutsRevision = revision
+        let hasBatch = !state.previewKey.isEmpty && !state.batchRenderURL.isEmpty && !state.choices.isEmpty
+        layoutsPreviewKey = hasBatch ? state.previewKey : nil
         let cached = LayoutPreviewCache.shared.cached(for: state.previewKey)
         layoutPicker.apply(state, images: cached)
         if cached != nil { book.tileClock?.finish(cached: true) }
         refreshContents()
         tilesAreDue = false
-        if cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.renderingLayoutKey,
-           !state.previewKey.isEmpty, !state.batchRenderURL.isEmpty, !state.choices.isEmpty {
+        if hasBatch, cached == nil || LayoutPreviewCache.shared.isOwed(state.previewKey), state.previewKey != book.renderingLayoutKey {
             if needsTiles { book.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
         }
     }
     /// Whether anything in view comes from the batch: the tiles. Drawing it takes some tenths of a second of work, after every edit.
     private var needsTiles: Bool { mode == .compact || mode == .expanded && sections.layouts.isOpen }
+    /// The preview key of the currently shown layouts state, when it has a renderable batch.
+    private var layoutsPreviewKey: String?
+    /// Whether the currently shown layouts key is missing from cache or still owed its second pass (e.g. maps).
+    private var isCurrentLayoutDue: Bool {
+        guard let key = layoutsPreviewKey else { return false }
+        return LayoutPreviewCache.shared.cached(for: key) == nil || LayoutPreviewCache.shared.isOwed(key)
+    }
     /// The sheet's tiles were not drawn because nobody would have seen them.
     private var tilesAreDue = false
     private func tilesMayBeDue() {
-        guard tilesAreDue, needsTiles else { return }
+        if !needsTiles {
+            // Remember to redraw on reopen if a batch (initial tiles or the second map pass) was in flight
+            // or the current key is uncached/owed before cancelling and closing the renderer.
+            if book.renderingLayoutKey != nil || isCurrentLayoutDue {
+                tilesAreDue = true
+            }
+            // Release the hidden layout renderer process while layouts are hidden or collapsed.
+            book.closeLayoutPreviewRenderer()
+            return
+        }
+        guard tilesAreDue || isCurrentLayoutDue else { return }
         tilesAreDue = false
         // Asked again: the address of the batch is of the book as it was then.
         book.refreshLayouts()
@@ -220,7 +238,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// The book has no sheet left: nothing of the last one stays to be changed.
     func showNoSheet() {
-        (stateSheet, inspectorSheet, inspectorState, layoutsRevision) = (nil, nil, nil, nil)
+        (stateSheet, inspectorSheet, inspectorState, layoutsRevision, layoutsPreviewKey) = (nil, nil, nil, nil, nil)
+        tilesAreDue = false
         photoSelection = nil
         sections.isPhotoSelected = false
         selectedPhotoState = nil

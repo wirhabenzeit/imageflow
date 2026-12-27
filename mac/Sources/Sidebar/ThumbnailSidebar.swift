@@ -505,6 +505,20 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         if modifiers.contains(.command), characters == "a" { tableView.selectAll(nil) } else { tableView.keyDown(with: event) }
     }
 
+    /// Whether row `index` is currently visible (or within a small scroll margin) in the sidebar table,
+    /// so preview passes only pre-decode thumbnails that are about to be painted instead of every sheet in a long book.
+    func needsPreparedThumbnail(at index: Int) -> Bool {
+        guard !isHidden else { return false }
+        let count = tableView.numberOfRows
+        guard count > 0, index >= 0, index < count else { return index < 8 }
+        let visible = tableView.rows(in: tableView.visibleRect)
+        guard visible.length > 0 else { return index < 8 }
+        let margin = 3
+        let low = max(0, visible.location - margin)
+        let high = min(count - 1, visible.location + visible.length - 1 + margin)
+        return index >= low && index <= high
+    }
+
     func focusList() {
         needsLayout = true
         layoutSubtreeIfNeeded()

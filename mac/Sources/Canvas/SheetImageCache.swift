@@ -18,50 +18,75 @@ final class SheetImageCache {
     static let buckets = [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400]
 
     private let maxEntries: Int
+    private let maxCost: Int
     private let decodeQueue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.canvas.decode", qos: .userInitiated, attributes: .concurrent)
     private var images: [Key: CGImage] = [:]
+    private var costs: [Key: Int] = [:]
+    private var totalCost = 0
     private var pending: Set<Key> = []
     /// Completions of further requests for a decode already in flight.
     private var waiters: [Key: [() -> Void]] = [:]
     private var lastUse: [Key: Int] = [:]
     private var clock = 0
+    /// Retained sheets per canvas view (or nil for legacy callers/tests) so multiple open book windows never evict each other.
+    private var retainedByOwner: [ObjectIdentifier?: Set<UUID>] = [:]
     private var retainedItemIDs: Set<UUID> = []
     /// Sheets an animation is about to show: stored when decoded and never evicted until unpinned. Ref-counted,
     /// so one animation finishing never unpins a sheet another still-running animation depends on.
     private var pinCounts: [UUID: Int] = [:]
     var pinnedItemIDs: Set<UUID> { Set(pinCounts.keys) }
 
-    init(maxEntries: Int = 6) {
+    init(maxEntries: Int = 12, maxCost: Int = 96 * 1024 * 1024) {
         self.maxEntries = max(1, maxEntries)
+        self.maxCost = max(1, maxCost)
     }
 
     static func bucket(forPixelWidth width: CGFloat) -> Int {
         buckets.first { CGFloat($0) >= max(1, width) } ?? buckets[buckets.count - 1]
     }
 
+    private func removeEntry(_ key: Key) {
+        images.removeValue(forKey: key)
+        if let cost = costs.removeValue(forKey: key) { totalCost -= cost }
+        lastUse.removeValue(forKey: key)
+    }
+
+    private func rebuildRetained() {
+        var all = Set<UUID>()
+        for ids in retainedByOwner.values { all.formUnion(ids) }
+        retainedItemIDs = all
+    }
+
     /// Evicts cached images for the given sheet IDs (e.g. when a book window closes).
-    func evict(itemIDs: Set<UUID>) {
-        guard !itemIDs.isEmpty else { return }
-        retainedItemIDs.subtract(itemIDs)
-        for key in images.keys where itemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
-            images.removeValue(forKey: key)
-            lastUse.removeValue(forKey: key)
+    func evict(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
+        if let owner { retainedByOwner.removeValue(forKey: owner) }
+        guard !itemIDs.isEmpty else {
+            if owner != nil { rebuildRetained() }
+            return
+        }
+        for key in retainedByOwner.keys { retainedByOwner[key]?.subtract(itemIDs) }
+        rebuildRetained()
+        for key in Array(images.keys) where itemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
+            removeEntry(key)
         }
     }
 
     /// Drops all cached images when no book windows remain open.
     func clear() {
+        retainedByOwner.removeAll()
         retainedItemIDs.removeAll()
         images.removeAll()
+        costs.removeAll()
         lastUse.removeAll()
+        totalCost = 0
     }
 
     /// Keeps the images of these sheets (and pinned ones) and evicts every other.
-    func retain(itemIDs: Set<UUID>) {
-        retainedItemIDs = itemIDs
-        for key in images.keys where !itemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
-            images.removeValue(forKey: key)
-            lastUse.removeValue(forKey: key)
+    func retain(itemIDs: Set<UUID>, owner: ObjectIdentifier? = nil) {
+        retainedByOwner[owner] = itemIDs
+        rebuildRetained()
+        for key in Array(images.keys) where !retainedItemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
+            removeEntry(key)
         }
     }
 
@@ -152,18 +177,27 @@ final class SheetImageCache {
     }
 
     func store(_ image: CGImage, for key: Key) {
+        // Evict any superseded zoom bucket for the same sheet now that this target bucket is ready:
+        // keeping every intermediate zoom bucket for retained sheets bloats CG Raster Data across zooms.
+        for existing in Array(images.keys) where existing.itemID == key.itemID && existing.bucket != key.bucket {
+            removeEntry(existing)
+        }
+        if let old = costs[key] { totalCost -= old }
+        let cost = max(0, image.bytesPerRow) * max(0, image.height)
         images[key] = image
+        costs[key] = cost
+        totalCost += cost
         touch(key)
         // Never evict below what the canvas retains plus what animations pinned. Dropping a visible sheet's only
         // image would make the next draw request it again, thrashing decode and eviction against each other.
         let limit = max(maxEntries, retainedItemIDs.count) + pinnedEntryCount
-        guard images.count > limit else { return }
+        guard images.count > limit || totalCost > maxCost else { return }
         let evictable = lastUse
             .filter { $0.key != key && !pinCounts.keys.contains($0.key.itemID) && !retainedItemIDs.contains($0.key.itemID) }
             .sorted { $0.value < $1.value }
-        for (old, _) in evictable.prefix(images.count - limit) {
-            images.removeValue(forKey: old)
-            lastUse.removeValue(forKey: old)
+        for (old, _) in evictable {
+            guard images.count > limit || totalCost > maxCost else { break }
+            removeEntry(old)
         }
     }
 

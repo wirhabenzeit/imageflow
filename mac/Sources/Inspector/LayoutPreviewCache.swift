@@ -2,28 +2,34 @@ import CoreGraphics
 
 /// Decoded layout preview tiles for the Inspector's Page Template picker, keyed by the spread's
 /// `previewKey`. One batch holds every tile of one spread, so a spread revisited finds its decoded
-/// previews at once instead of rendering again. Bounded LRU: the capacity counts spreads.
+/// previews at once instead of rendering again. Bounded LRU by both spread count and total decoded bytes.
 @MainActor
 final class LayoutPreviewCache {
     static let shared = LayoutPreviewCache()
 
-    /// Spreads whose tiles are kept. The picker shows one spread at a time; these cover going back and forth in a part
-    /// of the book. A tile stays compressed, some tens of kilobytes, so this is a few megabytes.
+    /// Spreads whose tiles are kept, bounded by both count and decoded pixel bytes so switching across
+    /// many spreads cannot accumulate hundreds of megabytes of uncompressed CG Raster Data.
     private let capacity: Int
+    private let maxCost: Int
     /// The batches that lack a picture their template draws, such as a map: shown, but drawn once more.
     private var owed: Set<String> = []
     private var batches: [String: [String: CGImage]] = [:]
+    private var costs: [String: Int] = [:]
+    private var totalCost = 0
     /// Least-recently-used order of the cached `previewKey`s.
     private var order: [String] = []
 
-    init(capacity: Int = 32) {
+    init(capacity: Int = 32, maxCost: Int = 24 * 1024 * 1024) {
         self.capacity = max(1, capacity)
+        self.maxCost = max(1, maxCost)
     }
 
     func clear() {
         batches.removeAll()
+        costs.removeAll()
         order.removeAll()
         owed.removeAll()
+        totalCost = 0
     }
 
     /// The spread's decoded tiles, marked recently used; nil when none are cached.
@@ -46,11 +52,16 @@ final class LayoutPreviewCache {
     }
 
     private func store(_ images: [String: CGImage], for previewKey: String) {
+        if let old = costs.removeValue(forKey: previewKey) { totalCost -= old }
+        let cost = images.values.reduce(0) { $0 + max(0, $1.bytesPerRow) * max(0, $1.height) }
         batches[previewKey] = images
+        costs[previewKey] = cost
+        totalCost += cost
         touch(previewKey)
-        while order.count > capacity {
+        while (order.count > capacity || totalCost > maxCost), order.count > 1 {
             let victim = order.removeFirst()
             batches.removeValue(forKey: victim)
+            if let victimCost = costs.removeValue(forKey: victim) { totalCost -= victimCost }
             owed.remove(victim)
         }
     }

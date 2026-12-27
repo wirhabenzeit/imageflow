@@ -21,7 +21,7 @@ public final class BookPageServer: @unchecked Sendable {
     public static let editorOrigin = "https://editor"
 
     /// How many books are answered for: a page may still load the one before, and Undo returns to one.
-    private static let most = 24
+    private static let most = 16
     let app: URL
     private let files: PagePictureFiles?, store: PageStore, patience: Duration
     private let lock = NSLock()
@@ -114,7 +114,12 @@ public final class BookPageServer: @unchecked Sendable {
     }
 
     func asset(_ name: String) -> Answer {
-        guard name.range(of: #"^[A-Za-z0-9_-][A-Za-z0-9._-]*$"#, options: .regularExpression) != nil else { return Self.nothing(404) }
+        let utf8 = name.utf8
+        guard let first = utf8.first,
+              (first >= 48 && first <= 57) || (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95 || first == 45,
+              utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 95 || $0 == 45 || $0 == 46 }) else {
+            return Self.nothing(404)
+        }
         return file(app.appendingPathComponent("assets/" + name), Self.type(of: name))
     }
     /// `owner`: the hash of a template, or the id of a book whose template has none.
@@ -126,7 +131,7 @@ public final class BookPageServer: @unchecked Sendable {
     }
 
     private func picture(_ kind: String, _ name: String, of book: PageBook, _ upload: Upload?) -> Answer {
-        guard book.template.hash != nil, name.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { return Self.nothing(404) }
+        guard book.template.hash != nil, name.count == 64, Self.isLowerHex(name[...]) else { return Self.nothing(404) }
         // What a template may reach shows in what it draws.
         let own = ([kind] + book.network + [name]).joined(separator: "\n")
         if let upload { return Self.nothing(store.keep(upload.body, type: upload.type, as: own, for: book.scope)) }
@@ -138,16 +143,26 @@ public final class BookPageServer: @unchecked Sendable {
 
     /// `/render/photos/<scope>/<epoch>-<key>/…`: the address stays the same for as long as the picture does, whatever else of the book changes.
     private func keyedPhoto(_ path: String) async -> Answer {
-        guard let match = path.wholeMatch(of: #//render/photos/([a-f0-9-]{36})/\d+-([a-f0-9]{64})/(.+)/#), let asked = Asked(String(match.3)) else { return Self.nothing(404) }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        // ["", "render", "photos", scope, "<epoch>-<key>", ...]
+        guard parts.count >= 6, parts[0].isEmpty, parts[1] == "render", parts[2] == "photos" else { return Self.nothing(404) }
+        let scope = parts[3], epochKey = parts[4]
+        guard scope.count == 36, Self.isLowerHexOrDash(scope),
+              let dash = epochKey.firstIndex(of: "-"), dash > epochKey.startIndex,
+              epochKey[..<dash].allSatisfy(\.isASCII) && epochKey[..<dash].allSatisfy(\.isNumber) else { return Self.nothing(404) }
+        let key = epochKey[epochKey.index(after: dash)...]
+        guard key.count == 64, Self.isLowerHex(key),
+              let asked = Asked(parts[5...]) else { return Self.nothing(404) }
+        let scopeString = String(scope), keyString = String(key)
         let source: PictureSource? = lock.withLock {
-            for book in books.reversed() where book.scope == match.1 { if let source = book.pictures[asked.id], source.key == match.2 { return source } }
+            for book in books.reversed() where book.scope == scopeString { if let source = book.pictures[asked.id], source.key == keyString { return source } }
             return nil
         }
         guard let source else { return Self.nothing(404) }
         return await photo(source, asked.kind == "thumb" ? .thumb : asked.kind == "proof-photo" ? .print(width: asked.width) : .preview, asked.turn)
     }
     private func photo(_ steps: [String], of book: PageBook) async -> Answer {
-        guard let asked = Asked(steps.joined(separator: "/")), let source = book.pictures[asked.id] else { return Self.nothing(404) }
+        guard let asked = Asked(steps.map { $0[...] }), let source = book.pictures[asked.id] else { return Self.nothing(404) }
         let isPrint = asked.kind == "proof-photo" || (asked.kind == "photo" && book.isForPrint)
         return await photo(source, asked.kind == "thumb" ? .thumb : isPrint ? .print(width: asked.width) : .preview, asked.turn)
     }
@@ -158,13 +173,46 @@ public final class BookPageServer: @unchecked Sendable {
             return self.file(file, Self.type(of: file.lastPathComponent))
         } catch { return Self.answer(Data(error.localizedDescription.utf8), "text/plain; charset=utf-8", status: 500) }
     }
+    private static func isLowerHex(_ s: Substring) -> Bool {
+        s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+    private static func isLowerHexOrDash(_ s: Substring) -> Bool {
+        s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) || $0 == 45 }
+    }
     /// `(turned/<degrees>m?/)?(photo|thumb|proof-photo)/<id>(/<width>)?`
     private struct Asked {
         let kind: String, id: String, width: Int?, turn: PagePictureFiles.Turn
-        init?(_ path: String) {
-            guard let match = path.wholeMatch(of: #/(?:turned/(0|90|180|270)(m?)/)?(photo|thumb|proof-photo)/([\w-]+)(?:/([1-9]\d{0,5}))?/#) else { return nil }
-            (kind, id, width) = (String(match.3), String(match.4), match.5.flatMap { Int($0) })
-            turn = .init(rotation: match.1.flatMap { Int($0) } ?? 0, mirror: match.2 == "m")
+        init?<S: Collection>(_ parts: S) where S.Element == Substring {
+            var idx = parts.startIndex
+            let end = parts.endIndex
+            var rotation = 0, mirror = false
+            if idx < end, parts[idx] == "turned" {
+                idx = parts.index(after: idx)
+                guard idx < end else { return nil }
+                var deg = parts[idx]
+                if deg.hasSuffix("m") { mirror = true; deg = deg.dropLast() }
+                guard deg == "0" || deg == "90" || deg == "180" || deg == "270", let value = Int(deg) else { return nil }
+                rotation = value
+                idx = parts.index(after: idx)
+            }
+            guard idx < end else { return nil }
+            let kindSub = parts[idx]
+            guard kindSub == "photo" || kindSub == "thumb" || kindSub == "proof-photo" else { return nil }
+            idx = parts.index(after: idx)
+            guard idx < end else { return nil }
+            let idSub = parts[idx]
+            guard !idSub.isEmpty, idSub.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 95 || $0 == 45 }) else { return nil }
+            idx = parts.index(after: idx)
+            var parsedWidth: Int? = nil
+            if idx < end {
+                let wSub = parts[idx]
+                guard !wSub.isEmpty, wSub.count <= 6, wSub.utf8.first != 48, wSub.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+                      let w = Int(wSub) else { return nil }
+                parsedWidth = w
+                idx = parts.index(after: idx)
+            }
+            guard idx == end else { return nil }
+            (kind, id, width, turn) = (String(kindSub), String(idSub), parsedWidth, .init(rotation: rotation, mirror: mirror))
         }
     }
 
