@@ -714,6 +714,11 @@ final class TestControl {
         }
         switch command["op"] as? String {
         case "hover": document.hover(at: point())
+        case "scroll":
+            // As the wheel does: the clip view moves, and the selection stays.
+            guard document.sheetFrames.indices.contains(sheet) else { return reply(["error": "no sheet"]) }
+            canvas.contentView.scroll(to: CGPoint(x: canvas.contentView.bounds.minX, y: document.sheetFrames[sheet].minY))
+            canvas.reflectScrolledClipView(canvas.contentView)
         case "key": _ = book.step(command["key"] as? String ?? "")
         case "menu":
             guard let menu = document.onMenu?(sheet) else { return reply(["titles": [String]()]) }
@@ -766,7 +771,7 @@ final class TestControl {
         reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
                "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
                "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
-               "shown": overlays, "hover": hover ?? NSNull(), "edited": edited ?? NSNull(), "width": document.bounds.width,
+               "shown": overlays, "hover": hover ?? NSNull(), "edited": edited ?? NSNull(), "inView": book.isSelectionVisible, "bar": !book.editBar.isHidden, "width": document.bounds.width,
                "guidesOnTop": document.guideViews.values.contains { $0 === topmost }])
     }
 

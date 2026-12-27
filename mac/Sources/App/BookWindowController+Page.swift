@@ -83,6 +83,8 @@ extension BookWindowController {
             next = columns == 1 ? pages.sheet(from: requested, down: key == "down") : (0..<count).contains(to) ? .init(sheet: to, side: nil) : nil
         default: return false
         }
+        // The keys go from the selection, which may have been scrolled away.
+        if next == nil || next?.sheet == requested { revealSelection() }
         guard let next, canvas.document.sheetFrames.indices.contains(next.sheet), !canvas.document.hiddenSheets.contains(next.sheet) else { return false }
         let isOther = next.sheet != requested
         select(next.sheet, side: next.side)

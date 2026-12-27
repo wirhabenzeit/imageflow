@@ -97,7 +97,16 @@ final class EditBarView: NSView {
     /// Shows `newState`: hidden for no editor, else crop, text, or schema-driven controls.
     func apply(_ newState: EditBarState) {
         settings.apply(newState.uiSnapshot)
-        isHidden = newState.kind == .none
+        isEmpty = newState.kind == .none
+        updateHidden()
+    }
+
+    /// What it is about is out of view: the bar stays away until that is back.
+    var isAway = false { didSet { if oldValue != isAway { updateHidden() } } }
+    private var isEmpty = true
+
+    private func updateHidden() {
+        isHidden = isEmpty || isAway
         if !isHidden { settleLayout() } else { invalidateIntrinsicContentSize() }
     }
 

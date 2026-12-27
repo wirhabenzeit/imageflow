@@ -90,6 +90,30 @@ try {
   console.log('ok   Space-drag moves the zoomed canvas');
   await choose('View', 'Zoom to Fit');
 
+  // A scroll selects nothing, however far away it rests. What was open stays open there.
+  await select(1);
+  await app.until('the title is in the editor', async () => (await app.inWindow({ cmd: 'sidebar', op: 'state' })).ready);
+  await app.inWindow({ cmd: 'surface', click: true, x: 0.73, y: 0.83 });
+  await until('its heading is open', (s) => s.edited && s.bar, 10);
+  await canvas({ op: 'scroll', sheet: 6 });
+  await new Promise((done) => setTimeout(done, 800));
+  state = await canvas();
+  assert.deepEqual([state.selected, state.inView, state.bar], [1, false, false], 'nothing is selected, and the bar of an unseen sheet is away');
+  await app.inWindow({ cmd: 'panels', op: 'mode', panel: 'inspector', mode: 'hidden' });
+  assert.equal((await canvas()).inView, false, 'a panel does not take the canvas back to it');
+  await app.inWindow({ cmd: 'panels', op: 'mode', panel: 'inspector', mode: 'expanded' });
+  await canvas({ op: 'scroll', sheet: 1 });
+  await until('the bar is back with its sheet', (s) => s.inView && s.bar && s.edited && s.selected === 1);
+  await app.inWindow({ cmd: 'page', op: 'actions', actions: [{ name: 'done' }] });
+  await until('it is closed', (s) => !s.bar && !s.edited);
+  await canvas({ op: 'scroll', sheet: 6 });
+  await canvas({ op: 'key', key: 'down' });
+  await until('an arrow key goes from the selected sheet, and shows where it went', (s) => s.selected === 2 && s.inView);
+  await canvas({ op: 'scroll', sheet: 6 });
+  await canvas({ op: 'click', sheet: 6 });
+  await until('a click selects', (s) => s.selected === 6 && s.inView);
+  console.log('ok   a scroll selects nothing: the open editor and the keys stay with the selected sheet');
+
   // Several spreads of the list at once.
   const list = (command = {}) => app.inWindow({ cmd: 'sidebar', op: 'selection', ...command });
   const listUntil = async (what, holds) => {

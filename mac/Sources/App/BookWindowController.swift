@@ -177,8 +177,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         set { coordinator.setRequested(newValue) }
     }
     private var started = 0.0
-    private var settling: DispatchWorkItem?
-    private var lastSelection = 0.0
     private var wheelMonitor: Any?
     private var pinchMonitor: Any?
     /// Whether the trackpad pinch in progress began over the editor, latched for the whole gesture
@@ -609,6 +607,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             NSSound.beep()
             return
         }
+        revealSelection()
         let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
         page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { result in
             if case .success(let reply) = result, !reply.ok { NSSound.beep() }
@@ -996,8 +995,29 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
     private var viewportChrome: ViewportChrome?
 
-    /// A scroll that moves the edited sheet entirely out of view selects the sheet at the viewport centre, but never
-    /// right after a click (focusing a sheet moves the viewport too).
+    /// Whether the selected sheet was in view after the last scroll. A resize that moves it out does not count.
+    private var selectionInView = true
+    private var lastViewport = CGRect.zero
+
+    var isSelectionVisible: Bool {
+        let frames = canvas.document.sheetFrames
+        return frames.indices.contains(requested) && frames[requested].intersects(canvas.documentVisibleRect)
+    }
+
+    func revealSelection() {
+        guard !isSelectionVisible, canvas.document.sheetFrames.indices.contains(requested) else { return }
+        _ = canvas.document.ensureRectVisible(canvas.document.sheetFrames[requested], padding: 10, animated: true)
+    }
+
+    /// What is typed or deleted is on the selected sheet, which may have been scrolled away: it comes back, as text does in any editor.
+    func revealSelection(for event: NSEvent) {
+        guard event.type == .keyDown, event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control]), let browser,
+              (window.firstResponder as? NSView)?.isDescendant(of: browser) == true,
+              pageTyping || event.specialKey == .delete || event.specialKey == .deleteForward || event.specialKey == .backspace else { return }
+        revealSelection()
+    }
+
+    /// A scroll never selects a sheet: a click, the list and the keys do. The live editor stays on its sheet, also out of view.
     private func viewportChanged() {
         placeBrowser()
         editBar.availableWidth = canvas.frame.width - 24
@@ -1007,32 +1027,20 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             viewportChrome = shown
             refreshChrome()
         }
-        settling?.cancel()
-        let task = DispatchWorkItem { [weak self] in
-            guard let self, !self.canvas.document.isAnimatingScroll, ProcessInfo.processInfo.systemUptime - self.lastSelection > 0.4 else { return }
-            let visible = self.canvas.documentVisibleRect
-            let frames = self.canvas.document.sheetFrames
-            if frames.indices.contains(self.requested), frames[self.requested].intersects(visible) { return }
-            guard let index = frames.firstIndex(where: { $0.minY <= visible.midY && $0.maxY >= visible.midY }) else { return }
-            if index != self.requested { self.select(index) }
-        }
-        settling = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: task)
+        let viewport = canvas.contentView.bounds
+        if viewport.size == lastViewport.size, viewport.origin != lastViewport.origin { selectionInView = isSelectionVisible }
+        lastViewport = viewport
+        editBar.isAway = !isSelectionVisible
     }
 
-    func cancelSettling() { settling?.cancel() }
-
-    /// A panel changed its mode or size: lay the window out, keep the edited sheet in view, and let the live
-    /// editor follow. The canvas's resize can carry the selected sheet out of the viewport, and the settle that
-    /// follows a scroll would then select whichever sheet is at the centre: a panel change never selects.
+    /// A panel changed its mode or size: lay the window out, keep the edited sheet in view if it was, and let the live
+    /// editor follow. One that was scrolled out of view stays there.
     /// While the strip's edge is dragged the canvas stays where it was scrolled to, also when the edited sheet leaves it: jumping back
     /// to that sheet in the middle of a drag would lose the place.
     func panelsResized() {
         window.contentView?.layoutSubtreeIfNeeded()
-        lastSelection = ProcessInfo.processInfo.systemUptime
-        settling?.cancel()
         let frames = canvas.document.sheetFrames
-        if assetStripBeforeDrag == nil, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
+        if assetStripBeforeDrag == nil, selectionInView, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
             _ = canvas.document.ensureRectVisible(frames[requested], padding: 10)
         }
         placeBrowser()
@@ -1041,8 +1049,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // MARK: - Editor handoff
 
     func select(_ index: Int) {
-        settling?.cancel()
-        lastSelection = ProcessInfo.processInfo.systemUptime
         if index != coordinator.requested {
             forgetQueued()
             abandonLayoutPreviewBatch()
@@ -1053,6 +1059,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let effects = coordinator.select(index)
         if coordinator.requested == index {
             if canvas.document.selection != index { canvas.document.selection = index }
+            selectionInView = isSelectionVisible
+            editBar.isAway = !selectionInView
             sidebar.sync()
             showPageOutline()
         }
@@ -1723,7 +1731,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editing.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
-        settling?.cancel()
         closePageChannel()
         close()
         if let browser { engine.closeEditorView(browser) }
