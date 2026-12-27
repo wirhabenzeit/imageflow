@@ -73,7 +73,11 @@ final class AppSync {
                 }))
             }
         }
-        observe(.default, [NSApplication.didBecomeActiveNotification]) { $0.templates.focused() }
+        observe(.default, [NSApplication.didBecomeActiveNotification]) {
+            $0.templates.focused()
+            // iCloud may have refused for a while on a Mac that was awake and online throughout.
+            $0.connectAgain()
+        }
         observe(.default, [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]) { $0.lookAtFront() }
         observe(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification]) { $0.woke() }
         observe(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { $0.woke() }
@@ -137,7 +141,7 @@ final class AppSync {
             guard self.setting == setting, !Task.isCancelled else { return }
             let isNew = next.cloud != nil && next.cloud !== connection?.cloud
             connection = next
-            Logs.sync("storage", (setting == nil ? "off" : setting == .iCloud ? "iCloud" : "folder") + (problem.map { " (" + $0 + ")" } ?? ""))
+            Logs.sync("storage", (setting == nil ? "off" : setting == .iCloud ? SyncConnection.iCloudName : "folder") + (problem.map { " (" + $0 + ")" } ?? ""))
             if isNew, let cloud = next.cloud { listen(to: cloud) } else if next.cloud == nil { account?.cancel() }
             tellNetwork()
             await tellOptions()
@@ -166,13 +170,16 @@ final class AppSync {
         // Without it the books are looked at now and then all the same.
         do {
             try await cloud.subscribe()
+            Logs.sync("push-subscribe", "ok")
+            // macOS answers later: `registeredForPush`.
             NSApp.registerForRemoteNotifications()
-            Logs.sync("push-register", "ok")
         } catch {
-            Logs.sync("push-register", LogFile.words(of: error))
+            Logs.sync("push-subscribe", LogFile.words(of: error))
             fputs("ImageFlow does not hear of changes in iCloud: \(error.localizedDescription)\n", stderr)
         }
     }
+    /// What macOS said of the registration: without it iCloud tells this Mac nothing. nil: it is registered.
+    func registeredForPush(_ problem: (any Error)?) { Logs.sync("push-register", problem.map(LogFile.words(of:)) ?? "ok") }
     private func connectAgain() { if connection?.isToRetry == true { connect() } }
 
     // MARK: Signals

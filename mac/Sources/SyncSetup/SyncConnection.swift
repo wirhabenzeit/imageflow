@@ -21,6 +21,10 @@ public struct SyncConnection: Sendable {
     /// Whether this build may use iCloud at all.
     public static var hasICloud: Bool { CloudKitEntitlements.ofThisProcess() != nil }
 
+    /// For the log: a build signed for development has a database of its own (docs/development/icloud-sync-test.md), which is not to be mistaken for the user's.
+    public static var iCloudName: String { iCloudName(CloudKitEntitlements.ofThisProcess()?.environment) }
+    static func iCloudName(_ environment: String?) -> String { environment.map { $0 == "Production" ? "iCloud" : "iCloud, \($0) environment" } ?? "iCloud" }
+
     /// The one of these that a book synced with (`SyncRecord.remoteID`), if it can be reached now. Nothing is written there.
     public static func remote(_ remoteID: String, among settings: [SyncSetting]) async -> SyncRemote? {
         for setting in settings {

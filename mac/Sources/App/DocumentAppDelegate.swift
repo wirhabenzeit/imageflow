@@ -168,6 +168,9 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) { sync.remoteNotification(userInfo) }
 
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) { sync.registeredForPush(nil) }
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { sync.registeredForPush(error) }
+
     /// Volumes that report no changes, such as network shares. Nor does Photos tell of access given in System Settings.
     func applicationDidBecomeActive(_ notification: Notification) {
         pictures?.checkAccess()
