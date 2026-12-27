@@ -1113,6 +1113,7 @@ public actor BookSession {
         await writeHistory(upTo: isWhole ? unrecorded.last?.id : unrecorded.last(where: \.isSaved)?.id)
         await clearSign()
         await noteHome()
+        await lookAtNames()
         watcher = nil
         lock = nil
         hold(false)
@@ -1120,6 +1121,20 @@ public actor BookSession {
         report.end()
         durabilityReport.end()
         updateReport.end()
+    }
+
+    /// The last look at the names a save has used: nobody looks after the save on closing. What it keeps is written down for the next opening, as the app may be
+    /// gone before the user can be told. Not coordinated, as closing waits for nobody and these names are the store's own.
+    private func lookAtNames() async {
+        guard access == .edit, let state, pull == nil, let folder = try? await locateIfThere() else { return }
+        let kept = try? await offMain { () -> [BookNotice] in
+            guard try BookFiles.names(in: folder.path).contains(where: BookSaver.isUnsettled) else { return [] }
+            let saver = BookSaver(folder: folder.path, state: state)
+            defer { for case .kept(let path, let place) in saver.found.all { try? KeptFiles.add(path, as: place.lastPathComponent, state) } }
+            try saver.settleNames()
+            return saver.found.all
+        }
+        for notice in kept ?? [] { say(.notice(notice)) }
     }
 
     // MARK: - What is known of the pictures

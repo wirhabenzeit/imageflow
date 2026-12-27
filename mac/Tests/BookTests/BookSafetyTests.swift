@@ -419,46 +419,204 @@ final class BookSafetyTests: BookTestCase {
         XCTAssertEqual(text(folder, "texts/intro.md"), "Newer")
     }
 
-    /// `Data.write` with `.atomic` may take the name of the displaced file for that of the file it replaces, and put its version there at any
-    /// time later: before that file is renamed or removed, or when the save is over.
-    func testAWriteThatLandsOnTheDisplacedFileIsNotLost() async throws {
-        let path = "texts/a.md", outside = work.appendingPathComponent("outside")
+    /// A folder with one text, or none.
+    private func textFolder(_ text: String?) throws -> URL {
+        let folder = work.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("texts"), withIntermediateDirectories: true)
+        if let text { try write(text, folder, "texts/a.md") }
+        return folder
+    }
+    private func hidden(_ folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(BookPath.stagingPrefix) } }
+    /// As another program does it: with calls of its own.
+    private func land(_ text: String, _ folder: URL, _ name: String) {
+        let outside = folder.path + ".outside"
+        XCTAssertTrue(FileManager.default.createFile(atPath: outside, contents: Data(text.utf8)))
+        XCTAssertEqual(rename(outside, folder.path + "/" + name), 0)
+    }
+    /// Theirs is there once, in its place or kept and told of, and nothing else is left.
+    private func assertKept(_ folder: URL, _ path: String, _ notices: [BookNotice], _ there: String, line: UInt = #line) {
+        let names = hidden(folder), found = ([path] + names).filter { text(folder, $0) == "Theirs" }
+        XCTAssertEqual(found.count, 1, there, line: line)
+        XCTAssertEqual(names.filter { !$0.contains("-kept-") }, [], there, line: line)
+        let told = notices.compactMap { if case .kept(path, let place) = $0 { return place.lastPathComponent } else { return nil } }
+        XCTAssertEqual(told.sorted(), names.sorted(), there, line: line)
+    }
+
+    /// A save is taken back while another program writes the file itself. Where two files cannot be exchanged, that takes two renames.
+    func testAWriteWhileASaveIsTakenBackIsNotLost() async throws {
+        let path = "texts/a.md"
+        for way in [BookSaver.Way.exchange, .aside] where try way != .exchange || exchanges(work) {
+            for before in ["Before", nil] {
+                var isReached = true, number = 0
+                while isReached {
+                    number += 1
+                    let there = "\(way), \(before ?? "new"), call \(number)", folder = try textFolder(before), isBack = Box(false), calls = Box(0)
+                    var saver = BookSaver(folder: folder.path, state: nil, way: way)
+                    saver.probe = { if $0 == .synced { isBack.value = true; throw noSpace } }
+                    try BookFiles.$fault.withValue({ _, _ in
+                        guard isBack.value else { return nil }
+                        calls.value += 1
+                        if calls.value == number { self.land("Theirs", folder, path) }
+                        return nil
+                    }) { XCTAssertThrowsError(try saver.save([FileChange(path: path, before: before.map { Data($0.utf8) }, after: Data("Mine".utf8))])) }
+                    isReached = calls.value >= number
+                    guard isReached else { break }
+                    try saver.endAsides()
+                    assertKept(folder, path, saver.found.all, there)
+                }
+                XCTAssertGreaterThan(number, 5)
+            }
+        }
+    }
+
+    /// The way back fails, too, and theirs arrives at the hidden name after that: at once, or before any call of the next save that finishes the first.
+    func testAWriteAfterAnInterruptedSaveIsNotLost() async throws {
+        guard try exchanges(work) else { throw XCTSkip("no exchange here") }
+        let path = "texts/a.md"
+        var isReached = true, number = -1
+        while isReached {
+            number += 1
+            let folder = try textFolder("Before"), shared = Box<String?>(nil), isBack = Box(false), calls = Box(0), state = try newState()
+            var saver = BookSaver(folder: folder.path, state: state)
+            saver.probe = {
+                if $0 == .exchanged(path) { shared.value = self.hidden(folder).first }
+                if $0 == .synced { isBack.value = true; throw noSpace }
+            }
+            try BookFiles.$fault.withValue({ call, file in isBack.value && call == .rename && file == folder.path + "/" + path ? EIO : nil }) {
+                XCTAssertThrowsError(try saver.save([FileChange(path: path, before: Data("Before".utf8), after: Data("Mine".utf8))])) {
+                    guard case BookError.saveInterrupted = $0 else { return XCTFail("\($0)") }
+                }
+            }
+            let name = try XCTUnwrap(shared.value)
+            if number == 0 { land("Theirs", folder, name) }
+            let next = BookSaver(folder: folder.path, state: state)
+            _ = try BookFiles.$fault.withValue({ _, _ in
+                calls.value += 1
+                if calls.value == number { self.land("Theirs", folder, name) }
+                return nil
+            }) { try next.recover() }
+            isReached = calls.value >= number
+            guard isReached else { break }
+            try next.endAsides()
+            assertKept(folder, path, next.found.all, "call \(number)")
+        }
+        XCTAssertGreaterThan(number, 5)
+    }
+
+    private func newState() throws -> StateFolder {
+        let url = work.appendingPathComponent("state-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return try XCTUnwrap(try StateFolder(existing: url))
+    }
+
+    /// The process is killed before any call of a save after theirs has arrived. What is on the disk at that instant is opened by a process that knows only what
+    /// is written there.
+    func testAKillDoesNotLoseWhatAnotherProgramWrote() async throws {
+        let path = "texts/a.md"
         for way in [BookSaver.Way.exchange, .aside] where try way != .exchange || exchanges(work) {
             for after in ["Mine", nil] {
-                for fails in [false, true] {
-                    for moment in ["rename", "remove", "end"] {
-                        let there = "\(way), \(after ?? "removed"), \(fails), \(moment)", folder = work.appendingPathComponent(there)
-                        let shared = Box<String?>(nil), isLate = Box(false), made = Box(0)
-                        try FileManager.default.createDirectory(at: folder.appendingPathComponent("texts"), withIntermediateDirectories: true)
-                        try write("Before", folder, path)
-                        let hidden = { @Sendable in Set((try? BookFiles.names(in: folder.path).filter { $0.hasPrefix(BookPath.stagingPrefix) }) ?? []) }
-                        let land = { @Sendable in
-                            guard made.value == 0, let name = shared.value else { return }
-                            made.value = 1
-                            do { try Data("Theirs".utf8).write(to: outside) } catch { XCTFail("\(error)") }
-                            XCTAssertEqual(rename(outside.path, folder.path + "/" + name), 0, there)
+                // It is displaced, it takes the hidden name while the save goes well, or while it is taken back.
+                for (step, fails) in [(SaveStep.looked(path), false), (.forgotten, false), (.exchanged(path), true)] {
+                    let folder = try textFolder("Before"), state = try newState(), isThere = Box(false), shared = Box<String?>(nil), kills = Box<[(URL, URL)]>([])
+                    let kill = { @Sendable in
+                        do {
+                            let copy = (self.work.appendingPathComponent(UUID().uuidString), self.work.appendingPathComponent(UUID().uuidString))
+                            try FileManager.default.copyItem(at: folder, to: copy.0)
+                            try FileManager.default.copyItem(at: state.url, to: copy.1)
+                            kills.value.append(copy)
+                        } catch { XCTFail("\(error)") }
+                    }
+                    var saver = BookSaver(folder: folder.path, state: state, way: way)
+                    saver.probe = {
+                        if $0 == .exchanged(path) { shared.value = self.hidden(folder).first { self.text(folder, $0) == "Before" } }
+                        if $0 == step, !isThere.value {
+                            if case .looked = step { self.land("Theirs", folder, path) } else if let name = shared.value {
+                                // Its second name is where the first was not used again.
+                                self.land("Theirs", folder, self.hidden(folder).contains(name) ? name : self.hidden(folder).first ?? name)
+                            }
+                            isThere.value = true
                         }
-                        var saver = BookSaver(folder: folder.path, state: nil, way: way)
-                        saver.probe = {
-                            if $0 == .exchanged(path) { shared.value = hidden().first }
-                            guard $0 == .synced else { return }
-                            isLate.value = true
-                            if fails { throw noSpace }
-                        }
-                        BookFiles.$fault.withValue({ call, _ in
-                            if isLate.value && (call == .rename && moment == "rename" || call == .remove && moment == "remove") { land() }
-                            return nil
-                        }) { _ = try? saver.save([FileChange(path: path, before: Data("Before".utf8), after: after.map { Data($0.utf8) })]) }
-                        land()
-                        XCTAssertEqual(made.value, 1, there)
-                        try saver.endAsides()
-                        let names = hidden()
-                        let found = ([path] + names).filter { text(folder, $0) == "Theirs" }
-                        XCTAssertEqual(found.count, 1, there)
-                        XCTAssertEqual(names.filter { !$0.contains("-kept-") }, [], there)
-                        XCTAssertEqual(saver.found.all.isEmpty, found == [path], there)
+                        if $0 == .synced && fails { throw noSpace }
+                    }
+                    BookFiles.$fault.withValue({ _, _ in
+                        if isThere.value { kill() }
+                        return nil
+                    }) { _ = try? saver.save([FileChange(path: path, before: Data("Before".utf8), after: after.map { Data($0.utf8) })]) }
+                    kill()
+                    XCTAssertGreaterThan(kills.value.count, 5)
+                    for (number, (copy, url)) in kills.value.enumerated() {
+                        let state = try XCTUnwrap(try StateFolder(existing: url))
+                        let there = "\(way), \(after ?? "removed"), \(step), call \(number)"
+                        let kept = hidden(copy).filter { $0.contains("-kept-") }
+                        BookSaver.forgetNames()
+                        let next = BookSaver(folder: copy.path, state: state, way: way)
+                        try next.recover()
+                        try next.endAsides()
+                        // What had its name before the end is told of by the save itself.
+                        assertKept(copy, path, next.found.all + kept.map { .kept(path: path, at: copy.appendingPathComponent($0)) }, there)
+                        let now = text(copy, path)
+                        XCTAssertTrue([after, "Before", "Theirs"].contains(now), "\(there): \(now ?? "none")")
+                        XCTAssertEqual(try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) || $0.hasPrefix(BookSaver.doubtPrefix) }, [], there)
                     }
                 }
+            }
+        }
+    }
+
+    /// Nobody looks after the save on closing: the session does before it ends. What comes later is found by the next opening, also of another process.
+    func testAWriteAtAHiddenNameAroundClosingIsKept() async throws {
+        for isLater in [false, true] {
+            let folder = try makeBook("\(isLater).imageflow"), session = try await open(folder), shared = Box<String?>(nil), path = "texts/intro.md"
+            await session.setProbe {
+                if $0 == .exchanged(path) { shared.value = self.hidden(folder).first }
+                if $0 == .noted, !isLater, let name = shared.value { self.land("Theirs", folder, name) }
+            }
+            try await edit(session, [path: "Mine"])
+            let answer = try await closes(session)
+            XCTAssertEqual(answer, .closed)
+            if isLater { land("Theirs", folder, try XCTUnwrap(shared.value)) } else { XCTAssertEqual(hidden(folder).filter { !$0.contains("-kept-") }, []) }
+            BookSaver.forgetNames()
+            let next = try await open(folder)
+            assertKept(folder, path, next.openNotices, "\(isLater)")
+            XCTAssertEqual(text(folder, path), "Mine")
+            await next.close()
+        }
+    }
+
+    /// `Data.write` with `.atomic` may take the hidden name of a file for that of the file it replaces, and put its version there at any time later.
+    /// Here it comes before each call that the saver makes since the file got the name: after the exchange, when it is taken back, and under its second name.
+    func testAWriteThatLandsOnAHiddenNameIsNotLost() async throws {
+        let path = "texts/a.md"
+        for way in [BookSaver.Way.exchange, .aside] where try way != .exchange || exchanges(work) {
+            let cases: [(before: String?, after: String?, step: SaveStep, holds: String, fails: Bool)] = [
+                ("Before", "Mine", .exchanged(path), "Before", false), ("Before", "Mine", .exchanged(path), "Before", true),
+                ("Before", nil, .exchanged(path), "Before", false), ("Before", nil, .exchanged(path), "Before", true),
+                ("Before", "Mine", .forgotten, "Before", false), ("Before", nil, .forgotten, "Before", false), (nil, "Mine", .returned(path), "Mine", true)]
+            for (index, one) in cases.enumerated() {
+                var isReached = true, number = 0
+                while isReached {
+                    number += 1
+                    let there = "\(way), \(index), call \(number)", folder = try textFolder(one.before), shared = Box<String?>(nil), calls = Box(0)
+                    var saver = BookSaver(folder: folder.path, state: nil, way: way)
+                    saver.probe = {
+                        if $0 == one.step, shared.value == nil { shared.value = self.hidden(folder).first { self.text(folder, $0) == one.holds } }
+                        if $0 == .synced && one.fails { throw noSpace }
+                    }
+                    BookFiles.$fault.withValue({ _, _ in
+                        guard let name = shared.value else { return nil }
+                        calls.value += 1
+                        if calls.value == number { self.land("Theirs", folder, name) }
+                        return nil
+                    }) { _ = try? saver.save([FileChange(path: path, before: one.before.map { Data($0.utf8) }, after: one.after.map { Data($0.utf8) })]) }
+                    isReached = calls.value >= number
+                    // The last comes when the save is over.
+                    if !isReached { land("Theirs", folder, try XCTUnwrap(shared.value, there)) }
+                    try saver.endAsides()
+                    assertKept(folder, path, saver.found.all, there)
+                    let now = text(folder, path)
+                    if now != "Theirs" { XCTAssertEqual(now, one.fails ? one.before : one.after, there) }
+                }
+                XCTAssertGreaterThan(number, 5)
             }
         }
         // The next look at an open book finds it.
@@ -493,9 +651,8 @@ final class BookSafetyTests: BookTestCase {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("texts"), withIntermediateDirectories: true)
         try write("start", folder, "texts/a.md")
         let seen = Box<Set<String>>([]), rounds = Box(0), stop = Box(false), problem = Box<Error?>(nil)
-        let ended = DispatchSemaphore(value: 0), unread = Box(0)
+        let ended = DispatchSemaphore(value: 0), unread = Box(0), saver = BookSaver(folder: folder.path, state: nil, way: way)
         Thread.detachNewThread {
-            let saver = BookSaver(folder: folder.path, state: nil, way: way)
             while !stop.value {
                 do {
                     let before = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -530,6 +687,9 @@ final class BookSafetyTests: BookTestCase {
         stop.value = true
         ended.wait()
         if let problem = problem.value { throw problem }
+        // Of each that is kept the user is told.
+        try saver.endAsides()
+        XCTAssertEqual(saver.found.all.compactMap { if case .kept(_, let place) = $0 { return place.lastPathComponent } else { return nil } }.sorted(), hidden(folder).sorted())
         if unread.value > 0 { print("Saves that could not read the file and were made again: \(unread.value)") }
         return lost
     }

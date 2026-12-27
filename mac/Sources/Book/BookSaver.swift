@@ -32,6 +32,7 @@ enum SaveStep: Equatable, Sendable {
 /// A program may also replace the displaced file under the name it has here: `Data.write` with `.atomic` first asks the system where the
 /// file it replaces is, and when that is while it is moved, the answer is the staging name (seen on macOS 26). It writes there when it is
 /// ready, which may be after the last look. So a displaced file gets another name before that look (`leave`), and is deleted under that one.
+/// Every such name is remembered while this process runs, and noted for the next opening (`Names`): a file there is deleted only when it holds what is known.
 ///
 /// While it is not known what a file holds, because it could not be read, neither the record nor the staging file is
 /// removed.
@@ -76,18 +77,36 @@ struct BookSaver: Sendable {
         var moved = false
         /// The files were exchanged, so the way back is another exchange.
         var swapped = false
-        /// The staging name may be known to another program, as the file it replaces had it.
-        var isShared: Bool { moved && held == nil && change.before != nil }
+        /// It gave way (`giveWay`): the way back leaves an instant without a file, too, and the old one has a name that says so.
+        var isAside = false
+        /// The staging name may be known to another program, as a file of the book had it.
+        var isShared: Bool { moved && held == nil }
         /// Without an exchange: the displaced file, which has no name any more.
         var held: HeldFile?
+        /// The digests of what need not be kept.
+        let known: [String?]
+        /// Names for later, which are in the note of this save already.
+        var spare: [String] = []
+
+        init(_ change: FileChange, _ slot: String) {
+            (self.change, self.slot, known) = (change, slot, [change.before, change.after].map { $0.map(BookFiles.digest) })
+        }
     }
+
+    /// A staging name for a file of a save that has begun. From now on what is found there is looked at before it is deleted.
+    private func nextName(_ file: inout Exchange) -> String {
+        let name = file.spare.popLast() ?? BookPath.staging()
+        remember(name, file)
+        return at(name)
+    }
+    private func remember(_ name: String, _ file: Exchange) { Self.unnoted[name] = Doubt(slot: name, path: file.change.path, known: file.known) }
 
     /// Returns the files that are not saved after all: another program wrote into the displaced one when the save was already
     /// done, and its version is in place again.
     @discardableResult
     func save(_ changes: [FileChange]) throws -> [String] {
         if let state, try PendingSave.find(state: state) != nil { throw BookError.saveInterrupted("An earlier save is not finished yet.") }
-        try settleUnnoted()
+        try settleNames()
         return try replace(changes, recording: true)
     }
 
@@ -95,7 +114,7 @@ struct BookSaver: Sendable {
     private func replace(_ changes: [FileChange], recording: Bool) throws -> [String] {
         let elsewhere = try changes.filter { try read(at($0.path), as: $0.path) != $0.before }.map(\.path)
         guard elsewhere.isEmpty else { throw BookError.changedOutside(elsewhere.sorted()) }
-        var files = Self.ordered(changes.filter { $0.before != $0.after }).map { Exchange(change: $0, slot: at(BookPath.staging())) }
+        var files = Self.ordered(changes.filter { $0.before != $0.after }).map { Exchange($0, at(BookPath.staging())) }
         guard !files.isEmpty else { return [] }
         try probe(.checked)
         let way = self.way ?? volumeWay
@@ -114,7 +133,10 @@ struct BookSaver: Sendable {
                 record = try PendingSave.publish(changes, slots: Dictionary(uniqueKeysWithValues: files.map { ($0.change.path, $0.slot) }), state: state, probe: probe)
                 try probe(.recorded)
             }
+            for index in files.indices { files[index].spare = (0..<4).map { _ in BookPath.staging() } }
+            note(files)
             for index in files.indices {
+                remember((files[index].slot as NSString).lastPathComponent, files[index])
                 do { try forward(&files[index], way) } catch let error as BookFiles.Unsure {
                     // The staging file may be ours or theirs.
                     throw lost(files[index], error)
@@ -149,7 +171,7 @@ struct BookSaver: Sendable {
         }
         // What was moved aside gets a name that is swept, as nothing says any more whose it is once the record is gone.
         for index in files.indices where files[index].slot == at(BookPath.aside(files[index].change.path)) {
-            let slot = at(BookPath.staging())
+            let slot = nextName(&files[index])
             if (try? BookFiles.move(files[index].slot, slot)) == 0 { files[index].slot = slot }
         }
         // The new book is in place. A record that cannot be removed only says so again to the next open.
@@ -160,7 +182,7 @@ struct BookSaver: Sendable {
         for index in files.indices {
             let path = files[index].change.path
             let isShared = files[index].isShared
-            if isShared { leave(&files[index]) }
+            if isShared && files[index].change.before != nil { leave(&files[index]) }
             do { try check(&files[index]) } catch {
                 late.append(path)
                 do { try back(&files[index]) } catch {
@@ -191,7 +213,7 @@ struct BookSaver: Sendable {
         guard bytes != before else { return }
         // So that `back` puts their version in place, not the one before it.
         BookFiles.remove(file.slot)
-        file.slot = at(BookPath.staging())
+        file.slot = nextName(&file)
         try BookFiles.writeDurably(bytes, to: file.slot, mode: mode(of: change.path))
         throw BookError.changedOutside([change.path])
     }
@@ -249,7 +271,7 @@ struct BookSaver: Sendable {
             }
             // Without an exchange a file that takes this one's place between the last look at it and the rename is lost. What is
             // written into this one is not. The old bytes are written out first, so that the way back is only a rename.
-            let old = at(BookPath.staging())
+            let old = nextName(&file)
             try BookFiles.writeDurably(before, to: old, mode: mode(of: change.path))
             do {
                 file.held = try HeldFile(target)
@@ -291,7 +313,7 @@ struct BookSaver: Sendable {
             }
             throw error
         }
-        (file.moved, file.slot) = (true, aside)
+        (file.moved, file.slot, file.isAside) = (true, aside, true)
     }
 
     /// Ends what `giveWay` left undone when the process ended, or says that nothing is. `isCut`: no record says so, so it is news to the user.
@@ -319,7 +341,7 @@ struct BookSaver: Sendable {
     /// If there is one, it is not known which is newer: the one that is aside is kept.
     /// The same of what another program wrote under the name of a staging file that was gone (`leave`).
     func endAsides() throws {
-        try settleUnnoted()
+        try settleNames()
         let project = try read(at(BookPath.project), as: BookPath.project)
         var paths: [String] = []
         for (name, path) in try BookDisk.asides(folder, project) {
@@ -373,9 +395,14 @@ struct BookSaver: Sendable {
                 try probe(.returned(change.path))
                 if try read(file.slot, as: change.path) != change.after { _ = try exclusiveRename(file.slot, target) }
             } catch { throw lost(file, error) }
+        } else if file.isAside {
+            try probe(.returned(change.path))
+            try takeBack(&file)
         } else {
             try probe(.returned(change.path))
-            if try read(target, as: change.path) == change.after {
+            // Without a name that is only taken if it is free, what takes this one's place between the last look and the rename is lost.
+            let now = try HeldFile(target)
+            if try read(target, as: change.path) == change.after, try now?.isAt(target) != false {
                 let code = try BookFiles.move(file.slot, target)
                 guard code == 0 else { throw BookFiles.failure("Restoring", target, code) }
             }
@@ -383,9 +410,34 @@ struct BookSaver: Sendable {
         file.moved = false
     }
 
+    /// The way back where nothing can be exchanged: the new file leaves, is looked at, and the old one takes the name if nobody else has meanwhile.
+    /// The old one has the name again by which it is brought back if the process ends while there is no file.
+    private func takeBack(_ file: inout Exchange) throws {
+        let (path, target, aside) = (file.change.path, at(file.change.path), at(BookPath.aside(file.change.path)))
+        if file.slot != aside {
+            try remove(aside, as: path, unless: file.known)
+            guard try exclusiveRename(file.slot, aside) else { throw BookFiles.failure("Restoring", target, EEXIST) }
+            file.slot = aside
+        }
+        let out = nextName(&file)
+        guard try exclusiveRename(target, out) else {
+            // Somebody deleted it.
+            _ = try exclusiveRename(aside, target)
+            return
+        }
+        let isOurs: Bool
+        do { isOurs = try read(out, as: path) == file.change.after } catch {
+            _ = try? exclusiveRename(out, target)
+            throw error
+        }
+        // A version newer than ours came out: it is the one to stay, unless there is one newer still.
+        _ = try exclusiveRename(isOurs ? aside : out, target)
+        try remove(out, as: path, unless: file.known)
+    }
+
     /// The staging file may hold the only copy of what another program wrote: gives it a name that is never swept.
     private func lost(_ file: Exchange, _ error: Error) -> BookError {
-        let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
+        let known = file.known
         var place: URL?
         var name: String?
         do { place = try keep(file.slot, as: file.change.path, unless: known) } catch {
@@ -409,7 +461,7 @@ struct BookSaver: Sendable {
     static let doubtPrefix = "doubt-"
 
     /// Those of which not even a note could be written, and names under which something may still arrive, for as long as this process runs.
-    /// Staging names are never the same.
+    /// Staging names are never the same, and none is forgotten: nobody knows when the other program writes.
     private final class Unnoted: @unchecked Sendable {
         private let lock = NSLock()
         private var doubts: [String: Doubt] = [:]
@@ -417,8 +469,39 @@ struct BookSaver: Sendable {
             get { lock.withLock { doubts[slot] } }
             set { lock.withLock { doubts[slot] = newValue } }
         }
+        func forget() { lock.withLock { doubts = [:] } }
     }
     private static let unnoted = Unnoted()
+
+    /// For tests, which open what a killed process left: the next one knows only what is noted.
+    static func forgetNames() { unnoted.forget() }
+
+    /// The hidden names of a save, noted before it moves the first file, so that the next opening looks at what it finds there. Not flushed, as every save would
+    /// wait for it: it is there after the process ended in whatever way, but perhaps not after a power loss.
+    private struct Names: Codable {
+        struct File: Codable { let path: String, before: String?, after: String?, names: [String] }
+        var version = 1
+        let files: [File]
+    }
+    static let namesPrefix = "names-"
+    /// So many saves are noted, and removed by the next opening. A program that writes later than that is not reckoned with.
+    private static let notedSaves = 8
+
+    /// Without a note only this process knows them. That is no reason not to save.
+    private func note(_ files: [Exchange]) {
+        guard let state else { return }
+        let names = Names(files: files.map { .init(path: $0.change.path, before: $0.known[0], after: $0.known[1], names: [($0.slot as NSString).lastPathComponent] + $0.spare) })
+        // In the order of time, for the names as text.
+        let name = Self.namesPrefix + String(format: "%016.0f-", Date().timeIntervalSince1970 * 1_000_000) + BookFiles.newName() + ".json"
+        try? BookFiles.writeNew(JSONEncoder().encode(names), to: state.path + "/" + name)
+        guard let all = try? BookFiles.names(in: state.path).filter({ $0.hasPrefix(Self.namesPrefix) }) else { return }
+        for old in all.sorted().dropLast(Self.notedSaves) { BookFiles.remove(state.path + "/" + old) }
+    }
+
+    /// The names go where the next opening looks: `state` is not kept for them.
+    static func handOver(_ state: StateFolder, to other: StateFolder) throws {
+        for name in try BookFiles.names(in: state.path) where name.hasPrefix(namesPrefix) { _ = try BookFiles.move(state.path + "/" + name, other.path + "/" + name) }
+    }
 
     /// Whether a name in the book folder is one of these, so that `endAsides` has something to do.
     static func isUnsettled(_ name: String) -> Bool { unnoted[name] != nil }
@@ -427,8 +510,7 @@ struct BookSaver: Sendable {
     /// False when it could not: mostly as nothing is there.
     @discardableResult
     private func leave(_ file: inout Exchange) -> Bool {
-        let name = (file.slot as NSString).lastPathComponent, slot = at(BookPath.staging())
-        Self.unnoted[name] = Doubt(slot: name, path: file.change.path, known: [file.change.before, file.change.after].map { $0.map(BookFiles.digest) })
+        let slot = nextName(&file)
         guard (try? BookFiles.move(file.slot, slot)) == 0 else { return false }
         file.slot = slot
         return true
@@ -439,20 +521,23 @@ struct BookSaver: Sendable {
         var file = file
         // What arrives there from now on is not for this save to remove.
         guard leave(&file) else { return }
-        let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
         do {
-            if let place = try keep(file.slot, as: file.change.path, unless: known) { found.add(.kept(path: file.change.path, at: place)) }
+            if let place = try keep(file.slot, as: file.change.path, unless: file.known) { found.add(.kept(path: file.change.path, at: place)) }
             BookFiles.remove(file.slot)
-        } catch { doubt(file, known) }
+        } catch { doubt(file, file.known) }
     }
 
     /// Removes the file that is aside, unless it holds what is not known: that is kept. Once more under a name that no other program knows.
-    private func remove(_ aside: String, as path: String, unless known: [String?]) throws {
-        if let place = try keep(aside, as: path, unless: known) { return found.add(.kept(path: path, at: place)) }
+    /// `said`: the path the user is told.
+    private func remove(_ aside: String, as path: String, unless known: [String?], said: String? = nil) throws {
+        let said = said ?? path
+        if let place = try keep(aside, as: path, unless: known) { return found.add(.kept(path: said, at: place)) }
         let slot = at(BookPath.staging())
-        guard try BookFiles.move(aside, slot) == 0 else { return }
+        let code = try BookFiles.move(aside, slot)
+        if code == ENOENT { return }
+        guard code == 0 else { throw BookFiles.failure("Removing", aside, code) }
         do {
-            if let place = try keep(slot, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
+            if let place = try keep(slot, as: path, unless: known) { found.add(.kept(path: said, at: place)) }
             BookFiles.remove(slot)
         } catch {
             _ = try? exclusiveRename(slot, aside)
@@ -471,37 +556,35 @@ struct BookSaver: Sendable {
     }
 
     private static func doubts(_ state: StateFolder) throws -> [Doubt] {
-        try BookFiles.names(in: state.path).filter { $0.hasPrefix(doubtPrefix) }.map { name in
+        let names = try BookFiles.names(in: state.path)
+        return try names.filter { $0.hasPrefix(doubtPrefix) }.map { name in
             let slot = String(name.dropFirst(doubtPrefix.count)), note = try state.bytes(name).map { String(decoding: $0, as: UTF8.self) } ?? ""
             let lines = note.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
             // The note was cut off, or is damaged: then it only says that there is a doubt.
             guard lines.count == 3, BookPath.isDocument(lines[2]) else { return Doubt(slot: slot) }
             return Doubt(slot: slot, path: lines[2], known: [lines[0], lines[1]])
+        } + names.filter { $0.hasPrefix(namesPrefix) }.flatMap { name -> [Doubt] in
+            // One that was cut off is of a save that had not begun.
+            guard let bytes = try state.bytes(name), let noted = try? JSONDecoder().decode(Names.self, from: bytes) else { return [] }
+            return noted.files.filter { BookPath.isDocument($0.path) }.flatMap { file in file.names.map { Doubt(slot: $0, path: file.path, known: [file.before, file.after]) } }
         }
-    }
-
-    private func settle(_ doubt: Doubt) throws {
-        guard BookPath.isStaging(doubt.slot), let place = try keep(at(doubt.slot), as: doubt.path ?? BookPath.project, unless: doubt.known) else { return }
-        found.add(.kept(path: doubt.path ?? BookPath.texts, at: place))
     }
 
     private func staged() throws -> [String] { try BookFiles.names(in: folder).filter(BookPath.isStaging) }
 
-    private func settleUnnoted() throws {
+    /// Keeps what is not known under the names that are remembered, and removes the rest. Throws when one cannot be kept.
+    func settleNames() throws {
         for slot in try staged() {
             guard let doubt = Self.unnoted[slot] else { continue }
-            try settle(doubt)
-            Self.unnoted[slot] = nil
+            try remove(at(slot), as: doubt.path ?? BookPath.project, unless: doubt.known, said: doubt.path ?? BookPath.texts)
         }
     }
 
     /// Before staging files are swept. Throws when one still cannot be kept: then none is swept.
     private func settleDoubts(_ state: StateFolder) throws {
-        try settleUnnoted()
-        for doubt in try Self.doubts(state) {
-            try settle(doubt)
-            BookFiles.remove(state.path + "/" + Self.doubtPrefix + doubt.slot)
-        }
+        for doubt in try Self.doubts(state) { Self.unnoted[doubt.slot] = doubt }
+        try settleNames()
+        for name in try BookFiles.names(in: state.path) where name.hasPrefix(Self.doubtPrefix) || name.hasPrefix(Self.namesPrefix) { BookFiles.remove(state.path + "/" + name) }
     }
 
     /// Sweeps a folder that has no state yet. It may have been moved or copied: `others`, all state on this Mac, may know of files in it that are
@@ -509,15 +592,15 @@ struct BookSaver: Sendable {
     func sweep(asking others: () throws -> [StateFolder]) throws {
         let slots = Set(try staged())
         guard !slots.isEmpty else { return }
-        try settleUnnoted()
         for state in try others() {
             var doubts = try Self.doubts(state)
             // Also those of a save that was cut off between an exchange and the look at what came out.
             var pending: PendingSave?
             do { pending = try PendingSave.find(state: state) } catch where BookFiles.isTransient(error) { throw error } catch {}
             for file in pending?.files ?? [] { if let slot = file.slot { doubts.append(Doubt(slot: slot, path: file.path, known: [file.before, file.after])) } }
-            for doubt in doubts where slots.contains(doubt.slot) { try settle(doubt) }
+            for doubt in doubts where slots.contains(doubt.slot) { Self.unnoted[doubt.slot] = doubt }
         }
+        try settleNames()
         try sweep()
     }
 
@@ -639,8 +722,9 @@ struct BookSaver: Sendable {
         return []
     }
 
+    /// What has arrived at a remembered name since the look at those is for the next look.
     func sweep() throws {
-        for name in try staged() {
+        for name in try staged() where Self.unnoted[name] == nil {
             if let info = try? BookFiles.info(at(name)), !BookFiles.isDirectory(info) { BookFiles.remove(at(name)) }
         }
     }

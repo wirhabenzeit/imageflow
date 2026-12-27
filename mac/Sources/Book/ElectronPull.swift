@@ -168,6 +168,7 @@ struct ElectronPull {
         // Of a pull that has not ended, or of a file that could not be kept yet, it says what nothing else does.
         guard try PullPlan.kept(in: work) == nil, try !BookFiles.names(in: work.path).contains(where: { $0 == PendingSave.name || $0.hasPrefix(PendingSave.asidePrefix) || $0.hasPrefix(BookSaver.doubtPrefix) }) else { return }
         for marker in try PullPlan.ended(in: work) { try PullPlan.noteEnded(marker, in: state) }
+        try BookSaver.handOver(work, to: state)
         try FileManager.default.removeItem(atPath: work.path)
     }
 
