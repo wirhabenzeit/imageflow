@@ -1182,8 +1182,11 @@ The questions of `session.question` are about which book a folder is; none was n
   (`.imageflow-write-kept-….tmp`) and reported at the next save, look or opening, also after a save that was taken back or interrupted.
   For this the store remembers every hidden name a file of the book has had until the app quits, and never deletes what it does not know there. The session looks at them once more when it
   ends. For the next opening each save notes its names in the state folder (`names-….json`: paths, digests before and after, names) before it moves the first file. The last eight
-  notes are kept, and the next opening removes them. **Not covered:** (1) *a power loss.* The note is not flushed, as every save would wait for the disk once more; it survives the end of the process, however
-  that comes. (2) A version that arrives when the app has quit twice since, or once and more than eight saves after its own. (3) A book
+  notes stay, also when the book is opened or an interrupted save is finished, as something may still come. A note that cannot be read stops nothing: then every
+  hidden file nobody knows is kept and reported. Nor does a hidden file that holds only what is known and cannot be removed (locked, or held open on a share): it stays until it can. What is *not* known and cannot be
+  kept stops the opening, not a save. What is kept is written down first (`sync/pull-kept.json`), so that the next opening reports it if the app ended before the user was told. **Not covered:** (1) *a power loss.* The note is not flushed, as every save would wait for the disk once more; it survives the end of the process, however
+  that comes. (2) A version that arrives more than eight saves after its own, when the app has quit in between. The same if an opening finds
+  a file aside that no note tells of (HFS+, a save of another Mac), and the process ends between the two looks at it. (3) A book
   that is opened on another Mac first, which has no such note.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
   (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between

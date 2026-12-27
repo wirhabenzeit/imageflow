@@ -439,7 +439,7 @@ final class BookSafetyTests: BookTestCase {
         XCTAssertEqual(found.count, 1, there, line: line)
         XCTAssertEqual(names.filter { !$0.contains("-kept-") }, [], there, line: line)
         let told = notices.compactMap { if case .kept(path, let place) = $0 { return place.lastPathComponent } else { return nil } }
-        XCTAssertEqual(told.sorted(), names.sorted(), there, line: line)
+        XCTAssertEqual(Set(told), Set(names), there, line: line)
     }
 
     /// A save is taken back while another program writes the file itself. Where two files cannot be exchanged, that takes two renames.
@@ -547,20 +547,133 @@ final class BookSafetyTests: BookTestCase {
                     for (number, (copy, url)) in kills.value.enumerated() {
                         let state = try XCTUnwrap(try StateFolder(existing: url))
                         let there = "\(way), \(after ?? "removed"), \(step), call \(number)"
-                        let kept = hidden(copy).filter { $0.contains("-kept-") }
+                        let kept = try KeptFiles.notices(state, in: copy.path)
                         BookSaver.forgetNames()
                         let next = BookSaver(folder: copy.path, state: state, way: way)
                         try next.recover()
                         try next.endAsides()
-                        // What had its name before the end is told of by the save itself.
-                        assertKept(copy, path, next.found.all + kept.map { .kept(path: path, at: copy.appendingPathComponent($0)) }, there)
+                        assertKept(copy, path, next.found.all + kept, there)
                         let now = text(copy, path)
                         XCTAssertTrue([after, "Before", "Theirs"].contains(now), "\(there): \(now ?? "none")")
-                        XCTAssertEqual(try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) || $0.hasPrefix(BookSaver.doubtPrefix) }, [], there)
+                        XCTAssertEqual(try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.doubtPrefix) }, [], there)
                     }
                 }
             }
         }
+    }
+
+    /// The same while the next opening ends that save: theirs arrives before any of its calls, and that process is killed before any of the calls after it.
+    func testAKillOfTheNextOpeningDoesNotLoseItEither() throws {
+        guard try exchanges(work) else { throw XCTSkip("no exchange here") }
+        let path = "texts/a.md", folder = try textFolder("Before"), state = try newState(), shared = Box<String?>(nil), left = Box<(URL, URL)?>(nil)
+        let copy = { @Sendable (folder: URL, state: URL) -> (URL, URL) in
+            let to = (self.work.appendingPathComponent(UUID().uuidString), self.work.appendingPathComponent(UUID().uuidString))
+            do {
+                try FileManager.default.copyItem(at: folder, to: to.0)
+                try FileManager.default.copyItem(at: state, to: to.1)
+            } catch { XCTFail("\(error)") }
+            return to
+        }
+        var saver = BookSaver(folder: folder.path, state: state)
+        saver.probe = {
+            guard $0 == .exchanged(path) else { return }
+            (shared.value, left.value) = (self.hidden(folder).first, copy(folder, state.url))
+        }
+        try saver.save([FileChange(path: path, before: Data("Before".utf8), after: Data("Mine".utf8))])
+        let name = try XCTUnwrap(shared.value), first = try XCTUnwrap(left.value)
+        var isReached = true, number = 0
+        while isReached {
+            number += 1
+            let (folder, url) = copy(first.0, first.1), calls = Box(0), kills = Box<[(URL, URL)]>([])
+            let state = try XCTUnwrap(try StateFolder(existing: url))
+            BookSaver.forgetNames()
+            try BookFiles.$fault.withValue({ _, _ in
+                calls.value += 1
+                if calls.value == number { self.land("Theirs", folder, name) }
+                // What comes to a name after more calls than these has been looked at.
+                if calls.value > number && calls.value < number + 12 { kills.value.append(copy(folder, url)) }
+                return nil
+            }) { _ = try BookSaver(folder: folder.path, state: state).recover() }
+            isReached = calls.value >= number
+            for (index, (folder, url)) in kills.value.enumerated() {
+                let state = try XCTUnwrap(try StateFolder(existing: url)), kept = try KeptFiles.notices(state, in: folder.path)
+                BookSaver.forgetNames()
+                let next = BookSaver(folder: folder.path, state: state)
+                try next.recover()
+                assertKept(folder, path, next.found.all + kept, "call \(number), \(index)")
+            }
+        }
+        XCTAssertGreaterThan(number, 5)
+    }
+
+    /// A hidden file that cannot be moved, as it is locked or somebody holds it open. With what is known in it, it is in nobody's way. Theirs stops the opening, not a save.
+    func testAHiddenFileThatIsStuckDoesNotStopTheBook() async throws {
+        for content in ["Mine", "Theirs"] {
+            let folder = try makeBook(content + ".imageflow"), session = try await open(folder), shared = Box<String?>(nil), path = "texts/intro.md"
+            await session.setProbe { if $0 == .exchanged(path), shared.value == nil { shared.value = self.hidden(folder).first } }
+            try await edit(session, [path: "Mine"])
+            try await session.save()
+            let name = try XCTUnwrap(shared.value), file = folder.path + "/" + name
+            try write(content, folder, name)
+            XCTAssertEqual(chflags(file, UInt32(UF_IMMUTABLE)), 0)
+            defer { chflags(file, 0) }
+            await session.checkOutside()
+            // Each look does not try again.
+            XCTAssertEqual(BookSaver.isUnsettled(name, in: folder.path), content == "Theirs")
+            try await edit(session, [path: "Newer"])
+            try await session.save()
+            XCTAssertEqual(text(folder, path), "Newer")
+            let answer = try await closes(session)
+            XCTAssertEqual(answer, .closed)
+            for _ in 1...2 {
+                BookSaver.forgetNames()
+                if content == "Mine" { try await open(folder).close() } else {
+                    do {
+                        try await open(folder).close()
+                        XCTFail("opened, and what is there may be the only copy")
+                    } catch { XCTAssertEqual((error as NSError).code, Int(EPERM), "\(error)") }
+                }
+                XCTAssertEqual(text(folder, name), content)
+            }
+            chflags(file, 0)
+            BookSaver.forgetNames()
+            let next = try await open(folder)
+            if content == "Theirs" { assertKept(folder, path, next.openNotices, content) } else { XCTAssertEqual(hidden(folder), []) }
+            await next.close()
+        }
+    }
+
+    /// Nobody can say then what a hidden file is, so it is kept.
+    func testANoteThatCannotBeReadDoesNotStopTheOpening() async throws {
+        let folder = try makeBook(), session = try await open(folder), shared = Box<String?>(nil)
+        await session.setProbe { if $0 == .exchanged("texts/intro.md") { shared.value = self.hidden(folder).first } }
+        try await edit(session, ["texts/intro.md": "Mine"])
+        try await session.save()
+        await session.close()
+        land("Theirs", folder, try XCTUnwrap(shared.value))
+        let state = try stateFolder(Self.id), notes = try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) }
+        XCTAssertEqual(notes.count, 1)
+        for name in notes { XCTAssertEqual(chmod(state.path + "/" + name, 0), 0) }
+        BookSaver.forgetNames()
+        let next = try await open(folder)
+        assertKept(folder, "texts", next.openNotices, "")
+        await next.close()
+    }
+
+    /// The clock was set back: the notes of earlier saves are later than now.
+    func testTheNoteOfThisSaveIsNotTakenForAnOldOne() throws {
+        guard try exchanges(work) else { throw XCTSkip("no exchange here") }
+        let folder = try textFolder("Before"), state = try newState(), shared = Box<String?>(nil), path = "texts/a.md"
+        for number in 0..<9 { try write("{}", state.url, BookSaver.namesPrefix + "900000000000000\(number)-x.json") }
+        var saver = BookSaver(folder: folder.path, state: state)
+        saver.probe = { if $0 == .exchanged(path) { shared.value = self.hidden(folder).first } }
+        try saver.save([FileChange(path: path, before: Data("Before".utf8), after: Data("Mine".utf8))])
+        XCTAssertEqual(try BookFiles.names(in: state.path).filter { $0.hasPrefix(BookSaver.namesPrefix) }.count, 8)
+        land("Theirs", folder, try XCTUnwrap(shared.value))
+        BookSaver.forgetNames()
+        let next = BookSaver(folder: folder.path, state: state)
+        try next.recover()
+        assertKept(folder, path, next.found.all, "")
     }
 
     /// Nobody looks after the save on closing: the session does before it ends. What comes later is found by the next opening, also of another process.

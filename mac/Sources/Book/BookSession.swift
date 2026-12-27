@@ -1123,15 +1123,14 @@ public actor BookSession {
         updateReport.end()
     }
 
-    /// The last look at the names a save has used: nobody looks after the save on closing. What it keeps is written down for the next opening, as the app may be
+    /// The last look at the names a save has used: nobody looks after the save on closing. What it keeps is told by the next opening, too (`KeptFiles`), as the app may be
     /// gone before the user can be told. Not coordinated, as closing waits for nobody and these names are the store's own.
     private func lookAtNames() async {
         guard access == .edit, let state, pull == nil, let folder = try? await locateIfThere() else { return }
         let kept = try? await offMain { () -> [BookNotice] in
-            guard try BookFiles.names(in: folder.path).contains(where: BookSaver.isUnsettled) else { return [] }
+            guard try BookFiles.names(in: folder.path).contains(where: { BookSaver.isUnsettled($0, in: folder.path) }) else { return [] }
             let saver = BookSaver(folder: folder.path, state: state)
-            defer { for case .kept(let path, let place) in saver.found.all { try? KeptFiles.add(path, as: place.lastPathComponent, state) } }
-            try saver.settleNames()
+            try? saver.settleNames()
             return saver.found.all
         }
         for notice in kept ?? [] { say(.notice(notice)) }
@@ -1733,7 +1732,7 @@ public actor BookSession {
                     }
                     // Nor between the beginning and the end of a pull: of another session, for a reader, or of another Mac in a shared folder.
                     try PullSign.check(url.path, state: state, locations)
-                    if try isEditable && BookFiles.names(in: url.path).contains(where: { BookPath.isAside($0) || BookSaver.isUnsettled($0) }) { return nil }
+                    if try isEditable && BookFiles.names(in: url.path).contains(where: { BookPath.isAside($0) || BookSaver.isUnsettled($0, in: url.path) }) { return nil }
                     return try BookDisk.read(url, aside: !isEditable)
                 }
                 if let found { return found }

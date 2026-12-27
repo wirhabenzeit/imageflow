@@ -110,7 +110,7 @@ class BookPullCase: BookTestCase {
     func book(_ folder: URL) throws -> [String: String] {
         try contents(folder).filter { !$0.key.hasPrefix(BookPath.stagingPrefix) && !["assets-meta.json", PullSign.name].contains($0.key) }
     }
-    func assertConcluded(_ version: StagedVersion, _ places: BookLocations? = nil, line: UInt = #line) throws {
+    func assertConcluded(_ version: StagedVersion, _ places: BookLocations? = nil, mayLeaveStaged: Bool = false, line: UInt = #line) throws {
         let record = try XCTUnwrap(try syncRecord(places), line: line)
         XCTAssertNil(record["pull"], line: line)
         let last = try XCTUnwrap(record["lastSynced"] as? [String: Any], line: line)
@@ -118,7 +118,7 @@ class BookPullCase: BookTestCase {
         XCTAssertEqual(last["bookStateRevision"] as? String, version.record.bookStateRevision, line: line)
         XCTAssertNil(last["localProps"], line: line)
         let state = BookClaim.url(Self.id, places ?? locations)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path + "/sync/staged"), line: line)
+        if !mayLeaveStaged { XCTAssertFalse(FileManager.default.fileExists(atPath: state.path + "/sync/staged"), line: line) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path + "/sync/pull-plan.json"), line: line)
     }
     /// The book as it is when `changes` are made to its files by hand.
@@ -638,7 +638,8 @@ final class BookPullCrashTests: BookPullCase {
                 await session.close()
                 try await visit(folder)
                 XCTAssertEqual(try book(folder), new, "\(number)")
-                try assertConcluded(version)
+                // An opening that finds the pull recorded as done leaves what is staged: it may be the next version's (`PullSign.clear`).
+                try assertConcluded(version, mayLeaveStaged: marked == nil && !number.isMultiple(of: 2))
             } else {
                 XCTAssertNotNil(taken.applied, "\(number): \(taken)")
                 XCTAssertEqual(try book(folder), new)
