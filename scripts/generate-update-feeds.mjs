@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildNumber } from './mac-identity.mjs';
 import { appOfTag } from './release-app.mjs';
+import { buildNumber } from './mac-identity.mjs';
 import { buildDownloads, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast } from '../src/update-feed.ts';
 
 export async function publishedReleases(repo, request = fetch) {
