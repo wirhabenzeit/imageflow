@@ -96,7 +96,7 @@ public struct BookWorkspaceView<SidebarContent: View, CanvasColumnContent: View,
                     }
                 }
                 #endif
-                .navigationSplitViewColumnWidth(min: sidebarMin, ideal: sidebarIdeal, max: sidebarMax)
+                .modifier(SidebarColumnWidth(least: sidebarMin, ideal: sidebarIdeal, most: sidebarMax))
         } detail: {
             VStack(spacing: 0) {
                 canvasColumn()
@@ -110,7 +110,7 @@ public struct BookWorkspaceView<SidebarContent: View, CanvasColumnContent: View,
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                                 onInspectorWidthChanged?(width)
                             }
-                            .inspectorColumnWidth(min: inspectorMin, ideal: inspectorIdeal, max: inspectorMax)
+                            .modifier(InspectorColumnWidth(least: inspectorMin, ideal: inspectorIdeal, most: inspectorMax))
                     }
                     .transaction { if !chrome.animatePanelTransitions { $0.disablesAnimations = true } }
 
@@ -332,4 +332,24 @@ struct PanelModeMenu: View {
             }
         }
     }
+}
+
+/// The limits of a side column, which SwiftUI takes over in one step. As something that animates they pass through what lies between, so that a panel
+/// slides from one mode to the other as it does when it is shown or hidden.
+private struct SidebarColumnWidth: ViewModifier, Animatable {
+    var least, ideal, most: CGFloat
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(least, .init(ideal, most)) }
+        set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+    func body(content: Content) -> some View { content.navigationSplitViewColumnWidth(min: least, ideal: ideal, max: most) }
+}
+
+private struct InspectorColumnWidth: ViewModifier, Animatable {
+    var least, ideal, most: CGFloat
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(least, .init(ideal, most)) }
+        set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+    func body(content: Content) -> some View { content.inspectorColumnWidth(min: least, ideal: ideal, max: most) }
 }

@@ -25,6 +25,19 @@ struct HostedAppKitPane: NSViewRepresentable {
     }
 }
 
+/// How the sidebar, the assets and the Inspector open, close and change their mode: alike, with the time and curve that the system's
+/// own Inspector takes. Nothing moves in a window that nobody sees, with Reduce Motion, or in the checks, which read the
+/// layout right after a change.
+@MainActor
+enum PanelMotion {
+    static let duration: TimeInterval = 0.25
+    static var animation: Animation { .easeInOut(duration: duration) }
+
+    static func isOn(in window: NSWindow?) -> Bool {
+        window?.occlusionState.contains(.visible) == true && !BookJobs.automated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+}
+
 /// One side pane ("sidebar" or "inspector") coordinated between `PanelPreferences`, `BookChromeState`,
 /// and the SwiftUI `NavigationSplitView` / `.inspector` shell.
 @MainActor
@@ -82,8 +95,7 @@ final class SidePane {
         mode = next
         PanelPreferences.save(name, mode: next, size: savedWidth)
 
-        let windowVisible = contentView?.window?.occlusionState.contains(.visible) == true
-        let allowAnimation = animated && windowVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let allowAnimation = animated && PanelMotion.isOn(in: contentView?.window)
         pushToChrome(animated: allowAnimation)
 
         if isOther { onMode?(next) }
@@ -91,7 +103,7 @@ final class SidePane {
 
         // Hold `isSetting` until SwiftUI/AppKit finishes collapsing or expanding so intermediate frames
         // don't see a still-visible subview against `.hidden` and flip `mode` back.
-        let delay: TimeInterval = allowAnimation ? 0.35 : 0.05
+        let delay: TimeInterval = allowAnimation ? PanelMotion.duration + 0.1 : 0.05
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             // SwiftUI only holds a column within its new limits, so one that was a rail opens at its least width.
@@ -129,14 +141,17 @@ final class SidePane {
 
     private func pushToChrome(animated: Bool) {
         chrome.animatePanelTransitions = animated
-        if isLeading {
-            chrome.sidebarLastVisibleMode = lastVisibleMode
-            chrome.sidebarSavedWidth = savedWidth
-            chrome.sidebarMode = mode
-        } else {
-            chrome.inspectorLastVisibleMode = lastVisibleMode
-            chrome.inspectorSavedWidth = savedWidth
-            chrome.inspectorMode = mode
+        // The Inspector's column slides by itself, the sidebar's only within an animation, and neither one's width without it.
+        withAnimation(animated ? PanelMotion.animation : nil) {
+            if isLeading {
+                chrome.sidebarLastVisibleMode = lastVisibleMode
+                chrome.sidebarSavedWidth = savedWidth
+                chrome.sidebarMode = mode
+            } else {
+                chrome.inspectorLastVisibleMode = lastVisibleMode
+                chrome.inspectorSavedWidth = savedWidth
+                chrome.inspectorMode = mode
+            }
         }
     }
 }

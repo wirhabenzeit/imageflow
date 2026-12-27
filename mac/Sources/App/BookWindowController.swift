@@ -71,6 +71,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// small window shortens the strip and not the strip the window.
     private var assetStripHeight: NSLayoutConstraint!
     private var assetStripWanted: NSLayoutConstraint!
+    /// Zero, or how far the strip is below the column's bottom while it slides in or out.
+    private var assetStripBottom: NSLayoutConstraint!
+    /// Counts the strip's changes of mode, so that the end of a slide which another one has replaced does nothing.
+    private var assetStripMoves = 0
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
     private let assetStripEdge = PanelEdgeView()
     /// While the strip's edge is dragged: its height before.
@@ -255,6 +259,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted.priority = NSLayoutConstraint.Priority(480)
+        assetStripBottom = assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor)
         NSLayoutConstraint.activate([
             canvas.topAnchor.constraint(equalTo: canvasColumn.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
@@ -263,7 +268,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
             assetStrip.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             assetStrip.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
-            assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor),
+            assetStripBottom,
             assetStripWanted,
             assetStrip.heightAnchor.constraint(lessThanOrEqualTo: canvasColumn.heightAnchor, multiplier: 0.5),
 
@@ -504,6 +509,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // In this order when both change: never two at once.
         if assetsMode == .expanded { assetStripHeight.isActive = false; assetStripWanted.isActive = true }
         else { assetStripWanted.isActive = false; assetStripHeight.isActive = true }
+        assetStripBottom.constant = 0
     }
 
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then an edit removes the entries
@@ -1363,12 +1369,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Hides the strip, or brings a hidden one back in its last visible mode.
     @objc func toggleAssetStrip() {
-        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden)
+        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden, animated: true)
     }
 
     @objc func chooseAssetsMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
-        setAssetsMode(mode)
+        setAssetsMode(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -1433,20 +1439,62 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
-    /// Only the canvas gives up the room for it.
-    func setAssetsMode(_ mode: PanelMode) {
+    /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
+    func setAssetsMode(_ mode: PanelMode, animated: Bool = false) {
+        let shown = assetStrip.isHidden ? 0 : max(0, assetStrip.frame.height - assetStripBottom.constant)
+        let isSliding = animated && mode != assetsMode && PanelMotion.isOn(in: window)
         if mode != .hidden { assetsLastVisibleMode = mode }
         assetsMode = mode
-        assetStrip.isHidden = mode == .hidden
-        assetStrip.compact = mode == .compact
-        placeAssetStrip()
+        assetStripMoves += 1
+        if mode != .hidden || !isSliding { assetStrip.isHidden = mode == .hidden }
+        // One that slides out keeps its look until it is gone.
+        if mode != .hidden || !isSliding { assetStrip.compact = mode == .compact }
         // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
         if mode == .hidden, let responder = window.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
             window.makeFirstResponder(canvas)
         }
         PanelPreferences.save("assets", mode: mode)
-        panelsResized()
+        if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
         refreshChrome()
+    }
+
+    private func settleAssetStrip() {
+        // A slide on its way would go on over what is set here.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            assetStripHeight.animator().constant = assetStripHeight.constant
+            assetStripBottom.animator().constant = 0
+        }
+        canvasColumn.clipsToBounds = false
+        placeAssetStrip()
+        panelsResized()
+    }
+
+    /// Slides the strip from `shown` points above the column's bottom to its place in the new mode. It has its new height at once and
+    /// moves as a whole, so that its tiles are not laid out with every step; only one that gets lower shrinks. The canvas follows
+    /// each step as it follows a resize of the window.
+    private func slideAssetStrip(from shown: CGFloat) {
+        let move = assetStripMoves
+        let height = assetsMode == .hidden ? max(shown, assetStrip.frame.height) : min(assetStrip.preferredHeight, (canvasColumn.bounds.height / 2).rounded(.down))
+        canvasColumn.clipsToBounds = true
+        assetStripWanted.isActive = false
+        assetStripHeight.constant = max(height, shown)
+        assetStripBottom.constant = max(height, shown) - shown
+        assetStripHeight.isActive = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PanelMotion.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            assetStripHeight.animator().constant = height
+            assetStripBottom.animator().constant = assetsMode == .hidden ? height : 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.assetStripMoves == move else { return }
+                self.assetStrip.isHidden = self.assetsMode == .hidden
+                self.assetStrip.compact = self.assetsMode == .compact
+                self.settleAssetStrip()
+            }
+        }
     }
 
     /// A drag of the strip's top edge to `extent` above the column's bottom: the strip follows it down to its least height, and

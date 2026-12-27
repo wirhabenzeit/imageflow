@@ -202,6 +202,16 @@ final class WorkspaceShellTests: XCTestCase {
         chrome.sidebarMode = .expanded
         pumpRunLoop(0.35)
         XCTAssertEqual(rect(sidebarView).width, 300 - sidebarMargin, accuracy: 1.5)
+
+        // 6. Within an animation, laid out at once as the app does: the sidebar's button is in both of its places for a moment.
+        chrome.animatePanelTransitions = true
+        for mode in [PanelMode.hidden, .expanded, .compact, .expanded] {
+            withAnimation(.easeInOut(duration: 0.1)) { chrome.sidebarMode = mode }
+            window.contentView?.layoutSubtreeIfNeeded()
+            pumpRunLoop(0.05)
+        }
+        pumpRunLoop(0.35)
+        XCTAssertEqual(window.toolbar?.items.filter { $0.itemIdentifier.rawValue.hasPrefix("imageflow.sidebar") && $0.view != nil }.count, 1)
     }
 
     func testNarrowingWindowDoesNotOverwriteSavedPaneWidths() {
