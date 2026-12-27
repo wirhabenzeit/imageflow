@@ -1179,8 +1179,15 @@ The questions of `session.question` are about which book a folder is; none was n
 - A program may also *replace* the displaced file under its hidden name. On macOS 26 `Data.write` with `.atomic` first asks the system where the file it replaces is.
   When that falls into the instant of the save's rename, the answer is the staging name, and the new version goes there when it is written, perhaps after the last look.
   So the displaced file gets another name before that look, and is deleted under that one. What comes to the old name before the look goes in place; what comes later is kept
-  (`.imageflow-write-kept-….tmp`) and reported at the next save or look. The store remembers such names until the app quits. **Not covered:** a version that arrives when the app has quit
-  already, or that no save or look has found before, is swept by the next opening.
+  (`.imageflow-write-kept-….tmp`) and reported at the next save, look or opening, also after a save that was taken back or interrupted.
+  For this the store remembers every hidden name a file of the book has had until the app quits, and never deletes what it does not know there. The session looks at them once more when it
+  ends. For the next opening each save notes its names in the state folder (`names-….json`: paths, digests before and after, names) before it moves the first file. The last eight
+  notes stay, also when the book is opened or an interrupted save is finished, as something may still come. A note that cannot be read stops nothing: then every
+  hidden file nobody knows is kept and reported. Nor does a hidden file that holds only what is known and cannot be removed (locked, or held open on a share): it stays until it can. What is *not* known and cannot be
+  kept stops the opening, not a save. What is kept is written down first (`sync/pull-kept.json`), so that the next opening reports it if the app ended before the user was told. **Not covered:** (1) *a power loss.* The note is not flushed, as every save would wait for the disk once more; it survives the end of the process, however
+  that comes. (2) A version that arrives more than eight saves after its own, when the app has quit in between. The same if an opening finds
+  a file aside that no note tells of (HFS+, a save of another Mac), and the process ends between the two looks at it. (3) A book
+  that is opened on another Mac first, which has no such note.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
   (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between
   the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. Where the record
@@ -1190,7 +1197,7 @@ The questions of `session.question` are about which book a folder is; none was n
   A file whose folder is a file now is kept, too. If the text was deleted after such a crash, it comes back. Read-only, the file is read where it is. A missing manifest is refused read-only as long as opening for
   editing can put it back.
 - exFAT, FAT and some network shares have neither. There the old file is kept open, so that writes into it are found as above. A file that *takes its
-  place* between the last look (its inode, right before) and the rename is lost.
+  place* between the last look (its inode, right before) and the rename is lost. The same instant is there again when a save is taken back.
 - `exchangedata`, which HFS+ also has, must not be used: with another program replacing the file at the same time it hung in the system (macOS 27.3).
   The process could not be killed, and no disk image could be made or ejected any more.
 - A call of the system that is interrupted (`EINTR`) or finds the file busy (`EAGAIN`) is made again, up to ten times within a quarter of a second
