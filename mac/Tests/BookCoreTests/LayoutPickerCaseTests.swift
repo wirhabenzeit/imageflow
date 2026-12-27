@@ -1,8 +1,8 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The layout picker against the answers of the document service, asked for every sheet of the books in the repository and
-/// of made-up ones, as they are and after edits (Generator/layout-picker.ts).
+/// The layout picker against the answers of the Node process of the first native versions, which is gone, asked for every sheet of the books in the repository and
+/// of made-up ones, as they are and after edits. Nothing writes these files anew.
 final class LayoutPickerCaseTests: XCTestCase {
     private static let names = ["starter", "released-starter", "calendar", "released-calendar", "typography", "released-typography", "field-notes", "spread-starter",
                                 "everything", "families", "quirks", "single-sheets", "inside-covers", "single-pages", "sources"]
@@ -18,19 +18,19 @@ final class LayoutPickerCaseTests: XCTestCase {
         return LayoutTileSources(folder: try XCTUnwrap(files.string("folder")), drawing: "drawing", templateHash: files.string("templateHash"), network: files.array("network")?.strings ?? [],
                                  photos: Dictionary(uniqueKeysWithValues: photos), texts: texts("texts"), files: texts("files"))
     }
-    /// As the service sends them.
+    /// As the files have them.
     private func json(_ choices: [LayoutPicker.Choice]) -> [UInt8] {
         JSONText.compact(Value(.list(choices.map { .record([("id", .string($0.id)), ("label", .string($0.label)), ("allowed", .bool($0.isAllowed)), ("span", .string($0.span.rawValue)),
                                                             ("consequence", .string($0.consequence)), ("aspectRatio", .number($0.aspectRatio))]) })))
     }
 
-    func testThePickerIsTheServices() throws {
+    func testThePickerIsAsBefore() throws {
         for name in Self.names {
             let golden = try Golden.named("layout-picker/" + name), project = try golden.base("project"), photos = Array(try golden.text("photos").utf8), template = try golden.template()
             let sources = try sources(golden), pieces = try XCTUnwrap(golden.content.array("pieces")).strings.map { Array($0.utf8) }
             let books = try golden.items("states").map { try LiveBook(project: project.apply($0.object?["project"]), photos: photos, template: template) }
             for (state, book) in zip(golden.items("states"), books) {
-                // The sheets there are, the cover among them only where the service lists it.
+                // The sheets there are, the cover among them only where the files list it.
                 let listed = ([coverID] + book.spreads.map(\.id)).filter { book.listedSheet($0) != nil }
                 XCTAssertEqual(listed, texts(state.object?["sheets"]), name)
             }

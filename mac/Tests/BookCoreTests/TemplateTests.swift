@@ -23,7 +23,7 @@ final class TemplateTests: XCTestCase {
         JSON.equal(made, expected) ? nil : "\(what): \(shown(made))\nnot \(expected.map(shown) ?? "nothing")"
     }
 
-    /// Single changes of the declarations: refused as the document service refuses them, at the same place, or read.
+    /// Single changes of the declarations: refused as `infoSchema` refuses them, at the same place, or read.
     /// Without the full run, the first change of each kind: the last name on its way, whether it is accepted, and the message.
     func testChecksAsTypeScript() throws {
         var sample = CaseSample()

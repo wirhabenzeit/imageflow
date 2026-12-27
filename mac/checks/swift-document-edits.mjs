@@ -19,24 +19,39 @@ const watch = `(() => {
   }
   return JSON.stringify(window.__shown);
 })()`;
-/** A place where the page takes a photo, by asking its own drag bridge. */
+/** What a drag of a photo tells the page at a point of its window. */
+const dragsOver = `const tell = (type, photo, x, y) => {
+  const dataTransfer = new DataTransfer(), event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer });
+  dataTransfer.setData('application/x-imageflow-photo', photo);
+  document.elementFromPoint(x, y)?.dispatchEvent(event);
+  return event.defaultPrevented;
+};`;
+/** A place where the page takes a photo, by dragging it over the sheet. */
 const dropPlace = id => `(async () => {
-  const drag = window.__imageflowDrag, frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
-  if (!drag || !frame) return 'null';
+  ${dragsOver}
+  const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'), photo = ${JSON.stringify(id)};
+  if (!frame) return 'null';
   const rect = frame.getBoundingClientRect();
-  let found = null;
-  for (let x = 1; !found && x < 10; x++) for (let y = 2; !found && y <= 8; y += 2) {
-    drag.move('photo', ${JSON.stringify(id)}, rect.left + rect.width * x / 10, rect.top + rect.height * y / 10);
-    // Turns of the page's loop, not timers: WebKit gives a window behind a locked screen one of those a second, and no frame.
+  let found = null, x, y;
+  for (let column = 1; !found && column < 10; column++) for (let row = 2; !found && row <= 8; row += 2) {
+    [x, y] = [rect.left + rect.width * column / 10, rect.top + rect.height * row / 10];
+    tell('dragover', photo, x, y);
+    // Turns of the page's loop, not timers: a window behind a locked screen gets no frame.
     for (let turn = 0; turn < 8; turn++) await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
     const box = document.querySelector('.box-highlight')?.getBoundingClientRect();
     if (box && box.width > 40 && box.height > 40) found = [(box.x + box.width / 2) / innerWidth, (box.y + box.height / 2) / innerHeight, box.height / innerHeight];
   }
-  drag.cancel();
+  tell('dragleave', photo, x, y);
   return JSON.stringify(found);
 })()`;
+/** The same photo let go there. */
+const letGo = (photo, [x, y]) => `(() => {
+  ${dragsOver}
+  const at = [${JSON.stringify(photo)}, ${x} * innerWidth, ${y} * innerHeight];
+  return JSON.stringify(tell('dragover', ...at) && tell('drop', ...at));
+})()`;
 
-/** Without what the service writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
+/** Without what the Electron app writes out and the rules leave away: an empty record, and the id a book gets when it is first saved. */
 const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
   ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'bookId').map(([key, one]) => [key, plain(one)]).filter(([, one]) => !(one && typeof one === 'object' && !Object.keys(one).length)))
   : value;
@@ -138,38 +153,15 @@ export function windowOf(tell, until) {
       });
     },
     bar: async () => (await tell({ cmd: 'page', op: 'state' })).bar,
-    /** A click as the view gets it; WebKit's gives checks no way in, so there it is one that the page is told of. */
-    async click(x, y) {
-      try { await tell({ cmd: 'surface', click: true, x, y }); return true; }
-      catch (error) { if (error.message !== 'no document surface') throw error; }
-      await evaluate(`(() => {
-        const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, detail: 1, pointerId: 1, isPrimary: true };
-        const target = document.elementFromPoint(at.clientX, at.clientY);
-        for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) target.dispatchEvent(new Kind(type, at));
-        return 'true';
-      })()`);
-      return false;
-    },
-    /** A press on the page, moved to another place and let go there; for WebKit the page is told of it. */
+    /** A click as the view gets it. */
+    click: (x, y) => tell({ cmd: 'surface', click: true, x, y }),
+    /** A press on the page, moved to another place and let go there. */
     async drag(from, to) {
       const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-      const moves = [['down', from], ['drag', middle], ['drag', to], ['up', to]];
-      const underWay = () => until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
-      try {
-        for (const [mouse, { x, y }] of moves) {
-          // Let go once the page has drawn the photo under way, as any hand would.
-          if (mouse === 'up') await underWay();
-          await tell({ cmd: 'surface', mouse, x, y });
-        }
-        return;
-      } catch (error) { if (error.message !== 'no document surface') throw error; }
-      for (const [mouse, { x, y }] of moves) {
-        if (mouse === 'up') await underWay();
-        await evaluate(`(() => {
-          const at = { clientX: ${x} * innerWidth, clientY: ${y} * innerHeight, bubbles: true, button: 0, pointerId: 1, isPrimary: true };
-          document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(${JSON.stringify({ down: 'pointerdown', drag: 'pointermove', up: 'pointerup' })}[${JSON.stringify(mouse)}], at));
-          return 'true';
-        })()`);
+      for (const [mouse, { x, y }] of [['down', from], ['drag', middle], ['drag', to], ['up', to]]) {
+        // Let go once the page has drawn the photo under way, as any hand would.
+        if (mouse === 'up') await until('the photo is under way', () => evaluate(`JSON.stringify(!!document.querySelector('.photo-move-ghost'))`), 5);
+        await tell({ cmd: 'surface', mouse, x, y });
       }
     },
     /** Chooses from the menu the page asks the app for once `open` has been done; null closes it. Its titles. */
@@ -223,7 +215,8 @@ export function windowOf(tell, until) {
         if (await inspector('type', { key, text: ' typed' }).then(() => true, () => false)) return { sheet, id, key, value: values[key] + ' typed' };
       }
     }),
-    drop: ({ photo, place }) => tell({ cmd: 'assets', op: 'drop', kind: 'photo', id: photo, x: place[0], y: place[1] }),
+    /** In the page itself, as a photo dragged within it. */
+    dropInPage: ({ photo, place }) => evaluate(letGo(photo, place)),
   };
   return window;
 }
@@ -303,7 +296,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const { ids } = await window.settled(), sheet = ids.indexOf('title');
     if (sheet < 0) return console.log('     (only the starter has a heading at a known place)');
     await window.select(sheet);
-    if (!await window.click(0.73, 0.83)) return console.log('     (WebKit takes no keys from a check)');
+    await window.click(0.73, 0.83);
     await until('the text is open', async () => await window.bar() === 'text', 10);
     await until('typing', async () => (await state()).typing, 5);
     const { number } = await state(), before = await project();
@@ -764,7 +757,7 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     const { number } = await state();
     // As while the template is read, or the app is busy.
     await window.evaluate(requests({ delay: 700 }));
-    for (const photo of [one.photo, other]) assert.equal((await window.drop({ ...one, photo })).dropped, true);
+    for (const photo of [one.photo, other]) assert.equal(await window.dropInPage({ ...one, photo }), true);
     assert.equal((await state()).number, number, 'the app knows of neither');
     // The second is where the first was: what counts is the last one.
     assert.ok(JSON.stringify(sheetOf(await reopen(), one.id)).includes(JSON.stringify(other)));

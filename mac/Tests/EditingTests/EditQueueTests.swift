@@ -408,7 +408,7 @@ final class EditQueueTests: EditingTestCase {
         }
         try await check([count(1), count(2), title], needsReload: false, "three edits")
         try await check([text("Another text."), count(3)], needsReload: true, "a text, and then something else")
-        try await check([text("For a moment."), text("Another text.")], needsReload: true, "a text and back: the service may have read it in between")
+        try await check([text("For a moment."), text("Another text.")], needsReload: true, "a text and back: it may have been read in between")
         try await check([count(4)], needsReload: false, "the reload was passed on")
         try await check(try (0..<UpdateReport.mostSteps + 5).map { try setTitle("Edit \($0)") }, needsReload: true, "more than are looked at one by one")
         try await check([count(6)], needsReload: false, "it has caught up")

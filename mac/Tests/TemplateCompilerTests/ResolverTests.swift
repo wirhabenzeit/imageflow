@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import ImageFlowTemplateCompiler
 
-/// The rules that need no esbuild, so they hold where none is installed. That they are the service's is for ServiceBundleTests.
+/// The rules that need no esbuild, so they hold where none is installed.
 final class ResolverTests: XCTestCase {
     private func resolver(_ files: [String], leftOut: [String] = [], links: [String: String?] = [:], manifest: String? = nil) throws -> TemplateResolver {
         var contents = Dictionary(uniqueKeysWithValues: files.map { ($0, Data()) })

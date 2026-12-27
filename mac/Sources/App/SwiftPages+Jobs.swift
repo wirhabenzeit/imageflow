@@ -110,7 +110,7 @@ extension SwiftPages {
             let said = await host.evaluate(EvaluateHiddenPageRequest(page: page, script: "window.imageflowPreparePrint().then(JSON.stringify)", timeoutMs: Self.printMs, maxLength: Self.maxLength))
             let text = try Self.value(said, timedOut: "Timed out preparing the PDF.", crashed: "The PDF could not be prepared: the renderer process of its page ended.")
             let plan = try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(PrintPlan.self, from: Data(text.utf8)) }.value
-            // As Playwright's `page.pdf` turns mm into inches (mac/service/pages.ts), so that both make the same paper.
+            // As Playwright's `page.pdf` turns mm into inches: earlier versions of this app printed with it, and the paper stays the same.
             let inches = { (mm: Double) -> Double in mm * 3.78 / 96 }
             let made = await host.print(PrintHiddenPageRequest(page: page, path: printed.path, timeoutMs: Self.printMs, paperWidthInches: inches(plan.outputWidth),
                                                                paperHeightInches: inches(plan.height), scale: 1, preferCSSPageSize: true, printBackground: true))

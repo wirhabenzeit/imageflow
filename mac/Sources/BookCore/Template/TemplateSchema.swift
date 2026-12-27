@@ -1,4 +1,4 @@
-/// `infoSchema` (mac/service/template-reader.ts), which checks the declarations a page reports before anything reads them:
+/// `infoSchema` (mac/Tests/BookCoreTests/Generator/declarations.ts): checks the declarations a page reports before anything reads them:
 /// code of the template's author can have written them. What is accepted here is accepted there (the `checks` of the template
 /// cases), and unknown keys pass where they pass there. The error names the same place (of controls, the control), not always in zod's words.
 enum TemplateSchema {

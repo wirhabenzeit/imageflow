@@ -2,7 +2,7 @@
 // src/project-commands.ts, and the app tells it what each edit changed, whoever made it. The page then shows its book with
 // that change instead of loading the book again. mac/README.md, "Edits from the page", describes the whole.
 //
-// Two ways lead here: the app's changes, one after the other, and the document service's whole books (`projectChanged`),
+// Two ways lead here: the app's changes, one after the other, and its whole books (`projectChanged`),
 // which follow the same edits a moment later or bring what a change cannot (a new picture, another template). `order` counts
 // the states of the book in both, so whatever is not newer than the page is left out.
 import type { HistoryState, HostEdits, ProjectChange, ProjectSummary } from './desktop';
@@ -72,7 +72,7 @@ type Service = {
   tellStatus(status: Status): void;
 };
 
-/** `service`: how the page asks the document service, whose answers for the book it loaded hold for every change of it. */
+/** `service`: how the page asks the app, whose answers for the book it loaded hold for every change of it. */
 export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' | 'event'>, service: Service) {
   /** What the page shows: `revision` is the app's name of the book, `shown.id` the one of its drawing. */
   let shown: ProjectSummary | undefined, revision: string | undefined, order = -1;
@@ -147,7 +147,7 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
       if (!data) drawn = undefined;
       return data && (project ? { ...data, project } : data);
     },
-    /** The template is the same for every change of a book: what the service said of it holds for them all. */
+    /** The template is the same for every change of a book: what the app said of it holds for them all. */
     async requestBookStatus(id: string) {
       if (!patched.has(id) || !status) return service.requestBookStatus(patched.has(id) ? whole!.id : id);
       service.tellStatus({ ...status, project: id });
@@ -157,10 +157,10 @@ export function createHostEdits(channel: Pick<PageChannel, 'request' | 'answer' 
       if (next.type !== 'status' || next.status?.state !== 'ready') return;
       const first = !status;
       status = next;
-      // A change asked before the service had answered for the book it changed.
+      // A change asked before the app had answered for the book it changed.
       if (first && shown && shown.id !== next.project && patched.has(shown.id)) service.tellStatus({ ...next, project: shown.id });
     },
-    /** What the editor is to hear of a change the document service tells: nothing of a book the page has, or is past. */
+    /** What the editor is to hear of a change the app tells: nothing of a book the page has, or is past. */
     changes(change: ProjectChange): ProjectChange[] {
       // Said again with the book that comes: the one that is being read may turn out to be old.
       if ('building' in change) return [];

@@ -20,7 +20,7 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
   await prepare?.({ work, home, userData, book });
   const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
     '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES', ...args], {
-    env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user'), ...env },
+    env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user'), ...env },
     stdio: ['pipe', 'ignore', 'pipe'] });
   const app = { child, work, home, userData, book, log: '', ended: undefined }, waiting = new Map();
   let last = 0;

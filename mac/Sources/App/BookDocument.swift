@@ -11,7 +11,7 @@ import ImageFlowUI
 /// What a document needs from the app. Where the state of books is kept, and by which rules they are edited, is the caller's choice.
 @MainActor
 struct DocumentSetup {
-    let engine: any EditorEngine & HiddenPageProviding
+    let engine: any EditorEngine
     let options: LaunchOptions
     let locations: (URL) -> BookLocations
     /// The books are disposable copies.
@@ -373,8 +373,7 @@ final class BookDocument: NSDocument {
     override func makeWindowControllers() {
         let work = setup.options.work.appendingPathComponent("windows", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
         do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch { return present(error) }
-        let options = LaunchOptions(work: work)
-        let book = BookWindowController(engine: setup.engine, options: options, documentWindow: BookDocumentWindow.self, editing: editing)
+        let book = BookWindowController(engine: setup.engine, directory: work, editing: editing)
         self.book = book
         book.sync = sync
         book.show(problem: problem, hasUnsavedEdits: hasUnsavedEdits)

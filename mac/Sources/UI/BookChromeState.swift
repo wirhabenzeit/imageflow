@@ -107,8 +107,7 @@ public final class BookChromeState {
     public var canExportContent = false
     public var canExportCover = false
     public var canExportProof = false
-    /// The app can present this book at all; nil: it has no button for it.
-    public var canPresent: Bool?
+    public var canPresent = false
 
     // MARK: - Measured layout (for Mac test hooks & popover anchoring)
 

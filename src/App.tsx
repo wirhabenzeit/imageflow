@@ -888,7 +888,7 @@ export function App() {
 
   // A change of the host's book: this editor's own, one of the app's controls, or an Undo.
   const onHostChange = useEffectEvent((next: ProjectSummary) => {
-    // The book that is loading may be older; the document service brings this one after it.
+    // The book that is loading may be older; the host brings this one after it.
     if (reloading.current || !current.current) return false;
     adopt(next);
     return true;

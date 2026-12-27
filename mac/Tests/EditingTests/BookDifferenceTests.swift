@@ -28,7 +28,7 @@ final class BookDifferenceTests: EditingTestCase {
         await book.session.abandon()
     }
 
-    /// The service has to read a new photo, but no sheet shows it yet.
+    /// A new photo has to be read, but no sheet shows it yet.
     func testAnImportDrawsNoSheetAgain() async throws {
         let book = try await open(EditGolden("everything")), books = book.queue.follow(), start = try await books.book()
         let photos: [LibraryPhoto] = [.photos(cloud: "CLOUD-0001:001:x", local: "LOCAL-1/L0/001", name: "one.HEIC"), .lightroom(catalog: "C0FFEE00-0000-4000-8000-000000000001", uuid: "6A0D2D52-0D4E-4B1E-9B9B-000000000001", name: nil)]

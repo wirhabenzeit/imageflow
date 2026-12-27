@@ -94,10 +94,6 @@ void IFCloseBrowser(NSView *view);
 /// Sends one completed left click in top-left browser coordinates (points).
 void IFClickBrowser(NSView *view, int x, int y);
 
-/// Deletes the cookie `name` for `url` from the global cookie store, without
-/// waiting for CEF to do it. Call from the main thread.
-void IFDeleteSessionCookie(const char *url, const char *name);
-
 /// Evaluates JavaScript in the main frame of the browser hosted by `view`
 /// via the DevTools protocol (Runtime.evaluate with awaitPromise and
 /// returnByValue). The completion is called on the main thread. `result` is

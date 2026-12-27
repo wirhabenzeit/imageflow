@@ -24,9 +24,9 @@ public final class SpreadContents {
 
     public init() {}
 
-    public func apply(_ state: InspectorForm, inlineTexts: [InspectorContentItem] = []) {
+    public func apply(_ state: InspectorForm) {
         if isEnabled == state.readOnly { isEnabled = !state.readOnly }
-        let next = inlineTexts + state.contents, nextTitle = state.contentsTitle ?? "On this spread"
+        let next = state.contents, nextTitle = state.contentsTitle ?? "On this spread"
         if items != next { items = next }
         if title != nextTitle { title = nextTitle }
     }

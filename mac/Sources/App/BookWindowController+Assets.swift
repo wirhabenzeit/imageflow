@@ -26,7 +26,7 @@ extension BookWindowController {
     }
     /// Copy into Book… of these assets, or Copy All into Book…, asked in the window that the command came from.
     func copyIntoBook(_ keys: [String]?) {
-        guard editing != nil, acceptsEdits else { return refuseUnsupported() }
+        guard acceptsEdits else { return refuseUnsupported() }
         let question = question(of: keys.map(Set.init))
         guard !question.keys.isEmpty else { return report("All assets are in the book already.") }
         let run = { [weak self] in
@@ -51,8 +51,7 @@ extension BookWindowController {
 
     /// Edit Text…: in a window of its own.
     func edit(_ text: TextAsset) {
-        if editing != nil { return editText(text.id) }
-        if let path = text.originalPath { editText(path: path) }
+        editText(text.id)
     }
     func editText(_ id: String) {
         guard acceptsEdits else { return refuseUnsupported() }
@@ -82,8 +81,7 @@ extension BookWindowController {
 
     /// Show in Photos: its app shows one photo at a time.
     func showInPhotos(_ ids: [String]) {
-        guard let editing else { return refuseUnsupported() }
-        Task { [weak self] in
+        Task { [weak self, editing] in
             do {
                 let (url, words) = try await editing.photosAddress(of: ids)
                 if BookJobs.automated { self?.filesOpened.append(url.absoluteString) } else { NSWorkspace.shared.open(url) }

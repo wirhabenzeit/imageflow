@@ -14,8 +14,8 @@ final class EditingStress: EditingTestCase {
     private static func title(_ title: String) throws -> EditOperation { try operation(#"{"op":"set_title","title":"\#(title)"}"#) }
     private static func text(_ content: String) throws -> EditOperation { try operation(#"{"op":"test","text":{"path":"texts/arrival.md","content":"\#(content)"}}"#) }
 
-    /// A document service, as far as it counts here: it has the two files it was sent, and the text it read from the folder when a reload was due.
-    private actor Service {
+    /// A follower of the book: it has the two files it was sent, and the text it read from the folder when a reload was due.
+    private actor Follower {
         let book: Open
         private(set) var last: FollowerBook?, text = Data(), received = 0, reloads = 0, older = 0, repeated = 0, again = 0
         init(_ book: Open) { self.book = book }
@@ -38,14 +38,14 @@ final class EditingStress: EditingTestCase {
         func hasReached(_ number: Int) -> Bool { last?.number ?? 0 >= number }
     }
 
-    /// The service ends with the book of the session, whoever changed it and however often it was started again.
+    /// A follower ends with the book of the session, whoever changed it and however often another one began.
     func testTheFollowerWhateverHappens() async throws {
         let rounds = try rounds(), golden = try EditGolden("everything")
         var received = 0, reloads = 0, edits = 0, cancelled = 0, again = 0
-        let book = try await open(golden) { TestRules(rules: $0) }, steady = Service(book), steadyFeed = Task { [listener = book.queue.follow()] in try await steady.feed(listener) }
+        let book = try await open(golden) { TestRules(rules: $0) }, steady = Follower(book), steadyFeed = Task { [listener = book.queue.follow()] in try await steady.feed(listener) }
         for round in 0..<rounds {
-            let service = Service(book), listener = book.queue.follow()
-            var feed = Task { try await service.feed(listener) }
+            let follower = Follower(book), listener = book.queue.follow()
+            var feed = Task { try await follower.feed(listener) }
             // Another program writes where nothing is unsaved, so that it is no conflict; and edits come at the same time.
             try await book.queue.saveNow()
             if round % 3 == 0 {
@@ -66,20 +66,20 @@ final class EditingStress: EditingTestCase {
                 }
                 answers.append(book.queue.submit(EditRequest(basedOn: start, edit: edit, ifStale: .apply)))
                 if Bool.random() {
-                    // The service stops, and another one is fed by the same listener or a new one.
+                    // It stops, and another one is fed by the same listener or a new one.
                     feed.cancel()
                     _ = await feed.result
                     cancelled += 1
                     let next = Bool.random() ? book.queue.follow() : listener
-                    feed = Task { try await service.feed(next) }
+                    feed = Task { try await follower.feed(next) }
                 }
             }
             for answer in answers { if await answer.value.refusal != nil { XCTFail("round \(round)") } }
             edits += answers.count
             let now = await book.session.current
-            for service in [service, steady] {
-                try await soon("round \(round)") { while await !service.hasReached(now.number) { await Task.yield() } }
-                let (last, text, wrong) = await (service.last, service.text, [service.older, service.repeated])
+            for follower in [follower, steady] {
+                try await soon("round \(round)") { while await !follower.hasReached(now.number) { await Task.yield() } }
+                let (last, text, wrong) = await (follower.last, follower.text, [follower.older, follower.repeated])
                 XCTAssertEqual(last?.number, now.number, "round \(round)")
                 XCTAssertEqual(last?.project, now.snapshot.project, "round \(round)")
                 XCTAssertEqual(text, now.snapshot.documents["texts/arrival.md"], "round \(round)")
@@ -87,9 +87,9 @@ final class EditingStress: EditingTestCase {
             }
             feed.cancel()
             _ = await feed.result
-            received += await service.received
-            reloads += await service.reloads
-            again += await service.again
+            received += await follower.received
+            reloads += await follower.reloads
+            again += await follower.again
         }
         await book.session.close()
         try await steadyFeed.value

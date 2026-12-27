@@ -12,7 +12,7 @@ public struct OperationID: Hashable, Sendable {
     public init() { text = UUID().uuidString.lowercased() }
 }
 
-/// What a page is showing: a render of the document service, in `/render/<id>`.
+/// What a page is showing: a render of the book, in `/render/<id>`.
 ///
 /// **Not a `BookRevision`.** That one names a state of the book and changes with each committed edit; edits and follows name it. The
 /// service first draws a revision under the revision's own id, but draws it again under another one when a linked picture or a

@@ -38,7 +38,7 @@ final class HiddenPageRulesTests: XCTestCase {
                         "wss://tiles.example/", "ws://localhost:8080/", "ftp://tiles.example/"] {
             XCTAssertEqual(rule.access(refused, method: "GET"), .refused, refused)
         }
-        // The page's own host is the service's to answer, whatever the list says.
+        // The page's own host is the app's to answer, whatever the list says.
         XCTAssertEqual(rule.access("https://render/x", method: "GET"), .own)
         XCTAssertEqual(rule.access("https://render/x", method: "POST"), .refused)
         XCTAssertEqual(try XCTUnwrap(HiddenPageRule(url: url)).access("https://tiles.example/", method: "GET"), .refused,

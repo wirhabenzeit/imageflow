@@ -1,9 +1,9 @@
 // Import from Lightroom Classic and from Apple Photos in the app: what is chosen in the library comes onto the book's list by one edit of
 // the app, saved as the Electron app saves it, and the previews, the facts and the strip follow. Nothing is drawn again for it. Photos the book has are not added again. Undo and
-// Redo take them away and bring them back. The service fetches nothing.
+// Redo take them away and bring them back.
 // Lightroom and Photos are stand-ins (tests/lightroom-fake.ts, mac/Sources/Photos/FakePhotosLibrary.swift): no real one and none of the account's own
 // ImageFlow folders is touched. The system's Photos picker is not opened: the check hands over what it would.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/import-library.mjs [--webkit]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/import-library.mjs
 // It opens a window; a locked screen is enough.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,8 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { copySample } from '../../desktop/sample-book.mjs';
 
-const webkit = process.argv.includes('--webkit');
-const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
+const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-import-library-')));
 const folder = join(work, 'Import.imageflow'), user = join(work, 'user'), bridge = join(user, 'lightroom-bridge.json');
 
@@ -44,9 +43,9 @@ try {
   let next = 1;
   await mkdir(home);
   child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
-    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
+    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking',
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
-  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
+  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
   const ended = new Promise(done => child.on('exit', done));
   createInterface({ input: child.stderr }).on('line', line => {
     if (!line.startsWith('TEST ')) { log += line + '\n'; return; }
@@ -70,7 +69,7 @@ try {
   }, 60);
   const question = () => tell({ cmd: 'import', op: 'sheet' }), press = title => tell({ cmd: 'import', op: 'sheet', press: title });
   const asked = words => until('the question: ' + words, async () => { const sheet = await question(); return sheet.texts.some(one => one.includes(words)) && sheet; });
-  /** The window and the service have the book as it is, on disk too. */
+  /** The window has the book as it is, on disk too. */
   const settled = () => until('the book to be saved and shown', async () => {
     const now = await editing(), document = (await request({ cmd: 'state' })).documents.find(one => one.book === 'Import');
     return now.isCurrent && !document.unsaved && now;

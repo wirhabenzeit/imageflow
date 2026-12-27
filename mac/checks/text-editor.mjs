@@ -37,7 +37,7 @@ async function until(what, read, seconds = 30) {
 }
 const child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', join(work, 'run'), '--user-data', join(work, 'data'), '--copies', copies, '--book', folder,
   '--use-mock-keychain', '--disable-background-networking', '-ApplePersistenceIgnoreState', 'YES'],
-{ env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
+{ env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
 let log = '', next = 0, ended = false;
 const pending = new Map();
 child.on('exit', () => { ended = true; });

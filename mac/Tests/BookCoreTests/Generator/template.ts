@@ -1,7 +1,7 @@
 // What a template declares, for the panels: its declarations as the page reports them, which of them are refused, and what
 // the helpers of src/ make of them (sizes, covers, page sequences, variants, values).
 import { join } from 'node:path';
-import { readDeclarations } from '../../../service/template-reader';
+import { readDeclarations } from './declarations';
 import { resolveCover } from '../../../../src/cover';
 import { coverLayoutsOffered, withDefaultCover } from '../../../../src/default-cover';
 import type { TemplateInfo } from '../../../../src/desktop';
@@ -95,7 +95,7 @@ export const declarationsOf = (template: Json): Json => {
 
 const pathsOf = (value: Json, path: Json[] = []): Json[][] => value && typeof value === 'object' ? [path, ...Object.entries(value).flatMap(([key, v]) => pathsOf(v, [...path, Array.isArray(value) ? Number(key) : key]))] : [path];
 
-/** Single changes of the declarations: `{ path, value }`, or a removal without `value`, and what the service says of them. */
+/** Single changes of the declarations: `{ path, value }`, or a removal without `value`, and what the schema says of them. */
 function checkCases(info: Json, count: number, random: Random, asked: Json[]): Json[] {
   const { next, pick, int } = random, all = pathsOf(info);
   const values: Json[] = [null, true, false, 0, 1, -1, 1.5, 4, 1e21, '', ' ', 'x', 'a b', 'constructor', 'é', 'left', 'photo', 'page', 'photoSet', 'dialog', 'pdf', 'pt', 'wrap', 'spreads', 'single-pages', '#12345g', '2026-02-30', '2026-01-01', '.GPX', 'https://a.b', 'x'.repeat(201), 'x'.repeat(1001),
@@ -116,7 +116,7 @@ function checkCases(info: Json, count: number, random: Random, asked: Json[]): J
     const changed = clone(info), parent = change.path.slice(0, -1).reduce((value: Json, key: Json) => value[key], changed), key = change.path.at(-1);
     if ('value' in change) Object.defineProperty(parent, key, { value: change.value, enumerable: true, configurable: true, writable: true }); else if (Array.isArray(parent)) parent.splice(key, 1); else delete parent[key];
     try {
-      readDeclarations(JSON.stringify({ info: changed, defaultFormatId: 'x' }));
+      readDeclarations(JSON.stringify({ info: changed }));
       cases.push(change);
     } catch (error) { cases.push({ ...change, refused: (error as Error).message }); }
   }

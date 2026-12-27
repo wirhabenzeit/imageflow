@@ -68,7 +68,7 @@ class App {
     await mkdir(place);
     this.child = spawn(executable, ['--work', place, '--user-data', userData,
       '--copies', copies, '--use-mock-keychain', '--disable-background-networking', ...books.flatMap(one => ['--book', one]), '-ApplePersistenceIgnoreState', 'YES'],
-    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
+    { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user') }, stdio: ['pipe', 'ignore', 'pipe'] });
     running.add(this);
     this.ended = new Promise(done => this.child.on('exit', () => { running.delete(this); done(); }));
     createInterface({ input: this.child.stderr }).on('line', line => {

@@ -52,7 +52,7 @@ async function launch(name) {
   child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
     '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking',
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
-  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
+  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
   const ended = new Promise(done => child.on('exit', done));
   createInterface({ input: child.stderr }).on('line', line => {
     if (!line.startsWith('TEST ')) { log += line + '\n'; return; }
@@ -221,7 +221,7 @@ try {
   await app.tell({ cmd: 'sidebar', op: 'select', sheet: sheets.indexOf('coast') });
   const heading = await until('the inspector of the sheet', async () => {
     const form = await app.tell({ cmd: 'inspector', op: 'state' });
-    return form.sheet === sheets.indexOf('coast') && !form.busy && form.contents?.find(item => item.kind === 'text' && item.label === 'Heading');
+    return form.sheet === sheets.indexOf('coast') && form.contents?.find(item => item.kind === 'text' && item.label === 'Heading');
   });
   // The Book check that the changes above bring comes due meanwhile. It waits as well.
   const isEditing = async () => (await app.tell({ cmd: 'photos' })).editingReported;

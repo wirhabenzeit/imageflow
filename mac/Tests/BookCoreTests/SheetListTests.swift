@@ -1,8 +1,8 @@
 import XCTest
 @testable import ImageFlowBookCore
 
-/// The list of sheets and the facts of a book, for every book of the repository and some made up, each in many states
-/// (Generator/sheet-list.ts): as the document service answers.
+/// The list of sheets and the facts of a book, for every book of the repository and some made up, each in many states,
+/// as the Node process of the first native versions answered. It is gone, and nothing writes these files anew.
 final class SheetListTests: XCTestCase {
     private static let files = Result { try read() }
     private func goldens() throws -> [Golden] { try Self.files.get() }
@@ -17,7 +17,7 @@ final class SheetListTests: XCTestCase {
         return try Template(XCTUnwrap(held["info"] ?? held["template"]))
     }
 
-    func testEveryStateIsListedAsTheServiceDoes() throws {
+    func testEveryStateIsListedAsBefore() throws {
         var flags: [String: Int] = [:], covers: Set<String> = []
         for golden in try goldens() {
             let template = try template(golden), base = try golden.base("project"), photos = Array(try golden.text("photos").utf8), menus = golden.items("menus")

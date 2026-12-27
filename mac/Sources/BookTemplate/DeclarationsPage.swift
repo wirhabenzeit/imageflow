@@ -24,7 +24,7 @@ public struct DeclarationsPage: Sendable {
     public static let script = """
         new Promise((done) => { const look = () => {
           const status = window.imageflowRenderStatus;
-          if (window.imageflowSheetTitles) done(JSON.stringify({ info: window.imageflowTemplate, defaultFormatId: window.imageflowDefaultFormat }));
+          if (window.imageflowDefaultFormat !== undefined) done(JSON.stringify({ info: window.imageflowTemplate, defaultFormatId: window.imageflowDefaultFormat }));
           else if (status) done(JSON.stringify(status.state === 'error' ? { error: status.message, issues: status.declarationIssues } : { error: 'The template did not load.' }));
           else setTimeout(look, 20);
         }; look(); })

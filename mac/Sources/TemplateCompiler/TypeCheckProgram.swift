@@ -87,7 +87,7 @@ struct TypeCheckProgram {
     private static func isSource(_ path: String) -> Bool {
         sources.contains(where: path.hasSuffix) && !["types/imageflow.d.ts", "types/jsx-runtime.d.ts", "types/files.d.ts"].contains(path)
     }
-    /// No scripts: a package without declarations is not found, as in the service.
+    /// No scripts: a package without declarations is not found, as in the Electron app.
     private static func isDeclaration(_ path: String) -> Bool { [".ts", ".mts", ".cts", ".tsx", ".json"].contains(where: path.hasSuffix) }
 
     // MARK: Findings

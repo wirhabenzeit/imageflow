@@ -1,13 +1,15 @@
 // What the native Inspector shows beside the sections of src/inspector-model.ts: what is on the sheet, the book's print
-// formats, and the photo in the selected box. Pure, so that the Swift port of it is compared with this very code
-// (mac/Tests/BookCoreTests/Generator/inspector.ts).
-import type { ProjectSummary, TemplateInfo } from '../../src/desktop';
-import { captionSwitch } from '../../src/parameters';
-import type { Parameters } from '../../src/parameters';
-import { boxDeclaration, setItemKeys } from '../../src/photo-sets';
-import type { PageSide, SpreadState } from '../../src/project';
-import type { InspectorState, SelectedPhotoState, SpreadContentItem } from '../../src/service-protocol';
-import { photoName, sourceFileName } from '../../src/source-locations';
+// formats, and the photo in the selected box. InspectorContents.swift says the same in Swift, and is compared with this.
+import type { ProjectSummary, TemplateInfo } from '../../../../src/desktop';
+import { captionSwitch } from '../../../../src/parameters';
+import type { Parameters } from '../../../../src/parameters';
+import { boxDeclaration, setItemKeys } from '../../../../src/photo-sets';
+import type { PageSide, SpreadState } from '../../../../src/project';
+import { photoName, sourceFileName } from '../../../../src/source-locations';
+
+type SpreadContentItem = { id: string; kind: string; label: string; value: string; page: string | null; source?: string; items?: SpreadContentItem[]; overLimit?: boolean };
+type FormatChoices = { current: string; missing: string | null; options: { id: string; label: string }[] } | null;
+type PhotoInBox = { photo: { id: string; name: string } | null; caption: { text: string; printed: boolean } | null };
 
 /** The book as far as these parts read it. */
 export type PartsSummary = Pick<ProjectSummary, 'photoIndex' | 'photoProvided'>
@@ -66,7 +68,7 @@ export function inspectorContents(current: PartsSummary, definition: TemplateInf
 }
 
 // Book settings' Format selector (App.tsx: shown for more than one format, or for a saved one the template lacks).
-export function formatChoices(info: Pick<TemplateInfo, 'formats' | 'formatId'>, saved: string | undefined): InspectorState['formats'] {
+export function formatChoices(info: Pick<TemplateInfo, 'formats' | 'formatId'>, saved: string | undefined): FormatChoices {
   const options = Object.entries(info.formats).map(([id, label]) => ({ id, label }));
   const missing = options.length > 0 && !!saved && !Object.hasOwn(info.formats, saved) ? saved : null;
   return options.length > 1 || missing ? { current: missing ?? info.formatId, missing, options } : null;
@@ -80,9 +82,9 @@ function declaresCaptionSwitches(info: Pick<TemplateInfo, 'spreads' | 'coverLayo
 
 /** The photo in a selected photo box, and its caption: null for an empty box, the caption also for a photo the book does not list. */
 export function photoInBox(current: PartsSummary, info: Pick<TemplateInfo, 'spreads' | 'coverLayouts'>, declared: { parameters: Parameters },
-  photoId: string | undefined): Pick<SelectedPhotoState, 'photo' | 'caption'> {
+  photoId: string | undefined): PhotoInBox {
   const photo = photoId ? { id: photoId, name: current.photoIndex[photoId]?.title || photoId } : null;
-  let caption: SelectedPhotoState['caption'] = null;
+  let caption: PhotoInBox['caption'] = null;
   if (photoId && Object.hasOwn(current.photoIndex, photoId)) {
     const entry = current.photoIndex[photoId];
     const text = Object.hasOwn(entry, 'caption') ? (entry.caption ?? '') : (current.photoProvided?.[photoId]?.caption ?? '');

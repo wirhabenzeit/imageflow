@@ -1,9 +1,52 @@
 import Foundation
 import ImageFlowUI
 
-// The sidebar's view of the book is the protocol's (Protocol/ServiceProtocol.generated.swift): spread IDs in order
-// (the cover is ".cover"), what each may do, its labels, its quick actions, the book facts the header shows, and
-// history.
+// The sidebar's view of the book: spread IDs in order (the cover is ".cover"), what each may do, its labels, its quick
+// actions, the book facts the header shows, and history.
+
+struct SidebarState: Equatable {
+    let ids: [String]
+    let movable: [Bool]
+    let swappable: [Bool]
+    let canUndo: Bool
+    let canRedo: Bool
+    var labels: [SidebarSheetLabel]? = nil
+    var actions: [SidebarSheetActions]? = nil
+    var layouts: [SidebarSheetLayouts]? = nil
+    var book: SidebarBookInfo? = nil
+}
+
+struct SidebarSheetLabel: Equatable {
+    let pages: String
+    let name: String
+}
+
+struct SidebarSheetActions: Equatable {
+    let add: Bool
+    let duplicate: Bool
+    let delete: Bool
+    let up: Bool
+    let down: Bool
+    let start: Bool
+    let end: Bool
+}
+
+struct SidebarSheetLayouts: Equatable {
+    struct Choice: Equatable {
+        let id: String
+        let label: String
+    }
+    let current: String?
+    let choices: [Choice]
+}
+
+struct SidebarBookInfo: Equatable {
+    let title: String
+    let pages: Int
+    let spreads: Int
+    let cover: String
+    let coverLabel: String?
+}
 
 extension SidebarSheetActions {
     static let none = SidebarSheetActions(add: false, duplicate: false, delete: false, up: false, down: false,

@@ -2,7 +2,7 @@
 // Photos that are dragged out of Photos are linked there. Undo leaves the copies in the folder, for Redo;
 // relinking is no step of Undo. The facts of photos go with them.
 // Photos is a stand-in (mac/Sources/Photos/FakePhotosLibrary.swift), and none of the account's own ImageFlow folders is touched. The panels are not opened: the check hands over what they would.
-// Usage: npm run build && bash mac/build.sh [--webkit] && node mac/checks/import-files.mjs [--webkit]
+// Usage: npm run build && bash mac/build.sh && node mac/checks/import-files.mjs
 // It opens a window; a locked screen is enough.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -14,8 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import sharp from 'sharp';
 import { copySample } from '../../desktop/sample-book.mjs';
 
-const webkit = process.argv.includes('--webkit');
-const bundle = resolve(webkit ? '.build/mac-webkit' : '.build/mac', 'ImageFlow.app');
+const bundle = resolve('.build/mac/ImageFlow.app');
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-import-files-')));
 const folder = join(work, 'Files.imageflow'), user = join(work, 'user'), originals = join(work, 'originals');
 
@@ -49,9 +48,9 @@ try {
   let next = 1;
   await mkdir(home);
   child = spawn(join(bundle, 'Contents/MacOS/ImageFlow'), ['--work', home,
-    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
+    '--user-data', join(work, 'home'), '--copies', join(work, 'copies'), '--use-mock-keychain', '--disable-background-networking',
     '--book', folder, '-ApplePersistenceIgnoreState', 'YES'],
-  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_SERVICE_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
+  { env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: user, IMAGEFLOW_FAKE_PHOTOS: join(work, 'photos.json') }, stdio: ['pipe', 'ignore', 'pipe'] });
   const ended = new Promise(done => child.on('exit', done));
   createInterface({ input: child.stderr }).on('line', line => {
     if (!line.startsWith('TEST ')) { log += line + '\n'; return; }

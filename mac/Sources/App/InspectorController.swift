@@ -5,8 +5,7 @@ import ImageFlowEditing
 import ImageFlowUI
 
 /// The inspector pane at the window's right edge, and the edits it makes: page-layout switches and parameter
-/// changes. One edit runs at a time: like a sidebar edit it waits for the live editor to finish, then goes to
-/// the document service, and while it runs further choices are ignored.
+/// changes.
 @MainActor
 final class InspectorController: NSObject, NSMenuItemValidation {
     private unowned let book: BookWindowController
@@ -22,18 +21,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private(set) var stateSheet: Int?
     /// The files of the book, for a setting that names one.
     private(set) var files: [InspectorForm.File] = []
-    /// Of which book the picker's state is, where the app edits it.
+    /// Of which book the picker's state is.
     private var layoutsRevision: BookRevision?
     /// The sheet the parameter inspector's state describes — the sheet a family choice or a parameter changes.
     private(set) var inspectorSheet: Int?
-    /// The parameter state last applied, kept so the inline text rows the layout preview geometry reports can be
-    /// merged into On this spread whenever either reply arrives.
+    /// The parameter state last applied.
     private var inspectorState: InspectorForm?
     /// Answers about the panels may overtake each other: an older one never takes the place of a newer one.
     var layoutsTurn = PanelTurn(), inspectorTurn = PanelTurn()
-    /// Standalone marked text targets per layout preview key, reported by the layout preview batch capture.
-    private var layoutTargets: [String: [LayoutPreviewTarget]] = [:]
-    private var layoutTargetOrder: [String] = []
     /// The box identity the crop editor publishes on the edit bar, while its photo is selected.
     private struct PhotoSelection: Equatable {
         let spread: String
@@ -52,15 +47,6 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         case selectedParameter(ParameterAddress, value: Value, selection: PhotoSelection)
         case replacePhoto(photo: String, selection: PhotoSelection)
     }
-
-    private struct Edit {
-        let change: Change
-        let sheet: Int
-        let spread: String
-        let page: String?
-    }
-    private var edit: Edit? { didSet { book.chromeChanged() } }
-    var busy: Bool { edit != nil }
 
     init(_ book: BookWindowController) {
         self.book = book
@@ -94,8 +80,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
         sections.photo.onReplacePhoto = { [weak self] photo in self?.replacePhoto(photo) }
         book.editBar.settings.photo = sections.photo
-        sections.contents.onRemove = book.editing == nil ? nil : { [weak self] photo, set in self?.remove(photo, from: set) }
-        sections.parameters.onReset = book.editing == nil ? nil : { [weak self] in self?.reset($0) }
+        sections.contents.onRemove = { [weak self] photo, set in self?.remove(photo, from: set) }
+        sections.parameters.onReset = { [weak self] in self?.reset($0) }
         sections.photo.onOpenCaption = { [weak book] in book?.performEditBarAction("caption", nil) }
         sections.photo.onChangeParameter = { [weak self] target, value, basis in self?.changeSelectedParameter(target, value, basis) }
     }
@@ -173,9 +159,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             if needsTiles { book.renderLayoutPreviews(state, sheet: sheet) } else { tilesAreDue = true }
         }
     }
-    /// Whether anything in view comes from the batch: the tiles, or the texts it finds for On this spread. Drawing it takes some tenths of a
-    /// second of work, after every edit.
-    private var needsTiles: Bool { mode == .compact || mode == .expanded && (sections.layouts.isOpen || sections.contents.fold.isOpen) }
+    /// Whether anything in view comes from the batch: the tiles. Drawing it takes some tenths of a second of work, after every edit.
+    private var needsTiles: Bool { mode == .compact || mode == .expanded && sections.layouts.isOpen }
     /// The sheet's tiles were not drawn because nobody would have seen them.
     private var tilesAreDue = false
     private func tilesMayBeDue() {
@@ -185,36 +170,27 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         book.refreshLayouts()
     }
 
-    /// Installs the standalone marked text targets the layout preview batch reported for `previewKey`. The list
-    /// stays cached by key so revisiting a sheet whose previews are already decoded still lists its inline texts.
-    func receiveLayoutTargets(_ targets: [LayoutPreviewTarget], for previewKey: String) {
-        guard !previewKey.isEmpty else { return }
-        layoutTargets[previewKey] = targets
-        touchLayoutTargets(previewKey)
-        if layoutPicker.state.previewKey == previewKey { refreshContents() }
-    }
-
     /// Applies a parameter state reply for `sheet`: values and visibility refresh in place, and the controls
     /// rebuild only when the schema changed. The same reply carries the spread's contents, which fill the
     /// On-this-spread section.
     func applyInspector(_ state: InspectorForm, for sheet: Int, revision: String? = nil) {
         files = state.files ?? files
         // Controls that go enter what they hold back first, as a change of what they showed.
-        if book.editing != nil, !sections.parameters.keepsControls(for: state) { sections.parameters.commitPending() }
+        if !sections.parameters.keepsControls(for: state) { sections.parameters.commitPending() }
         inspectorSheet = sheet
         inspectorState = state
         sections.parameters.apply(state, revision: revision)
         refreshContents()
         if let selected = state.selectedPhoto, let selection = photoSelection,
            state.spreadId == selection.spread, selected.box == selection.box, state.page == selection.page {
-            if book.editing != nil, !sections.photo.keepsControls(for: state) { sections.photo.commitPending() }
+            if !sections.photo.keepsControls(for: state) { sections.photo.commitPending() }
             selectedPhotoState = state
             sections.photo.apply(state, revision: revision)
         }
     }
 
     /// Tracks the crop editor's published state: an open crop editor names its box (and attached edit paths), which
-    /// shows the selected-photo section and asks the service for its schema and values; closing it hides the section
+    /// shows the selected-photo section and asks for its schema and values; closing it hides the section
     /// and restores the spread inspector.
     func updateEditBarState(_ state: EditBarState) {
         let next: PhotoSelection?
@@ -227,14 +203,14 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // An editor on the sheet is open.
         if state.kind != .none { asset.hide() }
         guard next != photoSelection else { return }
-        if book.editing != nil { sections.photo.commitPending() }
+        sections.photo.commitPending()
         photoSelection = next
         sections.isPhotoSelected = next != nil
         selectedPhotoState = nil
         sections.photo.apply(nil)
         guard let next else { return }
         pane.scroll(to: 0)
-        book.refreshSelectedPhoto(spread: next.spread, page: next.page, box: next.box, attached: next.attached)
+        book.showInspector(of: next.spread)
     }
 
     /// The photo that is selected, if it is on this sheet.
@@ -250,7 +226,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         selectedPhotoState = nil
         layoutPicker.apply(.empty, images: nil)
         sections.parameters.apply(.empty)
-        sections.contents.apply(.empty, inlineTexts: [])
+        sections.contents.apply(.empty)
         sections.photo.apply(nil)
         kept.clear()
     }
@@ -270,46 +246,10 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         kept.refresh()
     }
 
-    private func touchLayoutTargets(_ previewKey: String) {
-        layoutTargetOrder.removeAll { $0 == previewKey }
-        layoutTargetOrder.append(previewKey)
-        while layoutTargetOrder.count > 8 {
-            layoutTargets.removeValue(forKey: layoutTargetOrder.removeFirst())
-        }
-    }
-
-    /// Applies the current inspector state to On this spread, prepending the layout's inline text rows before the
-    /// boxes and elements the document service lists.
+    /// Applies the current inspector state to On this spread.
     private func refreshContents() {
         guard let state = inspectorState else { return }
-        sections.contents.apply(state, inlineTexts: state.listsTexts ? [] : inlineTextItems(for: state))
-    }
-
-    /// The layout's standalone marked texts, like Electron's `marked` targets: deduplicated by their edit paths,
-    /// in reading order, labelled by the parameters they edit, with the first parameter's value or "Empty".
-    private func inlineTextItems(for state: InspectorForm) -> [InspectorContentItem] {
-        let layout = layoutPicker.state
-        guard layout.spreadId == state.spreadId, layout.page == state.page,
-              let current = layout.current, let targets = layoutTargets[layout.previewKey] else { return [] }
-        touchLayoutTargets(layout.previewKey)
-        let fields = (state.sheet.items + state.book.items).fields
-        let candidates = targets.enumerated().filter { _, target in
-            target.spread == current && !target.edits.isEmpty
-        }.sorted { lhs, rhs in
-            let a = lhs.element, b = rhs.element
-            if abs(a.y - b.y) > 4 { return a.y < b.y }
-            if abs(a.x - b.x) > 0.5 { return a.x < b.x }
-            return lhs.offset < rhs.offset
-        }
-        var seen = Set<String>()
-        var items: [InspectorContentItem] = []
-        for (_, target) in candidates {
-            let key = target.edits.joined(separator: " ")
-            guard seen.insert(key).inserted else { continue }
-            let page = state.page ?? target.page
-            if let item = InspectorContentItem(PageMark(edits: target.edits, occurrence: target.occurrence, order: 0), fields: fields, page: page) { items.append(item) }
-        }
-        return items
+        sections.contents.apply(state)
     }
 
     // MARK: - Selecting on the canvas
@@ -319,7 +259,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// where the element is drawn, replays a real click at a point nothing above it covers, and the React
     /// editor's own stage handling opens the crop, text or element editor for it.
     func selectContent(_ item: InspectorContentItem) {
-        guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
+        guard !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil else { return }
         let text = item.isText ? item.edits : nil
         let owner = PageAsksSelectOwner(type: text == nil ? item.kind : "field", id: item.id, edits: text,
@@ -333,7 +273,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
     func openDocumentEditor(_ editor: DocumentEditorChoice) {
-        guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
+        guard !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil else {
             NSSound.beep()
             return
@@ -348,47 +288,46 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     // MARK: - Edits
 
-    /// A choice clicked in the picker: the sheet's layout switches like a sidebar edit — the live editor
-    /// finishes first, then the document service commits the switch.
+    /// A choice clicked in the picker: the sheet's layout switches.
     func perform(_ definition: String) {
         let state = layoutPicker.state
         // Another sheet is chosen, whose layouts are not on show yet.
         guard stateSheet == book.requested else { return }
-        queue(.layout(definition: definition), sheet: stateSheet, spread: state.spreadId, page: state.page)
+        change(.layout(definition: definition), sheet: stateSheet, spread: state.spreadId, page: state.page)
     }
 
     /// A layout chosen in a sidebar row's Change Layout menu: the switch a picker tile click makes, for that row's
-    /// sheet rather than the one the picker shows. A split sheet's menu names its left page, as the service lists it.
+    /// sheet rather than the one the picker shows. A split sheet's menu names its left page.
     func perform(definition: String, sheet: Int) {
         guard let state = book.sidebar.state, state.ids.indices.contains(sheet) else { return }
-        queue(.layout(definition: definition), sheet: sheet, spread: state.ids[sheet], page: nil)
+        change(.layout(definition: definition), sheet: sheet, spread: state.ids[sheet], page: nil)
     }
 
     /// A family axis changed in the parameter inspector: the same layout switch, named by the inspector's own
     /// state, so it works before the picker's state has arrived.
     private func performFamilyChoice(_ definition: String) {
         let state = sections.parameters.state
-        queue(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: sections.parameters.basis)
+        change(.layout(definition: definition), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: sections.parameters.basis)
     }
 
     /// A parameter committed in the parameter inspector: one setting of the sheet or of the book changes as one
-    /// undoable step, queued like any other edit.
+    /// undoable step.
     func perform(_ target: ParameterAddress, value: Value, basis: ControlBasis?) {
         let state = sections.parameters.state
-        queue(.parameter(target, value: value), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: basis)
+        change(.parameter(target, value: value), sheet: inspectorSheet, spread: state.spreadId, page: state.page, basis: basis)
     }
 
     /// A box or attached field committed in the selected-photo section changes as one undoable step, like the page's own field update.
     private func changeSelectedParameter(_ target: ParameterAddress, _ value: Value, _ basis: ControlBasis?) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
-        queue(.selectedParameter(target, value: value, selection: selection), sheet: book.requested,
+        change(.selectedParameter(target, value: value, selection: selection), sheet: book.requested,
               spread: selection.spread, page: selection.page, basis: basis)
     }
 
     /// Replace Photo… in the selected-photo section: the same book change as Electron's photo picker.
     private func replacePhoto(_ photo: String) {
         guard let selection = photoSelection, let state = selectedPhotoState, !state.readOnly else { return }
-        queue(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
+        change(.replacePhoto(photo: photo, selection: selection), sheet: book.requested,
               spread: selection.spread, page: selection.page, basis: sections.photo.basis)
     }
 
@@ -404,7 +343,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
     /// What the user chose in the form is of the sheet it shows.
     private func change(_ operations: [EditOperation], label: String) {
-        guard let editing = book.editing, book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.editing?.refuse(Self.notTaken) ?? NSSound.beep() }
+        let editing = book.editing
+        guard book.acceptsEdits, let revision = sections.parameters.basis?.book else { return book.editing.refuse(Self.notTaken) }
         sections.parameters.commitPending()
         editing.begin { [self] in if await !editing.edit(operations, label: label, basedOn: revision, ifStale: .applyBeside) { book.refreshInspector() } }
     }
@@ -413,33 +353,27 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     static let notTaken = "This change was not made: the book is being opened again. Try again in a moment."
 
     /// `basis`: what the control showed, for a change that is meant for that alone.
-    private func queue(_ change: Change, sheet: Int?, spread: String, page: String?, basis: ControlBasis? = nil) {
-        // No edit while the window has no service to take it (it is starting over, or gave up): a change queued then
-        // would wait for ever, with the Inspector busy under it.
-        guard book.acceptsEdits, !busy, let sheet, !spread.isEmpty else {
-            // A control that committed while another edit ran must not keep showing a value nothing took.
+    private func change(_ change: Change, sheet: Int?, spread: String, page: String?, basis: ControlBasis? = nil) {
+        guard book.acceptsEdits, sheet != nil, !spread.isEmpty else {
+            // The control must not keep showing a value nothing took.
             switch change {
             case .parameter: sections.parameters.apply(sections.parameters.state)
             case .selectedParameter, .replacePhoto: sections.photo.apply(selectedPhotoState)
             default: break
             }
-            if let editing = book.editing { editing.refuse(Self.notTaken) } else if !book.acceptsEdits { NSSound.beep() }
-            return
+            return book.editing.refuse(Self.notTaken)
         }
-        if let editing = book.editing { return send(change, spread: spread, page: page, basis: basis, to: editing) }
-        edit = Edit(change: change, sheet: sheet, spread: spread, page: page)
-        book.cancelSettling()
-        book.advance()
+        send(change, spread: spread, page: page, basis: basis, to: book.editing)
     }
 
-    /// The edit as the app's own command, where there is one yet.
+    /// The edit as the app's own command.
     private func send(_ change: Change, spread: String, page: String?, basis: ControlBasis?, to editing: BookEditing) {
         switch change {
         case .layout(let definition):
             // A tile means that layout, whatever the sheet has. A family's control means "this one, but with", so it needs the layout it showed.
             let shown = layoutsRevision.map { PanelAnswer(state: layoutPicker.state, revision: $0) }
             book.switchLayout(of: spread, page: page, to: definition, shown: shown?.state.spreadId == spread ? shown : nil,
-                              ifStale: basis.map { Self.rule(for: $0) } ?? .apply, in: editing)
+                              ifStale: basis.map { Self.rule(for: $0) } ?? .apply)
         case .parameter(let target, let value):
             // The control was of that sheet: the form may show another one by now.
             let label = (sections.parameters.state.field(target.editPath)?.label ?? target.key.text) + " updated"
@@ -489,12 +423,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// Enters at once what the fields of the Inspector, the book's settings and the selected photo hold back: a colour waits for a pause, a text for its end.
     /// Returns when the book has it. Otherwise says why not, which the user has been told.
     func enterPending() async -> String? {
-        guard let editing = book.editing else { return nil }
-        let refused = editing.refusals.count
+        let editing = book.editing, refused = editing.refusals.count
         // Again if the user went on meanwhile.
-        while uncommittedLoss != nil {
+        while uncommittedNotice != nil {
             commitPending()
-            if uncommittedLoss != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
+            if uncommittedNotice != nil, editing.refusals.count == refused { editing.refuse("A value in the Inspector could not be entered.") }
             await editing.whenDone()
             guard editing.refusals.count == refused else { return editing.refusals.words }
         }
@@ -509,123 +442,22 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         sections.asset.commitPending()
     }
 
-    /// The value the Inspector shows for the parameter, as the book last had it.
-    func currentValue(_ target: ParameterAddress) -> Value? {
-        guard let state = inspectorState else { return nil }
-        return (target.sheet == nil ? state.book : state.sheet).values[target.key]
-    }
-
-    /// An edit this controller holds and has not sent, as the window tells of it when the service ends. `sending` is the
-    /// kind of command that was out when it did: an edit of this controller is in flight (told with the request) only
-    /// when that was the Inspector's own; anything else (the live editor's save, say) held it back, unseen by the service.
-    func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
-        guard let edit, DocumentCoordinator.Operation.heldBack(by: [.inspector, .layouts], whileSending: operation) else { return nil }
-        switch edit.change {
-        case .parameter(let target, let value):
-            let label = sections.parameters.state.field(target.editPath)?.label ?? target.key.text
-            return Self.loss(of: value, for: target, label: label, old: currentValue(target), spread: edit.spread, page: edit.page)
-        case .layout: return .notSent("The layout change was not applied")
-        case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector was not applied")
-        }
-    }
-
-    /// What was entered into a field of the Inspector, the sidebar's book settings or the selected photo's section and
-    /// not committed yet (a text still being typed, a number, a colour waiting for its pause), as a change the window
-    /// tells of or applies after the reopen. Looked at before focus moves, which would commit it.
-    var uncommittedLoss: LostRequest<ParameterValue>? {
-        let state = sections.parameters.state
-        if !state.spreadId.isEmpty {
-            if let typed = sections.parameters.uncommittedEdit ?? book.sidebar.list.bookSettings.uncommittedEdit {
-                return Self.loss(of: typed.value, for: typed.field.target, label: typed.field.label, old: typed.field.value, spread: state.spreadId, page: state.page)
-            }
-        }
-        // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
-        if let typed = sections.photo.uncommittedEdit { return Self.notSent(typed.value, label: typed.field.label) }
-        if let typed = sections.asset.uncommitted { return Self.notSent(.text(ExactString(typed.value)), label: typed.field.label) }
+    /// Why what was entered into a field of the Inspector, the sidebar's book settings or the selected photo's section and
+    /// not committed yet (a text still being typed, a number, a colour waiting for its pause) is not in the book; nil without any.
+    /// Looked at before focus moves, which would commit it.
+    var uncommittedNotice: String? {
+        if let typed = uncommittedParameter ?? sections.photo.uncommittedEdit { return Self.notTaken(typed.value.text?.text, label: typed.field.label) }
+        if let typed = sections.asset.uncommitted { return Self.notTaken(typed.value, label: typed.field.label) }
         return nil
     }
-    private static func loss(of value: Value, for target: ParameterAddress, label: String, old: Value?, spread: String, page: String?) -> LostRequest<ParameterValue> {
-        // A list is named too: it would be applied as a whole, over what the book has by then.
-        guard let new = ParameterValue(value) else { return notSent(value, label: label) }
-        return .parameter(spread: spread, page: page, key: target.key.text, scope: target.scope, old: old.flatMap(ParameterValue.init), new: new, text: value.text?.text, sent: false, label: label)
+    /// Such a setting of the sheet or the book.
+    var uncommittedParameter: (field: InspectorModel.Field, value: Value)? {
+        sections.parameters.state.spreadId.isEmpty ? nil : sections.parameters.uncommittedEdit ?? book.sidebar.list.bookSettings.uncommittedEdit
     }
-    private static func notSent(_ value: Value, label: String) -> LostRequest<ParameterValue> {
-        .notSent("Your change to “\(label)”" + (value.text.map { " (" + InlineDraft.shown($0.text) + ")" } ?? "") + " was not applied")
-    }
-
-    func sendEdit() {
-        guard let edit else { return }
-        let (sheet, page, revision) = (edit.sheet, edit.page, book.currentRevision)
-        switch edit.change {
-        case .layout(let definition):
-            book.sendInspectorEdit(.layouts, sheet, SwitchLayoutRequest(sheet: sheet, page: page, revision: revision,
-                                                                        definition: definition))
-        case .parameter(let target, let value):
-            guard let value = ParameterValue(value) else { return fail(BookEditing.unsupported) }
-            book.sendInspectorEdit(.inspector, sheet, SetParameterRequest(sheet: sheet, page: page, revision: revision,
-                                                                          key: target.key.text, value: value, scope: target.scope))
-        case .selectedParameter(let target, let value, let selection):
-            guard let value = ParameterValue(value) else { return fail(BookEditing.unsupported) }
-            book.sendInspectorEdit(.inspector, sheet, SetSelectedParameterRequest(
-                sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
-                attached: selection.attached, path: target.editPath, value: value))
-        case .replacePhoto(let photo, let selection):
-            book.sendInspectorEdit(.inspector, sheet, ReplacePhotoRequest(
-                sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
-                attached: selection.attached, photo: photo))
-        }
+    private static func notTaken(_ text: String?, label: String) -> String {
+        "Your change to “\(label)”" + (text.map { " (" + InlineDraft.shown($0) + ")" } ?? "") + " was not applied, because the book cannot be changed now."
     }
 
-    func fail(_ message: String) {
-        edit = nil
-        book.report(message)
-        NSSound.beep()
-        sections.photo.apply(selectedPhotoState)
-    }
-
-    /// The coordinator already reported the failure; drop the pending switch and alert, without reporting twice.
-    func abandon(_ message: String) {
-        edit = nil
-        NSSound.beep()
-        sections.photo.apply(selectedPhotoState)
-    }
-
-    /// The service committed the edit: the book moved to a new revision, the switched spread's sheet preview
-    /// is stale, and the coordinator reopens the live editor (the worker reloads it at the new revision).
-    func receive(_ result: Result<BookEdit, ServiceFailure>) {
-        guard let edit else { return }
-        let reply: BookEdit
-        switch result {
-        case .success(let value): reply = value
-        case .failure(let failure):
-            fail(failure.message)
-            return
-        }
-        let (next, urls, selected) = (reply.sidebar, reply.previews, reply.sheet)
-        guard let previous = book.sidebar.state, next.ids == previous.ids,
-              next.ids.count == urls.count, next.ids.count == book.canvas.document.sheets.count,
-              next.ids.indices.contains(selected) else {
-            fail("The document service sent an inconsistent inspector edit.")
-            return
-        }
-        self.edit = nil
-        book.sidebar.accept(next)
-        book.previewURLs = urls
-        book.currentRevision = reply.revision
-        book.requested = selected
-        if book.canvas.document.selection != selected { book.canvas.document.selection = selected }
-        // While the window is closing this reply only drains the queued edit: no preview pass on the way out.
-        guard !book.coordinator.isClosing else { return }
-        // The edited spread's preview shows the old output until it renders again (a book setting changes
-        // every spread's, and the service lists them all); anything still without artwork needs one too.
-        // Refresh only those, so no other sheet's preview is touched.
-        var dirty = Set(next.ids.indices.filter { !book.canvas.document.sheets[$0].isReadable })
-        // A pass this one replaces may still owe sheets their preview (an outside change dirties them all).
-        for id in reply.affectedSpreadIDs + [edit.spread] + book.sidebar.dirtyIDs {
-            if let index = next.ids.firstIndex(of: id) { dirty.insert(index) }
-        }
-        if !dirty.isEmpty { book.beginPreviewPass(urls, first: selected, refreshing: dirty) }
-    }
 }
 
 /// Which answer about a panel is the newest.

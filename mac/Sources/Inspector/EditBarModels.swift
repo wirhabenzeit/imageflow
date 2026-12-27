@@ -2,7 +2,7 @@ import Foundation
 import ImageFlowUI
 
 /// Which on-page editor is open and the controls the native edit bar shows for it: what the page reports
-/// (`EditBarReport`, the `editBar` event; mac/service/live-editor.mjs), with what it left out filled in.
+/// (`EditBarReport`, the `editBar` event; mac/web/live-editor.mjs), with what it left out filled in.
 ///
 /// `version` only ever increases, and changes whenever anything else does, so a new state can be told from the one
 /// already applied.
@@ -49,7 +49,7 @@ struct EditBarState: Decodable, Equatable {
     var attached: [String]
     /// Text: the formatting buttons.
     var buttons: [EditBarButton]
-    /// Text: what is typed in the field so far, which the app keeps if the document service ends before the page saves it.
+    /// Text: what is typed in the field so far, which the app keeps if the page ends before it saves it.
     var draft: EditBarDraft?
     /// Element and popover: the bar's controls.
     var bar: EditBarDescription?

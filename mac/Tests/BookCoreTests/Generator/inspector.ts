@@ -1,9 +1,9 @@
 // The Inspector of every sheet, box and element of the sample books, of two books of books.ts, and of one in the template
-// `complete`: `inspectorModel` of src/, and what the document service adds to it.
+// `complete`: `inspectorModel` of src/, and what the Inspector shows beside it (inspector-parts.ts).
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { formatChoices, inspectorContents, inspectorTitles, photoInBox } from '../../../service/inspector-parts';
+import { formatChoices, inspectorContents, inspectorTitles, photoInBox } from './inspector-parts';
 import { visibleControls } from '../../../../src/controls';
 import { sheetTemplate } from '../../../../src/cover-sheet';
 import { withDefaultCover } from '../../../../src/default-cover';

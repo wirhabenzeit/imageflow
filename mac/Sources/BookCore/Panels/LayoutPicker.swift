@@ -1,4 +1,4 @@
-/// The layouts that a sheet can have, for the layout picker (`layoutsState` of mac/service/backend.ts).
+/// The layouts that a sheet can have, for the layout picker.
 public struct LayoutPicker: Equatable, Sendable {
     public struct Choice: Equatable, Sendable {
         /// The layout's ID, or `blankPage`.

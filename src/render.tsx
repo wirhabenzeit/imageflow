@@ -3008,23 +3008,10 @@ export async function startRender(root: HTMLElement) {
     resolveTemplateReady?.(info);
     resolveTemplateReady = undefined;
     if (book.mode === 'edit' && query.get('view') === 'book' && window.parent !== window) post({ type: 'template', template: info });
-    // The native app's document service may not run template code itself (#538). It loads this view as a page of its
-    // own, takes the declarations above, and asks here for the sheet names of each revision of the book; nothing is
-    // drawn. The editor never opens it.
+    // The native app loads this view as a page of its own and takes the declarations from it; nothing is drawn. The
+    // editor never opens it.
     if (book.mode === 'edit' && query.get('view') === 'declarations' && window.parent === window) {
       window.imageflowDefaultFormat = defaultFormatId(declaredData);
-      let last: RenderProject | undefined;
-      window.imageflowSheetTitles = (revision) => {
-        // Sent with the project alone, the book is otherwise as it was last sent whole.
-        if ('photos' in revision) last = revision;
-        else if (!last) throw new Error('This page was never sent the whole book.');
-        const next = { ...last, project: revision.project };
-        completeCover(next);
-        setTemplateFiles(next.files);
-        const sequence = pageSequence(next.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-        const { positions } = textAssignments(next, template);
-        return pageTitles(next, template, sequence, { ...bookIndex(next, template, sequence), lookups: new Map() }, positions);
-      };
       return;
     }
     if (book.mode === 'edit') {

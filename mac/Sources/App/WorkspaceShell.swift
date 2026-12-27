@@ -239,11 +239,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         center.addObserver(self, selector: #selector(windowDidResize(_:)),
                            name: NSWindow.didResizeNotification, object: window)
 
-        #if IMAGEFLOW_WEBKIT
-        // Keep WebKit's 0.01-alpha preview views from showing through dark window backgrounds.
-        hostingController.view.wantsLayer = true
-        hostingController.view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        #endif
         window.toolbar?.displayMode = .iconOnly
         refreshState()
     }
@@ -361,7 +356,6 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
     @objc func zoomActualSize() {
         if book.zoomsPresentation(.zoomFit) { return }
         book.canvas.zoomToActualSize()
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
@@ -385,16 +379,14 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         let clip = book.canvas.contentView
         let centre = clip.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.midY), to: nil)
         book.canvas.magnify(by: factor - 1, atWindowPoint: centre)
-        book.settleEditorZoom()
         book.placeBrowser()
         refreshState()
     }
 
     // MARK: - State
 
-    private var editInFlight: Bool { book.sidebar.busy || book.inspector.busy || !book.acceptsEdits }
-    private var canUndo: Bool { !editInFlight && (book.editing?.canUndo ?? book.sidebar.state?.canUndo ?? false) }
-    private var canRedo: Bool { !editInFlight && (book.editing?.canRedo ?? book.sidebar.state?.canRedo ?? false) }
+    private var canUndo: Bool { book.acceptsEdits && book.editing.canUndo }
+    private var canRedo: Bool { book.acceptsEdits && book.editing.canRedo }
 
     func refreshState() {
         let canvas = book.canvas
@@ -420,7 +412,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
         chrome.isExporting = book.jobs.exporting
         chrome.canExportContent = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canExportCover = !book.jobs.exporting && book.jobs.canExport(cover: true)
-        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExportProof
+        chrome.canExportProof = !book.jobs.exporting && book.jobs.canExport(cover: false)
         chrome.canPresent = book.offersPresentation
         chrome.isFocusMode = book.isFocusMode
         chrome.sidebarMode = book.sidebar.mode
@@ -454,7 +446,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
                 "inEnabled": chrome.canZoomIn,
                 "fitEnabled": true,
             ]),
-            entry("presentation", label: "Presentation", enabled: chrome.canPresent == true, tip: chrome.presentationTooltip),
+            entry("presentation", label: "Presentation", enabled: chrome.canPresent, tip: chrome.presentationTooltip),
             entry("export", label: "Export PDF", enabled: chrome.canExport, tip: chrome.exportTooltip, extra: [
                 "exporting": chrome.isExporting,
                 "arrow": true,
@@ -501,7 +493,7 @@ final class WorkspaceShell: NSObject, NSMenuItemValidation {
                 for (index, (title, action)) in [("Export Content PDF…", #selector(exportContent)), ("Export Cover PDF…", #selector(exportCover)), ("Export Proof…", #selector(exportProof))].enumerated() {
                     let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
                     item.target = self
-                    item.isEnabled = !book.jobs.exporting && (index == 2 ? book.jobs.canExportProof : book.jobs.canExport(cover: index == 1))
+                    item.isEnabled = !book.jobs.exporting && book.jobs.canExport(cover: index == 1)
                 }
                 anchor = toolbarView(id: "imageflow.export") ?? toolbarView(tipPrefix: "Export")
             default:
