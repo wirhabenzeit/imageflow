@@ -29,6 +29,7 @@ final class AppSync {
     private func changed() { for body in listeners { body() } }
     private let userData: URL, pictures: PictureLibraries?
 
+    private var attempts = ConnectionAttempts()
     private var connecting: Task<Void, Never>?, listening: [Task<Void, Never>] = [], account: Task<Void, Never>?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let network = NWPathMonitor()
@@ -134,7 +135,9 @@ final class AppSync {
     /// One after the other. The books go on with what there is by then.
     private func connect() {
         let before = connecting, setting = setting
+        attempts.began()
         connecting = Task { [weak self] in
+            defer { if self?.attempts.ended() == true, !Task.isCancelled { self?.connectAgain() } }
             await before?.value
             guard let self, self.setting == setting, !Task.isCancelled else { return }
             let next = await SyncConnection.to(setting, before: connection)
@@ -180,7 +183,7 @@ final class AppSync {
     }
     /// What macOS said of the registration: without it iCloud tells this Mac nothing. nil: it is registered.
     func registeredForPush(_ problem: (any Error)?) { Logs.sync("push-register", problem.map(LogFile.words(of:)) ?? "ok") }
-    private func connectAgain() { if connection?.isToRetry == true { connect() } }
+    private func connectAgain() { if attempts.mayBegin(), connection?.isToRetry == true { connect() } }
 
     // MARK: Signals
 

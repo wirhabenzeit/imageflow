@@ -75,6 +75,20 @@ final class SyncSetupTests: XCTestCase {
 
     private struct NoEntitlement: Error {}
 
+    func testRetriesDoNotPileUpBehindASlowOne() {
+        var attempts = ConnectionAttempts()
+        XCTAssertTrue(attempts.mayBegin())
+        attempts.began()
+        for _ in 0..<5 { XCTAssertFalse(attempts.mayBegin()) }
+        // Another storage was chosen meanwhile.
+        attempts.began()
+        XCTAssertFalse(attempts.ended())
+        XCTAssertTrue(attempts.ended(), "once for all that asked")
+        XCTAssertTrue(attempts.mayBegin())
+        attempts.began()
+        XCTAssertFalse(attempts.ended(), "nobody asked")
+    }
+
     /// The log says when the database is not the one that the user's books are in.
     func testTheLogNamesTheDevelopmentDatabase() {
         XCTAssertEqual(["Production", "Development", nil].map(SyncConnection.iCloudName), ["iCloud", "iCloud, Development environment", "iCloud"])

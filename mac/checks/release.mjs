@@ -22,7 +22,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { bundleId, copyright, iconFiles } from '../../scripts/mac-identity.mjs';
 import { buildNumber, helperId, helperSuffixes, setKeys } from '../identity.mjs';
 import { throwawayKey } from '../update-key.mjs';
-import { printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
+import { developmentDocuments, printReport, releaseApp, signApp, verifyApp } from '../sign.mjs';
 import { withApp } from './document-app.mjs';
 
 const signed = process.argv[2] === '--signed' ? resolve(process.argv[3]) : undefined;
@@ -34,14 +34,15 @@ const there = (path) => stat(path).then(() => true, () => false);
 const running = new Set();
 
 /** A copy that macOS takes for neither ImageFlow nor a development build, signed again. */
-async function rehearsal(source, name) {
+async function rehearsal(source, name, opensNone = false) {
   const app = join(work, name, 'ImageFlow.app');
   await mkdir(join(work, name));
   await cp(source, app, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
   const { CFBundleDocumentTypes, UTImportedTypeDeclarations } = plist('mac/Info.plist');
   // One for each: a release build does not start beside another app with its ID.
   const id = testId + '.' + name;
-  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true });
+  setKeys(join(app, 'Contents/Info.plist'), { CFBundleIdentifier: id, CFBundleDocumentTypes, UTImportedTypeDeclarations, UTExportedTypeDeclarations: undefined, LSUIElement: true,
+    ...opensNone ? developmentDocuments({ UTImportedTypeDeclarations }) : {} });
   for (const suffix of helperSuffixes) setKeys(join(app, 'Contents/Frameworks/ImageFlow Helper' + suffix + '.app/Contents/Info.plist'), { CFBundleIdentifier: helperId(id, suffix) });
   await signApp(app);
   return app;
@@ -137,11 +138,14 @@ try {
     printReport(signed, await verifyApp(signed));
     await runRelease(signed);
   } else {
-    const [app, checkable] = await Promise.all([rehearsal(releaseApp, 'release'), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development')]);
+    const [app, checkable] = await Promise.all([rehearsal(releaseApp, 'release'), rehearsal(resolve('.build/mac/ImageFlow.app'), 'development', true)]);
     printReport(app, await verifyApp(app));
     // Both have started before one fails: neither is left running.
-    const results = await Promise.allSettled([runRelease(app), withApp({ bundle: checkable }, async ({ book, request, until: wait, settled, quit, log }) => {
+    const results = await Promise.allSettled([runRelease(app), withApp({ bundle: checkable }, async ({ book, ask, request, until: wait, settled, quit, log }) => {
       await settled();
+      // It names no documents, as one that is signed for testing iCloud (mac/sign.mjs --development).
+      const items = (await ask({ cmd: 'menus' })).menus.find(({ title }) => title === 'File').items;
+      assert.equal(items.find(({ title }) => title === 'Open…').enabled, true, 'File › Open works without document types');
       const state = () => request({ cmd: 'export', op: 'state' }), proof = join(resolve(book, '../../..'), 'proof.pdf');
       await wait('what can be exported', state, (now) => now.canProof);
       await request({ cmd: 'export', op: 'run', surface: 'proof', path: proof });
@@ -149,7 +153,7 @@ try {
       assert.equal(outcome, 'saved:' + proof, log().slice(-2000));
       const { PDFDocument } = createRequire(resolve('package.json'))('pdf-lib'), pages = (await PDFDocument.load(await readFile(proof))).getPageCount();
       assert.ok(pages > 1);
-      console.log('ok   a development build signed in the same way: the sheets are drawn, and a proof of ' + pages + ' pages is exported');
+      console.log('ok   a development build signed in the same way: without document types it opens a book, and File › Open is there; the sheets are drawn, and a proof of ' + pages + ' pages is exported');
       await quit();
     })]);
     for (const { reason } of results) if (reason) throw reason;

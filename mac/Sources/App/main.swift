@@ -2,6 +2,7 @@ import AppKit
 import ImageFlowAgentLink
 import ImageFlowBookCore
 import ImageFlowBookDocument
+import ImageFlowSyncCloudKit
 
 /// Where the app keeps what is only of this run. `mac/run.mjs` and the checks pass it: `--work DIR`.
 struct LaunchOptions {
@@ -70,6 +71,20 @@ do {
     if CheckMode.isAsked { try documentLaunch.refuseFoldersOfUser() }
 } catch {
     fputs(error.localizedDescription + "\n", stderr)
+    exit(2)
+}
+// Before anything of the user is read or written.
+do { try documentLaunch.refuseFoldersOfUser(inICloud: CloudKitEntitlements.ofThisProcess()?.environment) } catch {
+    fputs(error.localizedDescription + "\n", stderr)
+    // Whoever opened it in the Finder reads no output.
+    MainActor.assumeIsolated {
+        let application = NSApplication.shared, alert = NSAlert()
+        application.setActivationPolicy(.regular)
+        (alert.messageText, alert.informativeText) = ("This copy of ImageFlow is only for testing iCloud.", error.localizedDescription)
+        alert.addButton(withTitle: "Quit")
+        application.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
     exit(2)
 }
 // Before Chromium starts, whose folder the other app may have open.

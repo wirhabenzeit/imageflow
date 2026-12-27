@@ -209,7 +209,13 @@ final class BookDocumentController: NSDocumentController {
     override func makeDocument(for url: URL?, withContentsOf contents: URL, ofType type: String) throws -> NSDocument { throw AppKitRefusals.note() }
     override func duplicateDocument(withContentsOf url: URL, copying: Bool, displayName: String?) throws -> NSDocument { throw AppKitRefusals.note() }
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        item.action == #selector(newDocument(_:)) ? false : super.validateUserInterfaceItem(item)
+        if item.action == #selector(newDocument(_:)) { return false }
+        return item.action == #selector(openDocument(_:)) && hasNoDocuments || super.validateUserInterfaceItem(item)
+    }
+    /// A build signed for testing iCloud names no documents, so that the Finder opens none in it (mac/sign.mjs). AppKit then has nothing to choose in File › Open.
+    private var hasNoDocuments: Bool { documentClassNames.isEmpty }
+    override func beginOpenPanel(_ panel: NSOpenPanel, forTypes types: [String]?, completionHandler: @escaping (Int) -> Void) {
+        super.beginOpenPanel(panel, forTypes: hasNoDocuments ? [BookDocument.type, "ch.wirhabenzeit.imageflow.template"] : types, completionHandler: completionHandler)
     }
 
     // MARK: - Quitting

@@ -18,7 +18,7 @@ import { macBuildOptions } from '../scripts/mac-build-options.mjs';
 import { embeddedProfile, provisioningProfileProblem, run, signingCertificate, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { bundleId } from '../scripts/mac-identity.mjs';
 import { findIdentity } from '../scripts/mac-signing-identity.mjs';
-import { helperSuffixes } from './identity.mjs';
+import { helperSuffixes, setKeys } from './identity.mjs';
 import { updatePublicKey } from './update-key.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -91,6 +91,17 @@ export async function entitlementsFor({ entitlements, loadsChromium }, { isAdHoc
   return isAdHoc && loadsChromium ? { ...own, [libraryValidation]: true } : own;
 }
 
+/**
+ * What Info.plist gets for development: no documents. The app has the ID of the installed one and a later build number, so a book would else open in it from the Finder. The types
+ * stay declared, but as another app's: a declaration opens nothing, and File › Open needs it on a Mac without ImageFlow.
+ */
+export const developmentDocuments = (info) => ({ CFBundleDocumentTypes: undefined, UTExportedTypeDeclarations: undefined, UTImportedTypeDeclarations: info.UTExportedTypeDeclarations ?? info.UTImportedTypeDeclarations });
+/** Throws unless a development build opens no documents, and any other does: signed for a release later, the bundle of a development build would lack them. */
+export function verifyDocuments(info, development = false) {
+  if (development) assert.ok(!info.CFBundleDocumentTypes && !info.UTExportedTypeDeclarations, 'A development build must not be what books open in from the Finder.');
+  else assert.ok(info.CFBundleDocumentTypes?.length, 'The app opens no documents. It was signed with --development before: build it anew.');
+}
+
 /** 'adhoc', 'release' or 'development', from what `codesign --display --verbose=4` says of the app. Throws for any other, and for one that is not what the caller wants. */
 export function signatureKind(details, development = false) {
   if (/^Signature=adhoc$/m.test(details)) {
@@ -131,6 +142,10 @@ export async function signApp(app, { identity, keychain, provisioningProfile, de
     await rm(embedded, { force: true });
     const profile = identity ? provisioningProfile : undefined;
     if (profile) await copyFile(profile, embedded);
+    if (development) {
+      const file = join(app, 'Contents/Info.plist');
+      setKeys(file, developmentDocuments(JSON.parse((await run('plutil', ['-convert', 'json', '-o', '-', file])).stdout)));
+    }
     for (const one of await programs(app)) {
       const wanted = await entitlementsFor(one, { isAdHoc: !identity, icloud: !!profile, development }), file = Object.keys(wanted).length ? join(work, 'entitlements.plist') : undefined;
       if (file) await run('plutil', ['-convert', 'xml1', '-o', file, '-'], { input: JSON.stringify(wanted) });
@@ -177,6 +192,7 @@ export async function verifyApp(app, { identity, icloud, development } = {}) {
   const { stdout } = await run('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]), info = JSON.parse(stdout);
   // One signed for development never looks for updates (`UpdateLocation.team`), so any key will do.
   verifyUpdateKeys(info, kind === 'release');
+  verifyDocuments(info, development);
   assert.ok(info.NSPhotoLibraryUsageDescription?.trim(), 'The app must say why it reads the Photos library, or macOS ends it when it asks.');
   if (profile || development) {
     const problem = (development ? developmentProfileProblem : provisioningProfileProblem)(profile, await entitlementsOf(app), { team, bundleId: info.CFBundleIdentifier, certificate: await signingCertificate(app) });

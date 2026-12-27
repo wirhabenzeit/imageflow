@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 // Loaded as they are: bundled into this file, each would take itself for the script that was started.
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
-const { developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, signatureKind, signatureLine } = await load('mac/sign.mjs');
+const { developmentDocuments, developmentOptions, developmentProfileProblem, entitlementsFor: entitlementsWith, signatureKind, signatureLine, verifyDocuments } = await load('mac/sign.mjs');
 const { macBuildOptions } = await load('scripts/mac-build-options.mjs');
 const { withMacCredentials } = await load('scripts/mac-credentials.mjs');
 
@@ -76,6 +76,17 @@ test('nothing that notarizes, packages or publishes asks for an app signed for d
   assert.equal(script.match(/verifyApp\(/g)?.length, 2);
   assert.doesNotMatch(script + await readFile(resolve('mac/credentials.mjs'), 'utf8'), /--development|development: /);
   await assert.rejects(withMacCredentials({ mode: 'sign', temporary: '/none', env: { APPLE_SIGNING_IDENTITY: development } }, () => assert.fail('it was started')), /Developer ID Application/);
+});
+
+test('books open from the Finder in a release, never in a development build', () => {
+  const declarations = [{ UTTypeIdentifier: bundleId + '.book' }], built = { CFBundleDocumentTypes: [{ LSHandlerRank: 'Owner' }], UTExportedTypeDeclarations: declarations, UTImportedTypeDeclarations: undefined };
+  const own = { ...built, ...developmentDocuments(built) };
+  assert.deepEqual(own, { CFBundleDocumentTypes: undefined, UTExportedTypeDeclarations: undefined, UTImportedTypeDeclarations: declarations });
+  assert.deepEqual({ ...own, ...developmentDocuments(own) }, own, 'also when it is signed again');
+  verifyDocuments(own, true);
+  verifyDocuments(built);
+  assert.throws(() => verifyDocuments(built, true), /must not/);
+  assert.throws(() => verifyDocuments(own), /build it anew/);
 });
 
 test('the report says what a development build is', () => {

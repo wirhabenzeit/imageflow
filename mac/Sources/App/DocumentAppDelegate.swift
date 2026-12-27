@@ -4,6 +4,7 @@ import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowLibrary
 import ImageFlowPictures
+import ImageFlowSyncCloudKit
 import ImageFlowSyncSetup
 import ImageFlowUI
 
@@ -65,6 +66,8 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         sync.start()
         controller.start(DocumentSetup(engine: engine, options: options, locations: launch.locations, areCopies: launch.copies != nil, pictures: pictures, sync: sync, recents: recents))
         controller.listsInSystem = !BookJobs.automated && launch.copies == nil && launch.settings == launch.userData
+            // That list belongs to the bundle ID, which a build for testing iCloud shares with the installed app.
+            && CloudKitEntitlements.ofThisProcess()?.environment != "Development"
         controller.onShow = { [weak self] in self?.welcome.close() }
         RecentsMenu.shared.recents = recents
         if launch.books.isEmpty, !controller.isOpening { showWelcome(nil) }
