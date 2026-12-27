@@ -114,6 +114,18 @@ A browser is created once its context is ready, so an editor may be closed befor
 What stays open: on a Mac with a proxy of its own the
 rules are a PAC script, which knows hosts but neither ports nor schemes, and Chromium never sends connections to this Mac itself through a proxy then.
 
+#### What Chromium asks for itself
+
+Chromium also contacts Google of its own accord: for updates of its components, the time, what a form's fields mean (it sends hashes of them) and whether its AI features may be shown.
+None of that passes the rules above, as it belongs to no page. `Sources/Editor/CEF/Outside.inc` stops it twice, for the editor and hidden pages alike:
+
+- **At its source**: each such feature is switched off, by a command line switch, a feature name or a default preference.
+- **At the network**: the global request context goes through the proxy that is not there, so what a later Chromium adds goes nowhere either. Chromium asks for the time before CEF lets
+  the app set a proxy, so the same preference is written into the profile, a new temporary folder, before CEF starts. If the proxy cannot be set, the app creates no page at all.
+
+The contexts of the pages have their own proxy rules, so the sites the user trusts are still reached. `checks/template-trust.mjs` reads Chromium's net log of a session and fails if a request, a DNS lookup or
+a connection goes to a host no book asked for. The log may still name `2001:4860:4860::8888`: Chromium asks the system for a route there to see whether there is IPv6, and sends nothing.
+
 `checks/sandbox.mjs` fails if the app loses the sandbox or one of those refusals. The content security policy comes with
 scripts too, as a worker goes by the policy of its own script (the app's scripts have the one without sites); the frames name `worker-src`, and a service worker's script is refused.
 

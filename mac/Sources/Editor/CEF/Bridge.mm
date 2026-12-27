@@ -64,6 +64,10 @@ NSMutableArray<IFCefBrowserBox *> *gBoxes = nil;
 // Hidden pages are browsers too and have to be gone before CEF shuts down (HiddenPage.inc).
 void IFCloseHiddenPages();
 bool IFHiddenPagesLeft();
+// Chromium itself sends nothing (Outside.inc). Without its proxy there are no pages.
+bool gOutsideClosed = false;
+void IFKeepInside(cef_app_t *app, cef_browser_process_handler_t *browser);
+bool IFSeedProxy(NSString *folder);
 char kIFBoxAssociationKey;
 
 // External timer message pump state (main thread only).
@@ -1474,6 +1478,10 @@ NSString *IFStartCEF(void) {
       return failed;
     }
     gTempCachePath = tempDir;
+    if (!IFSeedProxy(tempDir)) {
+      IFRemoveTempCache();
+      return failed;
+    }
 
     cef_settings_t settings{};
     settings.size = sizeof(cef_settings_t);
@@ -1530,6 +1538,7 @@ NSString *IFStartCEF(void) {
     app->app.get_browser_process_handler = IFAppGetBrowserProcessHandler;
     app->refs.store(1, std::memory_order_relaxed);
     app->browserProcessHandler = browserProcessHandler;
+    IFKeepInside(&app->app, &browserProcessHandler->handler);
 
     cef_main_args_t mainArgs{};
     mainArgs.argc = *_NSGetArgc();
@@ -1856,4 +1865,5 @@ void IFStopCEF(void) {
 }  // extern "C"
 
 #include "HiddenPage.inc"
+#include "Outside.inc"
 #include "EditorContext.inc"

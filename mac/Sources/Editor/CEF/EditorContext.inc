@@ -18,7 +18,7 @@ void IFReleaseContext(cef_request_context_t *context) {
 
 bool IFRestrictContext(cef_request_context_t *context, NSDictionary *proxy) {
   // 2: never (chrome/browser/preloading/preloading_prefs.h).
-  return IFHPPrefer(context, @"net.network_prediction_options", @2) &&
+  return gOutsideClosed && IFHPPrefer(context, @"net.network_prediction_options", @2) &&
          IFHPPrefer(context, @"webrtc.ip_handling_policy", @"disable_non_proxied_udp") &&
          (!proxy || IFHPPrefer(context, @"proxy", proxy));
 }
