@@ -133,7 +133,7 @@ export function buildNativeUpdateFeeds(releases: PublishedRelease[], assets: Map
 const escapeXML = (text: string) => text.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 /**
  * The same release as the one item of an appcast, which is the only form in which Sparkle takes it, and only over HTTP. The app chooses by the JSON files, and lets Sparkle
- * go on only if the item says the same (mac/Sources/Updates/ChosenUpdate.swift).
+ * go on only if the item says the same (mac/Sources/App/SparkleUpdater.swift).
  */
 export function nativeAppcast(release: NativeUpdateRelease) {
   return `<?xml version="1.0" encoding="utf-8"?>

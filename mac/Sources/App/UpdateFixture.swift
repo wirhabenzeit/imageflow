@@ -1,9 +1,9 @@
 #if !IMAGEFLOW_RELEASE
-import Foundation
+import AppKit
 import ImageFlowBookCore
 import ImageFlowUI
 
-/// What mac/checks/upgrade.mjs puts into the apps it makes, as `update-fixture.json` in their resources: a feed on this Mac, and with which arguments and variables the app is a check. An app that an
+/// What mac/checks/upgrade.mjs and mac/checks/handover.mjs put into the apps they make, as `update-fixture.json` in their resources: a feed on this Mac, and with which arguments and variables the app is a check. An app that an
 /// update has replaced is opened by Sparkle, without any: it starts itself again with these, before it looks at a folder of the user. Not compiled into a release build.
 struct UpdateFixture: Decodable {
     let base: URL, environment: [String: String], arguments: [String], state: String
@@ -26,7 +26,8 @@ struct UpdateFixture: Decodable {
     @MainActor func report(_ state: UpdatesState) {
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
             MainActor.assumeIsolated {
-                let now: [String: Any] = ["process": Int(getpid()), "version": SettingsWindow.version, "bundle": Bundle.main.bundlePath, "update": "\(state.phase)", "userData": documentLaunch.userData.path]
+                let now: [String: Any] = ["process": Int(getpid()), "version": SettingsWindow.version, "bundle": Bundle.main.bundlePath, "update": "\(state.phase)", "userData": documentLaunch.userData.path,
+                                          "books": NSDocumentController.shared.documents.compactMap { $0.fileURL?.path }]
                 try? JSONSerialization.data(withJSONObject: now).write(to: URL(fileURLWithPath: self.state), options: .atomic)
             }
         }

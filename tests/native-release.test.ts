@@ -23,6 +23,6 @@ test('the signing certificate is found by its whole name, and used by its hash',
 });
 
 test('the native app is not signed for a tag that would be published', () => {
-  for (const tag of ['v1.1.0', 'v1.1.0-beta.8']) assert.throws(() => refusePublished({ GITHUB_REF_NAME: tag }), /no updater.*macOS cut-off/);
+  for (const tag of ['v1.1.0', 'v1.1.0-beta.8']) assert.throws(() => refusePublished({ GITHUB_REF_NAME: tag }), /bridging release is missing.*handover\.mjs/);
   for (const tag of ['v1.1.0-test.1', undefined]) refusePublished({ GITHUB_REF_NAME: tag });
 });
