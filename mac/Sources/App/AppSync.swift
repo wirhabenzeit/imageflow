@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowBook
+import ImageFlowBookCore
 import ImageFlowBookDocument
 import ImageFlowPictures
 import ImageFlowSync
@@ -48,7 +49,7 @@ final class AppSync {
         setting = settings.sync
         var timing = SyncTiming()
         // Checks need not wait a minute each time.
-        if BookJobs.automated, let poll = ProcessInfo.processInfo.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
+        if BookJobs.automated, let poll = CheckMode.environment["IMAGEFLOW_SYNC_POLL"].flatMap(TimeInterval.init) { (timing.activePoll, timing.poll) = (poll, poll) }
         templates = TemplateSync(userData, timing, library)
         // Told of the storage by `connect`.
         scheduler = SyncScheduler(.none(reason: SyncConnection.notSetUp), locations: locations(userData), mac: Host.current().localizedName, signals: signals, timing: timing) { folder in

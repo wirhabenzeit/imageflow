@@ -1,5 +1,6 @@
 import AppKit
 import ImageFlowAgentTools
+import ImageFlowBookCore
 import ImageFlowBookPages
 import ImageFlowUI
 import SwiftUI
@@ -61,7 +62,7 @@ struct BookReport: Sendable {
 final class BookJobs {
     private unowned let book: BookWindowController
     /// UI checks never open panels or alerts that would wait for a person.
-    static let automated = ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1"
+    static let automated = CheckMode.isOn
 
     init(book: BookWindowController) { self.book = book }
 

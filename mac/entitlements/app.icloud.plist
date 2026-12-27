@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The app itself in a build with the Developer ID provisioning profile embedded (docs/signing.md): as app.plist, plus iCloud (CloudKit, Production) and push for sync, as
+  resources/entitlements.icloud.mac.plist has them for the Electron app. Only with the profile: a Developer ID app that claims these without one is killed at launch.
+-->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.personal-information.photos-library</key>
+    <true/>
+    <key>com.apple.application-identifier</key>
+    <string>DX96FWY9AX.ch.wirhabenzeit.imageflow</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>DX96FWY9AX</string>
+    <key>com.apple.developer.icloud-container-identifiers</key>
+    <array>
+      <string>iCloud.ch.wirhabenzeit.imageflow</string>
+    </array>
+    <key>com.apple.developer.icloud-services</key>
+    <array>
+      <string>CloudKit</string>
+    </array>
+    <key>com.apple.developer.icloud-container-environment</key>
+    <string>Production</string>
+    <key>com.apple.developer.aps-environment</key>
+    <string>production</string>
+  </dict>
+</plist>

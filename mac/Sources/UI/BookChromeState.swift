@@ -71,7 +71,8 @@ public final class BookChromeState {
     /// Active foreground task progress (export or photo preview loading).
     public var activeTask: TaskProgress?
     /// Quiet notice at the trailing edge ("Editing the book in place", "Temporary copy…").
-    public var editNotice = "Temporary copy of the starter book"
+    /// For who develops the app: whether the book is a copy. Empty in a release build.
+    public var editNotice = ""
     /// Selected spread's position ("Spread 3 of 17"), or empty when no spreads exist.
     public var spreadPosition = ""
     /// Book check badge; nil when no check has run or is running.

@@ -8,8 +8,8 @@ import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-/** `source`: the book, or null for the app without one. `prepare` gets the folders before the app starts. */
-export async function launch({ source = 'sample/starter', env = {}, args = [], prepare } = {}) {
+/** `source`: the book, or null for the app without one. `prepare` gets the folders before the app starts. `bundle`: another build than that of mac/build.sh. */
+export async function launch({ source = 'sample/starter', env = {}, args = [], prepare, bundle = '.build/mac/ImageFlow.app' } = {}) {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-app-')));
   const home = join(work, 'home'), copies = join(work, 'copies'), userData = join(home, 'Library/Application Support/ImageFlow'), book = join(copies, 'books/Book.imageflow');
   for (const folder of [userData, join(copies, 'books'), join(work, 'app')]) await mkdir(folder, { recursive: true });
@@ -18,7 +18,7 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
     if (source === 'sample/starter') await cp('sample/shared/photos', join(book, 'photos'), { recursive: true });
   }
   await prepare?.({ work, home, userData, book });
-  const child = spawn(resolve('.build/mac/ImageFlow.app/Contents/MacOS/ImageFlow'), ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
+  const child = spawn(resolve(bundle, 'Contents/MacOS/ImageFlow'), ['--work', join(work, 'app'), '--user-data', userData, '--copies', copies,
     '--use-mock-keychain', '--disable-background-networking', ...source ? ['--book', book] : [], '-ApplePersistenceIgnoreState', 'YES', ...args], {
     env: { ...process.env, IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_TEST_HOME: home, IMAGEFLOW_PREVIEW_CACHE: join(work, 'cache'), IMAGEFLOW_USER_DATA: join(work, 'user'), ...env },
     stdio: ['pipe', 'ignore', 'pipe'] });
@@ -66,8 +66,8 @@ export async function launch({ source = 'sample/starter', env = {}, args = [], p
  * Opens a copy of the starter book, changed by `prepare(book)`, and gives `use` its window: `request` sends a command of TestControl.swift, and
  * `until` waits for a value that `done` accepts. The app and its folder go in the end.
  */
-export async function withApp({ prepare } = {}, use) {
-  const app = await launch({ prepare: ({ book }) => prepare?.(book) });
+export async function withApp({ prepare, bundle } = {}, use) {
+  const app = await launch({ bundle, prepare: ({ book }) => prepare?.(book) });
   try {
     const window = {
       child: app.child, book: app.book, request: app.inWindow, log: () => app.log,

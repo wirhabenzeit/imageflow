@@ -92,7 +92,7 @@ export async function embeddedProfile(app, execute = run) {
 }
 
 /** The certificate an app is signed with, as base64 DER. */
-async function signingCertificate(app) {
+export async function signingCertificate(app) {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-signer-'));
   try {
     await run('codesign', ['--display', '--extract-certificates=' + join(work, 'signer-'), app]);

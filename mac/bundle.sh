@@ -3,14 +3,19 @@
 # mac/ImageFlow.xcodeproj, which run it:
 #   bundle.sh sdk                      what the program is compiled with: CEF, downloaded and verified into .build/cef on first use
 #   bundle.sh bundle CONTENTS SCRATCH  everything else, into the Contents folder of an app
+# IMAGEFLOW_CONFIGURATION is release for the app that users get, and development, or not set, for any other (mac/identity.mjs).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sdk="$PWD/.build/cef"
 version='158.0.7+g8900448+chromium-158.0.8127.108'
 cef_name="Chromium Embedded Framework"
 flags=(-O2 -mmacosx-version-min=15.0 -std=c++20 -fobjc-arc -I"$sdk")
-app_version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 
+# Something is not installed or built: a development build goes without it, a release build fails.
+lacks() {
+  echo "$1" >&2
+  if [[ "${IMAGEFLOW_CONFIGURATION:-development}" == release ]]; then exit 1; fi
+}
 generated() {
   # The generated Swift must be what the message schemas say: a stale file compiles, and then drops messages.
   if [[ -d node_modules/esbuild ]]; then node scripts/generate-page-protocol.mjs --check; node scripts/generate-mcp-contract.mjs --check
@@ -25,7 +30,7 @@ template_compiler() {
   local binary=node_modules/@esbuild/darwin-arm64/bin/esbuild wanted found
   # A new file, not new bytes in the old one: macOS ends a program whose file was written over.
   rm -f "$1/Helpers/esbuild"
-  if [[ ! -x "$binary" ]]; then echo "mac/bundle.sh: the app has no template compiler (no $binary; run npm ci)" >&2; return; fi
+  if [[ ! -x "$binary" ]]; then lacks "mac/bundle.sh: the app has no template compiler (no $binary; run npm ci)"; return; fi
   wanted="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' mac/Sources/TemplateCompiler/EsbuildTemplateCompiler.swift)"
   found="$("$binary" --version)"
   if [[ "$found" != "$wanted" ]]; then echo "mac/bundle.sh: node_modules has esbuild $found, and mac/Sources/TemplateCompiler is written for $wanted" >&2; exit 1; fi
@@ -38,7 +43,7 @@ type_checker() {
   # $1 Contents folder
   local package=node_modules/@typescript/typescript-darwin-arm64 types="$1/Resources/template-types" wanted found folder
   rm -rf "$1/Helpers/tsc" "$1/Helpers/lib.d.ts" "$types"
-  if [[ ! -x "$package/lib/tsc" ]]; then echo "mac/bundle.sh: the app has no template type checker (no $package; run npm ci)" >&2; return; fi
+  if [[ ! -x "$package/lib/tsc" ]]; then lacks "mac/bundle.sh: the app has no template type checker (no $package; run npm ci)"; return; fi
   wanted="Version $(sed -n 's/.*static let version = "\(.*\)".*/\1/p' mac/Sources/TemplateCompiler/NativeTypeChecker.swift)"
   found="$("$package/lib/tsc" --version)"
   if [[ "$found" != "$wanted" ]]; then echo "mac/bundle.sh: node_modules has TypeScript $found, and mac/Sources/TemplateCompiler is written for $wanted" >&2; exit 1; fi
@@ -55,7 +60,7 @@ type_checker() {
 editor_app() {
   # $1 Contents folder
   rm -rf "$1/Resources/editor"
-  if [[ ! -f dist/index.html ]]; then echo "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)" >&2; return; fi
+  if [[ ! -f dist/index.html ]]; then lacks "mac/bundle.sh: the app has no editor (no dist/index.html; run npm run build)"; return; fi
   mkdir -p "$1/Resources/editor"
   cp -R dist/index.html dist/assets "$1/Resources/editor"
   # What connects its page to the app (mac/Sources/BookPages/EditorPage.swift).
@@ -115,11 +120,11 @@ agent_helper() {
   # Built into Yams, which does not have its licence.
   cp -R "$package/licenses/libyaml" "$1/Resources/licenses/libyaml"
 }
-# The app's own is mac/Info.plist, whose variables Xcode fills in by itself.
+# The app's own is mac/Info.plist, whose variables Xcode fills in by itself. Which app it is, and its version, is in `identity`.
 app_plist() {
   # $1 Contents folder
-  sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; s/$(PRODUCT_BUNDLE_IDENTIFIER)/ch.wirhabenzeit.imageflow.native/' \
-    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' -e "s/\$(MARKETING_VERSION)/$app_version/" mac/Info.plist > "$1/Info.plist"
+  sed -e 's/$(EXECUTABLE_NAME)/ImageFlow/; s/$(PRODUCT_NAME)/ImageFlow/; ' \
+    -e 's/$(MACOSX_DEPLOYMENT_TARGET)/15.0/' mac/Info.plist > "$1/Info.plist"
 }
 # Chromium runs its processes in five apps of its own, all with one program.
 helpers() {
@@ -137,19 +142,21 @@ helpers() {
     cat > "$sub/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>ch.wirhabenzeit.imageflow.native.helper$(echo "$suffix" | tr -cd 'a-zA-Z')</string>
 <key>CFBundleExecutable</key><string>$helper</string>
 <key>CFBundleName</key><string>$helper</string>
-<key>CFBundleShortVersionString</key><string>$app_version</string>
-<key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-    codesign -fs - "$sub/MacOS/$helper"
   done
+}
+# Which app this is, in the property lists of the app and its helpers.
+identity() {
+  # $1 Contents folder
+  node mac/identity.mjs "$1" "${IMAGEFLOW_CONFIGURATION:-development}"
+  for helper in "$1/Frameworks/ImageFlow Helper"*.app; do codesign -fs - "$helper/Contents/MacOS/$(basename "$helper" .app)"; done
 }
 # The browser's framework, copied when it is another one than before.
 framework() {
@@ -197,7 +204,7 @@ cef_sdk() {
 # What Help › Acknowledgements shows. After agent_helper, whose licences it reads.
 acknowledgements() {
   # $1 Contents folder
-  if [[ ! -d node_modules/esbuild ]]; then echo "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)" >&2; return; fi
+  if [[ ! -d node_modules/esbuild ]]; then lacks "mac/bundle.sh: the app has no acknowledgements (no node_modules; run npm ci)"; return; fi
   node mac/acknowledgements.mjs "$1" "$sdk"
 }
 bundle() {
@@ -213,6 +220,7 @@ bundle() {
   agent_helper "$1"
   acknowledgements "$1"
   helpers "$1" "$2"
+  identity "$1"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

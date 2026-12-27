@@ -4,8 +4,12 @@
 #import <objc/runtime.h>
 
 static bool IFTestMode() {
+#ifdef IMAGEFLOW_RELEASE
+  return false;
+#else
   static const bool test = [NSProcessInfo.processInfo.environment[@"IMAGEFLOW_TEST_CONTROL"] isEqual:@"1"];
   return test;
+#endif
 }
 
 static NSString *IFStringFromUserFree(cef_string_userfree_t string) {

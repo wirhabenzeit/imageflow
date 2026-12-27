@@ -1,4 +1,5 @@
 import AppKit
+import ImageFlowBookCore
 
 /// The backups of what is typed on the page, which the app keeps for it (`InlineDraftStore`), and when the window takes an edit.
 extension BookWindowController {
@@ -10,7 +11,7 @@ extension BookWindowController {
     /// them. A temporary copy's file lives in its work folder; tests keep theirs there too (`InlineDraftStore.folder`).
     var draftsURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let folder = InlineDraftStore.folder(environment: ProcessInfo.processInfo.environment, work: directory, support: support,
+        let folder = InlineDraftStore.folder(environment: CheckMode.environment, work: directory, support: support,
                                              bundleIdentifier: Bundle.main.bundleIdentifier, inPlace: !editing.isCopy)
         return InlineDraftStore.file(in: folder, bookKey: bookDraftKey ?? directory.path)
     }
