@@ -1,6 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import metadata from '../package.json' with { type: 'json' };
+import { appOfVersion } from './release-app.mjs';
 
 export function releaseMetadata({ refType, tag, version }) {
   if (refType !== 'tag') throw new Error('Releases must run from a version tag.');
@@ -12,7 +13,7 @@ export function releaseMetadata({ refType, tag, version }) {
     throw new Error('package.json version must be a semantic version.');
   }
   if (tag !== 'v' + version) throw new Error('Release tag ' + tag + ' does not match package.json version ' + version + '.');
-  return { tag, version, prerelease: !!match[4] };
+  return { tag, version, prerelease: !!match[4], app: appOfVersion(version) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -20,5 +21,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.env.GITHUB_OUTPUT) {
     await appendFile(process.env.GITHUB_OUTPUT, Object.entries(release).map(([key, value]) => `${key}=${value}\n`).join(''));
   }
-  console.log('Release tag matches package.json: ' + release.tag);
+  console.log('Release tag matches package.json: ' + release.tag + ' (' + release.app + ' app)');
 }

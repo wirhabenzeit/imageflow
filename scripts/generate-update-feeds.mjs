@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { appOfTag } from './release-app.mjs';
 import { buildNumber } from './mac-identity.mjs';
 import { buildDownloads, buildHandoverFeed, buildNativeUpdateFeeds, buildUpdateFeeds, nativeAppAssets, nativeAppcast } from '../src/update-feed.ts';
 
@@ -42,8 +43,10 @@ export async function nativeUpdateAssets(releases, repo, request = fetch) {
 }
 export async function generateUpdateFeeds(releases, destination, repo = 'wirhabenzeit/imageflow', nativeAssets = new Map()) {
   // Validate every platform before writing any files or replacing a published site.
-  const platforms = ['darwin-arm64', 'darwin-x64'].map((platform) => ({ platform, ...buildUpdateFeeds(releases, platform, repo) }));
-  const native = buildNativeUpdateFeeds(releases, nativeAssets, repo);
+  // By its version, not only by the names of its files, a release is in the feed of one app: macOS 13 and 14 keep the newest 1.1.
+  const of = (app) => releases.filter(({ tag_name: tag }) => appOfTag(tag) === app);
+  const platforms = ['darwin-arm64', 'darwin-x64'].map((platform) => ({ platform, ...buildUpdateFeeds(of('electron'), platform, repo) }));
+  const native = buildNativeUpdateFeeds(of('native'), nativeAssets, repo);
   for (const { platform, stable, beta, releases: entries } of platforms) {
     for (const feed of [stable, beta]) {
       const folder = join(destination, 'updates', feed.channel, platform);

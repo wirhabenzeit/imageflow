@@ -1,12 +1,13 @@
 # Releasing the native Mac app
 
-The native app (`mac/`, #715) is to replace the Electron app under the same name and bundle ID. This page has what a release build is, how it is signed and packaged, the workflow that is proposed for it, and what the owner has to do and to check. Until the decisions under [Before the first release](#before-the-first-release) are made, releases are those of the Electron app ([Releasing ImageFlow for Mac](../releasing.md)).
+The native app (`mac/`, #715) is to replace the Electron app under the same name and bundle ID. This page has what a release build is, how it is signed and packaged, the workflow that makes it, and what the owner has to do and to check. One workflow releases both apps, and the version decides which: below 1.2.0 it is the Electron app, 1.2.0-beta.1 and everything later is the native one (`scripts/release-app.mjs`). How to tag and what is published is in [Releasing ImageFlow for Mac](../releasing.md).
 
 ```sh
 npm ci && npm run build
 bash mac/build.sh --release          # .build/mac-release/ImageFlow.app, not signed; needs the key of the updates (below)
 node mac/sign.mjs                    # signs, verifies and prints a report; ad hoc without APPLE_SIGNING_IDENTITY
 node mac/release.mjs                 # notarizes, and writes the ZIP and the DMG into out/
+node mac/sign-update.mjs             # signs that ZIP for updates and writes its JSON; mac/release.mjs does this itself if it has the key
 node mac/release.mjs --rehearsal     # a ZIP and a DMG of what is there, not notarized, into .build/mac-release/rehearsal/out/
 node mac/checks/upgrade.mjs          # updates one throwaway app to the next with the real Sparkle; also in mac/checks/run.mjs
 node mac/checks/release.mjs          # launches copies with an ID of their own under the hardened runtime; also in mac/checks/run.mjs
@@ -80,7 +81,7 @@ gh secret set SPARKLE_ED_PRIVATE_KEY --env release < <private folder>/imageflow-
 
 Then put the public half into `releasePublicKey` in `mac/update-key.mjs` and commit it, store the exported file in your password manager and delete it from the disk. Until then `mac/build.sh --release` fails at once, and a Developer ID build with another key is refused by `mac/sign.mjs`.
 
-`mac/release.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY`, and stops before it sends anything to Apple if that is missing or does not belong to the key in the app. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
+`mac/sign-update.mjs` signs the ZIP with `SPARKLE_ED_PRIVATE_KEY` and writes the JSON file beside it. It loads no npm package, so none runs in a process that has the key. With the key in its environment, `mac/release.mjs` stops before it sends anything to Apple if it does not belong to the key in the app, and starts `mac/sign-update.mjs` at the end; without it, run that yourself. To try a release build without the key: `eval "$(node mac/update-key.mjs throwaway)"`, which sets both halves of a new one for this shell.
 
 ## What a release publishes
 
@@ -131,11 +132,19 @@ If the download fails or Squirrel refuses the native app, Settings says that the
 | The bridge (Electron) | `1.1.0-beta.8` | `1.1.0` |
 | The native app | `1.2.0-beta.1` | `1.2.0` |
 
-1. Set the key of the updates, change the workflows as proposed below, and rehearse with a `-test.N` tag.
+1. Set the key of the updates, push the change of the workflows ([below](#the-workflow)), and rehearse the native release with a `1.2.0-test.N` tag, which stays a draft. The version alone makes it native; a `1.1.0-test.N` tag rehearses the Electron release. `package.json` on `main` has to have the version of each tag, so it goes back to 1.1 for the next step.
 2. Run the hand-over test with your Developer ID (below). Do not go on if it fails.
-3. Release the bridge from a commit whose workflow still builds Electron. Publish it as a beta first (`1.1.0-beta.8`), then as a final version (`1.1.0`): Macs on the stable channel only take a final one.
-4. Remove `refusePublished` from `mac/credentials.mjs`, and publish the first native beta, `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
-5. Publish the final native version, `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 and 14, and only as 1.1.x.
+3. Release the bridge: `1.1.0-beta.8`, then `1.1.0`. Macs on the stable channel only take the final one. Its version makes the workflow build the Electron app.
+4. Remove `refusePublished` from `mac/credentials.mjs` and its test from `tests/native-release.test.ts`, and publish `1.2.0-beta.1`. Whoever has the bridge and the beta channel gets it on macOS 15.
+5. Publish `1.2.0`. From now on publish no Electron release above the bridge except to repair it or for macOS 13 and 14, and only as 1.1.x: the workflow builds the native app from 1.2 on.
+
+### A later 1.1.x for macOS 13 and 14
+
+The version in `package.json` on `main` decides, and a tag has to be on `main`. So set it back to `1.1.1` in a pull request, wait for **Packaged app**, which then tests the Electron app, tag that commit, and set it forward again in the next pull request. Nothing else has to change:
+
+- The old feed names it, and never a native release; the native feed names no Electron release. `scripts/generate-update-feeds.mjs` goes by the version as well as by the names of the files.
+- A Mac with macOS 15 that still has the Electron app looks in the native feed first only if the fix has the bridge too, and the fix is now the newest release of the old feed. So release it from a commit that has the bridge.
+- It does not become GitHub's *Latest* release while a later final version is published.
 
 Once the native app is final, point the download button of the website at `updates/native/downloads.json`, and offer the bridge's DMG for macOS 13 and 14.
 
@@ -149,7 +158,7 @@ Once the native app is final, point the download button of the website at `updat
 
 ## Before the first release
 
-Only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). These are open:
+For the native app only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses to sign or notarize for a tag that would be published (`refusePublished`). Besides it, only the missing key of the updates stops such a tag. These are open:
 
 1. **The key of the updates** ([above](#the-key-of-the-updates)).
 2. **The bridge** ([above](#the-macos-cut-off)) is in the code, and has to be released.
@@ -158,77 +167,39 @@ Only `-test.N` tags work now, which stay drafts: `mac/credentials.mjs` refuses t
    - The Electron app **started second** knows nothing of the native one, and can open the same book. Both would then save it.
    - **Going back** to the Electron app: it continues from the sync record it had when the native app took the book over, not from what was synced since (`mac/README.md`, *State of this Mac*).
 
-## Proposed workflow
+## The workflow
 
-In `.github/workflows/release.yml`, this job replaces `mac`. `version`, `draft`, `publish` and `refresh-feeds` stay as they are. `upgrade-test` tests updates from one Electron version to another. It stays, also in the `needs` of `draft`, as long as there are Electron releases; after that `mac/checks/handover.mjs` can take its place. The secrets are those of today and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment.
+`.github/workflows/release.yml` has a build job for each app, and `version` says which one runs. Its output `app` is `electron` or `native`, from `scripts/release-app.mjs`; the workflow has no rule of its own.
 
-The job that makes the draft has to upload `*.json` beside the ZIP and the DMG. `scripts/release-publish.mjs` publishes a release only with all three, or with both files of the Electron app, or with all five.
+| Job | Electron, below 1.2 | Native, from 1.2 on |
+|---|---|---|
+| `version` | runs | runs |
+| `mac`, `upgrade-test` | run | skipped |
+| `mac-native` | skipped | runs |
+| `draft`, `publish`, `refresh-feeds` | run | run |
 
-```yaml
-  mac:
-    needs: version
-    runs-on: macos-latest
-    environment: release
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22.x'
-          cache: npm
-      - name: Require Apple silicon
-        run: node -e "if (process.arch !== 'arm64') throw new Error('Releases are built on Apple silicon')"
-      - name: Recheck main before credential access
-        run: node scripts/release-main.mjs
-      - name: Validate release credentials before building
-        env:
-          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-        run: node scripts/release-secrets.mjs
-      - run: npm ci
-      - name: Build without release credentials
-        run: npm run build && bash mac/build.sh --release
-      - name: Sign with temporary credentials
-        env:
-          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-        run: node mac/credentials.mjs sign
-      - name: Launch the signed app after signing credentials are removed
-        run: node mac/checks/release.mjs --signed .build/mac-release/ImageFlow.app
-      - name: Notarize the tested app with temporary credentials
-        env:
-          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-        run: node mac/credentials.mjs notarize
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ImageFlow-release-mac-arm64
-          path: |
-            out/*.zip
-            out/*.dmg
-            out/*.json
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-          overwrite: true
-```
+- GitHub skips a job if one above it was skipped. So `draft` has a condition that names the jobs which must have succeeded for this app: a build that failed, was cancelled, or was skipped by mistake makes no draft. `publish` and `refresh-feeds` have conditions for the same reason.
+- `mac-native` validates the credentials and the private key of the updates (`node mac/update-key.mjs check-private`) before it builds, builds without any, signs, launches the signed app without credentials (`mac/checks/release.mjs --signed`), notarizes, and only then signs the ZIP for updates (`node mac/sign-update.mjs`), in a step that has this key and no Apple credentials. The secrets are those of the Electron release and `SPARKLE_ED_PRIVATE_KEY`, in the `release` environment, each only in the steps that need it.
+- **What remains open:** the install scripts of `npm ci` and the build run earlier on the same runner, so a malicious package could change what later steps run, and so get at their secrets. Only a signing job of its own, without `npm ci`, that takes the ZIP as an artifact would close that for the key of the updates. It would need a second approval of the `release` environment, and is not built.
+- `version` fails unless its output `app` is one of the two, or both builds would be skipped and the run would end green without a release. `tests/release-workflow.test.ts` tries the conditions of the later jobs with every combination of results.
+- `scripts/release-draft.mjs` takes exactly the files of the app that the version is, and `scripts/release-publish.mjs` publishes only a release that has all of them and none of the other app.
+- `draft` and `publish` run without `npm ci`, so their scripts must import no package. `tests/release-app.test.ts` holds them to it.
+- `upgrade-test` updates one Electron version to another. The native app has `mac/checks/upgrade.mjs` in **Packaged app** instead, with ad-hoc signatures; [what only a signed build proves](#what-only-a-signed-build-proves) is not in the workflow.
 
-`packaged.yml`, which has to have passed on the tagged commit, then runs `npm run build`, `bash mac/build.sh`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs` instead of Electron's packaged tests.
+**Packaged app** (`packaged.yml`), which has to have passed on the tagged commit, asks the same script about `package.json`. For a native version it runs `npm run build`, `bash mac/build.sh`, `node mac/checks/release.mjs` and `node mac/checks/upgrade.mjs` instead of the packaged tests of the Electron app. As the tag has to match `package.json`, the run that `scripts/release-packaged.mjs` asks for has always tested the app that is released.
+
+The **verify** job of `pages.yml` compares only the feeds of the Electron app with what is live. After a native release, look at `https://imageflow.uk/updates/native/beta/darwin-arm64/RELEASES.json` yourself.
+
+### What a rehearsal has to show
+
+After a `1.2.0-test.N` tag:
+
+- **Packaged app** passed on the commit with the native checks. They open windows, which no hosted Mac had done for this app before.
+- `mac` and `upgrade-test` are skipped, `mac-native` runs, and `draft` and `publish` run although two jobs above them were skipped. `refresh-feeds` is skipped.
+- The signed app launches on the runner with library validation, and Apple accepts the app and the disk image within the time limit.
+- The draft has the three files under [What a release publishes](#what-a-release-publishes) and no other, and stays a draft.
+
+After a `1.1.0-test.N` tag, `mac-native` is skipped and the draft has the ZIP and the DMG of the Electron app.
 
 ## Steps for the owner
 

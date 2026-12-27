@@ -84,7 +84,7 @@ export const nativeAppUpdateBaseURL = updateBaseURL + '/native';
 /** `build`: CFBundleVersion. `edSignature`: of the ZIP, by the key whose public half is in the app. */
 export type NativeUpdateRelease = UpdateRelease & { build: string; minimumSystemVersion: string; edSignature: string };
 export type NativeUpdateFeed = Omit<UpdateFeed, 'release'> & { release: NativeUpdateRelease | null };
-/** What mac/release.mjs says of its ZIP: the asset beside it, named by `nativeAppAssets`. */
+/** What mac/sign-update.mjs says of the ZIP: the asset beside it, named by `nativeAppAssets`. */
 export type NativeUpdateAsset = Pick<NativeUpdateRelease, 'version' | 'build' | 'minimumSystemVersion' | 'edSignature' | 'size' | 'sha256'>;
 /** Other names than the Electron app's, by which `buildUpdateFeeds` takes no native build. */
 export const nativeAppAssets = (version: string) => ({ zip: `ImageFlow-${version}-native-mac-arm64.zip`, update: `ImageFlow-${version}-native-mac-arm64.json`, dmg: `ImageFlow-${version}-native-arm64.dmg` });

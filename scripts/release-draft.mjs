@@ -3,6 +3,12 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { run } from './verify-mac-signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
+import { releaseAssets } from './release-app.mjs';
+
+/** Throws unless the files are those of the app that this version is, no more and no less. */
+export function requireReleaseFiles(version, files) {
+  assert.deepEqual(files.map((file) => basename(file)).sort(), releaseAssets(version).sort(), 'These are not the files of ImageFlow ' + version + '.');
+}
 
 export async function findRelease(tag, request) {
   const published = await request('/releases/tags/' + encodeURIComponent(tag));
@@ -42,7 +48,7 @@ export async function publishDraft({ tag, prerelease, files }, request, execute 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const info = releaseMetadata({ refType: 'tag', tag: process.env.RELEASE_TAG, version: process.env.RELEASE_VERSION });
   const files = process.argv.slice(2);
-  assert.ok(files.length, 'Release assets are required.');
+  requireReleaseFiles(info.version, files);
   const repo = process.env.GH_REPO;
   assert.match(repo ?? '', /^[\w.-]+\/[\w.-]+$/, 'GH_REPO must identify the release repository.');
   assert.ok(process.env.GH_TOKEN, 'GH_TOKEN is required for authenticated draft lookup.');
