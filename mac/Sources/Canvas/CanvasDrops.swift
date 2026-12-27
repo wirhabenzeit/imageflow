@@ -125,13 +125,27 @@ extension CanvasScrollView: NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { onContentDragEnded?() }
 }
 
-/// The outline of what would get a drop: a box, or the whole sheet. It lies over the live editor as well as over a preview.
-final class DropOutlineView: NSView {
+/// The outline of what would get a drop (a box, or the whole sheet), and of what the open editor edits. It lies over the live editor as well as over a preview.
+final class BoxOutlineView: NSView {
+    /// What is edited has its outline around it, so that it covers none of it; a white line beside it shows it on a photo as well.
+    var isEdited = false
+    /// How far that outline reaches out of the box, on the screen.
+    static let editedOutset: CGFloat = 3
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         // As thick at every zoom.
-        let width = 3 / max(0.05, enclosingScrollView?.magnification ?? 1), path = NSBezierPath(rect: bounds.insetBy(dx: width / 2, dy: width / 2))
+        let point = 1 / max(0.05, enclosingScrollView?.magnification ?? 1)
+        if isEdited {
+            for (color, width, inset) in [(NSColor.white.withAlphaComponent(0.9), 1, 0.5), (.controlAccentColor, 2, 2)] as [(NSColor, CGFloat, CGFloat)] {
+                let path = NSBezierPath(rect: bounds.insetBy(dx: inset * point, dy: inset * point))
+                path.lineWidth = width * point
+                color.setStroke()
+                path.stroke()
+            }
+            return
+        }
+        let width = 3 * point, path = NSBezierPath(rect: bounds.insetBy(dx: width / 2, dy: width / 2))
         NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
         path.fill()
         path.lineWidth = width
@@ -152,13 +166,34 @@ extension SheetDocumentView {
             dropOutline = nil
             return
         }
-        let frame = sheetFrames[drop.sheet], outline = dropOutline ?? DropOutlineView()
+        let frame = sheetFrames[drop.sheet], outline = dropOutline ?? BoxOutlineView()
         dropOutline = outline
-        outline.frame = drop.box.map { box in
-            CGRect(x: frame.minX + box.minX * frame.width, y: frame.minY + box.minY * frame.height, width: box.width * frame.width, height: box.height * frame.height)
-        } ?? frame
+        outline.frame = drop.box.map { Self.place($0, in: frame) } ?? frame
         outline.needsDisplay = true
         // On top, also of a live editor that came meanwhile.
         if subviews.last !== outline { addSubview(outline, positioned: .above, relativeTo: nil) }
+    }
+
+    private static func place(_ box: CGRect, in frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX + box.minX * frame.width, y: frame.minY + box.minY * frame.height, width: box.width * frame.width, height: box.height * frame.height)
+    }
+
+    /// The outline of what the open editor edits, after it, the sheets or the zoom changed.
+    func showEdited() {
+        guard let edited, let box = edited.box, edited.sheet == selection, sheetFrames.indices.contains(edited.sheet), sheetFrames[edited.sheet].width > 0, !isAnimatingReorder else {
+            editedOutline?.isHidden = true
+            return
+        }
+        let outline = editedOutline ?? BoxOutlineView()
+        editedOutline = outline
+        outline.isEdited = true
+        outline.isHidden = false
+        let outset = BoxOutlineView.editedOutset / max(0.05, enclosingScrollView?.magnification ?? 1)
+        let frame = Self.place(box, in: sheetFrames[edited.sheet]).insetBy(dx: -outset, dy: -outset)
+        if outline.frame != frame {
+            outline.frame = frame
+            outline.needsDisplay = true
+        }
+        if outline.superview == nil { addSubview(outline) }
     }
 }

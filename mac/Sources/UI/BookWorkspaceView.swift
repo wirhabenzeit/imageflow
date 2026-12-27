@@ -86,10 +86,17 @@ public struct BookWorkspaceView<SidebarContent: View, CanvasColumnContent: View,
                     onSidebarWidthChanged?(width)
                 }
                 #if os(macOS)
-                // Must precede `navigationSplitViewColumnWidth` so macOS preserves column-width traits.
+                // Both must precede `navigationSplitViewColumnWidth` so macOS preserves column-width traits.
+                // The system's toggle has no menu of modes, so the app's own takes its place: over the sidebar while that is wide enough for it.
                 .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    if chrome.sidebarMode == .expanded {
+                        ToolbarItem(id: "imageflow.sidebar.space", placement: .primaryAction) { Spacer() }
+                        SidebarToggleItem(chrome: chrome, isInSidebar: true)
+                    }
+                }
                 #endif
-                .navigationSplitViewColumnWidth(min: sidebarMin, ideal: sidebarIdeal, max: sidebarMax)
+                .modifier(SidebarColumnWidth(least: sidebarMin, ideal: sidebarIdeal, most: sidebarMax))
         } detail: {
             VStack(spacing: 0) {
                 canvasColumn()
@@ -103,7 +110,7 @@ public struct BookWorkspaceView<SidebarContent: View, CanvasColumnContent: View,
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                                 onInspectorWidthChanged?(width)
                             }
-                            .inspectorColumnWidth(min: inspectorMin, ideal: inspectorIdeal, max: inspectorMax)
+                            .modifier(InspectorColumnWidth(least: inspectorMin, ideal: inspectorIdeal, most: inspectorMax))
                     }
                     .transaction { if !chrome.animatePanelTransitions { $0.disablesAnimations = true } }
 
@@ -111,11 +118,11 @@ public struct BookWorkspaceView<SidebarContent: View, CanvasColumnContent: View,
                     .frame(height: StatusBarContentView.barHeight)
             }
             .frame(minWidth: Self.minimumCanvasWidth, maxWidth: .infinity, maxHeight: .infinity)
+            .toolbar {
+                BookWorkspaceToolbar(chrome: chrome)
+            }
         }
         .transaction { if !chrome.animatePanelTransitions { $0.disablesAnimations = true } }
-        .toolbar {
-            BookWorkspaceToolbar(chrome: chrome)
-        }
     }
 }
 
@@ -153,16 +160,11 @@ public struct BookWorkspaceToolbar: ToolbarContent {
     }
 
     public var body: some ToolbarContent {
-        ToolbarItem(id: "imageflow.sidebar", placement: .navigation) {
-            Menu {
-                panelModeMenu(current: chrome.sidebarMode, choose: chrome.onChooseSidebarMode)
-            } label: {
-                Label("Sidebar", systemImage: "sidebar.leading")
-            } primaryAction: {
-                chrome.onToggleSidebar()
-            }
-            .help(chrome.sidebarTooltip)
-        }
+        #if os(macOS)
+        if chrome.sidebarMode != .expanded { SidebarToggleItem(chrome: chrome, isInSidebar: false) }
+        #else
+        SidebarToggleItem(chrome: chrome, isInSidebar: false)
+        #endif
 
         ToolbarItem(id: "imageflow.undo", placement: .primaryAction) {
             Button {
@@ -271,20 +273,53 @@ public struct BookWorkspaceToolbar: ToolbarContent {
             .help(chrome.focusTooltip)
         }
 
+        #if os(macOS)
+        // Without it the items stand one after the other from the leading edge, and the Inspector's button far from the Inspector.
+        ToolbarItem(id: "imageflow.space", placement: .primaryAction) { Spacer() }
+        #endif
+
         ToolbarItem(id: "imageflow.inspector", placement: .primaryAction) {
             Menu {
-                panelModeMenu(current: chrome.inspectorMode, choose: chrome.onChooseInspectorMode)
+                PanelModeMenu(current: chrome.inspectorMode, choose: chrome.onChooseInspectorMode)
             } label: {
                 Label("Inspector", systemImage: "sidebar.trailing")
             } primaryAction: {
                 chrome.onToggleInspector()
             }
+            .menuIndicator(.hidden)
             .help(chrome.inspectorTooltip)
         }
     }
+}
 
-    @ViewBuilder
-    private func panelModeMenu(current: PanelMode, choose: @escaping (PanelMode) -> Void) -> some View {
+/// The sidebar's button: a click shows or hides it, a long press has its modes. As in the Finder it stands over the sidebar while that is
+/// open, and at the leading edge of the toolbar otherwise: also beside the compact rail, which is no wider than the window's own three buttons.
+struct SidebarToggleItem: ToolbarContent {
+    let chrome: BookChromeState
+    let isInSidebar: Bool
+
+    var body: some ToolbarContent {
+        // While the sidebar slides there may be both, and two items of one name in a toolbar are an exception that ends the app.
+        ToolbarItem(id: isInSidebar ? "imageflow.sidebar.expanded" : "imageflow.sidebar", placement: isInSidebar ? .primaryAction : .navigation) {
+            Menu {
+                PanelModeMenu(current: chrome.sidebarMode, choose: chrome.onChooseSidebarMode)
+            } label: {
+                Label("Sidebar", systemImage: "sidebar.leading")
+            } primaryAction: {
+                chrome.onToggleSidebar()
+            }
+            .menuIndicator(.hidden)
+            .help(chrome.sidebarTooltip)
+        }
+    }
+}
+
+/// The modes of a side panel, with a checkmark at the one it has.
+struct PanelModeMenu: View {
+    let current: PanelMode
+    let choose: (PanelMode) -> Void
+
+    var body: some View {
         ForEach(PanelMode.allCases, id: \.self) { mode in
             Button {
                 choose(mode)
@@ -297,4 +332,24 @@ public struct BookWorkspaceToolbar: ToolbarContent {
             }
         }
     }
+}
+
+/// The limits of a side column, which SwiftUI takes over in one step. As something that animates they pass through what lies between, so that a panel
+/// slides from one mode to the other as it does when it is shown or hidden.
+private struct SidebarColumnWidth: ViewModifier, Animatable {
+    var least, ideal, most: CGFloat
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(least, .init(ideal, most)) }
+        set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+    func body(content: Content) -> some View { content.navigationSplitViewColumnWidth(min: least, ideal: ideal, max: most) }
+}
+
+private struct InspectorColumnWidth: ViewModifier, Animatable {
+    var least, ideal, most: CGFloat
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(least, .init(ideal, most)) }
+        set { (least, ideal, most) = (newValue.first, newValue.second.first, newValue.second.second) }
+    }
+    func body(content: Content) -> some View { content.inspectorColumnWidth(min: least, ideal: ideal, max: most) }
 }

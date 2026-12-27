@@ -107,6 +107,13 @@ public struct EditOperation: Equatable, Sendable {
         self.fields = record
     }
 
+    /// Whether it is about this sheet (`coverID` for the cover), or about something in it.
+    public func isAbout(_ sheet: ExactString) -> Bool {
+        if sheet == coverID ? fields["cover"] == .bool(true) || fields["scope"]?.text == "cover" : fields["spread"]?.text == sheet { return true }
+        return fields["spreads"]?.list?.contains { $0.text == sheet } == true
+            || ["from", "to"].contains { fields[$0]?.record.map { EditOperation($0).isAbout(sheet) } == true }
+    }
+
     /// Puts a spread behind another one; nil puts it first.
     public static func moveSpread(_ spread: ExactString, after: ExactString?) -> EditOperation {
         EditOperation("move_spread", [("spread", .text(spread)), ("after", after.map(Value.text) ?? .null)])

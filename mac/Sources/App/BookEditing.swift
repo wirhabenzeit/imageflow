@@ -44,6 +44,8 @@ final class BookEditing: DocumentHistory {
     var onRefusal: ((String) -> Void)?
     /// Ends what is open in the page, so that what was typed is in the book before the next step. If the page keeps it, says why, which the user has been told.
     var settlePage: (() async -> String?)?
+    /// Told of every edit by the app's own controls before it is made, and of Undo and Redo as nil. Not of those of the page and of agents.
+    var willEdit: (([EditOperation]?) -> Void)?
     /// Saves what is typed in the windows of these texts (nil: of all), and throws if one is not saved. `holds`: nothing more is typed in them until `releaseTexts`.
     var settleTexts: ((_ ids: Set<String>?, _ holds: Bool) async throws -> Void)?
     var releaseTexts: (() -> Void)?
@@ -122,6 +124,7 @@ final class BookEditing: DocumentHistory {
     /// is not known, is no book. What is open in the page is entered first, which makes a newer book.
     @discardableResult
     func edit(_ operations: [EditOperation], label: String? = nil, basedOn: BookRevision?, ifStale: EditRequest.StaleRule = .applyBeside) async -> Bool {
+        willEdit?(operations)
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false
@@ -151,6 +154,7 @@ final class BookEditing: DocumentHistory {
     /// Whatever came last is meant, also what the page enters just before.
     private func step(_ edit: EditRequest.Edit) {
         let seen = latest?.revision
+        willEdit?(nil)
         begin { [self] in
             guard await settlePage?() == nil else { return }
             await selecting(SheetSelection.afterStep) { await queue.request(EditRequest(basedOn: seen ?? BookRevision(id: ""), edit: edit, ifStale: .apply)) }
@@ -159,6 +163,7 @@ final class BookEditing: DocumentHistory {
     /// An edit that adds or takes away sheets. The window then goes to the one it is about.
     @discardableResult
     func editSheets(_ operations: [EditOperation], label: String, basedOn: BookRevision?, ifStale: EditRequest.StaleRule) async -> Bool {
+        willEdit?(operations)
         if let problem = await settlePage?() {
             refusals = (refusals.count + 1, problem)
             return false

@@ -69,7 +69,7 @@ import { visibleControls } from './controls';
 import { ElementEditorDialog } from './ElementEditor';
 import type { HostSurface } from './runtime-exports';
 import { documentEditorFor, editorTargetGone } from './editor-session';
-import { anchoredTarget, clickWithin, elementRect, hiddenOccurrence, inlinePlacement, presentationFor } from './inline-editors';
+import { anchoredTarget, clickWithin, editedPlace, elementRect, hiddenOccurrence, inlinePlacement, presentationFor } from './inline-editors';
 import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
@@ -2748,6 +2748,22 @@ export function App() {
       return layout ? [{ ...(side ? { page: side } : {}), layout, targets: inspectorTargets(geometry.targets, activeSheet.id, side)
         .map(({ edits, occurrence, order, owner }) => ({ edits, occurrence, order, ...(owner ? { owner: { type: owner.type, id: owner.id } } : {}) })) }] : [];
     }) } satisfies PageEvents['marks']) : undefined;
+  // The page draws no outline of its own there (live-editor.mjs), so that it is as thick at every zoom.
+  // A text that is typed can be higher than it was in the last render.
+  const [typedHeight, setTypedHeight] = useState(0);
+  const typesOnPage = embeddedMode && textInline && textShown;
+  useEffect(() => {
+    const box = typesOnPage && stage.current?.querySelector<HTMLElement>('.inline-text-editor');
+    if (!box) return setTypedHeight(0);
+    const observer = new ResizeObserver(() => setTypedHeight(box.offsetHeight));
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [typesOnPage, editing?.session]);
+  const editedAt = elementEditor?.spread ?? cropping?.spread ?? editing?.spread;
+  const editedKey = embeddedMode && selectedSheetId ? JSON.stringify({ spread: editedAt ?? selectedSheetId,
+    place: editedPlace(geometry, editedAt, elementEditor ? elementEditor === leavingEditor ? undefined : (elementEditor.kind === 'element' ? elementRect(geometry, elementEditor.spread, elementEditor.element, elementEditor.page) : inlineTarget)
+      : cropping ? (cropping.settling ? undefined : cropFrame)
+        : editTarget && { ...editTarget, height: Math.max(editTarget.height, typedHeight * (editSheet?.zoom ?? 1)) }) } satisfies PageEvents['edited']) : undefined;
   const shownSide = coverActive ? undefined : selectionSide;
   useEffect(() => {
     if (embeddedMode && selectedSheetId) window.__imageflowChannel?.event('selection', { spread: activeSheet?.id ?? selectedSheetId, ...(shownSide ? { page: shownSide } : {}) });
@@ -2755,6 +2771,7 @@ export function App() {
   useEffect(() => { if (error) api?.hostWindow?.notice(error, true); }, [error]);
   useEffect(() => { if (notice) api?.hostWindow?.notice(notice, false); }, [notice]);
   useEffect(() => { if (marksKey) window.__imageflowChannel?.event('marks', JSON.parse(marksKey)); }, [marksKey]);
+  useEffect(() => { if (editedKey) window.__imageflowChannel?.event('edited', JSON.parse(editedKey)); }, [editedKey]);
   // It lists the sheets itself too, but only the template knows their names. They are of the app's own revision of the book. The frame runs the template's code.
   const tellNames = (names: Record<string, string>, id: string) => {
     const book = current.current, revision = book?.id === id ? book.followed?.revision : undefined;

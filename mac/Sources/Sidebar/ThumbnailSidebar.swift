@@ -349,6 +349,8 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.sidebarOwner = self
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(tileClicked)
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.selectionHighlightStyle = .regular
@@ -490,6 +492,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
         } else {
             tableView.selectRowIndexes(rows, byExtendingSelection: false)
+            selectedAgain(row, before: selected)
         }
         return true
     }
@@ -688,9 +691,21 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             isSyncingSelection = true
             tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             isSyncingSelection = false
-            onSelect?(index)
         }
+        onSelect?(index)
     }
+
+    /// The table reports a selection that changes. A click on the tile that is selected already means its sheet too, which may be out of view.
+    @objc private func tileClicked() { selectedAgain(tableView.clickedRow, before: tableView.selectedBeforeClick) }
+    private func selectedAgain(_ row: Int, before: IndexSet) {
+        if items.indices.contains(row), before == IndexSet(integer: row), tableView.selectedRowIndexes == before { onSelect?(row) }
+    }
+
+    /// Whether the keys go to the list while the one tile that is selected is scrolled out of it.
+    var hasKeysForUnseenTile: Bool {
+        window?.firstResponder === tableView && !isGroup && tableView.selectedRow >= 0 && !tableView.rows(in: tableView.visibleRect).contains(tableView.selectedRow)
+    }
+    func showSelectedTile() { tableView.scrollRowToVisible(tableView.selectedRow) }
 
     // MARK: - Geometry
 
@@ -1545,6 +1560,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 private final class SidebarTableView: NSTableView {
     weak var sidebarOwner: ThumbnailSidebar?
     var lastMouseDownPoint: NSPoint = .zero
+    var selectedBeforeClick = IndexSet()
 
     /// A width change that still needs the row heights recached; consumed by `layout` below.
     private var widthChangedSinceLayout = false
@@ -1560,6 +1576,7 @@ private final class SidebarTableView: NSTableView {
 
     override func mouseDown(with event: NSEvent) {
         lastMouseDownPoint = convert(event.locationInWindow, from: nil)
+        selectedBeforeClick = selectedRowIndexes
         super.mouseDown(with: event)
     }
 

@@ -314,6 +314,45 @@ export async function checkEdits({ app, book, folder, check, until, work }) {
     assert.ok(JSON.stringify(sheetOf(after.saved, 'title')).includes('kept '));
     assert.notDeepEqual(after.saved, before);
   });
+  await check('edits: what the edit bar is about is outlined on the sheet, whatever its kind, until the bar goes', async () => {
+    const edited = async () => (await tell({ cmd: 'canvas' })).edited;
+    const outlined = (what, at) => until(what + ' is outlined', async () => {
+      const mark = await edited();
+      return mark && (!at || mark[0] <= at[0] && mark[1] <= at[1] && mark[0] + mark[2] >= at[0] && mark[1] + mark[3] >= at[1]) && mark;
+    }, 10);
+    const done = async what => {
+      await window.act('done');
+      await until('the bar goes', async () => await window.bar() === 'none', 10);
+      await until('nothing is outlined after ' + what, async () => await edited() === null, 5);
+    };
+    const { ids } = await window.settled();
+    if (ids.includes('title')) {
+      await window.select(ids.indexOf('title'));
+      assert.equal(await edited(), null);
+      await window.click(0.73, 0.83);
+      await outlined('a text that is typed', [0.73, 0.83]);
+      await done('typing');
+    }
+    const photo = await window.findPhoto();
+    await window.click(...photo.place);
+    const mark = await outlined('a photo', photo.place);
+    // The page's own frame of it, whose outline is not drawn here.
+    const frame = await window.evaluate(`(() => { const at = document.querySelector('.crop-window').getBoundingClientRect();
+      const part = (from, to, size) => [Math.max(0, from / size), Math.min(1, to / size)], [x, right] = part(at.left, at.right, innerWidth), [y, bottom] = part(at.top, at.bottom, innerHeight);
+      return JSON.stringify([x, y, right - x, bottom - y]); })()`);
+    // A box on one page of a sheet of two ends at the fold, in the outline.
+    for (const side of [0, 1, 3]) assert.ok(Math.abs(mark[side] - frame[side]) < 0.02 || side === 0 && Math.abs(mark[0] - 0.5) < 0.001, JSON.stringify({ mark, frame }));
+    await done('a photo');
+    // A box of text, from its row in the Inspector: it opens with its settings, not for typing.
+    const text = await window.find(async (sheet, id) => {
+      const row = (await window.inspector('state')).contents.find(item => item.kind === 'text' && item.value);
+      return row && { sheet, id, row: row.id };
+    }).catch(() => undefined);
+    if (!text) return console.log('     (no box of text in this book)');
+    await window.inspector('selectContent', { id: text.row });
+    await outlined('a box of text');
+    await done('a box of text');
+  });
   await check('edits: another layout', async () => {
     const one = await window.findLayout(), before = await project();
     const after = await edit('layout', () => window.layouts('switch', { definition: one.definition }));

@@ -364,16 +364,22 @@ static NSString *IFFrameProcess(cef_frame_t *frame) {
 
 #pragma mark Editing commands (Edit menu)
 
-- (void)cut:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->cut(frame); }]; }
+- (void)willInput {
+  void (^input)(void) = IFBoxForView(self).notices.input;
+  if (input) input();
+}
+
+- (void)cut:(id)sender { [self willInput]; [self withFocusedFrame:^(cef_frame_t *frame) { frame->cut(frame); }]; }
 - (void)copy:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->copy(frame); }]; }
-- (void)paste:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->paste(frame); }]; }
+- (void)paste:(id)sender { [self willInput]; [self withFocusedFrame:^(cef_frame_t *frame) { frame->paste(frame); }]; }
 - (void)pasteAsPlainText:(id)sender {
+  [self willInput];
   [self withFocusedFrame:^(cef_frame_t *frame) { frame->paste_and_match_style(frame); }];
 }
-- (void)delete:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->del(frame); }]; }
+- (void)delete:(id)sender { [self willInput]; [self withFocusedFrame:^(cef_frame_t *frame) { frame->del(frame); }]; }
 - (void)selectAll:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->select_all(frame); }]; }
-- (void)undo:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->undo(frame); }]; }
-- (void)redo:(id)sender { [self withFocusedFrame:^(cef_frame_t *frame) { frame->redo(frame); }]; }
+- (void)undo:(id)sender { [self willInput]; [self withFocusedFrame:^(cef_frame_t *frame) { frame->undo(frame); }]; }
+- (void)redo:(id)sender { [self willInput]; [self withFocusedFrame:^(cef_frame_t *frame) { frame->redo(frame); }]; }
 
 #pragma mark Keys
 
@@ -396,6 +402,7 @@ static NSString *IFFrameProcess(cef_frame_t *frame) {
 - (void)keyDown:(NSEvent *)event {
   IFTextInput *state = self.input;
   if (state.handlingKeyDown) return;  // An input method re-sending the event to us.
+  [self willInput];
   const BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
   const BOOL wasMarked = state.markedText != nil;
   state.handlingKeyDown = YES;
@@ -539,6 +546,7 @@ static NSString *IFFrameProcess(cef_frame_t *frame) {
 }
 
 - (void)setMarkedText:(id)value selectedRange:(NSRange)selected replacementRange:(NSRange)replacement {
+  [self willInput];
   IFTextInput *state = self.input;
   NSString *string = IFPlainString(value);
   const BOOL begins = !state.markedText;
@@ -585,6 +593,7 @@ static NSString *IFFrameProcess(cef_frame_t *frame) {
 }
 
 - (void)insertText:(id)value replacementRange:(NSRange)replacement {
+  [self willInput];
   IFTextInput *state = self.input;
   NSString *string = IFPlainString(value);
   [self clearMarkedText];

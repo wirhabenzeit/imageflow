@@ -959,6 +959,8 @@ The rows, their labels, what may be done to each, the choices of *Change Layout*
 - **Guides** (View → Show Guides, off in a new window): bleed, safe area, and on the cover the spine and flaps. The page works them out from the template's format with the geometry the Electron app draws them with
   (`src/canvas-guides.ts`) and hands them to the app (`canvasInfo`), which draws them over the previews and the live editor alike.
 - **Hover** outlines the sheet, page and box under the pointer, but for the selected sheet, which its editor marks itself. The boxes are those kept with each picture.
+- **What the edit bar is about** has an outline in the accent colour with a white line beside it, 2 points thick at every zoom, for as long as its editor is open: a box, an element or
+  a text. The page says where it is (event `edited`) and draws none itself here; the outline of the sheet and of the page fades meanwhile.
 - **Canvas Layout** is one column or a grid of 1–4 (`SheetLayout`, pure); in a grid the up and down arrows go by rows. **Show Cover** hides the cover on the canvas only; choosing it in the list shows it again.
   Both are kept: the layout for all windows, the hidden cover by the book's path. A book of only a cover shows it.
 - **Space-drag** moves a canvas that is zoomed in, unless text is being typed.
@@ -2306,7 +2308,15 @@ placeholder.
 - The sidebar is 180–340 pt wide and the Inspector 240–360 pt, with at least 400 pt between them for the canvas.
   ⌃⌘S toggles the sidebar and ⌥⌘I the Inspector, each at the width it had; dragging an edge well past the minimum
   hides it too. ⌘1 focuses the sidebar. The rail of either (88 pt, pictures alone) is chosen in the View menu or by a
-  long press of its button in the toolbar, never by dragging.
+  long press of its button in the toolbar, never by dragging. The sidebar's button is over the sidebar while that is
+  expanded, and at the leading end of the toolbar while it is hidden or a rail, which is no wider than the window's own
+  three buttons. The Inspector's is at the trailing end.
+- A scroll of the canvas never selects a sheet: a click, the list and the keys do. The live editor stays on the selected sheet, also out of view; its edit bar
+  is hidden until the sheet is back, unless one of its fields has the keyboard. Nothing changes a sheet that the user cannot see: whatever acts on the
+  selected one first brings it into view (`BookWindowController.revealSelection`, which says what counts as in view). Delete, and any key for an open photo or element, only does that the first time;
+  what is typed or pasted into an open text shows the sheet at once and goes in; a command, a setting or a click on the selected tile of the list shows it as it is carried out.
+- The sidebar, the Inspector and the assets slide as they open, close or change their mode, all three for 0.25 s
+  (`PanelMotion`); not with Reduce Motion, nor in the checks, which read the layout right after. The live sheet follows each step.
 - A control of the sidebar, the Inspector or the edit bar keeps what is being entered (`SettingState`), whatever the
   book gets meanwhile: a text is committed on Return or as its field loses the focus, a slider as it is let go of, a
   colour and a date once the user pauses.

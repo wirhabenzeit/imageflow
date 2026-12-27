@@ -54,6 +54,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var isDraggingInList = false { didSet { sync?.lookAtWork() } }
     /// The sync of the book.
     weak var sync: DocumentSync?
+    /// Where on its sheet the box, element or text is that the page's open editor edits.
+    private(set) var pageEdited: PageEdited?
     /// The book on the whole screen, while it is shown there.
     var bookPresentation: BookPresentation?
     func syncChanged() { chromeChanged() }
@@ -71,6 +73,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// small window shortens the strip and not the strip the window.
     private var assetStripHeight: NSLayoutConstraint!
     private var assetStripWanted: NSLayoutConstraint!
+    /// Zero, or how far the strip is below the column's bottom while it slides in or out.
+    private var assetStripBottom: NSLayoutConstraint!
+    /// Counts the strip's changes of mode, so that the end of a slide which another one has replaced does nothing.
+    private var assetStripMoves = 0
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
     private let assetStripEdge = PanelEdgeView()
     /// While the strip's edge is dragged: its height before.
@@ -171,8 +177,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         set { coordinator.setRequested(newValue) }
     }
     private var started = 0.0
-    private var settling: DispatchWorkItem?
-    private var lastSelection = 0.0
     private var wheelMonitor: Any?
     private var pinchMonitor: Any?
     /// Whether the trackpad pinch in progress began over the editor, latched for the whole gesture
@@ -255,6 +259,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         assetStripWanted.priority = NSLayoutConstraint.Priority(480)
+        assetStripBottom = assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor)
         NSLayoutConstraint.activate([
             canvas.topAnchor.constraint(equalTo: canvasColumn.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
@@ -263,7 +268,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
             assetStrip.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             assetStrip.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
-            assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor),
+            assetStripBottom,
             assetStripWanted,
             assetStrip.heightAnchor.constraint(lessThanOrEqualTo: canvasColumn.heightAnchor, multiplier: 0.5),
 
@@ -289,7 +294,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
     func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
-        guard let browser, browser.alphaValue >= 0.5, pending == nil else { return }
+        guard pageToCommand() != nil else { return }
         // What it changed comes back as the bar's next state.
         editBarActions?.perform(name, payload)
     }
@@ -306,10 +311,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.pageEditing = editing.active ? editing : nil
             self?.applyEditBar()
         }
+        next.observe(PageEventEdited.self) { [weak self] edited in
+            self?.pageEdited = edited.place == nil ? nil : edited
+            self?.showEditedBox()
+        }
         next.observe(PageEventPending.self) { [weak self] pending in self?.pageHasEdits = pending.active }
         next.observe(PageEventPlaces.self) { [weak self] in self?.livePlaces[$0.spread] = $0 }
         next.observe(PageEventCarrying.self) { [weak self] in self?.carrying($0) }
         next.observe(PageEventTyping.self) { [weak self] typing in self?.pageTyping = typing.active }
+        // Unlike a key that is held back, what is typed is meant for the open text: the sheet is there at once, and nothing of it is lost.
+        next.onInput = { [weak self] in if self?.pageTyping == true { self?.revealSelection(animated: false) } }
         self.editing.connect(next)
         connectPage(next)
         next.answer(AppAsksShowMenu.self) { [weak self] ask in
@@ -328,6 +339,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
             self.pageBar = nil
             self.pageEditing = nil
+            self.pageEdited = nil
             self.pageTyping = false
             self.pageHasEdits = false
             self.hideEditBar()
@@ -367,6 +379,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editBarActions = nil
         pageBar = nil
         pageEditing = nil
+        pageEdited = nil
         pageTyping = false
         pageHasEdits = false
     }
@@ -392,6 +405,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             inspector?.updateEditBarState(.none)
         }
         reportEditing(false)
+        showEditedBox()
+    }
+
+    /// Outlines what the open editor of the live sheet edits.
+    private func showEditedBox() {
+        let sheet = active.flatMap { index in sidebar.state?.ids.indices.contains(index) == true && sidebar.state?.ids[index] == pageEdited?.spread ? index : nil }
+        guard editBarFollows, let browser, browser.alphaValue >= 0.5, let sheet, let place = pageEdited?.place else { return canvas.document.edited = nil }
+        canvas.document.edited = .init(sheet: sheet, box: CGRect(x: place.x, y: place.y, width: place.width, height: place.height))
     }
 
     /// The page gets the keys back from a field of the bar that goes.
@@ -422,6 +443,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard editBarFollows else { return }
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else { return hideEditBar() }
         reportEditing(pageEditing != nil)
+        showEditedBox()
         guard let next = pageBar, next.version > editBarVersion else { return }
         editBarVersion = next.version
         let wasText = editBarState.kind == .text
@@ -505,6 +527,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // In this order when both change: never two at once.
         if assetsMode == .expanded { assetStripHeight.isActive = false; assetStripWanted.isActive = true }
         else { assetStripWanted.isActive = false; assetStripHeight.isActive = true }
+        assetStripBottom.constant = 0
     }
 
     /// Remove from Book (C-12, C-13): what is placed is confirmed first, then an edit removes the entries
@@ -587,6 +610,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             NSSound.beep()
             return
         }
+        revealSelection()
         let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
         page.send(PageAsksPlaceSources(keys: keys), mustGo: true) { result in
             if case .success(let reply) = result, !reply.ok { NSSound.beep() }
@@ -974,8 +998,61 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
     private var viewportChrome: ViewportChrome?
 
-    /// A scroll that moves the edited sheet entirely out of view selects the sheet at the viewport centre, but never
-    /// right after a click (focusing a sheet moves the viewport too).
+    /// Whether the selected sheet was in view after the last scroll or zoom. A resize that moves it out does not count.
+    private var selectionInView = true
+    private var lastViewport: (size: CGSize, bounds: CGRect) = (.zero, .zero)
+    /// The key that `holdsBack` took last: what it repeats while it is held down is taken as well.
+    private var heldBackKey: UInt16?
+
+    /// Whether so much of the selected sheet is in view that a change of it would be seen: a quarter of it, or of what the window can show of it.
+    var isSelectionVisible: Bool {
+        let frames = canvas.document.sheetFrames, view = canvas.uncoveredRect
+        guard frames.indices.contains(requested) else { return false }
+        let sheet = frames[requested], shown = view.intersection(sheet)
+        return !shown.isNull && shown.width * shown.height * 4 >= min(sheet.width, view.width) * min(sheet.height, view.height)
+    }
+
+    /// Nothing changes a sheet that the user cannot see: what acts on the selected one brings it into view first. Every way to it goes through one of
+    /// `holdsBack` (keys that are not typed into a text), `PageChannel.onInput` (all that is), `BookEditing.willEdit` (the app's own edits) and
+    /// `pageToCommand` (what the panels ask of the page). Returns whether the sheet was out of view, and comes.
+    @discardableResult
+    func revealSelection(animated: Bool = true) -> Bool {
+        let document = canvas.document, frames = document.sheetFrames
+        guard frames.indices.contains(requested), !isSelectionVisible else { return false }
+        // Begun again with every key that repeats, the scroll would never get anywhere.
+        if animated, document.isAnimatingScroll { return true }
+        document.stopScroll()
+        return document.ensureRectVisible(frames[requested], padding: 10, whole: true, animated: animated)
+    }
+
+    /// Whether a key goes no further because it would act on the selected sheet while that is out of view, as Delete does, and every key of an open
+    /// photo or element. It only shows the sheet; pressed again, it acts. What is typed into an open text is not held back (`onInput`).
+    func holdsBack(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.window === window else { return false }
+        if event.isARepeat, event.keyCode == heldBackKey { return true }
+        heldBackKey = nil
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
+        let isDelete = [.delete, .deleteForward, .backspace].contains(event.specialKey)
+        if let browser, (window.firstResponder as? NSView)?.isDescendant(of: browser) == true {
+            guard !pageTyping, pageHasEditor || isDelete, revealSelection() else { return false }
+        } else {
+            // In the list the tile is enough to see.
+            guard isDelete, sidebar.list.hasKeysForUnseenTile, !isSelectionVisible else { return false }
+            sidebar.list.showSelectedTile()
+            revealSelection()
+        }
+        heldBackKey = event.keyCode
+        return true
+    }
+
+    /// The page, for something the panels ask of the sheet that is open in it. Nil while none is.
+    func pageToCommand() -> PageChannel? {
+        guard !coordinator.isClosing, let page, let browser, browser.alphaValue >= 0.5, pending == nil else { return nil }
+        revealSelection()
+        return page
+    }
+
+    /// A scroll never selects a sheet: a click, the list and the keys do. The live editor stays on its sheet, also out of view.
     private func viewportChanged() {
         placeBrowser()
         editBar.availableWidth = canvas.frame.width - 24
@@ -985,32 +1062,21 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             viewportChrome = shown
             refreshChrome()
         }
-        settling?.cancel()
-        let task = DispatchWorkItem { [weak self] in
-            guard let self, !self.canvas.document.isAnimatingScroll, ProcessInfo.processInfo.systemUptime - self.lastSelection > 0.4 else { return }
-            let visible = self.canvas.documentVisibleRect
-            let frames = self.canvas.document.sheetFrames
-            if frames.indices.contains(self.requested), frames[self.requested].intersects(visible) { return }
-            guard let index = frames.firstIndex(where: { $0.minY <= visible.midY && $0.maxY >= visible.midY }) else { return }
-            if index != self.requested { self.select(index) }
-        }
-        settling = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: task)
+        let viewport = (size: canvas.contentView.frame.size, bounds: canvas.contentView.bounds), isVisible = isSelectionVisible
+        if viewport.size == lastViewport.size, viewport.bounds != lastViewport.bounds { selectionInView = isVisible }
+        lastViewport = viewport
+        // While it has the keys the bar stays: hidden, it would lose them, and with them what is typed next.
+        editBar.isAway = !isVisible && !editBar.hasKeys
     }
 
-    func cancelSettling() { settling?.cancel() }
-
-    /// A panel changed its mode or size: lay the window out, keep the edited sheet in view, and let the live
-    /// editor follow. The canvas's resize can carry the selected sheet out of the viewport, and the settle that
-    /// follows a scroll would then select whichever sheet is at the centre: a panel change never selects.
+    /// A panel changed its mode or size: lay the window out, keep the edited sheet in view if it was, and let the live
+    /// editor follow. One that was scrolled out of view stays there.
     /// While the strip's edge is dragged the canvas stays where it was scrolled to, also when the edited sheet leaves it: jumping back
     /// to that sheet in the middle of a drag would lose the place.
     func panelsResized() {
         window.contentView?.layoutSubtreeIfNeeded()
-        lastSelection = ProcessInfo.processInfo.systemUptime
-        settling?.cancel()
         let frames = canvas.document.sheetFrames
-        if assetStripBeforeDrag == nil, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
+        if assetStripBeforeDrag == nil, selectionInView, frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
             _ = canvas.document.ensureRectVisible(frames[requested], padding: 10)
         }
         placeBrowser()
@@ -1019,8 +1085,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // MARK: - Editor handoff
 
     func select(_ index: Int) {
-        settling?.cancel()
-        lastSelection = ProcessInfo.processInfo.systemUptime
         if index != coordinator.requested {
             forgetQueued()
             abandonLayoutPreviewBatch()
@@ -1031,6 +1095,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let effects = coordinator.select(index)
         if coordinator.requested == index {
             if canvas.document.selection != index { canvas.document.selection = index }
+            selectionInView = isSelectionVisible
+            editBar.isAway = !selectionInView && !editBar.hasKeys
             sidebar.sync()
             showPageOutline()
         }
@@ -1182,6 +1248,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 requested = live
                 if canvas.document.selection != live { canvas.document.selection = live }
                 sidebar.sync()
+                revealSelection()
             }
             perform(coordinator.fail(command, message: failure.message))
             return nil
@@ -1364,12 +1431,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Hides the strip, or brings a hidden one back in its last visible mode.
     @objc func toggleAssetStrip() {
-        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden)
+        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden, animated: true)
     }
 
     @objc func chooseAssetsMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
-        setAssetsMode(mode)
+        setAssetsMode(mode, animated: true)
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -1434,20 +1501,62 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
-    /// Only the canvas gives up the room for it.
-    func setAssetsMode(_ mode: PanelMode) {
+    /// Only the canvas gives up the room for it. `animated` slides it as the side panels do (`PanelMotion`).
+    func setAssetsMode(_ mode: PanelMode, animated: Bool = false) {
+        let shown = assetStrip.isHidden ? 0 : max(0, assetStrip.frame.height - assetStripBottom.constant)
+        let isSliding = animated && mode != assetsMode && PanelMotion.isOn(in: window)
         if mode != .hidden { assetsLastVisibleMode = mode }
         assetsMode = mode
-        assetStrip.isHidden = mode == .hidden
-        assetStrip.compact = mode == .compact
-        placeAssetStrip()
+        assetStripMoves += 1
+        if mode != .hidden || !isSliding { assetStrip.isHidden = mode == .hidden }
+        // One that slides out keeps its look until it is gone.
+        if mode != .hidden || !isSliding { assetStrip.compact = mode == .compact }
         // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
         if mode == .hidden, let responder = window.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
             window.makeFirstResponder(canvas)
         }
         PanelPreferences.save("assets", mode: mode)
-        panelsResized()
+        if isSliding { slideAssetStrip(from: shown) } else { settleAssetStrip() }
         refreshChrome()
+    }
+
+    private func settleAssetStrip() {
+        // A slide on its way would go on over what is set here.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            assetStripHeight.animator().constant = assetStripHeight.constant
+            assetStripBottom.animator().constant = 0
+        }
+        canvasColumn.clipsToBounds = false
+        placeAssetStrip()
+        panelsResized()
+    }
+
+    /// Slides the strip from `shown` points above the column's bottom to its place in the new mode. It has its new height at once and
+    /// moves as a whole, so that its tiles are not laid out with every step; only one that gets lower shrinks. The canvas follows
+    /// each step as it follows a resize of the window.
+    private func slideAssetStrip(from shown: CGFloat) {
+        let move = assetStripMoves
+        let height = assetsMode == .hidden ? max(shown, assetStrip.frame.height) : min(assetStrip.preferredHeight, (canvasColumn.bounds.height / 2).rounded(.down))
+        canvasColumn.clipsToBounds = true
+        assetStripWanted.isActive = false
+        assetStripHeight.constant = max(height, shown)
+        assetStripBottom.constant = max(height, shown) - shown
+        assetStripHeight.isActive = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PanelMotion.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            assetStripHeight.animator().constant = height
+            assetStripBottom.animator().constant = assetsMode == .hidden ? height : 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.assetStripMoves == move else { return }
+                self.assetStrip.isHidden = self.assetsMode == .hidden
+                self.assetStrip.compact = self.assetsMode == .compact
+                self.settleAssetStrip()
+            }
+        }
     }
 
     /// A drag of the strip's top edge to `extent` above the column's bottom: the strip follows it down to its least height, and
@@ -1659,7 +1768,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editing.end()
         previewsDue?.cancel()
         assetsDue?.cancel()
-        settling?.cancel()
         closePageChannel()
         close()
         if let browser { engine.closeEditorView(browser) }

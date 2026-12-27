@@ -51,7 +51,19 @@ final class SheetDocumentView: NSView {
     var fallbackImage: ((UUID) -> CGImage?)?
     /// What would get what is dragged over the canvas (CanvasDrops.swift).
     var drop: DropHighlight? { didSet { if oldValue != drop || drop != nil { showDrop() } } }
-    var dropOutline: DropOutlineView?
+    var dropOutline: BoxOutlineView?
+    /// What the open editor edits: its outline is the stronger one while it is there.
+    var edited: DropHighlight? {
+        didSet {
+            guard oldValue != edited else { return }
+            showEdited()
+            pageOutlineView?.isBehind = isEditingBox
+            orderOverlays()
+            if (oldValue?.box == nil) != (edited?.box == nil) { needsDisplay = true }
+        }
+    }
+    var editedOutline: BoxOutlineView?
+    var isEditingBox: Bool { editedOutline?.isHidden == false }
     /// The page of the selected sheet that is meant.
     var pageOutline: PageOutline? {
         didSet {
@@ -482,7 +494,7 @@ final class SheetDocumentView: NSView {
             if index == selection, frame.width > 0, pageOutline?.isSplit != true || pageOutlineView?.isHidden != false {
                 let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
                 path.lineWidth = 3
-                NSColor.controlAccentColor.setStroke()
+                NSColor.controlAccentColor.withAlphaComponent(isEditingBox ? PageOutlineView.behind : 1).setStroke()
                 path.stroke()
             }
         }

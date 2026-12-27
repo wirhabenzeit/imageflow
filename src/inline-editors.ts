@@ -58,6 +58,17 @@ export function inlinePlacement(geometry: BookGeometry | undefined, open: OpenEd
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, zoom };
 }
 
+/** Where on its sheet something being edited is, in parts of the sheet's size: what of it is on the sheet, or on its own page of a sheet of two. */
+export function editedPlace(geometry: BookGeometry | undefined, spread: string | undefined,
+  rect: { x: number; y: number; width: number; height: number; page?: Target['page']; hidden?: boolean } | undefined) {
+  const sheet = geometry?.sheets.find((item) => item.spread === spread);
+  if (!sheet?.width || !sheet.height || !rect || rect.hidden) return undefined;
+  const from = rect.page === 'right' ? 0.5 : 0, to = rect.page === 'left' ? 0.5 : 1;
+  const x = Math.max(from, (rect.x - sheet.x) / sheet.width), y = Math.max(0, (rect.y - sheet.y) / sheet.height);
+  const width = Math.min(to, (rect.x + rect.width - sheet.x) / sheet.width) - x, height = Math.min(1, (rect.y + rect.height - sheet.y) / sheet.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : undefined;
+}
+
 /** The occurrence whose artwork the book view hides while the inline editor shows in its place. */
 export function hiddenOccurrence(open: OpenEditor, target?: Target): InlineEditing | undefined {
   if (open.presentation !== 'inline') return undefined;

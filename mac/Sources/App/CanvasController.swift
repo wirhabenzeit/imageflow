@@ -41,7 +41,9 @@ final class CanvasController: NSObject, NSMenuItemValidation {
         canvas.document.boxUnder = { [weak self] in self?.box(of: $0, at: $1) }
         canvas.document.isSplit = { [weak self] in self?.pages(of: $0).split ?? false }
         monitors = [
-            NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in self?.space(event) == true ? nil : event },
+            NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+                self?.space(event) == true || self?.book.holdsBack(event) == true ? nil : event
+            },
             NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
                 if self?.pan(event) == true { return nil }
                 self?.chooseAlone(event)

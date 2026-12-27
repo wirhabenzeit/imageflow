@@ -59,6 +59,8 @@ final class PageChannel {
 
     /// The page connected, or the one that was is gone.
     var onChange: ((_ connected: Bool) -> Void)?
+    /// The user types, or a command of the Edit menu, an input method or dictation is about to change what is typed. Called before the page has it.
+    var onInput: (() -> Void)?
     /// Called before a request goes, for a sender that holds something back which the request must not overtake.
     var beforeRequest: (() -> Void)?
 

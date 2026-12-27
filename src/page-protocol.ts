@@ -193,6 +193,9 @@ export const pageEvents = {
   /** The page of the open sheet that is selected, on a sheet of two pages: the panels are about that one. */
   selection: named('PageSelected', z.object({ spread: string, page: page.optional() })),
   marks: pageMarks,
+  /** Where on its sheet the box, element or text is that the open editor edits, in parts of the sheet's size; no place while none is open
+   * or it is not on the page. The native app draws its outline. */
+  edited: named('PageEdited', z.object({ spread: string, place: named('PageEditedPlace', z.object({ x: number, y: number, width: number, height: number })).optional() })),
   /** Those of the sheet the page shows, or is about to. */
   places: sheetPlaces,
   /** The photo or text that the user is dragging out of its box, for a drag that leaves the page. */

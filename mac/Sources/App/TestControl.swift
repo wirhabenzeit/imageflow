@@ -703,7 +703,7 @@ final class TestControl {
                "label": book.windowToolbar.testState.first { $0["id"] as? String == "zoom" }?["value"] as? String ?? ""])
     }
 
-    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"click"|"pan"}`: what the canvas shows over and around its sheets.
+    /// `{"cmd":"canvas","op":"state"|"hover"|"menu"|"click"|"press"|"pan"}`: what the canvas shows over and around its sheets.
     private func canvasShows(_ command: [String: Any], _ book: BookWindowController) {
         let canvas = book.canvas, document = canvas.document, shows = book.canvasShows
         func numbers(_ rect: CGRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height] }
@@ -715,7 +715,19 @@ final class TestControl {
         }
         switch command["op"] as? String {
         case "hover": document.hover(at: point())
+        case "scroll":
+            // As the wheel does: the clip view moves, and the selection stays.
+            guard document.sheetFrames.indices.contains(sheet) else { return reply(["error": "no sheet"]) }
+            canvas.contentView.scroll(to: CGPoint(x: canvas.contentView.bounds.minX, y: document.sheetFrames[sheet].minY))
+            canvas.reflectScrolledClipView(canvas.contentView)
         case "key": _ = book.step(command["key"] as? String ?? "")
+        case "press":
+            // A key by the way of real events, past what takes some of them before any view.
+            guard let code = command["code"] as? Int, let characters = command["characters"] as? String else { return reply(["error": "press needs code and characters"]) }
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                                 context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code)).map(NSApp.sendEvent)
+            }
         case "menu":
             guard let menu = document.onMenu?(sheet) else { return reply(["titles": [String]()]) }
             if let title = command["press"] as? String {
@@ -758,10 +770,18 @@ final class TestControl {
             ["sheet": index, "frame": numbers(view.frame), "kinds": view.guides.map(\.kind.rawValue)] as [String: Any]
         }
         let topmost = document.subviews.last
+        // In parts of the live sheet's size, as the page gives it.
+        let edited = document.editedOutline.flatMap { view -> [Double]? in
+            guard !view.isHidden, document.sheetFrames.indices.contains(book.requested) else { return nil }
+            let sheet = document.sheetFrames[book.requested], outset = BoxOutlineView.editedOutset / canvas.magnification, box = view.frame.insetBy(dx: outset, dy: outset)
+            return [(box.minX - sheet.minX) / sheet.width, (box.minY - sheet.minY) / sheet.height, box.width / sheet.width, box.height / sheet.height]
+        }
+        let responder = book.window.firstResponder as? NSView
+        let keys = [("page", book.browser), ("bar", book.editBar), ("list", book.sidebar.list)].first { responder?.isDescendant(of: $0.1 ?? NSView()) == true }?.0 ?? String(describing: type(of: book.window.firstResponder))
         reply(["columns": document.columns, "grid": shows.isGrid, "cover": shows.showsCover, "guides": document.showsGuides,
                "frames": document.sheetFrames.map(numbers), "selected": book.requested, "ids": book.sidebar.state?.ids ?? [],
                "captions": document.captions.map { ["title": $0.title, "mark": $0.mark?.rawValue ?? "", "symbol": $0.symbolName ?? ""] },
-               "shown": overlays, "hover": hover ?? NSNull(), "width": document.bounds.width,
+               "shown": overlays, "hover": hover ?? NSNull(), "edited": edited ?? NSNull(), "inView": book.isSelectionVisible, "bar": !book.editBar.isHidden, "typing": book.pageTyping, "keys": keys, "width": document.bounds.width,
                "guidesOnTop": document.guideViews.values.contains { $0 === topmost }])
     }
 
