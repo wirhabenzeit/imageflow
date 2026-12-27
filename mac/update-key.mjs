@@ -36,6 +36,12 @@ export function updatePublicKey(configuration, env = process.env, own = releaseP
   publicObject(key);
   return key;
 }
+/** Takes the private key out of the environment, which every program that is started from here inherits. For `updatePrivateKey` and `signUpdate`. */
+export function takePrivateKey(env = process.env) {
+  const { SPARKLE_ED_PRIVATE_KEY } = env;
+  delete env.SPARKLE_ED_PRIVATE_KEY;
+  return { SPARKLE_ED_PRIVATE_KEY };
+}
 /** The key in SPARKLE_ED_PRIVATE_KEY: what `generate_keys -x` writes, base64 of the 32 bytes of the seed. */
 export function updatePrivateKey(env = process.env) {
   if (!env.SPARKLE_ED_PRIVATE_KEY?.trim()) throw new Error('SPARKLE_ED_PRIVATE_KEY is required: without its signature, no app installs the update (docs/development/native-release.md, The key of the updates).');

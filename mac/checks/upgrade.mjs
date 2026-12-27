@@ -117,9 +117,33 @@ try {
   assert.match(appLog(), /not the version that the feed names/);
   ok('refused after Sparkle accepted it: another version than the feed names');
 
+  // Sparkle's helper ends while the app still looks into the archive: what comes of that look must not stand in the way of the next check.
+  const helper = async () => (await run('ps', ['-axo', 'pid=,command='], { maxBuffer: 1 << 26 })).stdout.split('\n').filter((line) => line.includes('/Autoupdate') && line.includes(id)).map((line) => Number(/^\s*(\d+)/.exec(line)[1]));
+  await writeFile(report + '.hold', '');
+  [feed, asked] = [{ channel: 'beta', release: release() }, []];
+  await updates({ press: 'Check Now' });
+  await app.until('the helper runs', async () => (await helper()).length);
+  // It has unpacked the archive by then and waits for the app's answer.
+  await sleep(5000);
+  assert.match((await updates()).phase, /^downloading/);
+  for (const pid of await helper()) process.kill(pid, 'SIGKILL');
+  await app.until('it failed', async () => (await updates()).phase.startsWith('failed'));
+  await rm(report + '.hold');
+  await sleep(3000);
+  assert.match((await updates()).phase, /^failed/);
+  ok('the helper of Sparkle was killed during the check of the archive, which is no update');
   await look('the update', { release: release() }, /^ready/, { downloads: true });
   assert.equal((await updates()).notice, true);
   await app.ask({ cmd: 'edit', append: 'before the update' });
+  // While a sheet is open AppKit does not quit, and says so to nobody.
+  assert.equal((await app.ask({ cmd: 'menu', path: ['File', 'Revert To', 'Last Opened…'] })).enabled, true);
+  await app.until('the question', async () => (await app.document()).sheets.length);
+  await updates({ press: 'Restart to Update' });
+  await sleep(1000);
+  assert.ok(!app.ended && (await updates()).phase.startsWith('ready'));
+  await app.ask({ cmd: 'press', title: 'Cancel' });
+  await app.until('no question', async () => !(await app.document()).sheets.length);
+  ok('Restart to Update did nothing while a question was open');
   const process1 = app.child.pid;
   await updates({ press: 'Restart to Update' });
   for (const end = Date.now() + 40_000; !app.ended;) { assert.ok(Date.now() < end, 'The app did not quit\n' + words()); await sleep(50); }

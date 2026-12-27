@@ -22,6 +22,9 @@ struct UpdateFixture: Decodable {
         fatalError("The check's app could not start itself again")
     }
 
+    /// Keeps the app's own check of an archive from ending while the file `<state>.hold` is there.
+    func holdVerification() async { while FileManager.default.fileExists(atPath: state + ".hold") { try? await Task.sleep(for: .milliseconds(100)) } }
+
     /// Says to the check, again and again, which app runs and how its update goes: an app that Sparkle has opened has nobody at its standard input.
     @MainActor func report(_ state: UpdatesState) {
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in

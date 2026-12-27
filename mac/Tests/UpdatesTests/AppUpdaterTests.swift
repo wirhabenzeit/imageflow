@@ -19,11 +19,11 @@ final class AppUpdaterTests: XCTestCase {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/update-feed.json")
         return try! UpdateRelease((JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any])["release"])
     }()
-    private var installer = Installer(), asked: [UpdateChannel] = [], quits = 0, answer: Result<UpdateFeed.Choice, any Error> = .success(.current)
+    private var installer = Installer(), asked: [UpdateChannel] = [], quits = 0, goesOn: (@MainActor () -> Void)?, answer: Result<UpdateFeed.Choice, any Error> = .success(.current)
     private func updater(automatic: Bool = false, interval: TimeInterval = 3600) -> AppUpdater {
         let state = UpdatesState()
         state.isAutomatic = automatic
-        return AppUpdater(state: state, installer: installer, interval: interval, quit: { self.quits += 1 }) { self.asked.append($0); return try self.answer.get() }
+        return AppUpdater(state: state, installer: installer, interval: interval, quit: { self.quits += 1; self.goesOn = $0 }) { self.asked.append($0); return try self.answer.get() }
     }
     private func until(_ what: String, _ isTrue: () -> Bool) async {
         for _ in 0..<500 where !isTrue() { try? await Task.sleep(for: .milliseconds(10)) }
@@ -73,7 +73,6 @@ final class AppUpdaterTests: XCTestCase {
         updater.check()
         XCTAssertEqual(asked.count, 1, "nothing is looked for while one is ready")
         updater.restart()
-        updater.restart()
         XCTAssertEqual([quits, installer.installed], [1, 0])
         XCTAssertTrue(updater.holdsQuit)
         // The user chose Cancel for a book that is not saved.
@@ -82,6 +81,24 @@ final class AppUpdaterTests: XCTestCase {
         updater.restart()
         await updater.finishQuit()
         XCTAssertEqual([quits, installer.installed], [2, 1])
+    }
+
+    /// AppKit does not quit while a sheet is open, and tells nobody.
+    func testAQuitThatDidNotBeginCanBeAskedForAgainAndIsForgottenAfterwards() async {
+        answer = .success(.update(release))
+        let updater = updater()
+        updater.settle(nil)
+        updater.check()
+        await until("ready") { updater.state.isReady }
+        updater.restart()
+        updater.restart()
+        XCTAssertEqual(quits, 2, "the button is not dead")
+        goesOn?()
+        XCTAssertFalse(updater.isRestarting)
+        XCTAssertTrue(updater.state.isReady)
+        // An ordinary quit later does not open the app again.
+        await updater.finishQuit()
+        XCTAssertEqual(installer.installed, 0)
     }
 
     func testAnOrdinaryQuitDoesNotOpenTheAppAgainAndWaitsForAVerification() async {

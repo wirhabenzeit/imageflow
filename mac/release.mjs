@@ -15,9 +15,11 @@ import { nativeMacArtifactPaths } from '../scripts/mac-paths.mjs';
 import { createMacZip, notarizeMacRelease } from '../scripts/mac-release-artifacts.mjs';
 import { run, verifyMacVersion } from '../scripts/verify-mac-signing.mjs';
 import { printReport, releaseApp, verifyApp } from './sign.mjs';
-import { publicKeyOf, signUpdate, updatePrivateKey } from './update-key.mjs';
+import { publicKeyOf, signUpdate, takePrivateKey, updatePrivateKey } from './update-key.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Run Mac releases on a Mac.');
+// Before anything is started: codesign, ditto and Apple's tools have no use for it.
+const key = takePrivateKey();
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const { values } = parseArgs({ options: { rehearsal: { type: 'boolean', default: false } } });
@@ -26,7 +28,7 @@ const about = async () => JSON.parse((await run('plutil', ['-convert', 'json', '
 async function writeUpdate({ zip, update }) {
   const info = await about(), bytes = await readFile(zip);
   await writeFile(update, JSON.stringify({ version: info.CFBundleShortVersionString, build: info.CFBundleVersion, minimumSystemVersion: info.LSMinimumSystemVersion, size: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('hex'), edSignature: signUpdate(bytes, info.SUPublicEDKey) }, null, 2) + '\n');
+    sha256: createHash('sha256').update(bytes).digest('hex'), edSignature: signUpdate(bytes, info.SUPublicEDKey, key) }, null, 2) + '\n');
   console.log('Signed for updates: ' + update);
 }
 if (values.rehearsal) {
@@ -37,12 +39,12 @@ if (values.rehearsal) {
   await mkdir(join(place, 'out'), { recursive: true });
   const work = await mkdtemp(join(place, 'dmg-'));
   try { await Promise.all([createMacZip(releaseApp, zip), createMacDmg(releaseApp, dmg, work)]); } finally { await rm(work, { recursive: true, force: true }); }
-  if (process.env.SPARKLE_ED_PRIVATE_KEY) await writeUpdate(paths); else console.log('No SPARKLE_ED_PRIVATE_KEY: the ZIP is not signed for updates.');
+  if (key.SPARKLE_ED_PRIVATE_KEY) await writeUpdate(paths); else console.log('No SPARKLE_ED_PRIVATE_KEY: the ZIP is not signed for updates.');
   console.log('Not notarized, for trying only:\n' + zip + '\n' + dmg);
 } else {
   const options = macBuildOptions({ release: true, arch: 'arm64' });
   // Before anything is sent to Apple: without this key the release is of no use.
-  if (publicKeyOf(updatePrivateKey()) !== (await about()).SUPublicEDKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');
+  if (publicKeyOf(updatePrivateKey(key)) !== (await about()).SUPublicEDKey) throw new Error('SPARKLE_ED_PRIVATE_KEY does not belong to the public key in the app.');
   const paths = nativeMacArtifactPaths(root, version);
   await notarizeMacRelease({ root, version, app: releaseApp, ...options, paths, verify: async (app, identity) => printReport(app, await verifyApp(app, { identity })) });
   await writeUpdate(paths);

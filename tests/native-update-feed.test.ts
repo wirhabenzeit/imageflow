@@ -11,7 +11,7 @@ import type { NativeUpdateAsset, PublishedRelease } from '../src/update-feed';
 
 const load = (path: string) => import(pathToFileURL(resolve(path)).href);
 const { buildNumber } = await load('mac/identity.mjs');
-const { signUpdate, throwawayKey, updatePrivateKey, updatePublicKey, verifyUpdate } = await load('mac/update-key.mjs');
+const { publicKeyOf, signUpdate, takePrivateKey, throwawayKey, updatePrivateKey, updatePublicKey, verifyUpdate } = await load('mac/update-key.mjs');
 
 type Choice = { what: string; answer: string | { needsSystem: string }; electron?: string; release?: object | null; feed?: object; channel?: 'stable' | 'beta'; installed?: string; system?: string };
 const vectors = JSON.parse(await readFile('mac/Tests/UpdatesTests/Fixtures/update-feed.json', 'utf8'));
@@ -102,6 +102,8 @@ test('an update is signed only with the key that belongs to the app, and a relea
   assert.throws(() => signUpdate(zip, mine.publicKey, {}), /SPARKLE_ED_PRIVATE_KEY is required/);
   assert.throws(() => signUpdate(zip, mine.publicKey, { SPARKLE_ED_PRIVATE_KEY: other.privateKey }), /does not belong/);
   assert.throws(() => updatePrivateKey({ SPARKLE_ED_PRIVATE_KEY: Buffer.alloc(96).toString('base64') }), /96 bytes/);
+  const env: Record<string, string | undefined> = { PATH: '/bin', SPARKLE_ED_PRIVATE_KEY: mine.privateKey }, taken = takePrivateKey(env);
+  assert.deepEqual([env, publicKeyOf(updatePrivateKey(taken))], [{ PATH: '/bin' }, mine.publicKey], 'no program that is started later gets it');
   assert.throws(() => updatePublicKey('release', {}, 'THE-OWNER-SETS-THIS'), /no release can be built/);
   assert.equal(updatePublicKey('release', {}, mine.publicKey), mine.publicKey);
   assert.equal(updatePublicKey('release', { SPARKLE_ED_PUBLIC_KEY: other.publicKey }, 'THE-OWNER-SETS-THIS'), other.publicKey);

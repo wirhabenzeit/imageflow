@@ -16,6 +16,8 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-update-" + UUID().uuidString, isDirectory: true)
         /// The app's own look into the archive (`ArchiveCheck`), which goes on while Sparkle unpacks it.
         var verification: Task<Void, any Error>?
+        /// That failed, and Sparkle was told: it gives up now, and why is still to be said.
+        var isRefused = false
         var length: UInt64 = 0, received: UInt64 = 0
     }
     private var work: Work?
@@ -96,7 +98,12 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
         guard let work, let id = Bundle.main.bundleIdentifier, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         let check = ArchiveCheck(work.release, bundleID: id, team: team), folder = work.folder
         let copies = check.copies(from: caches.appendingPathComponent(id + "/org.sparkle-project.Sparkle/PersistentDownloads", isDirectory: true), to: folder)
-        self.work?.verification = Task.detached(priority: .userInitiated) { try check.verify(copies, in: folder) }
+        self.work?.verification = Task.detached(priority: .userInitiated) {
+            #if !IMAGEFLOW_RELEASE
+            await UpdateFixture.current?.holdVerification()
+            #endif
+            try check.verify(copies, in: folder)
+        }
         work.progress(nil)
     }
 
@@ -139,17 +146,23 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
     func showDownloadDidStartExtractingUpdate() { work?.progress(nil) }
     func showExtractionReceivedProgress(_ progress: Double) {}
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        guard let verification = work?.verification else {
+        guard let work, let verification = work.verification else {
             reply(.skip)
             return finish(UpdateError.refused("The download was not looked at."))
         }
+        // Sparkle's helper may end meanwhile: this work is over then (`finish`), another may have begun, and `reply` leads nowhere.
+        func isStillMine() -> Bool { self.work?.folder == work.folder }
         Task {
             do { try await verification.value } catch {
+                guard isStillMine() else { return }
+                self.work?.isRefused = true
                 reply(.skip)
                 // The app may be waiting to end, and Sparkle's helper would then install it.
                 try? await Task.sleep(for: .seconds(1))
-                return finish(error)
+                if isStillMine() { finish(error) }
+                return
             }
+            guard isStillMine() else { return }
             answer = reply
             finish(nil)
         }
@@ -160,7 +173,7 @@ final class SparkleUpdater: NSObject, UpdateInstaller, SPUUserDriver, SPUUpdater
         // Sparkle has given up.
         if answer != nil { onLost() }
         answer = nil
-        if work?.verification == nil { finish(UpdateError.feed("Sparkle gave up.")) }
+        if work?.isRefused != true { finish(UpdateError.feed("Sparkle gave up.")) }
         hasBegun()
     }
 }

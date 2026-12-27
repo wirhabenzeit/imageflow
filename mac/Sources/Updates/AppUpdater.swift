@@ -21,14 +21,14 @@ public final class AppUpdater {
     public let state: UpdatesState
     private let choose: (UpdateChannel) async throws -> UpdateFeed.Choice
     private let installer: any UpdateInstaller
-    private let quit: () -> Void, interval: TimeInterval, note: (String) -> Void
+    private let quit: (@escaping @MainActor () -> Void) -> Void, interval: TimeInterval, note: (String) -> Void
     private var timer: Timer?, checking: Task<Void, Never>?
     private var isEligible = false, isRequested = false, isDisposed = false
     /// The user chose Restart to Update, and the app is on its way out.
     public private(set) var isRestarting = false
 
-    /// `note`: for the log.
-    public init(state: UpdatesState, installer: any UpdateInstaller, interval: TimeInterval = AppUpdater.interval, quit: @escaping () -> Void, note: @escaping (String) -> Void = { _ in },
+    /// `quit`: quits the app, and calls back if it goes on instead. `note`: for the log.
+    public init(state: UpdatesState, installer: any UpdateInstaller, interval: TimeInterval = AppUpdater.interval, quit: @escaping (@escaping @MainActor () -> Void) -> Void, note: @escaping (String) -> Void = { _ in },
                 choose: @escaping (UpdateChannel) async throws -> UpdateFeed.Choice) {
         (self.state, self.installer, self.interval, self.quit, self.note, self.choose) = (state, installer, interval, quit, note, choose)
         state.phase = .initializing
@@ -87,10 +87,10 @@ public final class AppUpdater {
     }
 
     public func restart() {
-        guard state.isReady, !isRestarting else { return }
+        guard state.isReady else { return }
         isRestarting = true
-        // The ordinary way out, with its questions, comes first.
-        quit()
+        // The ordinary way out, with its questions, comes first. AppKit may refuse it without asking anybody, while a sheet is open.
+        quit { [weak self] in self?.cancelRestart() }
     }
     /// The installer does not have it any more.
     public func lost() { if state.isReady { state.phase = .failed(Self.failure) } }

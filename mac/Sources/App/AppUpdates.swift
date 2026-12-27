@@ -41,7 +41,7 @@ final class AppUpdates {
     private func begin(_ base: URL, _ team: String?, _ problem: String?) {
         let reader = FeedReader(base: base, installed: SettingsWindow.version)
         let sparkle = SparkleUpdater(base: base, team: team)
-        let updater = AppUpdater(state: state, installer: sparkle, quit: DocumentAppDelegate.requestQuit, note: { Logs.app($0) }) { try await reader.choose($0) }
+        let updater = AppUpdater(state: state, installer: sparkle, quit: DocumentAppDelegate.requestQuit(refused:), note: { Logs.app($0) }) { try await reader.choose($0) }
         self.updater = updater
         sparkle.onLost = { updater.lost() }
         state.onCommand = { command in switch command { case .check: updater.check(); case .restart: updater.restart() } }

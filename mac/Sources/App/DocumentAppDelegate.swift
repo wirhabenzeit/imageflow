@@ -166,13 +166,19 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    /// AppKit waits for the answer whether the app may quit.
+    private var isTerminating = false
+    private var onRefusedQuit: @MainActor () -> Void = {}
+
     /// The books are closed while AppKit waits in a run loop of its own. If `terminate` was called from the main queue (a `Task`), that loop cannot run the
     /// queue, and this would wait for ever: code quits by `requestQuit`. While a sheet is up AppKit refuses to quit without asking here, as in every app.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if controller.isQuitting { return .terminateCancel }
+        if controller.isQuitting || isTerminating { return .terminateCancel }
         if controller.documents.isEmpty, BookSession.live.isEmpty, !sync.isWorking, synced.downloading.isEmpty, !updates.holdsQuit { return .terminateNow }
+        isTerminating = true
         Task {
             guard await mayStopSync() else {
+                isTerminating = false
                 updates.quitWasCancelled()
                 return sender.reply(toApplicationShouldTerminate: false)
             }
@@ -180,6 +186,7 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             // What is left goes on with the next launch.
             if quits { await Logs.step("quit: stopping sync") { await sync.stop() } } else { Logs.app("quit: cancelled") }
             if !quits { updates.quitWasCancelled() } else if updates.holdsQuit { await Logs.step("quit: the update") { await updates.finishQuit() } }
+            isTerminating = quits
             sender.reply(toApplicationShouldTerminate: quits)
         }
         return .terminateLater
@@ -198,7 +205,22 @@ final class DocumentAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         return await SyncRepairAlert.ask(.downloading(downloads)) == 0
     }
 
-    static func requestQuit() { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
+    static func requestQuit() { requestQuit {} }
+    /// `refused`: the app goes on, as somebody cancelled or AppKit refused.
+    static func requestQuit(refused: @escaping @MainActor () -> Void) {
+        // One that is under way has its answer still to come.
+        guard let app = NSApp.delegate as? DocumentAppDelegate, !app.isTerminating else { return }
+        app.onRefusedQuit = refused
+        NSObject.cancelPreviousPerformRequests(withTarget: app, selector: #selector(quitNow), object: nil)
+        app.perform(#selector(quitNow), with: nil, afterDelay: 0)
+    }
+    @objc private func quitNow() {
+        // This returns only if the app goes on, and not before that is decided.
+        NSApp.terminate(nil)
+        guard !isTerminating else { return }
+        onRefusedQuit()
+        onRefusedQuit = {}
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         agents?.stop()
