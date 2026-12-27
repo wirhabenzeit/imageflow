@@ -2068,7 +2068,7 @@ Beside it: the progress of originals sent and fetched, originals and previews le
 - in Synced Books: what of a book's size is unused and from when, and which of several versions to download (it takes the latest, and the first sync joins the others).
 - Known limit: with several remote versions and edits here, a sync that ends as `waitingForUser` has already pushed this Mac's version and the commit that joins them. That is consistent, and the next sync goes on from there.
 
-`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called.
+`node mac/checks/sync.mjs` has two app processes as two Macs with one folder. They look at it every 10 s (`IMAGEFLOW_SYNC_POLL`, for checks only). An agent on one of them follows a sync and decides conflicts. `SyncSetupTests`, `ConflictResolverTests`, `SyncStartAnewTests` and `SyncOptionsTests` have the logic without the app. iCloud itself was only constructed, never called: [the test with two Macs](../docs/development/icloud-sync-test.md) is the owner's, with `node mac/sign.mjs --development`.
 
 `SyncPlanTests` has the times. `SyncSchedulerTests` and `ScheduledClosingTests` have Macs over one store and a time that only the test moves (`ManualTime`); `AppPicturesTests` has the engine with the real picture code.
 
