@@ -1,6 +1,6 @@
 # 0018: In the native Mac app, Swift owns the book and Chromium draws it
 
-Status: accepted, 2026-12-22 (#612). The target is decided; the switch-over is not, and waits for the checks under [Before switching over](#before-switching-over). Until then the app on `main` still runs every book through the Node document service.
+Status: accepted, 2026-12-22 (#612), and in force. Books run on the Swift session since #702; the Node document service was removed on 2026-12-27 (#726). Of the checks under [Before switching over](#before-switching-over), three are still open: a large-book performance check in CI, preview, check and export in a signed packaged build, and the memory measured again (#727).
 
 ## Context
 
@@ -30,6 +30,8 @@ Three things changed the question since the service was designed:
 ## Migration
 
 The Node service stays selectable while the Swift session is built, behind a launch flag first. A book has one writer at a time: a window uses either the service or the Swift session for its edits, never both. The service is removed once the Swift path passes the checks below.
+
+This is done: since #702 the Swift session was the default and the service was behind a flag, and #726 removed it with the flag.
 
 ## Before switching over
 
