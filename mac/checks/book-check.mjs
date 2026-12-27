@@ -137,19 +137,17 @@ async function check(app) {
   console.log('ok   an edit ends the check that runs, and one of the new state follows');
 
   let count = opened + 2;
-  if (app.swift) {
-    await app.sidebar('undo');
-    await sleep(300);
-    await app.sidebar('undo');
-    await until('the first report again', async () => words(await app.state()) === first, 15);
-    await app.sidebar('redo');
-    await sleep(300);
-    await app.sidebar('redo');
-    await until('the second report again', async () => words(await app.state()) === second, 15);
-    await sleep(1500);
-    assert.equal(await app.report(count), second);
-    console.log('ok   Undo and Redo to a state that was checked show its report without a check');
-  }
+  await app.sidebar('undo');
+  await sleep(300);
+  await app.sidebar('undo');
+  await until('the first report again', async () => words(await app.state()) === first, 15);
+  await app.sidebar('redo');
+  await sleep(300);
+  await app.sidebar('redo');
+  await until('the second report again', async () => words(await app.state()) === second, 15);
+  await sleep(1500);
+  assert.equal(await app.report(count), second);
+  console.log('ok   Undo and Redo to a state that was checked show its report without a check');
   await app.tell({ cmd: 'check', op: 'run' });
   await until('the check by hand', async () => (await app.checks()).at(-1).open && (await app.checks()).length === count + 1);
   const { ids } = await app.sidebar('state');
@@ -161,7 +159,7 @@ async function check(app) {
   assert.ok((await app.checks()).at(-1).replies.some(({ value }) => value), 'an edit does not end a check by hand');
   await app.report(count + 1);
   console.log('ok   a check by hand runs, to its end, and one of the edit follows');
-  if (app.swift) await panel(app);
+  await panel(app);
 }
 
 /** The panel over a window whose book the app edits: its rows, the stepper, one sheet's findings, and a layout that throws. */
@@ -190,6 +188,13 @@ async function panel(app) {
   assert.ok(scoped.stops.length > 0 && scoped.stops.every(({ spread }) => spread === stop.spread), 'only that sheet');
   assert.equal(scoped.position, '', 'asked for anew, it looks at no finding yet');
   console.log('ok   the panel counts as the badge does, stays open and keeps its finding, and lists one sheet');
+
+  // The cover is a page of its own, and the report has its findings too.
+  assert.ok(first.stops.some(({ spread }) => spread === '.cover'), 'the whole report lists the cover: ' + JSON.stringify(first.rows.map(row => [row.title, row.places])));
+  const cover = await app.tell({ cmd: 'check', op: 'open', sheet: '.cover' });
+  assert.equal(cover.heading, 'This cover');
+  assert.ok(cover.stops.length > 0 && cover.stops.every(({ spread }) => spread === '.cover'), 'the findings of the cover alone');
+  console.log('ok   the cover is checked, and its findings are listed as its own');
 
   // A layout that throws: the row names the line of the template.
   const template = join(app.folder, 'template', 'index.tsx'), code = await readFile(template, 'utf8');

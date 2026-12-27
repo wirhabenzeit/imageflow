@@ -28,7 +28,7 @@ import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, s
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { statusPanel } from './check-panel';
 import { excerpt } from './source-items';
-import { checkReport } from './check-report';
+import { checkReport, withCover } from './check-report';
 import { templateLocator } from './template-location';
 import { printPlan, unavailableMark } from './print-plan';
 import type { PrintPlan } from './print-plan';
@@ -2924,9 +2924,10 @@ export async function startRender(root: HTMLElement) {
     let book: RenderProject = await response.json();
     // For the native app, whose Book check is this page alone; the Electron app makes the report itself (desktop/check.ts).
     if (new URLSearchParams(location.search).get('view') === 'check') {
-      window.imageflowCheckReport = async (found) => {
-        const status = window.imageflowRenderStatus;
-        if (!status) return undefined;
+      window.imageflowCheckReport = async (found, cover) => {
+        const drawn = window.imageflowRenderStatus;
+        if (!drawn) return undefined;
+        const status = cover ? withCover(drawn, cover) : drawn;
         // Where a layout threw, from the bundle's source map: read only when there is something to find.
         const map = status.state === 'error' ? await fetch(book.template.script + '.map').then((answer) => answer.ok ? answer.text() : undefined, () => undefined) : undefined;
         const locate = map ? templateLocator(map) : undefined;

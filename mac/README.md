@@ -984,6 +984,7 @@ an export, which closes the page.
 
 - **A change of the book ends the check that runs by itself**, at once. The badge keeps the last report. One by hand runs to its end, and is
   never answered from an earlier one.
+- **The cover is checked too**, in a page of its own (`?view=cover-check`), and its findings are added to the report (`withCover` in `src/check-report.ts`).
 - **A book that was checked before gets that report again**, after Undo, say. The last 8 reports are kept with what they are of (`SwiftPages`): the contents of the
   book's documents, the stamps of its other files, and how often what is outside the book was read again (pictures and previews, linked files, the sites the template
   may reach). `BookRevision` cannot tell: Undo makes a new one. The count only grows, so whatever changed there makes every earlier report unusable.
